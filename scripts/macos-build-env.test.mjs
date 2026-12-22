@@ -11,6 +11,26 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const envScript = path.join(repoRoot, "scripts", "macos-build-env.sh");
 const bashPath = process.platform === "darwin" ? "/bin/bash" : "bash";
 
+test("Intel CI keeps installed formulae and uses setup-python for Meson", {
+  skip: process.platform === "win32" && spawnSync(bashPath, ["--version"]).status !== 0,
+}, () => {
+  // The Intel image already has the other formulae, some marked outdated.
+  const result = spawnSync(bashPath, ["-c", `
+    brew() {
+      case "$*" in
+        'list --versions libffi') return 1 ;;
+        'list --versions '*) echo "$3 1.0" ;;
+        'install libffi') echo "installed libffi" ;;
+        *) echo "Unexpected Homebrew dependency change: $*" >&2; return 77 ;;
+      esac
+    }
+    python3() { echo "setup-python: $*"; }
+    source scripts/ci-intel-macos-deps.sh
+  `], { cwd: repoRoot, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^installed libffi\nsetup-python: -m pip install .*\/meson-[\d.]+-py3-none-any\.whl#sha256=[0-9a-f]{64}\n$/);
+});
+
 async function createFixture(t, { sdks = [], xcrunScript }) {
   const root = await mkdtemp(path.join(await realpath(os.tmpdir()), "cage-macos-build-env-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -405,8 +425,12 @@ test(
 );
 
 test("every Swift compile in the build and test entry points passes swift_flags (#1095)", async () => {
-  for (const name of ["build-app.sh", "build-client.sh", "test-app-updates.sh", "test-account-device.sh", "test-desktop-shell.sh", "test-shared-clipboard.sh", "test-tray-state.sh"]) {
+  const names = (await readdir(path.join(repoRoot, "scripts"))).filter((name) => name.endsWith(".sh") && name !== "macos-build-env.sh");
+  let compiling = 0;
+  for (const name of names) {
     const script = await readFile(path.join(repoRoot, "scripts", name), "utf8");
+    if (!/^\s*xcrun swiftc\b/m.test(script)) continue;
+    compiling++;
     assert.match(script, /^\s*source scripts\/macos-build-env\.sh$/m, name);
     assert.match(script, /^\s*macos_check_toolchain$/m, name);
     const calls = script.match(/xcrun swiftc?\b[^\n]*/g) ?? [];
@@ -415,6 +439,7 @@ test("every Swift compile in the build and test entry points passes swift_flags 
       assert.ok(call.startsWith('xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} '), `${name}: ${call}`);
     }
   }
+  assert.ok(compiling >= 7, `found only ${compiling} scripts that compile Swift`);
 });
 
 test(
@@ -602,7 +627,7 @@ test(
 
 // Runs a copy of build-app.sh with stubbed host tools; make and the mihomo
 // download only record their calls.
-async function runBuildApp(t, { nodeVersion, npmVersion = "10.9.2", failTarget = "" }) {
+async function runBuildApp(t, { nodeVersion, npmVersion = "10.9.2", failTarget = "", machine = "arm64", env = {}, args = [], setup, intelCheck = "" }) {
   const root = await mkdtemp(path.join(os.tmpdir(), "cage-build-app-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const binDir = path.join(root, "bin");
@@ -614,28 +639,43 @@ async function runBuildApp(t, { nodeVersion, npmVersion = "10.9.2", failTarget =
   await writeFile(path.join(root, "VERSION"), "0.2.2\n");
   const log = path.join(root, "calls.log");
   await writeFile(path.join(scriptsDir, "fetch-proxy-core.sh"), `echo fetch-proxy-core >> ${JSON.stringify(log)}\n`);
-  await writeStub(binDir, "uname", "echo Darwin");
+  await writeFile(path.join(scriptsDir, "build-intel-macos-runtime.sh"), `[ "$1" = --check ] || exit 9\n${intelCheck}\n`);
+  await writeStub(binDir, "uname", `if [ "$1" = -m ]; then echo ${machine}; else echo Darwin; fi`);
+  await writeStub(binDir, "sysctl", 'echo "${FIXTURE_TRANSLATED:-0}"');
   await writeStub(binDir, "uv", "exit 0");
-  await writeStub(binDir, "xcrun", "exit 0");
+  await writeStub(binDir, "sw_vers", "echo 15.0");
+  await writeStub(binDir, "xcrun", 'if [ "$1" = lipo ]; then echo "$FIXTURE_BACKEND_ARCH"; fi');
   await writeStub(binDir, "node", `echo ${nodeVersion}`);
   await writeStub(binDir, "npm", `echo ${npmVersion}`);
+  // go: the cgo preflight probe fails with FIXTURE_CGO_ERROR when it is set.
+  await writeStub(
+    binDir,
+    "go",
+    [
+      'case "$1" in',
+      '  env) printf "%s\\n" "${CC:-clang}" ;;',
+      '  build) [ -z "${FIXTURE_CGO_ERROR:-}" ] || { printf "%s\\n" "$FIXTURE_CGO_ERROR" >&2; exit 1; } ;;',
+      "esac",
+    ].join("\n"),
+  );
   await writeStub(
     binDir,
     "make",
     [
       `echo "make $*" >> ${JSON.stringify(log)}`,
       `[ "${failTarget}" = cage-ui ] && [ "$1" = cage-ui ] && exit 1`,
-      `[ "${failTarget}" = cage ] && [ "$1" = -o ] && exit 1`,
+      `[ "${failTarget}" = cage ] && [ "$1" = -o ] && { printf "%s\\n" "\${FIXTURE_MAKE_STDERR:-}" >&2; exit 1; }`,
       "exit 0",
     ].join("\n"),
   );
-  const res = spawnSync(bashPath, [path.join(scriptsDir, "build-app.sh")], {
+  if (setup) await setup(root);
+  const res = spawnSync(bashPath, [path.join(scriptsDir, "build-app.sh"), ...args], {
     cwd: root,
-    env: { ...process.env, PATH: `${binDir}:/usr/bin:/bin`, HOME: root },
+    env: { ...process.env, PATH: `${binDir}:/usr/bin:/bin`, HOME: root, ...env },
     encoding: "utf8",
   });
   const calls = await readFile(log, "utf8").catch(() => "");
-  return { res, calls };
+  return { res, calls, root };
 }
 
 test(
@@ -684,13 +724,439 @@ test(
 );
 
 test(
-  "build-app.sh keeps the GOPROXY hint for failures after the UI step (#1103)",
+  "build-app.sh keeps the GOPROXY hint for Go download failures after the UI step (#1103, #1681)",
   { skip: process.platform === "win32" },
   async (t) => {
-    const { res, calls } = await runBuildApp(t, { nodeVersion: "v22.12.0", failTarget: "cage" });
-    assert.equal(res.status, 1, res.stderr);
-    assert.match(res.stderr, /GOPROXY=https:\/\/goproxy\.cn/);
-    assert.doesNotMatch(res.stderr, /workbench UI failed/);
-    assert.equal(calls, "fetch-proxy-core\nmake cage-ui\nmake -o cage-ui cage VERSION=0.2.2\n");
+    const downloads = [
+      'go: github.com/example/mod@v1.2.3: Get "https://proxy.golang.org/github.com/example/mod/@v/v1.2.3.mod": dial tcp: lookup proxy.golang.org: no such host',
+      "go: downloading go1.27.3 (darwin/arm64)\ngo: download go1.27.3 for darwin/arm64: toolchain not available",
+      'verifying github.com/example/mod@v1.2.3: github.com/example/mod@v1.2.3: Get "https://sum.golang.org/lookup/github.com/example/mod@v1.2.3": i/o timeout',
+    ];
+    for (const error of downloads) {
+      const { res, calls } = await runBuildApp(t, {
+        nodeVersion: "v22.12.0",
+        failTarget: "cage",
+        env: { FIXTURE_MAKE_STDERR: error },
+      });
+      assert.equal(res.status, 1, res.stderr);
+      assert.ok(res.stderr.includes(error), res.stderr);
+      assert.match(res.stderr, /GOPROXY=https:\/\/goproxy\.cn/, error);
+      assert.doesNotMatch(res.stderr, /workbench UI failed/);
+      assert.equal(calls, "fetch-proxy-core\nmake cage-ui\nmake -o cage-ui cage VERSION=0.2.2 GOOS=darwin GOARCH=arm64\n");
+    }
   },
 );
+
+test(
+  "build-app.sh reports a cgo compile failure without the GOPROXY hint (#1681)",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const error = [
+      "# github.com/Code-Hex/vz/v3",
+      "In file included from /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Foundation.framework/Headers/Foundation.h:6:",
+      "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Foundation.framework/Headers/NSObjCRuntime.h:12:9: error: unknown type name 'NSUInteger'",
+    ].join("\n");
+    const { res, root } = await runBuildApp(t, {
+      nodeVersion: "v22.12.0",
+      failTarget: "cage",
+      env: { FIXTURE_MAKE_STDERR: error, CC: "x86_64-apple-darwin13.4.0-clang" },
+    });
+    assert.equal(res.status, 1, res.stderr);
+    assert.ok(res.stderr.includes("unknown type name 'NSUInteger'"), res.stderr);
+    assert.doesNotMatch(res.stderr, /GOPROXY|goproxy/);
+    assert.match(res.stderr, /make cage failed for darwin\/arm64; see the errors above\. cgo compiles with CC=x86_64-apple-darwin13\.4\.0-clang/);
+    // The captured make log is removed.
+    assert.deepEqual((await readdir(path.join(root, "_output"))).filter((n) => n.startsWith("make-cage.")), []);
+  },
+);
+
+test(
+  "build-app.sh stops on an incompatible cgo compiler before downloading mihomo (#1681)",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const { res, calls } = await runBuildApp(t, {
+      nodeVersion: "v22.12.0",
+      env: { CC: "x86_64-apple-darwin13.4.0-clang", CGO_ENABLED: "1", FIXTURE_CGO_ERROR: "error: unknown type name 'NSUInteger'" },
+    });
+    assert.equal(res.status, 1, res.stderr);
+    assert.match(res.stderr, /unknown type name 'NSUInteger'/);
+    assert.match(res.stderr, /minimal cgo program for darwin\/arm64 .*CC=x86_64-apple-darwin13\.4\.0-clang from the CC environment variable/);
+    assert.doesNotMatch(res.stderr, /GOPROXY/);
+    assert.equal(calls, "");
+  },
+);
+
+test(
+  "build-app.sh builds the Go backend for the launcher's architecture, not a stale GOARCH (#1492)",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    for (const [machine, goarch, stale] of [
+      ["arm64", "arm64", "amd64"],
+      ["x86_64", "amd64", "arm64"],
+    ]) {
+      const { res, calls } = await runBuildApp(t, {
+        nodeVersion: "v22.12.0",
+        failTarget: "cage",
+        machine,
+        env: { GOOS: "linux", GOARCH: stale },
+      });
+      assert.equal(res.status, 1, res.stderr);
+      assert.match(calls, new RegExp(`^make -o cage-ui cage VERSION=0\\.2\\.2 GOOS=darwin GOARCH=${goarch}$`, "m"), machine);
+    }
+  },
+);
+
+test("build-app.sh finds out that the Intel runtime cannot be built before the long build", {
+  skip: process.platform === "win32",
+}, async (t) => {
+  const intelCheck = "echo NO_NINJA >&2; exit 1";
+  const { res, calls } = await runBuildApp(t, { nodeVersion: "v22.12.0", machine: "x86_64", intelCheck });
+  assert.deepEqual([res.status, calls], [1, ""], res.stderr);
+  assert.match(res.stderr, /NO_NINJA/);
+  const appleSilicon = await runBuildApp(t, { nodeVersion: "v22.12.0", failTarget: "cage", intelCheck });
+  assert.match(appleSilicon.calls, /^make -o cage-ui cage /m);
+});
+
+test("build-app.sh does not build an Intel App on Apple Silicon by accident", {
+  skip: process.platform === "win32",
+}, async (t) => {
+  const { res, calls } = await runBuildApp(t, { nodeVersion: "v22.12.0", machine: "x86_64", env: { FIXTURE_TRANSLATED: "1" } });
+  assert.deepEqual([res.status, calls], [1, ""], res.stderr);
+  assert.match(res.stderr, /under Rosetta.*arch -arm64 bash scripts\/build-app\.sh/);
+});
+
+test("build-app.sh rejects a mismatched backend before executing it", {
+  skip: process.platform === "win32",
+}, async (t) => {
+  const { res } = await runBuildApp(t, { nodeVersion: "v22.12.0", env: { FIXTURE_BACKEND_ARCH: "x86_64" } });
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /built for x86_64, not this Mac \(arm64\)/);
+});
+
+test("build-app.sh --install stops before building when ~/Applications is not writable (#1648)", {
+  skip: process.platform === "win32" || process.getuid?.() === 0,
+}, async (t) => {
+  const { res, calls } = await runBuildApp(t, {
+    nodeVersion: "v22.12.0",
+    args: ["--install"],
+    setup: async (home) => {
+      const apps = path.join(home, "Applications");
+      await mkdir(apps);
+      await chmod(apps, 0o555);
+    },
+  });
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /Cannot write to .*\/Applications/);
+  assert.match(res.stderr, /CAGE_BUILD_OUTPUT="\/Applications\/Cage\.app" bash scripts\/build-app\.sh/);
+  assert.equal(calls, "");
+});
+
+// #1681: xcrun clang passes macos_check_toolchain, but cgo uses go's CC. The go
+// stub mirrors cmd/go: CC (default clang) with -arch for GOARCH plus
+// CGO_CFLAGS. The Conda-style cross clang only handles x86_64; Apple clang and
+// an explicit Homebrew clang handle both.
+const condaClang = "x86_64-apple-darwin13.4.0-clang";
+async function cgoFixture(t) {
+  const fixture = await createFixture(t, { xcrunScript: "exit 0" });
+  const goLog = path.join(fixture.root, "go.log");
+  await writeStub(
+    fixture.binDir,
+    "go",
+    `
+printf '%s %s/%s cgo=%s toolchain=%s work=%s flags=[%s] dir=%s\\n' "$1" "$GOOS" "$GOARCH" "\${CGO_ENABLED:-}" "\${GOTOOLCHAIN:-}" "\${GOWORK:-}" "\${GOFLAGS-unset}" "$PWD" >> "$FAKE_GO_LOG"
+case "$1" in
+  env) printf '%s\\n' "\${CC:-clang}"; exit 0 ;;
+  build)
+    grep -q 'Foundation/Foundation.h' main.go && grep -q '^go ' go.mod || { echo 'probe is not a Foundation cgo module' >&2; exit 1; }
+    case "$GOARCH" in arm64) arch=arm64 ;; amd64) arch=x86_64 ;; *) exit 2 ;; esac
+    exec \${CC:-clang} -arch "$arch" \${CGO_CFLAGS:-} -x objective-c main.go
+    ;;
+esac
+exit 1
+`,
+  );
+  await writeStub(fixture.binDir, "clang", "exit 0");
+  const brew = path.join(fixture.root, "homebrew-llvm", "bin");
+  await mkdir(brew, { recursive: true });
+  await writeStub(brew, "clang", "exit 0");
+  await writeStub(
+    fixture.binDir,
+    condaClang,
+    `
+case " $* " in *" -arch x86_64 "*) exit 0 ;; esac
+echo "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Foundation.framework/Headers/NSObjCRuntime.h:12:9: error: unknown type name 'NSUInteger'" >&2
+exit 1
+`,
+  );
+  const run = (goarch, env = {}) => {
+    const childEnv = { ...process.env, PATH: `${fixture.binDir}:/usr/bin:/bin`, FAKE_GO_LOG: goLog, GOARCH: "amd64", GOOS: "linux", ...env };
+    for (const name of ["CC", "CGO_ENABLED", "CGO_CFLAGS", "GO", "SDKROOT"]) if (!(name in env)) delete childEnv[name];
+    const command = [
+      "set -euo pipefail",
+      `source ${JSON.stringify(envScript)}`,
+      "macos_check_toolchain",
+      `macos_check_cgo_compiler ${goarch}`,
+      "echo CGO_CHECK_PASSED",
+    ].join("\n");
+    return spawnSync(bashPath, ["-c", command], { cwd: fixture.workDir, env: childEnv, encoding: "utf8" });
+  };
+  const goCalls = async () => (await readFile(goLog, "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
+  const leftovers = async () => (await readdir(path.join(fixture.workDir, "_output"))).filter((n) => n.startsWith("cgo-check."));
+  return { ...fixture, brewClang: path.join(brew, "clang"), run, goCalls, leftovers };
+}
+
+test(
+  "macos_check_cgo_compiler rejects an inherited cross clang that xcrun clang does not catch (#1681)",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const fx = await cgoFixture(t);
+    const res = fx.run("arm64", { CC: condaClang, CGO_CFLAGS: "-mmacosx-version-min=14.0" });
+    assert.equal(res.status, 1, res.stderr);
+    assert.doesNotMatch(res.stdout, /CGO_CHECK_PASSED/);
+    assert.match(res.stderr, /unknown type name 'NSUInteger'/);
+    assert.ok(
+      res.stderr.includes(`minimal cgo program for darwin/arm64 that imports Foundation`) &&
+        res.stderr.includes(`cgo uses CC=${condaClang} from the CC environment variable, not xcrun clang`),
+      res.stderr,
+    );
+    assert.doesNotMatch(res.stderr, /GOPROXY/);
+    const [build, env] = await fx.goCalls();
+    // The probe targets the requested GOARCH, not the stale environment, offline in its own module.
+    assert.match(build, /^build darwin\/arm64 cgo=1 toolchain=local work=off flags=\[\] dir=.*\/_output\/cgo-check\.[^/]+$/);
+    assert.match(env, /^env darwin\/arm64 .*dir=.*\/work$/);
+    assert.deepEqual(await fx.leftovers(), []);
+  },
+);
+
+test(
+  "macos_check_cgo_compiler accepts Apple clang, an explicit working CC and a supported cross target (#1681)",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const cases = [
+      ["arm64", {}],
+      ["amd64", {}],
+      ["arm64", { CC: "" }],
+      ["arm64", { CC: "BREW_CLANG" }],
+      ["amd64", { CC: condaClang }],
+    ];
+    for (const [goarch, env] of cases) {
+      const fx = await cgoFixture(t);
+      const childEnv = { ...env };
+      if (childEnv.CC === "BREW_CLANG") childEnv.CC = fx.brewClang;
+      const res = fx.run(goarch, childEnv);
+      const name = `${goarch} ${JSON.stringify(childEnv)}`;
+      assert.equal(res.status, 0, `${name}: ${res.stderr}`);
+      assert.match(res.stdout, /CGO_CHECK_PASSED/, name);
+      assert.equal(res.stderr.trim(), "", name);
+      const calls = await fx.goCalls();
+      assert.equal(calls.length, 1, name);
+      assert.match(calls[0], new RegExp(`^build darwin/${goarch} cgo=1 `), name);
+      assert.deepEqual(await fx.leftovers(), [], name);
+    }
+  },
+);
+
+test(
+  "macos_check_cgo_compiler is skipped when cgo is disabled (#1681)",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const fx = await cgoFixture(t);
+    const res = fx.run("arm64", { CC: condaClang, CGO_ENABLED: "0" });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /CGO_CHECK_PASSED/);
+    assert.deepEqual(await fx.goCalls(), []);
+  },
+);
+
+test("macOS cgo preflight uses the Go executable selected by make", { skip: process.platform === "win32" }, async (t) => {
+  const fx = await cgoFixture(t);
+  await rename(path.join(fx.binDir, "go"), path.join(fx.workDir, "project-go"));
+  await writeStub(fx.binDir, "go", "exit 67");
+  const res = fx.run("arm64", { GO: "./project-go" });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal((await fx.goCalls()).length, 1);
+});
+
+test("macos_go_download_failure only matches Go download errors (#1681)", { skip: process.platform === "win32" }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "cage-go-download-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cases = {
+    'go: github.com/a/b@v1.0.0: Get "https://proxy.golang.org/github.com/a/b/@v/v1.0.0.zip": dial tcp 1.2.3.4:443: i/o timeout': true,
+    "go: github.com/a/b@v1.0.0: reading https://goproxy.io/github.com/a/b/@v/v1.0.0.info: 404 Not Found": true,
+    "go: download go1.27.3 for darwin/arm64: toolchain not available": true,
+    "go: github.com/a/b@v1.0.0: lookup proxy.golang.org: no such host": true,
+    "fatal: unable to access 'https://github.com/a/b/': Could not resolve host: github.com": true,
+    "go: downloading github.com/a/b v1.0.0": false,
+    "NSObjCRuntime.h:12:9: error: unknown type name 'NSUInteger'": false,
+    "./main.go:3:1: syntax error: unexpected EOF": false,
+    "ld: warning: building for macOS 14.0": false,
+    "clang: error: linker command failed with exit code 1": false,
+  };
+  for (const [line, expected] of Object.entries(cases)) {
+    const log = path.join(root, "make.log");
+    await writeFile(log, `# github.com/Lee-xeo/Claude-Cage/cmd/cage\n${line}\n`);
+    const res = spawnSync(bashPath, ["-c", `set -euo pipefail\nsource ${JSON.stringify(envScript)}\nmacos_go_download_failure "$1"`, "_", log], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    assert.equal(res.status === 0, expected, line);
+  }
+});
+
+// Runs build-app.sh to the end. Compilers and downloads are stubs that hand
+// out one small real executable; signing, copying and verification are the
+// system's own tools.
+async function publishFixture(t) {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "cage-publish-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const checkout = path.join(root, "checkout");
+  const binDir = path.join(root, "bin");
+  const home = path.join(root, "home");
+  const temporary = path.join(root, "tmp");
+  for (const directory of [binDir, home, temporary]) await mkdir(directory, { recursive: true });
+  for (const file of ["scripts/build-app.sh", "scripts/macos-build-env.sh", "third_party/lima/vz.entitlements", "packaging/macos/cage-app.entitlements"]) {
+    await mkdir(path.dirname(path.join(checkout, file)), { recursive: true });
+    await copyFile(path.join(repoRoot, file), path.join(checkout, file));
+  }
+  const standIn = path.join(root, "stand-in");
+  await writeFile(`${standIn}.c`, "int main(void) { return 0; }\n");
+  const compiled = spawnSync("/usr/bin/xcrun", ["clang", "-mmacosx-version-min=14.0", `${standIn}.c`, "-o", standIn], { encoding: "utf8" });
+  assert.equal(compiled.status, 0, compiled.stderr);
+  const script = (name, body) => writeFile(path.join(checkout, "scripts", name), body);
+  await script("fetch-proxy-core.sh", 'mkdir -p _output/proxy-core\ncp "$STAND_IN" _output/proxy-core/mihomo\n: > _output/proxy-core/LICENSE\n: > _output/proxy-core/NOTICE\n');
+  await script("build-intel-macos-runtime.sh", '[ "$1" = --check ] || mkdir -p "$1"\n');
+  await script("bundle-cloud-kit.mjs", "");
+  await script("collect-app-licenses.mjs", "");
+  // The real cleanup, kept inside the fixture: --install also names this
+  // Mac's own /Applications, where Cage may be installed.
+  await script(
+    "cleanup-apps.mjs",
+    `import { spawnSync } from "node:child_process";
+const args = [];
+for (let i = 2; i < process.argv.length; i += 2) if (process.argv[i + 1].startsWith(${JSON.stringify(root + "/")})) args.push(process.argv[i], process.argv[i + 1]);
+process.exit(spawnSync(process.execPath, [${JSON.stringify(path.join(repoRoot, "scripts", "cleanup-apps.mjs"))}, ...args], { stdio: "inherit" }).status);
+`,
+  );
+  await writeStub(binDir, "uv", "exit 0");
+  await writeStub(binDir, "npm", "echo 10.9.2");
+  await writeStub(binDir, "go", "exit 0");
+  await writeStub(binDir, "make", 'mkdir -p _output/bin\ncp "$STAND_IN" _output/bin/cage');
+  await writeStub(binDir, "iconutil", 'while [ "$1" != -o ]; do shift; done\n: > "$2"');
+  await writeStub(
+    binDir,
+    "xcrun",
+    [
+      'case "$1" in',
+      '  lipo) exec /usr/bin/xcrun "$@" ;;',
+      '  swiftc) while [ "$#" -gt 1 ]; do if [ "$1" = -o ]; then cp "$STAND_IN" "$2"; fi; shift; done ;;',
+      "esac",
+      "exit 0",
+    ].join("\n"),
+  );
+  // FIXTURE_SYNCED leaves a copy as a synced folder does: with Finder
+  // information that codesign rejects.
+  await writeStub(
+    binDir,
+    "ditto",
+    `/usr/bin/ditto "$@" || exit 1\n[ -z "\${FIXTURE_SYNCED:-}" ] || /usr/bin/xattr -wx com.apple.FinderInfo ${"00".repeat(8)}40${"00".repeat(23)} "$2"`,
+  );
+  // FIXTURE_REFUSE is an App that no longer verifies once it replaced another.
+  await writeStub(
+    binDir,
+    "codesign",
+    [
+      "for last; do :; done",
+      'if [ "$1" = --verify ] && [ "$last" = "${FIXTURE_REFUSE:-}" ] && ls -d "${last%/*}"/.Cage-publish.*/previous.app > /dev/null 2>&1; then exit 1; fi',
+      'exec /usr/bin/codesign "$@"',
+    ].join("\n"),
+  );
+  // FIXTURE_INTERRUPT is Ctrl-C while the new App is about to be moved in.
+  await writeStub(
+    binDir,
+    "node",
+    `if [ -n "\${FIXTURE_INTERRUPT:-}" ] && [ "$1" = -e ]; then case "$3" in */.Cage-publish.*/Cage.app) kill -INT "$PPID"; kill -INT $$ ;; esac; fi\nexec ${JSON.stringify(process.execPath)} "$@"`,
+  );
+  const run = async (version, { args = [], env = {} } = {}) => {
+    await writeFile(path.join(checkout, "VERSION"), `${version}\n`);
+    const childEnv = { ...process.env, PATH: `${binDir}:/usr/bin:/bin`, HOME: home, TMPDIR: temporary, STAND_IN: standIn, ...env };
+    for (const name of ["CAGE_BUILD_OUTPUT", "CAGE_SIGNING_IDENTITY", "CAGE_PROVISIONING_PROFILE", "CC", "GO", "SDKROOT"]) if (!(name in env)) delete childEnv[name];
+    return spawnSync(bashPath, ["scripts/build-app.sh", ...args], { cwd: checkout, env: childEnv, encoding: "utf8" });
+  };
+  // An App that verifies, by its version; null when there is none.
+  const published = (app) => {
+    if (!existsSync(app)) return null;
+    assert.equal(spawnSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]).status, 0, `${app} does not verify`);
+    return spawnSync("/usr/libexec/PlistBuddy", ["-c", "Print :CageVersion", path.join(app, "Contents/Info.plist")], { encoding: "utf8" }).stdout.trim();
+  };
+  // Nothing of a finished build stays behind, whether it published or not.
+  const assertNoStages = async (...directories) => {
+    assert.deepEqual(await readdir(temporary), []);
+    for (const directory of directories) assert.deepEqual((await readdir(directory)).filter((name) => name.startsWith(".")), []);
+  };
+  return { output: path.join(checkout, "_output"), applications: path.join(home, "Applications"), temporary, run, published, assertNoStages };
+}
+
+test("build-app.sh signs outside the checkout, then replaces the previous App", { skip: process.platform !== "darwin" }, async (t) => {
+  const fx = await publishFixture(t);
+  const built = path.join(fx.output, "Cage.app");
+  const installed = path.join(fx.applications, "Cage.app");
+  for (const version of ["0.1.0", "0.2.0"]) {
+    const res = await fx.run(version);
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(res.stderr.includes(`${fx.temporary}/cage-app-build.`), res.stderr);
+    assert.ok(res.stdout.includes(`Built: ${built}\n`), res.stdout);
+    assert.equal(fx.published(built), version);
+    await fx.assertNoStages(fx.output);
+  }
+  // An installed build leaves one launchable copy, and names the one that an
+  // interrupted build kept.
+  const retained = path.join(fx.applications, ".Cage-publish.Ab12Cd");
+  await mkdir(path.join(retained, "previous.app"), { recursive: true });
+  const res = await fx.run("0.3.0", { args: ["--install"] });
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(res.stdout.includes(`Installed: ${installed}\n`), res.stdout);
+  assert.equal(fx.published(installed), "0.3.0");
+  assert.equal(fx.published(built), null);
+  assert.ok(res.stderr.includes(`keeps a previous application at ${retained}/previous.app\n`), res.stderr);
+  await rm(retained, { recursive: true });
+  await fx.assertNoStages(fx.output, fx.applications);
+});
+
+test("build-app.sh leaves the previous App in place when a build fails or is interrupted", { skip: process.platform !== "darwin" }, async (t) => {
+  const fx = await publishFixture(t);
+  const built = path.join(fx.output, "Cage.app");
+  const installed = path.join(fx.applications, "Cage.app");
+  let res = await fx.run("0.1.0");
+  assert.equal(res.status, 0, res.stderr);
+  res = await fx.run("0.2.0", { env: { FIXTURE_SYNCED: "1" } });
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /detritus not allowed[^]*Could not verify the copied application\. .*set CAGE_BUILD_OUTPUT to a local \.app path or use --install/);
+  assert.equal(fx.published(built), "0.1.0");
+  await fx.assertNoStages(fx.output);
+
+  res = await fx.run("0.1.0", { args: ["--install"] });
+  assert.equal(res.status, 0, res.stderr);
+  for (const [env, status, signal] of [[{ FIXTURE_REFUSE: installed }, 1, null], [{ FIXTURE_INTERRUPT: "1" }, null, "SIGINT"]]) {
+    res = await fx.run("0.2.0", { args: ["--install"], env });
+    assert.deepEqual([res.status, res.signal], [status, signal], res.stderr);
+    assert.doesNotMatch(res.stdout, /Installed:/);
+    assert.equal(fx.published(installed), "0.1.0");
+    await fx.assertNoStages(fx.output, fx.applications);
+  }
+});
+
+test("macos_localize_bundle writes the name and the permission texts in every language of the interface", { skip: process.platform !== "darwin" }, async (t) => {
+  const bundle = await mkdtemp(path.join(os.tmpdir(), "cage-localize-"));
+  t.after(() => rm(bundle, { recursive: true, force: true }));
+  await mkdir(path.join(bundle, "Contents", "Resources"), { recursive: true });
+  await writeFile(path.join(bundle, "Contents", "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>NSLocalNetworkUsageDescription</key><string>The network.</string><key>NSMicrophoneUsageDescription</key><string>The microphone.</string></dict></plist>`);
+  const script = 'set -euo pipefail; source scripts/macos-build-env.sh; macos_localize_bundle "$1" "Cage lite" "局域网。"';
+  const written = spawnSync(bashPath, ["-c", script, "bash", bundle], { cwd: repoRoot, encoding: "utf8" });
+  assert.equal(written.status, 0, written.stderr);
+  const strings = (language) => JSON.parse(spawnSync("plutil", ["-convert", "json", "-o", "-", path.join(bundle, "Contents", "Resources", `${language}.lproj`, "InfoPlist.strings")], { encoding: "utf8" }).stdout);
+  assert.deepEqual(strings("en"), { CFBundleDisplayName: "Cage lite", NSLocalNetworkUsageDescription: "The network.", NSMicrophoneUsageDescription: "The microphone." });
+  const chinese = { CFBundleDisplayName: "Cage lite", NSLocalNetworkUsageDescription: "局域网。", NSMicrophoneUsageDescription: "只在环境里的应用请求录音时使用麦克风。" };
+  for (const language of ["zh-Hans", "zh-Hant"]) assert.deepEqual(strings(language), chinese, language);
+});

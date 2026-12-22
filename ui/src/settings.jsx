@@ -43,6 +43,7 @@ import { NotificationSettings } from "./notification-settings";
 import { ProxySettings } from "./proxy-settings";
 import { ExitPolicyFields } from "./exit-policy";
 import { canonicalExitPolicy } from "./safety-state.mjs";
+import { AgentAwakeSettings } from "./agent-awake-settings";
 import { EnvironmentStorage } from "./environment-storage";
 import { EnvironmentCache } from "./environment-cache";
 import { EnvironmentDeviceReset } from "./environment-device-reset";
@@ -199,6 +200,8 @@ export function SettingsPanel({
   // page sends (canChangeSettings), and so does its own probe or save.
   const busy = !canChangeSettings(availability) || probing || submitting || Boolean(jobId);
   const offline = !reachable(availability);
+  // Agent 工作时保持唤醒 is for the Mac the virtual machine runs on, in its own window.
+  const localMacVM = Boolean(status.local_vm_storage) && !isRemoteClient() && getClientContext().server_platform === "darwin";
   // Project folders of the other guest systems are always read directly.
   const update = (key, value) => {
     setDraft((p) => ({ ...p, [key]: value }));
@@ -610,7 +613,7 @@ export function SettingsPanel({
           <fieldset className="settings-fields" disabled={busy && !(section === "project" && status.storage_recovery?.required)}>
             {section === "mobile" && (isRemoteClient()
               ? <section className="section-title"><h3>{tr("连接这台电脑")}</h3><p>{tr("请先切换到这台电脑的本机环境，再生成或管理手机配对码。")}</p></section>
-              : <MobilePairSettings relay={draft.mobile_relay ?? ""} savedRelay={current.mobile_relay ?? ""} onChange={value => update("mobile_relay",value)} onConfirm={onConfirm} />)}
+              : <MobilePairSettings onOpenWakeSettings={localMacVM ? () => setSection("keyboard") : undefined} relay={draft.mobile_relay ?? ""} savedRelay={current.mobile_relay ?? ""} onChange={value => update("mobile_relay",value)} onConfirm={onConfirm} />)}
             {section === "network" && (
               <>
                 <div className="section-title">
@@ -1065,6 +1068,7 @@ export function SettingsPanel({
                     <input type="checkbox" role="switch" checked={Boolean(draft.transfer_allow_unclean)}
                       onChange={(event) => update("transfer_allow_unclean", event.target.checked)} />
                   </label>
+                  {localMacVM && <AgentAwakeSettings />}
                 </div>
                 <h4>{tr("键盘习惯")}</h4>
                 <div className="choice-list choice-list--grid">

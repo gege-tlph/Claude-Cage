@@ -397,6 +397,31 @@ func TestDeleteAllAlsoClearsTheEnvironmentsSignIns(t *testing.T) {
 	}
 }
 
+// Agent 工作时保持唤醒 is a setting of the account that goes: this backend
+// goes on running for the next one, which starts without it.
+func TestDeleteAllForgetsTheAgentAwakeSetting(t *testing.T) {
+	s, _ := accountResetServer(t)
+	if !s.supportsAgentAwake() {
+		t.Skip("the setting is the Mac's")
+	}
+	defer s.stopAgentAwake(false)
+	if reply := desktopRequestForTest(s, "POST", "/api/agent-awake", []byte(`{"enabled":true,"pairedMode":"activity"}`)); reply.Code != 200 {
+		t.Fatal(reply.Code, reply.Body.String())
+	}
+	if err := s.deleteAccount(context.Background(), accountWipeAll); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.removeAccountData(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(s.profile, agentAwakeFile)); !os.IsNotExist(err) {
+		t.Fatal("the file is still there", err)
+	}
+	if s.agentAwake.prefs != (awakePreferences{}) || s.agentAwake.run != nil || s.phones.activityOnly || s.phones.agentAwake {
+		t.Fatalf("the running backend kept %+v", s.agentAwake.prefs)
+	}
+}
+
 func TestSystemProofChangesThePasswordWithoutLosingData(t *testing.T) {
 	s, _ := accountResetServer(t)
 	original := append([]byte(nil), s.account.key...)

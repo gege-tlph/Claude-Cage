@@ -53,6 +53,9 @@ type terminalRequest struct {
 	// browserInstanceID: the account browser a sign-in opens in, which the
 	// login terminal reports (upstream b1b9c671).
 	browserInstanceID string
+	// programStatusID is the terminal's TERM_SESSION_ID, by which
+	// agent_awake.go tells whose reports it reads.
+	programStatusID string
 }
 
 // terminalManager owns host PTYs; subscriptions only borrow their output. The
@@ -100,6 +103,7 @@ func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, w
 		title = "Claude 账号登录"
 	}
 	session := newTerminalSession(file)
+	session.programStatus.id = input.programStatusID
 	session.hostInput = input.hostInput
 	session.hostStarted = input.hostInput
 	session.creationOrder = m.sequence
@@ -641,7 +645,10 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			launchCommand += " --add-dir " + shellescape.Quote(directory)
 		}
 	}
-	script := terminalScript(guestPath(workspace), input.Kind, launchCommand)
+	if input.Kind != "claude-login" && s.supportsAgentAwake() {
+		input.programStatusID = randomToken()[:32]
+	}
+	script := terminalScript(guestPath(workspace), input.Kind, launchCommand, input.programStatusID)
 	var selection claudeSelection
 	var finished func(*terminalSession)
 	if managed {
@@ -693,7 +700,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			if !login && selection.Subject == "" {
 				return nil, errors.New("Claude 账号状态已变化，请重试")
 			}
-			script = managedClaudeTerminalScript(guestPath(workspace), launchCommand, selection.GuestID, selection.Subject, login)
+			script = managedClaudeTerminalScript(guestPath(workspace), launchCommand, selection.GuestID, selection.Subject, login, input.programStatusID)
 			if login {
 				var a claudeAccount
 				if s.accountDesktopsSupported() {
@@ -737,7 +744,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 	}
 	var conversation *mobileRecord
 	if input.Kind == "claude" && sharedCLILauncher(command) {
-		script, conversation, err = s.prepareTerminalConversation(workspace, selection, input.sharedID, input.AutoHandoff, worktree)
+		script, conversation, err = s.prepareTerminalConversation(workspace, selection, input.sharedID, input.AutoHandoff, input.programStatusID, worktree)
 		if err != nil {
 			return nil, err
 		}
@@ -1011,7 +1018,7 @@ func claudeGuestReportCommand(id, subject string) string {
 	return command
 }
 
-func managedClaudeTerminalScript(workspace, command, accountID, subject string, login bool) string {
+func managedClaudeTerminalScript(workspace, command, accountID, subject string, login bool, terminalID string) string {
 	if login {
 		return "cd \"$HOME\" && exec /usr/local/libexec/claude-account login " + shellescape.Quote(accountID)
 	}
@@ -1027,15 +1034,24 @@ func managedClaudeTerminalScript(workspace, command, accountID, subject string, 
 	}
 	env += `export PATH="/usr/local/libexec/claude-wrapper:$PATH"; `
 	body := env + `eval "$TERMINAL_COMMAND"; unset TERMINAL_COMMAND; exec bash -i`
-	return "cd " + shellescape.Quote(workspace) +
-		" && exec env TERM=xterm-256color COLORTERM=truecolor WORKBENCH_TERMINAL=1 TERMINAL_COMMAND=" +
+	return terminalEnvironment(workspace, terminalID) + "TERMINAL_COMMAND=" +
 		shellescape.Quote(command) + " bash -lic " + shellescape.Quote(body)
+}
+
+// terminalEnvironment starts a shell in workspace. terminalID, when there is
+// one, is what the programs in this terminal know it by.
+func terminalEnvironment(workspace, terminalID string) string {
+	prefix := "cd " + shellescape.Quote(workspace) + " && exec env TERM=xterm-256color COLORTERM=truecolor WORKBENCH_TERMINAL=1 "
+	if terminalID != "" {
+		prefix += "TERM_SESSION_ID=" + shellescape.Quote(terminalID) + " "
+	}
+	return prefix
 }
 
 // The saved command is interpreted only by the guest's interactive shell.
 // Reconnecting a viewer never executes it again; exiting Claude leaves a shell.
-func terminalScript(workspace, kind, command string) string {
-	prefix := "cd " + shellescape.Quote(workspace) + " && exec env TERM=xterm-256color COLORTERM=truecolor WORKBENCH_TERMINAL=1 "
+func terminalScript(workspace, kind, command, terminalID string) string {
+	prefix := terminalEnvironment(workspace, terminalID)
 	if kind != "claude" {
 		return prefix + "bash -l"
 	}

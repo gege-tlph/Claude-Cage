@@ -61,8 +61,9 @@ if [[ "$platform" == macos ]]; then
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>Cage Client</string>
+<key>CFBundleName</key><string>Cage lite Client</string>
 <key>CFBundleDisplayName</key><string>Cage Client</string>
+<key>LSHasLocalizedDisplayName</key><true/>
 <key>CFBundleIdentifier</key><string>io.github.lee-xeo.claude-cage-client</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>$short_version</string>
@@ -72,11 +73,14 @@ if [[ "$platform" == macos ]]; then
 <key>CFBundleIconFile</key><string>Cage</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>NSLocalNetworkUsageDescription</key><string>Used only to connect to remote hosts you added on your local network.</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Cage only uses your microphone when an application inside the environment requests audio input.</string>
+<key>NSMicrophoneUsageDescription</key><string>Cage lite only uses your microphone when an application inside the environment requests audio input.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
+  macos_localize_bundle "$bundle" "Cage lite Client" "只用来连接局域网里你添加的远程主机。"
   # An ad-hoc development signature makes the local build runnable. No release
   # certificate, notarization, installer, or installed app is touched.
   macos_clear_bundle_attributes "$bundle"

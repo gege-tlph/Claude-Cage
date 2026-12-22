@@ -3,6 +3,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ "$(uname -s)" != Darwin ]]; then echo 'Cage.app must be built on macOS.' >&2; exit 1; fi
 case "${1:-}" in ''|--install|--intel-macos-test) ;; *) echo 'Usage: scripts/build-app.sh [--install|--intel-macos-test]' >&2; exit 2 ;; esac
+if [[ "$(sysctl -in sysctl.proc_translated 2>/dev/null)" == 1 ]]; then
+  echo 'This shell runs under Rosetta, where the build would make an Intel App. Run it natively: arch -arm64 bash scripts/build-app.sh' >&2
+  exit 1
+fi
+# The Swift launcher targets uname -m; build the Go backend (and so the guest
+# architecture it selects) for the same machine, not a stale go env GOARCH (#1492).
+case "$(uname -m)" in
+  arm64) native_goarch=arm64 ;;
+  x86_64) native_goarch=amd64 ;;
+  *) printf 'Unsupported Mac architecture: %s\n' "$(uname -m)" >&2; exit 1 ;;
+esac
 bundle_id=io.github.lee-xeo.claude-cage
 app_name=Cage
 display_name='Cage lite'
@@ -12,9 +23,8 @@ if [[ "${1:-}" == --intel-macos-test ]]; then
   app_name='Cage Intel'
   display_name='Cage lite Intel'
 fi
-installed_app="$HOME/Applications/$app_name.app"
-app_destination="${CAGE_BUILD_OUTPUT:-$PWD/_output/$app_name.app}"
-if [[ "$app_destination" != /*.app ]]; then echo 'CAGE_BUILD_OUTPUT must be an absolute .app path.' >&2; exit 2; fi
+build_output="${CAGE_BUILD_OUTPUT:-$PWD/_output/$app_name.app}"
+if [[ "$build_output" != /*.app ]]; then echo 'CAGE_BUILD_OUTPUT must be an absolute .app path.' >&2; exit 2; fi
 check_destination() {
   local target="$1"
   [[ ! -e "$target" ]] && return 0
@@ -31,7 +41,7 @@ check_destination() {
     echo 'Cage is running from this destination. Quit it before replacing the App.' >&2; exit 1
   fi
 }
-check_destination "$app_destination"
+app_destination="$build_output"
 if [[ "${1:-}" == --install ]]; then
   # The App declares LSMinimumSystemVersion 14.0; stop before downloading
   # dependencies when it could not open on this Mac.
@@ -40,7 +50,17 @@ if [[ "${1:-}" == --install ]]; then
     printf 'Cage requires macOS 14.0 or later; this Mac runs %s. Run scripts/build-app.sh without --install to only build the App.\n' "${host_version:-an unknown version}" >&2
     exit 1
   fi
-  check_destination "$installed_app"
+  app_destination="$HOME/Applications/$app_name.app"
+fi
+check_destination "$app_destination"
+# Publishing stages and renames inside the destination's folder; check it is
+# writable now rather than after the build and signing have finished (#1648).
+publish_parent="$(dirname "$app_destination")"
+while [[ ! -e "$publish_parent" ]]; do publish_parent="$(dirname "$publish_parent")"; done
+if [[ ! -d "$publish_parent" || ! -w "$publish_parent" ]]; then
+  printf 'Cannot write to %s, so the App cannot be published to %s.\nFix that folder'\''s permissions, or build to a writable .app path instead, for example:\n  CAGE_BUILD_OUTPUT=\"/Applications/%s.app\" bash scripts/build-app.sh\n' \
+    "$publish_parent" "$app_destination" "$app_name" >&2
+  exit 1
 fi
 version="$(tr -d '\n\r' < VERSION)"
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then echo 'Invalid VERSION.' >&2; exit 1; fi
@@ -60,6 +80,8 @@ source scripts/macos-build-env.sh
 macos_check_node
 macos_prepare_caches
 macos_check_toolchain
+macos_check_cgo_compiler "$native_goarch"
+if [[ "$native_goarch" == amd64 ]]; then bash scripts/build-intel-macos-runtime.sh --check; fi
 bash scripts/fetch-proxy-core.sh
 # Build the UI on its own so a frontend failure is not reported as a Go
 # download problem; -o cage-ui then keeps make cage from rebuilding it.
@@ -69,18 +91,47 @@ if ! make cage-ui; then
     "$(npm -v 2>/dev/null || echo unknown)" "$(command -v npm || echo missing)" >&2
   exit 1
 fi
-if ! make -o cage-ui cage VERSION="$version"; then
-  cat >&2 <<'EOF'
-make cage failed. If the error is a Go toolchain or module download (proxy.golang.org, sum.golang.org,
-or the Go 1.27.3 toolchain for tools/tailnet), point Go at reachable mirrors and rerun, for example:
+# Copy make's stderr to a log (stdout passes through) so only download
+# failures get the mirror advice (#1681).
+make_log="$(mktemp "$PWD/_output/make-cage.XXXXXX")"
+if ! { make -o cage-ui cage VERSION="$version" GOOS=darwin GOARCH="$native_goarch" 2>&1 1>&3 3>&- | tee "$make_log" >&2 3>&-; } 3>&1; then
+  if macos_go_download_failure "$make_log"; then
+    cat >&2 <<'EOF'
+make cage failed while downloading a Go module, checksum or toolchain (proxy.golang.org, sum.golang.org,
+or the Go 1.27.3 toolchain for tools/tailnet). Point Go at reachable mirrors and rerun, for example:
   GOPROXY=https://goproxy.cn,direct GOSUMDB=sum.golang.google.cn bash scripts/build-app.sh
 EOF
+  else
+    printf 'make cage failed for darwin/%s; see the errors above. cgo compiles with CC=%s and CGO_CFLAGS/CGO_LDFLAGS from this shell; if the errors come from C or Objective-C code or SDK headers, check those settings.\n' \
+      "$native_goarch" "$(macos_go_cc "$native_goarch")" >&2
+  fi
+  rm -f "$make_log"
+  exit 1
+fi
+rm -f "$make_log"
+backend_arch="$(xcrun lipo -archs _output/bin/cage)"
+if [[ "$backend_arch" != "$(uname -m)" ]]; then
+  printf '_output/bin/cage was built for %s, not this Mac (%s).\n' "$backend_arch" "$(uname -m)" >&2
   exit 1
 fi
 _output/bin/cage verify-web-assets
-build_stage="$(mktemp -d "$PWD/_output/app-build.XXXXXX")"
-install_stage=''
-trap 'rm -rf "$build_stage"; if [[ -n "$install_stage" ]]; then rm -rf "$install_stage"; fi' EXIT
+# A File Provider can restore FinderInfo between signing individual binaries
+# and signing the outer bundle. Assemble and sign outside the checkout.
+build_stage="$(mktemp -d "${TMPDIR:-/tmp}/cage-app-build.XXXXXX")"
+publish_stage=''
+cleanup_stages() {
+  rm -rf "$build_stage"
+  if [[ -n "$publish_stage" ]]; then
+    # Interrupted between the two renames: put the previous App back.
+    if [[ -e "$publish_stage/previous.app" && ! -e "$app_destination" ]]; then mv "$publish_stage/previous.app" "$app_destination" || true; fi
+    if [[ -e "$publish_stage/previous.app" ]]; then
+      printf 'Previous application retained at %s/previous.app\n' "$publish_stage" >&2
+    else
+      rm -rf "$publish_stage"
+    fi
+  fi
+}
+trap cleanup_stages EXIT
 bundle="$build_stage/Cage.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework WebKit -framework Security -framework LocalAuthentication -framework UserNotifications desktop/Cage.swift desktop/Backend.swift desktop/HostRefresh.swift desktop/InterfaceLanguage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/SharedClipboard.swift desktop/StartupSplash.swift desktop/TrayMenu.swift desktop/TrayState.swift desktop/Updates.swift desktop/AccountDevice.swift -o "$bundle/Contents/MacOS/Cage"
@@ -110,7 +161,8 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>$display_name</string>
-<key>CFBundleDisplayName</key><string>$display_name</string>
+<key>CFBundleDisplayName</key><string>$app_name</string>
+<key>LSHasLocalizedDisplayName</key><true/>
 <key>CFBundleIdentifier</key><string>$bundle_id</string>
 <key>CFBundleVersion</key><string>$build_version</string>
 <key>CFBundleShortVersionString</key><string>$short_version</string>
@@ -119,11 +171,14 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>CFBundleIconFile</key><string>Cage</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>NSLocalNetworkUsageDescription</key><string>Used only to connect to addresses you set up on your local network, such as a proxy node or a remote host.</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Cage lite only uses your microphone when an application inside the environment requests audio input.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
+macos_localize_bundle "$bundle" "$display_name" "只用来连接你设置的局域网地址，例如代理节点、远程主机。"
 macos_clear_bundle_attributes "$bundle"
 sign=(codesign --force --sign "$identity")
 if [[ "$identity" != - ]]; then sign+=(--timestamp --options runtime); fi
@@ -143,36 +198,41 @@ fi
 "${account_signing[@]}" "$bundle/Contents/MacOS/Cage"
 "${account_signing[@]}" "$bundle"
 codesign --verify --deep --strict --verbose=2 "$bundle"
-# Keep the working App until the replacement has passed signature verification.
-check_destination "$app_destination"
+# Verify a candidate on the destination volume before moving the current App.
 mkdir -p "$(dirname "$app_destination")"
-if [[ -e "$app_destination" ]]; then mv "$app_destination" "$build_stage/previous.app"; fi
-if ! mv "$bundle" "$app_destination"; then
-  if [[ -d "$build_stage/previous.app" ]]; then mv "$build_stage/previous.app" "$app_destination"; fi
+publish_stage="$(mktemp -d "$(dirname "$app_destination")/.Cage-publish.XXXXXX")"
+ditto "$bundle" "$publish_stage/Cage.app"
+if ! codesign --verify --deep --strict --verbose=2 "$publish_stage/Cage.app"; then
+  echo 'Could not verify the copied application. If the output is in a synced folder, set CAGE_BUILD_OUTPUT to a local .app path or use --install.' >&2
   exit 1
 fi
-bundle="$app_destination"
-printf 'Built: %s\n' "$bundle"
-if [[ "${1:-}" == --install ]]; then
-  mkdir -p "$HOME/Applications"
-  install_stage="$(mktemp -d "$HOME/Applications/.Cage-install.XXXXXX")"
-  ditto "$bundle" "$install_stage/Cage.app"
-  codesign --verify --deep --strict --verbose=2 "$install_stage/Cage.app"
-  check_destination "$installed_app"
-  if [[ -e "$installed_app" ]]; then mv "$installed_app" "$install_stage/previous.app"; fi
-  if ! mv "$install_stage/Cage.app" "$installed_app"; then
-    if [[ -d "$install_stage/previous.app" ]]; then mv "$install_stage/previous.app" "$installed_app"; fi
+check_destination "$app_destination"
+# Rename to the exact path; mv would nest an app inside an existing directory
+# if another build published to the same destination in the meantime.
+rename_app() { node -e 'require("node:fs").renameSync(process.argv[1], process.argv[2])' "$1" "$2"; }
+if [[ -e "$app_destination" ]]; then rename_app "$app_destination" "$publish_stage/previous.app"; fi
+if rename_app "$publish_stage/Cage.app" "$app_destination"; then
+  if ! codesign --verify --deep --strict --verbose=2 "$app_destination"; then
+    rename_app "$app_destination" "$publish_stage/Cage.app"
+    if [[ -d "$publish_stage/previous.app" ]]; then rename_app "$publish_stage/previous.app" "$app_destination"; fi
     exit 1
   fi
-  printf 'Installed: %s\n' "$installed_app"
-  # An installed build has one launchable copy. Remove the staging build too,
-  # along with historical validation copies, after the installed App verifies.
-  codesign --verify --deep --strict --verbose=2 "$installed_app"
-  node scripts/cleanup-apps.mjs --keep "$installed_app" \
-    --root "$bundle" --root "$PWD/_output" --root "$HOME/Applications" \
+else
+  if [[ -d "$publish_stage/previous.app" ]]; then rename_app "$publish_stage/previous.app" "$app_destination"; fi
+  exit 1
+fi
+if [[ -d "$publish_stage/previous.app" ]]; then rm -rf "$publish_stage/previous.app"; fi
+for retained in "$(dirname "$app_destination")"/.Cage-publish.*/previous.app; do
+  if [[ -d "$retained" ]]; then printf 'An interrupted build, or one still running, keeps a previous application at %s\n' "$retained" >&2; fi
+done
+if [[ "${1:-}" == --install ]]; then
+  printf 'Installed: %s\n' "$app_destination"
+  node scripts/cleanup-apps.mjs --keep "$app_destination" \
+    --root "$build_output" --root "$PWD/_output" --root "$HOME/Applications" \
     --root /Applications --root "$HOME/.claude-cage-validation"
 else
+  printf 'Built: %s\n' "$app_destination"
   if [[ -z "${CAGE_BUILD_OUTPUT:-}" && "${1:-}" != --intel-macos-test ]]; then
-    node scripts/cleanup-apps.mjs --keep "$bundle" --root "$PWD/_output"
+    node scripts/cleanup-apps.mjs --keep "$app_destination" --root "$PWD/_output"
   fi
 fi

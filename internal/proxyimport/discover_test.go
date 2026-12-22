@@ -793,6 +793,60 @@ func TestScanClashXMetaOnMacOS(t *testing.T) {
 	}
 }
 
+// #1599: 飞鸟加速 keeps nodes in clash/config.yaml. The sibling clashExtra
+// directory is a second core, and its config.yaml is a runtime copy.
+func TestScanFeiNiaoOnMacOS(t *testing.T) {
+	home := t.TempDir()
+	base := filepath.Join(home, "Library", "Application Support", "com.fnjs.clash")
+	writeConfig(t, filepath.Join(base, "clash"), "config.yaml", `proxies:
+  - {name: Example, type: vless, server: proxy.example, port: 443, uid: fixture-user-id}
+`)
+	writeConfig(t, base, "config.yaml", `proxies:
+  - {name: Parent, type: ss, server: parent.example, port: 443, cipher: aes-128-gcm, password: parent-secret}
+`)
+	writeConfig(t, filepath.Join(base, "clashExtra"), "config.yaml", `proxies:
+  - {name: Extra, type: ss, server: extra.example, port: 443, cipher: aes-128-gcm, password: extra-secret}
+`)
+	var dirs []string
+	for _, loc := range Locations("darwin", home, "", "") {
+		if loc.Client == "飞鸟加速" {
+			if loc.Layout != Plain {
+				t.Fatalf("layout = %v", loc.Layout)
+			}
+			dirs = append(dirs, loc.Directory)
+		}
+	}
+	if want := filepath.Join(base, "clash"); strings.Join(dirs, "|") != want {
+		t.Fatalf("directories = %q, want %q", dirs, want)
+	}
+	for _, platform := range []string{"linux", "windows"} {
+		for _, loc := range Locations(platform, home, "", "") {
+			if loc.Client == "飞鸟加速" {
+				t.Fatalf("%s offers 飞鸟加速: %+v", platform, loc)
+			}
+		}
+	}
+	entries := Scan(Locations("darwin", home, "", ""), []byte("key"))
+	if len(entries) != 1 || entries[0].Client != "飞鸟加速" || entries[0].Name != "config.yaml" || !entries[0].Current || entries[0].Nodes != 1 || entries[0].Error != "" {
+		t.Fatalf("飞鸟加速 config: %s", mustJSON(t, entries))
+	}
+	view := mustJSON(t, entries)
+	for _, secret := range []string{"fixture-user-id", "parent-secret", "extra-secret", "extra.example", "parent.example"} {
+		if strings.Contains(view, secret) {
+			t.Fatalf("display metadata leaked %s", secret)
+		}
+	}
+	for _, secret := range []string{"extra.example", "extra-secret", "parent.example", "parent-secret"} {
+		if strings.Contains(string(entries[0].Data), secret) {
+			t.Fatal("imported a config outside clash/")
+		}
+	}
+	nodes, err := managedproxy.Parse(entries[0].Data, "feiniao")
+	if err != nil || len(nodes) != 1 || nodes[0].Type != "vless" || nodes[0].Config["uuid"] != "fixture-user-id" || nodes[0].Config["uid"] != nil {
+		t.Fatalf("discovered node was not normalized: %v %+v", err, nodes)
+	}
+}
+
 // #892: SakuraCat keeps its configuration in a private encoding. Its presence
 // is reported with where portable nodes come from; content is never shown.
 func TestScanWindowsFlClashForOixCloudFollowFlenContainer(t *testing.T) {

@@ -827,6 +827,7 @@ func (s *Server) stopEnvironmentContext(ctx context.Context) (returned error) {
 		}
 	}
 	s.mu.Unlock()
+	s.stopAgentAwake(true)
 	s.terminals.closeAll()
 	s.mobileCLI.stopAll()
 	s.desktopAppOps.cancelAll()
