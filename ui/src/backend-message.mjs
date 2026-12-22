@@ -562,6 +562,12 @@ export function localizeBackendMessage(message, localize = translate) {
 }
 
 function localizeComposed(trimmed, localize) {
+  // 「{0}，仍在用 {1}」 is a template of a failure's reason. Over a whole update
+  // failure its last value would take the next step along with the version.
+  if (/，(?:仍在用|已恢复) [^，。]+。(?:解决建议|下一步)：/u.test(trimmed)) {
+    const failure = localizeJoinedFailure(trimmed, localize);
+    if (failure !== null) return failure;
+  }
   // A whole-message template wins over the broader rules below when it leaves
   // nothing untranslated; keys those rules handle themselves are left to them.
   const whole = localizeByTemplate(trimmed, localize, ruleKeys);

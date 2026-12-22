@@ -125,6 +125,8 @@ jobs:
         run: bash scripts/test-account-device.sh
       - name: Native shared clipboard
         run: bash scripts/test-shared-clipboard.sh
+      - name: Native menu bar icon
+        run: bash scripts/test-tray-state.sh
       - name: Intel QEMU, guest architecture, networking and shared files
         run: go test github.com/lima-vm/lima/v2/pkg/driver/qemu github.com/lima-vm/lima/v2/pkg/limatype github.com/lima-vm/lima/v2/pkg/limayaml github.com/containers/gvisor-tap-vsock/pkg/services/dns github.com/lima-vm/lima/v2/pkg/hostagent/dns github.com/lima-vm/lima/v2/pkg/networks/usernet github.com/lima-vm/sshocker/pkg/reversesshfs
       - name: Dependency licenses

@@ -5,10 +5,12 @@ if [[ "$(uname -s)" != Darwin ]]; then echo 'Cage.app must be built on macOS.' >
 case "${1:-}" in ''|--install|--intel-macos-test) ;; *) echo 'Usage: scripts/build-app.sh [--install|--intel-macos-test]' >&2; exit 2 ;; esac
 bundle_id=io.github.lee-xeo.claude-cage
 app_name=Cage
+display_name='Cage lite'
 if [[ "${1:-}" == --intel-macos-test ]]; then
   [[ $(uname -m) == x86_64 ]] || { echo 'Intel test packages require an Intel Mac.' >&2; exit 2; }
   bundle_id+=.intel-macos-test
   app_name='Cage Intel'
+  display_name='Cage lite Intel'
 fi
 installed_app="$HOME/Applications/$app_name.app"
 app_destination="${CAGE_BUILD_OUTPUT:-$PWD/_output/$app_name.app}"
@@ -81,8 +83,8 @@ install_stage=''
 trap 'rm -rf "$build_stage"; if [[ -n "$install_stage" ]]; then rm -rf "$install_stage"; fi' EXIT
 bundle="$build_stage/Cage.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework WebKit -framework Security -framework LocalAuthentication -framework UserNotifications desktop/Cage.swift desktop/Backend.swift desktop/InterfaceLanguage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/SharedClipboard.swift desktop/Updates.swift desktop/AccountDevice.swift -o "$bundle/Contents/MacOS/Cage"
-xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework Security desktop/Updates.swift desktop/UpdateInstaller.swift -o "$bundle/Contents/Resources/CageUpdateInstaller"
+xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework WebKit -framework Security -framework LocalAuthentication -framework UserNotifications desktop/Cage.swift desktop/Backend.swift desktop/HostRefresh.swift desktop/InterfaceLanguage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/SharedClipboard.swift desktop/StartupSplash.swift desktop/TrayMenu.swift desktop/TrayState.swift desktop/Updates.swift desktop/AccountDevice.swift -o "$bundle/Contents/MacOS/Cage"
+xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework Security desktop/InterfaceLanguage.swift desktop/Updates.swift desktop/UpdateWindow.swift desktop/UpdateInstaller.swift -o "$bundle/Contents/Resources/CageUpdateInstaller"
 cp _output/bin/cage "$bundle/Contents/Resources/cage"
 if [[ "$(uname -m)" == x86_64 ]]; then
   bash scripts/build-intel-macos-runtime.sh "$bundle/Contents/Resources/intel-macos"
@@ -101,14 +103,14 @@ cp _output/proxy-core/LICENSE _output/proxy-core/NOTICE "$bundle/Contents/Resour
 node scripts/collect-app-licenses.mjs "$bundle/Contents/Resources/licenses"
 # 先编译再运行图标生成器：仅装 Command Line Tools 时，Swift 解释器的 JIT 可能解析不到 AppKit 符号（#687）
 xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} desktop/Icon.swift -o "$build_stage/cage-icon"
-"$build_stage/cage-icon" logo.png _output/Cage.iconset
+"$build_stage/cage-icon" _output/Cage.iconset
 iconutil -c icns _output/Cage.iconset -o "$bundle/Contents/Resources/Cage.icns"
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>$app_name</string>
-<key>CFBundleDisplayName</key><string>$app_name</string>
+<key>CFBundleName</key><string>$display_name</string>
+<key>CFBundleDisplayName</key><string>$display_name</string>
 <key>CFBundleIdentifier</key><string>$bundle_id</string>
 <key>CFBundleVersion</key><string>$build_version</string>
 <key>CFBundleShortVersionString</key><string>$short_version</string>
@@ -118,7 +120,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Cage only uses your microphone when an application inside the environment requests audio input.</string>
+<key>NSMicrophoneUsageDescription</key><string>Cage lite only uses your microphone when an application inside the environment requests audio input.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST

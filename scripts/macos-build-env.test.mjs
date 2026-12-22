@@ -405,7 +405,7 @@ test(
 );
 
 test("every Swift compile in the build and test entry points passes swift_flags (#1095)", async () => {
-  for (const name of ["build-app.sh", "build-client.sh", "test-app-updates.sh", "test-account-device.sh", "test-desktop-shell.sh", "test-shared-clipboard.sh"]) {
+  for (const name of ["build-app.sh", "build-client.sh", "test-app-updates.sh", "test-account-device.sh", "test-desktop-shell.sh", "test-shared-clipboard.sh", "test-tray-state.sh"]) {
     const script = await readFile(path.join(repoRoot, "scripts", name), "utf8");
     assert.match(script, /^\s*source scripts\/macos-build-env\.sh$/m, name);
     assert.match(script, /^\s*macos_check_toolchain$/m, name);

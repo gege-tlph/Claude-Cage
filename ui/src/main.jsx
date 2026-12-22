@@ -753,7 +753,7 @@ function App() {
   const network = connectionError
     ? { mode: "unknown", label: "外网状态待确认" }
     : networkState(status);
-  // The sidebar, the start card and the Windows tray name the same state.
+  // The sidebar, the start card and the tray name the same state.
   const runtime = environmentState(status, { disconnected: Boolean(connectionError || fatal), networkMode: network.mode });
   const runtimeLabel = tr(runtime.status);
   // Home page greeting and recent sessions (home-greeting.jsx, 12-08).
@@ -2509,7 +2509,7 @@ function App() {
         if (!projectDialog && !rename && !dialog && !quitDialog) openSettings(command === "about" ? "about" : undefined);
         return;
       }
-      // The Windows tray menu: 启动环境 does what the start card's button does;
+      // The tray menu: 启动环境 does what the start card's button does;
       // 停止环境 asks first, as the status bar's button does. Both act on the
       // state on screen only: not before it is read, nor once it cannot be.
       // An open dialog is answered first: replaced, what waits for its answer

@@ -103,11 +103,12 @@ enum CageAccountKeychain {
         if let id = attributes[kSecAttrGeneric as String] as? Data, id != Data(expectedID.utf8) { return "missing" }
         return "available"
     }
-    static func read(binding: String, kind: String) throws -> [String: Any] {
+    // reason: what macOS says Cage lite is trying to do, over Touch ID.
+    static func read(binding: String, kind: String, reason: String = "解锁你的 Cage lite 工作空间") throws -> [String: Any] {
         var item = query(binding: binding, kind: kind)
         item[kSecReturnData as String] = true; item[kSecMatchLimit as String] = kSecMatchLimitOne
         let context = LAContext()
-        context.localizedReason = "解锁你的 Cage lite 工作空间"
+        context.localizedReason = reason
         context.localizedFallbackTitle = ""
         if kind == "automatic" {
             // The login Keychain is local to this Mac and its ACL trusts the
@@ -125,7 +126,7 @@ enum CageAccountKeychain {
 }
 
 extension CageAccountDevice {
-    func handle(operation: String, kind: String?) async throws -> [String: Any] {
+    func handle(operation: String, kind: String?, reason: String) async throws -> [String: Any] {
         defer { session.invalidateAndCancel() }
         _ = try await call("@session", ["token": ticket])
         let account = try await call("")
@@ -170,7 +171,7 @@ extension CageAccountDevice {
             // Check persisted manual-lock state before touching the Keychain.
             if kind == "automatic" && account["require_authentication"] as? Bool == true { throw CageAccountError("Cage lite 已手动锁定，请使用指纹或密码") }
             guard let devices = account["devices"] as? [String: String], let expectedID = devices[kind] else { throw CageAccountError("请先使用密码登录，再开启快捷登录") }
-            let credential = try CageAccountKeychain.read(binding: binding, kind: kind)
+            let credential = try CageAccountKeychain.read(binding: binding, kind: kind, reason: reason)
             guard credential["id"] as? String == expectedID else { throw CageAccountError("快捷登录授权已失效，请使用密码") }
             _ = try await call("/device-unlock", ["kind": kind, "credential": credential])
         default: throw CageAccountError("快捷登录操作无效")
