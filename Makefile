@@ -113,12 +113,17 @@ assets:
 
 test: test-go
 
-test-go:
-	$(GO) test -tags $(TAGS) . ./cmd/... ./internal/...
+# Every line runs; the target fails afterwards if any of them failed.
 ifeq ($(GOOS)-$(CGO_ENABLED),darwin-1)
-	$(GO) test github.com/Code-Hex/vz/v3
+TEST_GO_VZ = $(GO) test github.com/Code-Hex/vz/v3 || status=1;
 endif
-	cd tools/tailnet && GOFLAGS= $(GO) test ./...
+
+test-go:
+	status=0; \
+	$(GO) test -tags $(TAGS) . ./cmd/... ./internal/... || status=1; \
+	$(TEST_GO_VZ) \
+	(cd tools/tailnet && GOFLAGS= $(GO) test ./...) || status=1; \
+	exit $$status
 
 # A Debian VM is created from the downloaded image, booted and checked from
 # the host: its shares, what it may write and what it may reach. Needs

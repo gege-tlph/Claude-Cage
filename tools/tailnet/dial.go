@@ -18,6 +18,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"time"
 
@@ -114,15 +115,18 @@ var errNodeNotRunning = errors.New("the node is not running")
 // dialDirs are where the running node may have left its control record.
 // Account Desktops give their programs a HOME of their own, while ssh still
 // reads the account's own ~/.ssh/config, whose Include starts this transport;
-// the node itself runs in the account's home.
+// the node itself runs in the account's home, in its folder there (see
+// dataDir), or in the former one while that could not be copied over.
 func dialDirs() []string {
 	dirs := []string{dataDir()}
 	if runtime.GOOS == "windows" {
 		return dirs
 	}
 	if account, err := user.Current(); err == nil && account.HomeDir != "" {
-		if dir := filepath.Join(account.HomeDir, ".config", "cage-tailnet"); dir != dirs[0] {
-			dirs = append(dirs, dir)
+		for _, name := range []string{"tailnet", "cage-tailnet"} {
+			if dir := filepath.Join(account.HomeDir, ".config", name); !slices.Contains(dirs, dir) {
+				dirs = append(dirs, dir)
+			}
 		}
 	}
 	return dirs

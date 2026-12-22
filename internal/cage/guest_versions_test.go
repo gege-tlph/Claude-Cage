@@ -97,6 +97,15 @@ func skipGuestScriptOnWindows(t *testing.T) {
 	}
 }
 
+// The guest scripts size a partial download with GNU find's -printf, which
+// the BSD find of a macOS host does not have.
+func skipWithoutGNUFind(t *testing.T) {
+	t.Helper()
+	if exec.Command("find", os.DevNull, "-maxdepth", "0", "-printf", "").Run() != nil {
+		t.Skip("find has no -printf here; the script runs with GNU find in the Linux guest")
+	}
+}
+
 func runGuestManifestStart(t *testing.T, dir, body, initial string, failPublish bool) ([]byte, error) {
 	t.Helper()
 	python := "python3"

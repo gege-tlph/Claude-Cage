@@ -155,15 +155,25 @@ func TestDiscardRestartPendingRestoresAppliedSettings(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(cage.ResourceAllocationPath(s.configPath)) })
 	s.markApplied()
 	// Saved while it runs: smoother display, more memory and a larger disk.
+	// The memory is one this host accepts: a value above the host's ceiling
+	// is refused, and memory is then not compared at all.
+	maxMemory, _ := cage.ResourceLimits()
+	more := cage.ResourceAllocation{MemoryGiB: min(4, maxMemory), CPUs: 1, DiskGiB: 40}
+	want := 3
+	if more.MemoryGiB == started.MemoryGiB {
+		// A ceiling at the 2 GiB minimum leaves no other memory to save.
+		t.Logf("this host's memory ceiling is %d GiB: memory is left out", maxMemory)
+		want = 2
+	}
 	s.preferences.BalancedDisplay = true
-	if err := writePrivate(cage.ResourceAllocationPath(s.configPath), cage.ResourceAllocation{MemoryGiB: 4, CPUs: 1, DiskGiB: 40}); err != nil {
+	if err := writePrivate(cage.ResourceAllocationPath(s.configPath), more); err != nil {
 		t.Fatal(err)
 	}
 	saved := s.savedRestartSettings()
 	s.mu.Lock()
 	before := s.restartPendingLocked(true, saved)
 	s.mu.Unlock()
-	if len(before) != 3 {
+	if len(before) != want {
 		t.Fatalf("pending before discarding: %v", before)
 	}
 	left, err := s.restoreAppliedSettings(true)
