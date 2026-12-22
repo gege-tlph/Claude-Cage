@@ -344,6 +344,14 @@ test("relay commit waits behind earlier input and completes before Enter", async
 test("the keyboard target releases a key noVNC still holds with the keysym it pressed, once (#1830)", async (t) => {
   const RFB = await loadRFB(t);
   if (!RFB) return;
+  // Windows, where this happens: noVNC sends Command as Alt on a Mac, and
+  // Node.js reports the computer the tests run on.
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { platform: "Win32", userAgent: "node" } });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, "navigator", descriptor);
+    else delete globalThis.navigator;
+  });
   const sent = [];
   const rfb = Object.create(RFB.prototype);
   Object.assign(rfb, {

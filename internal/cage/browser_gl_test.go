@@ -115,10 +115,7 @@ func TestChromiumReadsItsGLVersion(t *testing.T) {
 // The default Desktop's session passes the variables to Claude Desktop only,
 // and starts it with the same command as before when there are none.
 func TestClaudeDesktopSessionReadsItsGLVersion(t *testing.T) {
-	shell, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("bash unavailable")
-	}
+	shell := guestBash(t)
 	file := filepath.ToSlash(filepath.Join(t.TempDir(), "browser-gl.env"))
 	const launch = `/usr/local/libexec/input-session ${gl_version[@]+env "${gl_version[@]}"} /usr/bin/python3 -I /usr/local/bin/client_runtime.py "$program"`
 	if strings.Count(claudeDesktopSession, launch) != 1 {
