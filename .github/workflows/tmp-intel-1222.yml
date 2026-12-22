@@ -1,0 +1,20 @@
+name: Temporary Intel Mac checks 12-22
+# Lives only on the temporary branch test/intel-1222: runs the Intel Mac checks
+# on the head of feat/mac-parity. Publishes nothing, signs nothing and reads no
+# secret.
+on:
+  push:
+    branches: [test/intel-1222]
+permissions:
+  contents: read
+concurrency:
+  group: tmp-intel-1222
+  cancel-in-progress: true
+jobs:
+  intel:
+    if: github.repository == 'gege-tlph/Claude-Cage'
+    uses: ./.github/workflows/macos-intel-build.yml
+    with:
+      ref: efcc2f0c21fa099cba45a476cf7e2593e0b6e970
+      release: false
+      artifact_name: tmp-cage-macos-amd64-test
