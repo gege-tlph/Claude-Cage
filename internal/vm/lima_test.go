@@ -34,6 +34,25 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 )
 
+// placeholderQEMU lets a test that creates, clones or edits a VM and never boots
+// one run on an Intel Mac without QEMU (the App brings its own): there Lima
+// looks the program up before it writes a VM. An installed one is used.
+func placeholderQEMU(t *testing.T) {
+	t.Helper()
+	const env = "QEMU_SYSTEM_X86_64"
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "amd64" || os.Getenv(env) != "" {
+		return
+	}
+	if _, err := exec.LookPath("qemu-system-x86_64"); err == nil {
+		return
+	}
+	program := filepath.Join(t.TempDir(), "qemu-system-x86_64")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(env, program)
+}
+
 func newTestLima(t *testing.T) *Lima {
 	t.Helper()
 	home := t.TempDir()
@@ -107,6 +126,7 @@ func TestCageDebianMirrors(t *testing.T) {
 // What agent-vm does to a VM without booting it: create, edit its shares,
 // clone, delete.
 func TestLimaLifecycle(t *testing.T) {
+	placeholderQEMU(t)
 	ctx := context.Background()
 	l := newTestLima(t)
 	none := []Mount{}
@@ -286,6 +306,7 @@ func TestLimaLifecycle(t *testing.T) {
 // unforwarded: on 127.0.0.1, 0.0.0.0, ::, TCP or UDP, as Lima's forwarder
 // reads it. Other ports are forwarded still.
 func TestLimaEphemeralPorts(t *testing.T) {
+	placeholderQEMU(t)
 	ctx := context.Background()
 	l := newTestLima(t)
 	// Unconfined: Start edits it, then refuses to boot it.
@@ -726,6 +747,7 @@ func TestLimaDrivers(t *testing.T) {
 
 // Edits at once each write a whole lima.yaml, and leave nothing behind.
 func TestLimaEditConcurrent(t *testing.T) {
+	placeholderQEMU(t)
 	ctx := context.Background()
 	l := newTestLima(t)
 	none := []Mount{}
@@ -756,6 +778,7 @@ func TestLimaEditConcurrent(t *testing.T) {
 }
 
 func TestLimaEditFlushesTheInstanceDirectory(t *testing.T) {
+	placeholderQEMU(t)
 	ctx := context.Background()
 	l := newTestLima(t)
 	none := []Mount{}

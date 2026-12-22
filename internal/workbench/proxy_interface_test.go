@@ -109,6 +109,9 @@ func TestRecoverProxyBeforeContainerServicesStart(t *testing.T) {
 // to its own end, after attach: here attach fails (no SSH connection) and the
 // boot that follows fails too, and the gate never opens on the way.
 func TestStartChecksRestartedProxyOnlyAfterAttach(t *testing.T) {
+	// macOS's own TMPDIR is too long for the environment's sockets, and the
+	// start would stop there instead of at the attach.
+	t.Setenv("TMPDIR", "/tmp")
 	s := transferMountServer(t, true, "current")
 	cfg, err := loadConfig(s.configPath)
 	if err != nil {
