@@ -1,4 +1,5 @@
 import Foundation
+import CoreServices
 
 /// Asks the bundled backend for the workbench's address (`cage desktop --json`).
 enum CageBackend {
@@ -24,6 +25,13 @@ enum CageBackend {
         case reported(String)
         case code(String)
         case timedOut
+    }
+
+    // Whether macOS asks to quit because the user logs out, restarts or shuts down.
+    static func endsSession(_ event: NSAppleEventDescriptor?) -> Bool {
+        guard let event, event.eventClass == kCoreEventClass, event.eventID == kAEQuitApplication,
+              let reason = event.attributeDescriptor(forKeyword: kAEQuitReason) ?? event.paramDescriptor(forKeyword: kAEQuitReason) else { return false }
+        return [kAELogOut, kAEReallyLogOut, kAERestart, kAEShowRestartDialog, kAEShutDown, kAEShowShutdownDialog].contains { reason.typeCodeValue == OSType($0) || reason.enumCodeValue == OSType($0) }
     }
 
     static func desktop(_ executable: URL?, options: [String] = [], deadline: TimeInterval? = nil) -> Result<Entry, Failure> {

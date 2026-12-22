@@ -50,8 +50,7 @@
       "linux": "the guest's GPU outputs are shown directly only by the Windows shell"
     },
     "trayState": {
-      "macos": "Cage lite ships the tray menu only on Windows",
-      "linux": "Cage lite ships the tray menu only on Windows"
+      "linux": "the Linux shell has no tray icon"
     }
   }
 }

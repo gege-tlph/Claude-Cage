@@ -1,5 +1,5 @@
-// What the pages tell the Windows tray (src/tray-state.mjs), and what the
-// tray's commands do on each of them.
+// What the pages tell the Windows tray and the Mac's menu bar icon
+// (src/tray-state.mjs), and what their commands do on each of them.
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
@@ -14,7 +14,7 @@ const lost = (route) => route.fulfill({ status: 502, contentType: "text/plain; c
 const failures = [];
 async function run(name, options, scenario) {
   const reports = [], actions = [];
-  const { prepare, ...fixtureOptions } = options;
+  const { prepare, platform = "Win32", ...fixtureOptions } = options;
   const context = structuredClone(local);
   const fixture = await createWorkbench({
     waitForReady: false,
@@ -27,8 +27,7 @@ async function run(name, options, scenario) {
     },
     ...fixtureOptions,
     beforeNavigate: async (page, state) => {
-      // The shell that has this tray is the Windows one.
-      await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "Win32" }));
+      await page.addInitScript((platform) => Object.defineProperty(navigator, "platform", { get: () => platform }), platform);
       page.setDefaultTimeout(15000);
       await prepare?.(page, state);
     },
@@ -88,6 +87,23 @@ await run("loading says nothing is known, then running; commands wait for the st
   assert.equal(requested("/stop"), 0);
   await command("about");
   await page.getByRole("region", { name: "关于 Cage lite", exact: true }).waitFor();
+});
+
+await run("the Mac's menu bar icon is told the same", {
+  platform: "MacIntel",
+  prepare: (page, state) => { Object.assign(state.status, ready); },
+}, async ({ page, shows, command }) => {
+  await shows(runningState);
+  await command("stopEnvironment");
+  await page.getByRole("dialog", { name: "停止当前环境？", exact: true }).waitFor();
+});
+
+await run("the Linux shell, which has no tray, is told nothing", {
+  platform: "Linux x86_64",
+  prepare: (page, state) => { Object.assign(state.status, ready); },
+}, async ({ page, reports }) => {
+  await page.getByTitle("停止当前环境", { exact: true }).waitFor();
+  assert.deepEqual(reports, []);
 });
 
 await run("a workbench that cannot load is an error, not a stopped environment", {

@@ -29,9 +29,9 @@ export function useAppUpdates() {
   const lastCheck = useRef(0);
   // A newer version downloads by itself and then waits for a click
   // (as in Codex), or installs at the App's next start when the environment
-  // is not running then (AppUpdater.InstallAtStart): a download nobody asked
-  // for neither opens the install prompt when it is ready nor announces its
-  // failure.
+  // is not running then (AppUpdater.InstallAtStart, on Mac
+  // CageAppUpdater.installAtStart): a download nobody asked for neither opens
+  // the install prompt when it is ready nor announces its failure.
   const [quiet, setQuiet] = useState(false);
   const autoDownloaded = useRef("");
   const available = nativeAvailable();

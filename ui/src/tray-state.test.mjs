@@ -53,6 +53,14 @@ test("the tray is told a state once, and again when the window asks", () => {
   assert.deepEqual(sent.slice(1), [{ ...nothing, environment: "stopped" }, { ...nothing, environment: "stopped" }]);
 });
 
+test("the pages tell every shell that has a tray, and no other", () => {
+  const page = readFileSync(new URL("./tray-page.js", import.meta.url), "utf8");
+  const [, asked] = page.match(/if \(\((.+?)\) && nativeAvailable\(\)\) native\("trayState", state\)/);
+  const told = asked.split(" || ").map((name) => ({ isWindows: "windows", isMac: "macos", isLinux: "linux" })[name]);
+  const { unsupported } = JSON.parse(readFileSync(new URL("../../desktop/native-actions.json", import.meta.url), "utf8"));
+  assert.deepEqual(told.sort(), ["linux", "macos", "windows"].filter((platform) => !unsupported.trayState[platform]));
+});
+
 const state = (value, options) => environmentState(value, options);
 const running = (kind) => ({ running: true, kind });
 
