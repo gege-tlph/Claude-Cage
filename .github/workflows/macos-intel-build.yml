@@ -55,22 +55,21 @@ jobs:
         run: |
           node scripts/check-version.mjs
       - name: Install Intel runtime build dependencies
-        run: |
-          brew install glib gettext pcre2 libffi pixman pkgconf meson ninja
-          brew upgrade glib gettext pcre2
+        run: bash scripts/ci-intel-macos-deps.sh
       # The runtime build is incremental inside _output/intel-runtime. The key
-      # names only what changes its compiled files: the build script (with its
-      # pinned source hashes), the SDK, the compiler, Python's minor version and
-      # the Homebrew packages QEMU links or builds with. Runner image updates
-      # that touch nothing else keep the cache.
+      # includes the SDK, compiler, build tools, libraries and pinned sources.
+      # The cached Ninja files and QEMU venv can refer to absolute tool paths.
+      # A setup-python patch update can move both Python and Meson.
       - name: Describe the Intel runtime build inputs
         id: runtime-inputs
         run: |
           {
             xcrun --show-sdk-version
             xcrun clang --version | head -n 1
-            python3 -c 'import sys; print("python", *sys.version_info[:2])'
-            brew list --versions pixman libffi gettext pkgconf meson ninja
+            python3 -c 'import sys; print("python", sys.version.split()[0], sys.executable)'
+            command -v meson
+            meson --version
+            brew list --versions pixman libffi gettext pkgconf ninja
           } > "$RUNNER_TEMP/intel-runtime-inputs"
           cat "$RUNNER_TEMP/intel-runtime-inputs"
           printf 'digest=%s\n' "$(shasum -a 256 "$RUNNER_TEMP/intel-runtime-inputs" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -81,7 +80,7 @@ jobs:
         id: runtime-cache
         with:
           path: _output/intel-runtime
-          key: intel-runtime-${{ hashFiles('scripts/build-intel-macos-runtime.sh') }}-${{ steps.runtime-inputs.outputs.digest }}
+          key: intel-runtime-${{ hashFiles('scripts/build-intel-macos-runtime.sh', 'patches/qemu-intel-macos/**') }}-${{ steps.runtime-inputs.outputs.digest }}
       - name: Build the macOS application without release credentials
         env:
           CAGE_SIGNING_IDENTITY: '-'
@@ -94,11 +93,15 @@ jobs:
         with:
           path: _output/intel-runtime
           key: ${{ steps.runtime-cache.outputs.cache-primary-key }}
+      # Controlled regression for #1423 against the patched tree the runtime
+      # was just compiled from; it uses a fake hypervisor, not a guest.
+      - name: Intel HVF mapping lifecycle
+        run: bash scripts/test-intel-hvf-mapping.sh _output/intel-runtime/source/qemu-11.1.3
       - name: Workbench checks
         run: |
           npm run --prefix ui lint
           npm test --prefix ui
-          node --test internal/cage/clipboard.test.cjs internal/cage/browser-audit.test.mjs internal/cage/browser-downloads.test.mjs internal/cage/browser-uploads.test.mjs internal/cage/browser-login.test.mjs internal/cage/browser-clipboard.test.mjs internal/cage/browser-visibility.test.mjs internal/cage/native-input.test.mjs internal/cage/display-density.test.mjs internal/cage/browser-wheel.test.mjs
+          node --test internal/cage/clipboard.test.cjs internal/cage/browser-audit.test.mjs internal/cage/browser-downloads.test.mjs internal/cage/browser-uploads.test.mjs internal/cage/browser-login.test.mjs internal/cage/browser-clipboard.test.mjs internal/cage/browser-visibility.test.mjs internal/cage/native-input.test.mjs internal/cage/display-density.test.mjs internal/cage/browser-wheel.test.mjs scripts/build-intel-macos-runtime.test.mjs
           uv run internal/cage/claude-account.test.py
           uv run internal/cage/display-governor.test.py
           uv run internal/cage/save-download.test.py
@@ -148,6 +151,15 @@ jobs:
           for firmware in linuxboot_dma.bin multiboot_dma.bin pvh.bin; do
             test -s "$runtime/share/qemu/$firmware"
           done
+      - name: Verify the build scripts shipped with the Intel runtime
+        run: |
+          cache="$PWD/_output/intel-runtime"
+          cd _output/Cage.app/Contents/Resources/intel-macos/licenses/sources
+          source scripts/build-intel-macos-runtime.sh
+          qemu_source_identity "$QEMU_ARCHIVE_SHA256" "$INTEL_QEMU_PATCH_DIR" | cmp - "$cache/build/.cage-qemu-patches"
+          cd scripts
+          test -s package-intel-macos-runtime.py
+          python3 -B -c 'import sys; from intel_qemu_patches import built_patches; built_patches(*sys.argv[1:])' "$cache" "$QEMU_ARCHIVE_SHA256"
       - name: Archive a complete development App with executable permissions
         if: ${{ !inputs.release }}
         run: |

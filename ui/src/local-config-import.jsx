@@ -49,7 +49,7 @@ export function LocalConfigImport({ busy, onImport, onAddSubscription }) {
   // A private cache (macOS Vortex: 蓝天云, SakuraCat) names its state only;
   // the reason is the tooltip, and the way on is the guide or 添加订阅.
   const migrationRow = (config) => <li key={config.id} data-migration="true">
-    <div><strong>{tr(config.client)} · {tr(config.name)}</strong>
+    <div><strong>{config.client} · {tr(config.name)}</strong>
       <p className="local-config-state" title={localizeBackendMessage(config.error, tr)}>{tr("私有缓存 · 不能导入")}</p></div>
     <div className="local-config-actions">
       <ProxyMigrationGuide onError={setError} />

@@ -856,7 +856,7 @@ func (s *Server) terminalConversationAction(ctx context.Context, id string, inpu
 
 // worktree is a validated Claude Code worktree name for a new conversation
 // only; an existing conversation keeps the worktree recorded at its creation.
-func (s *Server) prepareTerminalConversation(workspace string, selection claudeSelection, existing string, autoHandoff *bool, worktree string) (string, *mobileRecord, error) {
+func (s *Server) prepareTerminalConversation(workspace string, selection claudeSelection, existing string, autoHandoff *bool, terminalID, worktree string) (string, *mobileRecord, error) {
 	if worktree != "" && existing != "" {
 		return "", nil, errTerminalWorktreeKind
 	}
@@ -988,7 +988,7 @@ func (s *Server) prepareTerminalConversation(workspace string, selection claudeS
 	if err := writePrivate(mobileRecordPath(s.profile, id), record); err != nil {
 		return "", nil, err
 	}
-	script := "cd " + shellescape.Quote(directory) + " && exec env TERM=xterm-256color COLORTERM=truecolor WORKBENCH_TERMINAL=1 bash -lic " + shellescape.Quote(body)
+	script := terminalEnvironment(directory, terminalID) + "bash -lic " + shellescape.Quote(body)
 	return script, record, nil
 }
 

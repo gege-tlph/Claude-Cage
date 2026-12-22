@@ -490,7 +490,7 @@ var accountDataFiles = []string{
 	"projects.json", "claude-accounts.json", "token-usage.json", "favorites.json",
 	"host-cli-account.json", accountDisplaysFile, "codex-desktop-projects.json", "network-intent.json",
 	"last-safety-report.json", "ferry.json", "workbench.json", "appearance.json",
-	"guest-theme.json", "dns.json", pluginSettingsFile, "host-grants.json",
+	"guest-theme.json", "dns.json", pluginSettingsFile, "host-grants.json", agentAwakeFile,
 }
 
 // accountDataDirs go with them: the browser's download records (file names
@@ -562,6 +562,10 @@ func (s *Server) removeAccountData() error {
 			failures = append(failures, err)
 		}
 	}
+	// agent-awake.json is one of them, and this backend goes on running.
+	s.agentAwake.mu.Lock()
+	s.applyAgentAwakeLocked(awakePreferences{})
+	s.agentAwake.mu.Unlock()
 	for _, name := range accountDataDirs {
 		if err := host.RemoveAllWritable(filepath.Join(s.profile, name)); err != nil && !os.IsNotExist(err) {
 			failures = append(failures, err)

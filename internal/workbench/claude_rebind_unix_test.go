@@ -69,7 +69,7 @@ printf '{"configDirectory":"%s","loggedIn":true,"authMethod":"claude.ai","apiPro
 			t.Fatal(err)
 		}
 		// Not before the change is confirmed.
-		if _, _, err := s.prepareTerminalConversation(project, record.Account, id, nil, ""); err != errClaudeNeedsLogin {
+		if _, _, err := s.prepareTerminalConversation(project, record.Account, id, nil, "", ""); err != errClaudeNeedsLogin {
 			t.Fatalf("resumed before 更换绑定账号: %v", err)
 		}
 		preview, err := s.rebindClaudeAccount(t.Context(), claudeAccountInput{ID: a.ID, Action: "preview_rebind"})
@@ -80,7 +80,7 @@ printf '{"configDirectory":"%s","loggedIn":true,"authMethod":"claude.ai","apiPro
 			t.Fatal(err)
 		}
 	}
-	script, resumed, err := s.prepareTerminalConversation(project, record.Account, id, nil, "")
+	script, resumed, err := s.prepareTerminalConversation(project, record.Account, id, nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

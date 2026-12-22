@@ -4,6 +4,8 @@ package workbench
 
 /*
 #include <bsm/audit.h>
+// Older SDKs declare the session flags here.
+#include <bsm/audit_session.h>
 */
 import "C"
 

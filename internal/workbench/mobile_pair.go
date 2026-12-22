@@ -85,6 +85,9 @@ type mobilePairing struct {
 	powerCancel context.CancelFunc
 	powerDone   <-chan struct{}
 	power       keepawake.State
+	// activityOnly: a paired phone keeps the Mac awake only while an agent
+	// works, which agent_awake.go sees to while its switch (agentAwake) is on.
+	activityOnly, agentAwake bool
 }
 
 // officialMobileRelay is the relay used when none is saved. Tests point it at
@@ -255,7 +258,7 @@ func (s *Server) restorePhone() error {
 
 func (s *Server) ensurePowerLocked() {
 	p := &s.phones
-	if p.closed || p.powerCtx != nil || len(p.slots) == 0 {
+	if p.activityOnly || p.closed || p.powerCtx != nil || len(p.slots) == 0 {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -419,7 +422,12 @@ func (s *Server) phoneStatus(w http.ResponseWriter, r *http.Request) {
 	if len(devices) > 0 {
 		firstDevice = devices[0].Device
 	}
-	paired, status, power := len(p.slots) > 0, p.status, p.power
+	paired, status, power, wakeMode := len(p.slots) > 0, p.status, p.power, "always"
+	if p.activityOnly && !p.agentAwake {
+		wakeMode = "off"
+	} else if p.activityOnly {
+		wakeMode = "activity"
+	}
 	p.mu.Unlock()
 	reply := map[string]any{
 		"official_relay": relayHost(officialMobileRelay),
@@ -430,6 +438,7 @@ func (s *Server) phoneStatus(w http.ResponseWriter, r *http.Request) {
 		"max_devices":    maxPairedPhones,
 		"keep_awake":     power,
 	}
+	reply["keep_awake_mode"] = wakeMode
 	if _, access := s.account.accessStateFor(false, true); access == accountAccessDesktopOnly {
 		reply["mobile_access_blocked"] = true
 		reply["mobile_access_reason"] = s.account.desktopOnlyMobileMessage()

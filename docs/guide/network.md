@@ -20,7 +20,7 @@ keywords: Clash Mihomo YAML VLESS REALITY ML-KEM SOCKS5 SSH 私钥 住宅 IP DNS
 | 只有专用客户端的私有配置或系统 VPN | 向服务商索取 Clash/Mihomo 订阅、YAML、节点分享链接，或远程代理的地址、端口和认证信息，再通过“添加来源”导入，见[只有 VPN 或加速器客户端时](#只有-vpn-或加速器客户端时)。文件名以 `.json` 结尾也可能是私有格式。 |
 | 只能用客户端或本机端口，服务商不提供节点参数 | 这条线路暂时无法迁移。旧端口保持停用，请改用能提供兼容节点的服务。 |
 
-首次安装的代理页，以及本机“设置 → 网络与代理”，会自动查找当前用户配置目录里的 Clash Verge Rev、Clash Neo、Clash Party（原 Mihomo Party）、Clash Nyanpasu、Clash Verge、Clash/ClashX、Mihomo、FlClash、SS/SSR 配置，Windows 上的 Clash Mi（`%APPDATA%\clashmi\clashmi`），以及 macOS 上的 ClashX Meta（`~/.config/clash.meta`）与 Surge 配置。找到后会显示软件名称、配置名称和可导入节点数。点击“导入此配置”，再在下方选出口、点击“应用代理”。无需启动原软件，也无需填写它的本地端口。
+首次安装的代理页，以及本机“设置 → 网络与代理”，会自动查找当前用户配置目录里的 Clash Verge Rev、Clash Neo、Clash Party（原 Mihomo Party）、Clash Nyanpasu、Clash Verge、Clash/ClashX、Mihomo、FlClash、SS/SSR 配置，Windows 上的 Clash Mi（`%APPDATA%\clashmi\clashmi`），以及 macOS 上的 ClashX Meta（`~/.config/clash.meta`）、飞鸟加速（`~/Library/Application Support/com.fnjs.clash/clash/config.yaml`）与 Surge 配置。找到后会显示软件名称、配置名称和可导入节点数。点击“导入此配置”，再在下方选出口、点击“应用代理”。无需启动原软件，也无需填写它的本地端口。
 
 Cage 会复制节点及认证参数，由内置核心独立连接；原软件的配置、分组、分流规则、系统代理和监听端口保持原样。Clash Verge 的订阅记录如果带有 HTTPS 链接，也会保留，可在 Cage 的“订阅”页手动更新；导入本身读取本地副本，不下载订阅。当前生效配置会包含已缓存的 provider 节点；未缓存或不兼容的节点会提示，Cage 不执行原软件的配置脚本。Clash Neo 的 `nexo` 和 Clash Verge Ninja 的 `ninja` 是这些客户端专用核心的私有协议，随附的标准 Mihomo 核心无法解析，这类节点会在预览和导入结果中列为跳过；请向服务商获取同一出口的标准 Mihomo 节点后再导入。
 
@@ -66,7 +66,7 @@ Shadowrocket 导出的 VLESS 与 VMess 链接以 `remarks` 作为节点名称，
 
 无法无歧义转换的链接（其他协议、未支持的传输方式或伪装头、缺少端口或凭据等）不会被静默丢弃，会和名称一起列在来源的跳过原因中；跳过原因不包含链接内容或凭据。JSON 文件也需使用 Clash/Mihomo 的节点格式；Xray/v2rayN 原生 JSON（含 `outbounds`）不能直接导入，请在 v2rayN 中选中节点、导出分享链接后逐行粘贴。只引用远程 provider 的配置仍不支持。导入采用支持的节点、代理链及节点域名解析设置，不采用订阅中的主机系统代理、TUN、监听端口或直连规则。配置中的 `type: inline` 节点会一并导入。若 `override` 只指定了名称前缀 `additional-prefix` 或后缀 `additional-suffix`，导入时会保留前后缀。含其他覆盖项或过滤规则的 inline provider 会列在跳过原因中。节点的 `dialer-proxy` 指向只含一个本来源节点的分组时，按该节点导入代理链；分组含多个节点、`DIRECT`、`use` 或过滤规则时仍会跳过该节点。
 
-普通节点参数保留并交给 Cage 随附的 Mihomo 核心校验。例如，从 FlClash 复制的 VLESS 节点可以保留 `xudp: true`，无需手动改成其他字段。内核可能忽略未知字段；配置校验通过后，仍需应用节点并检查实际出口。环境能否使用公网 UDP 由联网检查的实测结果决定，见[公网 UDP](#公网-udp)，不受这些协议选项影响。
+普通节点参数保留并交给 Cage 随附的 Mihomo 核心校验。例如，从 FlClash 复制的 VLESS 节点可以保留 `xudp: true`，无需手动改成其他字段。内核可能忽略未知字段；配置校验通过后，仍需应用节点并检查实际出口。部分客户端把 VLESS 或 VMess 的用户 ID 写在 `uid` 里：节点没有 `uuid` 时，Cage 导入时会把它写入 `uuid`；已有的 `uuid` 不会改写。环境能否使用公网 UDP 由联网检查的实测结果决定，见[公网 UDP](#公网-udp)，不受这些协议选项影响。
 
 分享链接与 YAML 的边界不同：分享链接需要由 Cage 转换为核心参数，只转换上表列出的传输方式，`xhttp`、`kcp`、`quic` 等链接会列在跳过原因中；Clash/Mihomo YAML 节点的传输参数原样交给随附核心。无论从哪种格式导入，未设置 `client-fingerprint` 的 REALITY 节点都会使用 `chrome` 指纹，与 Shadowrocket、Surge 等客户端的默认行为一致；已设置的指纹保持不变。随附 Mihomo 支持 VLESS 的 `network: xhttp`，因此 YAML 中的 XHTTP 节点可以导入，例如 `xhttp-opts: {mode: stream-one, path: /路径}`；核心不接受的参数组合（例如当前版本中 `stream-one` 再加 `download-settings`）会在“导入并验证”时整体校验失败，原配置保持不变。
 

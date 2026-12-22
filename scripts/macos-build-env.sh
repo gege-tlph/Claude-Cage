@@ -20,7 +20,7 @@ macos_writable_directory() {
 
 macos_prepare_caches() {
   # macOS mktemp ignores TMPDIR for default templates; the scripts pass
-  # templates under _output, so only tool caches need redirecting here.
+  # templates under _output or $TMPDIR, so only tool caches need redirecting here.
   if ! macos_writable_directory "${npm_config_cache:-$HOME/.npm}"; then
     export npm_config_cache="$macos_build_cache/npm"
     mkdir -p "$npm_config_cache"
@@ -303,6 +303,65 @@ macos_check_toolchain() {
   rm -rf "$probe"
 }
 
+# Prints the C compiler go would use for cgo on darwin/$1: the CC environment
+# variable, a go env -w setting, or the toolchain default. Module discovery
+# and toolchain downloads are disabled for this lookup.
+macos_go_cc() {
+  local cc go_command="${GO-go}"
+  cc="$(GOOS=darwin GOARCH="$1" GO111MODULE=off GOWORK=off GOTOOLCHAIN=local "$go_command" env CC 2>/dev/null)" || cc=''
+  printf '%s\n' "${cc:-${CC:-unknown}}"
+}
+
+# macos_check_toolchain probes xcrun clang, but cgo uses go's own CC (often an
+# inherited CC such as a Conda cross clang) with go's -arch flags and the
+# CGO_* flags (#1681). Build a minimal cgo program with the same Objective-C
+# and Foundation flags as vz, for the GOARCH the backend is built for, so an
+# incompatible compiler stops before the downloads. Its own module with
+# GOTOOLCHAIN=local and GOWORK=off keeps the probe offline. Called only by
+# scripts that build cgo code. Leave compound GO overrides to make so that
+# the preflight does not accidentally use a different compiler or wrapper.
+macos_check_cgo_compiler() {
+  local goarch="$1" probe status=0 go_command
+  [[ "${CGO_ENABLED:-1}" != 0 ]] || return 0
+  go_command="$(command -v "${GO-go}")" || return 0
+  [[ "$go_command" == /* ]] || go_command="$PWD/$go_command"
+  mkdir -p "$PWD/_output"
+  probe="$(mktemp -d "$PWD/_output/cgo-check.XXXXXX")"
+  printf 'module cagecgoprobe\n\ngo 1.21\n' > "$probe/go.mod"
+  cat > "$probe/main.go" <<'GO'
+package main
+
+/*
+#cgo CFLAGS: -mmacosx-version-min=11 -x objective-c -fno-objc-arc
+#cgo LDFLAGS: -lobjc -framework Foundation
+#import <Foundation/Foundation.h>
+static NSUInteger cageProbe(void) { return [@"cage" length]; }
+*/
+import "C"
+
+func main() { _ = C.cageProbe() }
+GO
+  (cd "$probe" && GOOS=darwin GOARCH="$goarch" CGO_ENABLED=1 GOFLAGS= GOWORK=off GOTOOLCHAIN=local \
+    "$go_command" build -o cgo-probe .) > "$probe/build.log" 2>&1 || status=$?
+  if (( status != 0 )); then
+    local compiler source='go env (a go env -w setting or the Go default)'
+    compiler="$(macos_go_cc "$goarch")"
+    [[ -z "${CC:-}" ]] || source='the CC environment variable'
+    cat "$probe/build.log" >&2
+    printf 'Go cannot build a minimal cgo program for darwin/%s that imports Foundation, so the Cage backend would fail to compile. cgo uses CC=%s from %s, not xcrun clang, together with CGO_CFLAGS/CGO_LDFLAGS. If CC, CXX or compiler flags come from another toolchain (for example an activated Conda environment), unset them or deactivate it, or set CC to a compiler for this SDK such as CC="$(xcrun --find clang)", then rerun.\n' \
+      "$goarch" "$compiler" "$source" >&2
+    rm -rf "$probe"
+    exit 1
+  fi
+  rm -rf "$probe"
+}
+
+# True when a go build log shows a module, checksum or toolchain download
+# failure, the only case where GOPROXY/GOSUMDB mirrors help.
+macos_go_download_failure() {
+  grep -Eq 'Get "?https?://|reading https?://|toolchain not available|unrecognized import path|unable to access '"'"'https?://|^go: .*(dial tcp|i/o timeout|TLS handshake timeout|no such host|connection (refused|reset)|proxyconnect)' "$1"
+}
+
 # File Provider (iCloud Drive, other sync clients) adds Finder information and
 # provider attributes that codesign rejects as detritus. Signing covers only
 # the bundle's contents, so clear extended attributes first. Licenses copied
@@ -313,4 +372,28 @@ macos_clear_bundle_attributes() {
   if ! xattr -cr "$1" 2>/dev/null; then
     echo "Could not clear extended attributes in $1. If codesign reports detritus, build from a directory that is not managed by a file sync client." >&2
   fi
+}
+
+# macos_localize_bundle BUNDLE NAME LOCAL_NETWORK_IN_CHINESE
+# The App's name in Finder and the reasons in its permission requests, in the
+# languages of the interface; the English reasons are those of Info.plist.
+# Finder shows another name than the file's only when the name is localized.
+# English has a folder too: cage lies beside these folders, and with Chinese
+# alone macOS would word its errors in Chinese on every Mac.
+macos_localize_bundle() {
+  local language file key
+  for language in en zh-Hans zh-Hant; do
+    file="$1/Contents/Resources/$language.lproj/InfoPlist.strings"
+    mkdir "${file%/*}"
+    printf '"CFBundleDisplayName" = "%s";\n' "$2" > "$file"
+    if [[ "$language" == en ]]; then
+      for key in NSLocalNetworkUsageDescription NSMicrophoneUsageDescription; do
+        printf '"%s" = "%s";\n' "$key" "$(plutil -extract "$key" raw "$1/Contents/Info.plist")" >> "$file"
+      done
+    else
+      printf '"NSLocalNetworkUsageDescription" = "%s";\n' "$3" >> "$file"
+      printf '"NSMicrophoneUsageDescription" = "只在环境里的应用请求录音时使用麦克风。";\n' >> "$file"
+    fi
+    plutil -lint -s "$file"
+  done
 }

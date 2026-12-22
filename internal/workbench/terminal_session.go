@@ -67,6 +67,7 @@ type terminalSession struct {
 	stopping              chan struct{}
 	closeOnce             sync.Once
 	cliStartupDone        chan struct{}
+	programStatus         terminalProgramStatus // what a Codex in it reports (agent_awake_terminal.go)
 }
 
 func (t *terminalSession) accountID() string {
@@ -584,6 +585,9 @@ func (t *terminalSession) read() loginFailure {
 			t.mu.Lock()
 			if t.kind == "claude-login" && failure == "unknown" {
 				failure = matcher.observe(chunk)
+			}
+			if t.programStatus.id != "" {
+				t.programStatus.observe(chunk, time.Now())
 			}
 			t.recordOutputLocked(chunk)
 			for viewer := range t.clients {

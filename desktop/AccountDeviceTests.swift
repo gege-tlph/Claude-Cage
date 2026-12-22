@@ -7,11 +7,25 @@ enum AccountDeviceTests {
     static func check(_ value: Bool, line: UInt = #line) throws {
         if !value { throw CageAccountError("AccountDeviceTests failed at line \(line)") }
     }
+    static func failure(_ body: () throws -> Void) -> String? {
+        do { try body(); return nil } catch { return error.localizedDescription }
+    }
     static func main() throws {
         let source = "cage-account-test-" + UUID().uuidString
         let destination = "cage-account-test-" + UUID().uuidString
         let credential = ["id": UUID().uuidString, "secret": UUID().uuidString]
         let kinds = CommandLine.arguments.contains("--biometric") ? ["automatic", "biometric"] : ["automatic"]
+        // The default test binary is ad hoc; --biometric signs the test app
+        // with the same entitlements as a provisioned Cage build.
+        let biometricStatus = CageAccountKeychain.status(binding: source, kind: "biometric", expectedID: nil)
+        try check(biometricStatus == (kinds.contains("biometric") ? "disabled" : "unsupported"))
+        if !kinds.contains("biometric") {
+            // A record left by a signed build does not ask to enroll again, and
+            // the Keychain's own refusal reads the same as the check above.
+            try check(CageAccountKeychain.status(binding: source, kind: "biometric", expectedID: credential["id"]) == "unsupported")
+            try check(failure { try CageAccountKeychain.remove(binding: source, kind: "biometric") } == CageAccountKeychain.biometricSigningMessage)
+            print("PASS: a build without the Keychain entitlement reports Touch ID as unsupported")
+        }
         for kind in kinds {
             defer {
                 try? CageAccountKeychain.remove(binding: source, kind: kind)
