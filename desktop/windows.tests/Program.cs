@@ -92,17 +92,18 @@ if (args is ["render-tray-menu", var trayDirectory, ..var trayOptions])
 // Only what works in folders of its own and opens no window.
 if (args is ["--recovery-only"])
 {
+    AppStartTests.Run();
     await InstallationRecoveryTests.Run();
     return;
 }
 if (args is ["begin-recovery", var interruptedTarget])
 {
-    Environment.ExitCode = await InstallationRecovery.Begin(interruptedTarget, "unused", Environment.ProcessPath!, () => throw new InvalidOperationException("the hand-over asked"));
+    Environment.ExitCode = await InstallationRecovery.Begin(interruptedTarget, Environment.ProcessPath!, InstallationRecoveryTests.CopyHost() with { Open = () => throw new InvalidOperationException("the hand-over asked") });
     return;
 }
-if (args is [InstallationRecovery.Argument, var recoveredTarget, var recoveryStarter, _])
+if (args is [InstallationRecovery.Argument, var recoveredTarget, var recoveryStarter, var recoveryStarted])
 {
-    Environment.ExitCode = await InstallationRecoveryTests.Copy(recoveredTarget, recoveryStarter);
+    Environment.ExitCode = await InstallationRecovery.Run(recoveredTarget, recoveryStarter, recoveryStarted, InstallationRecoveryTests.CopyHost());
     return;
 }
 // Manual check: the update window through a whole update, as the helper
@@ -148,6 +149,7 @@ HostRefreshTests.Run();
 TrayMenuTests.Run();
 await SingleInstanceTests.Run();
 await UpdateWaitTests.Run();
+AppStartTests.Run();
 await InstallationRecoveryTests.Run();
 // Use an in-memory data object to leave the developer's clipboard intact.
 using (var preview = new System.Drawing.Bitmap(2, 2))

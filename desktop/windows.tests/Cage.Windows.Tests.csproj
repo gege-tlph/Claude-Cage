@@ -43,6 +43,7 @@
     <Compile Include="../windows/UpdateWait.cs" Link="UpdateWait.cs" />
     <Compile Include="../windows/UpdateProgress.cs" Link="UpdateProgress.cs" />
     <Compile Include="../windows/InstallationRecovery.cs" Link="InstallationRecovery.cs" />
+    <Compile Include="../windows/AppStart.cs" Link="AppStart.cs" />
     <Compile Include="../windows/SingleInstance.cs" Link="SingleInstance.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(WindowsNativeInputTests)' != 'true'">
@@ -50,6 +51,7 @@
     <Compile Remove="TrayMenuTests.cs" />
     <Compile Remove="UpdateWaitTests.cs" />
     <Compile Remove="InstallationRecoveryTests.cs" />
+    <Compile Remove="AppStartTests.cs" />
     <Compile Remove="SingleInstanceTests.cs" />
   </ItemGroup>
 </Project>
