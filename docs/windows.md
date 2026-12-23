@@ -56,7 +56,7 @@ Windows 快捷键以 `Ctrl` 为主：`Ctrl+O` 打开项目、`Ctrl+T` 新建网�
 
 安装到另一个文件夹时，快捷方式、Windows 应用列表和终端里的 `cage` 都改为指向新位置，旧文件夹里的程序会留下。不再需要时，运行旧文件夹里的 `Uninstall.exe` 删除它，新的安装不受影响。旧文件夹里是 0.3.4 或更早的版本时，它的卸载程序仍会删掉快捷方式和应用列表里的 Cage，之后再运行一次新版安装包就会补上。
 
-卸载前停止环境并退出，在 Windows“设置 → 应用”中卸载 Cage。卸载保留用户数据：默认配置、代理和环境数据根目录为 `%USERPROFILE%\.claude-cage`，另选的环境存储位置继续保留；下载暂存通常位于 `%USERPROFILE%\.claude-cage-downloads\Downloads`，原 `%USERPROFILE%\.claude-cage-workspace` 中的文件也保留，自行打开的项目仍在原目录。WebView2 可能由其他程序共用，不随 Cage 自动卸载。需要另行删除数据时先备份，删除虚拟磁盘会丢失只保存在环境中的文件与登录状态。
+卸载前停止环境并退出，在 Windows“设置 → 应用”中卸载 Cage。卸载保留用户数据：默认配置、代理和环境数据根目录为 `%USERPROFILE%\.claude-cage`，另选的环境存储位置继续保留；下载暂存通常位于 `%USERPROFILE%\.claude-cage-downloads\Downloads`，原 `%USERPROFILE%\.claude-cage-workspace` 中的文件也保留，自行打开的项目仍在原目录。WebView2 可能由其他程序共用，不随 Cage 自动卸载。安装时信任的发布者证书“Cage lite”也会保留；不再使用时，打开 `certmgr.msc`，在“受信任的根证书颁发机构 → 证书”中删除“Cage lite”，或在 PowerShell 运行 `Remove-Item Cert:\CurrentUser\Root\C907D4C6B1C3806D5BF839C232977ACD79A8C1D5`。需要另行删除数据时先备份，删除虚拟磁盘会丢失只保存在环境中的文件与登录状态。
 
 ## 常见启动问题
 

@@ -68,6 +68,10 @@ It preserves user data in %USERPROFILE%\.claude-cage and all shared projects.
 If personal files remain inside the installation folder, the folder remains
 available for a later installation.
 Microsoft WebView2 is a shared runtime and is not removed by Cage uninstall.
+The publisher certificate "Cage lite" trusted during installation also stays.
+To remove it, open certmgr.msc, go to Trusted Root Certification Authorities >
+Certificates and delete "Cage lite", or run in PowerShell:
+  Remove-Item Cert:\CurrentUser\Root\C907D4C6B1C3806D5BF839C232977ACD79A8C1D5
 
 Getting started: https://github.com/Lee-xeo/Claude-Cage/blob/main/docs/windows.md
 Issues: https://github.com/Lee-xeo/Claude-Cage/issues

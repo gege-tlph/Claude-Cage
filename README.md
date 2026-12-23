@@ -111,7 +111,7 @@ Cage lite 在 Windows 上用 QEMU 运行一台 Debian 13 虚拟机（下称“�
 - 代理凭据留在 Windows 的私有配置里，不传进环境。Windows 上的 Claude 登录、浏览器配置和 SSH 密钥不会导入环境。
 - 工作台终端的 SSH 禁用转义字符、本机命令、ProxyCommand/ProxyJump、代理与 X11 转发和密码登录。
 - 工作台接口只监听本机回环地址，并校验 Host、Origin 和会话，网页不能直接调用管理操作。
-- 配置、代理和环境数据默认在 `%USERPROFILE%\.claude-cage`，卸载应用不会删除。
+- 配置、代理和环境数据默认在 `%USERPROFILE%\.claude-cage`，卸载应用不会删除。安装时信任的发布者证书也会保留，不再使用时可以在 PowerShell 删除：`Remove-Item Cert:\CurrentUser\Root\C907D4C6B1C3806D5BF839C232977ACD79A8C1D5`。
 - 虚拟机或浏览器漏洞、Windows 管理员改配置、在 Windows 上运行共享项目里的脚本，都超出这层隔离能防的范围。
 
 ## 插件
