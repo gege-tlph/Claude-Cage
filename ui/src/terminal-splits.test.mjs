@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { adjacentTerminal, reconcileSplits, removeTerminalPanes, resizeTerminalSplit, splitTerminal, terminalGeometry } from "./terminal-splits.mjs";
+import { adjacentTerminal, reconcileSplits, removeTerminalPanes, replaceTerminals, resizeTerminalSplit, splitTerminal, terminalGeometry, treePanes } from "./terminal-splits.mjs";
 
 const layout = () => splitTerminal(splitTerminal([], "a", "b", "right", "columns"), "b", "c", "bottom", "rows");
 
@@ -51,4 +51,16 @@ test("移出分屏 takes one pane out and the others keep their split", () => {
   // Out of two, the split goes and the pane left is shown alone.
   assert.deepEqual(removeTerminalPanes([tree], new Set(["c"])), []);
   assert.equal(adjacentTerminal(tree, "c", new Set(["b"])), "b");
+});
+
+test("a successor takes the pane of the terminal it replaces, with its size", () => {
+  const groups = [{ id: "one", axis: "x", ratio: 0.3, first: "a", second: { id: "two", axis: "y", ratio: 0.6, first: "b", second: "c" } }, { id: "three", axis: "x", ratio: 0.5, first: "d", second: "e" }];
+  const next = replaceTerminals(groups, new Map([["b", "n"]]));
+  assert.deepEqual(next[0], { id: "one", axis: "x", ratio: 0.3, first: "a", second: { id: "two", axis: "y", ratio: 0.6, first: "n", second: "c" } });
+  assert.equal(next[1], groups[1]);
+  assert.equal(replaceTerminals(groups, new Map([["x", "n"]])), groups);
+  // Never in two panes: one that has a pane keeps it, and two terminals with
+  // one successor leave it the first pane.
+  assert.equal(replaceTerminals(groups, new Map([["b", "e"]])), groups);
+  assert.deepEqual(treePanes(replaceTerminals(groups, new Map([["a", "n"], ["c", "n"]]))[0]), ["n", "b", "c"]);
 });

@@ -1,6 +1,7 @@
 import { StartupStage } from "./startup-splash.jsx";
 import { TerminalSplitView } from "./terminal-split-view";
-import { adjacentTerminal, containsPane, removeTerminalPanes, resizeTerminalSplit, splitTerminal, treePanes } from "./terminal-splits.mjs";
+import { adjacentTerminal, containsPane, removeTerminalPanes, replaceTerminals, resizeTerminalSplit, splitTerminal, treePanes } from "./terminal-splits.mjs";
+import { remainingTerminals, succeedLayout, terminalSuccessors, withTerminal } from "./terminal-succession.mjs";
 import { canPlaceTerminalSplit, terminalLayoutScope } from "./workspace-layout-state.mjs";
 import { savedLayoutTab, useWorkspaceLayout } from "./workspace-layout.js";
 import { isMac, shortcut } from "./platform.mjs";
@@ -686,15 +687,47 @@ function App() {
   }, []);
   // Where the user is, for what ends later: it goes to its own page only while
   // they are still there. The page on top alone counts: the tabs under it
-  // change by themselves, as when the browser lists its pages.
+  // change by themselves, as when the browser lists its pages. A terminal's
+  // successor is the same place.
   const standing = () => {
     const at = () => {
       const view = notificationViewRef.current;
-      return JSON.stringify(view.settingsOpen ? "settings" : view.managementPage || (view.showHome ? "home"
-        : view.desktopOpen ? [view.activeDesktopID] : view.layout));
+      return view.settingsOpen ? "settings" : view.managementPage || (view.showHome ? "home"
+        : view.desktopOpen ? [view.activeDesktopID] : view.layout);
     };
+    const name = (place) => JSON.stringify(place.active === undefined ? place : succeedLayout(place, succeeded.current));
     const from = at();
-    return () => at() === from;
+    return () => name(at()) === name(from);
+  };
+  // A reading of the terminal list takes nobody away from a terminal they wait
+  // in. keepTerminals holds these on the page though the list loses them, once
+  // for each wait; the function it gives back ends this one, after what
+  // follows the answer. Without it they stay until closed or replaced.
+  const keptTerminals = useRef(new Map());
+  const keepTerminals = (ids) => {
+    const kept = keptTerminals.current;
+    for (const id of ids) kept.set(id, (kept.get(id) || 0) + 1);
+    return () => {
+      setTimeout(() => {
+        for (const id of ids) {
+          if (kept.get(id) > 1) kept.set(id, kept.get(id) - 1);
+          else kept.delete(id);
+        }
+      });
+    };
+  };
+  // New terminals take the places of those they replace: the pane of a split
+  // with its width, and the half of the screen. gone: the replaced ones left,
+  // so a user who was there is with the new one.
+  const succeeded = useRef(new Map());
+  const takePlaces = (successors, gone = true) => {
+    if (!successors.size) return;
+    for (const [ended, next] of successors) {
+      keptTerminals.current.delete(ended);
+      if (gone) succeeded.current.set(ended, next);
+    }
+    setTerminalGroups(previous => replaceTerminals(previous, successors));
+    setLayout(previous => succeedLayout(previous, successors));
   };
   // An account's browser that was refused, or that a sign-in opens on its way
   // and could not: its own page says why (desktop-opening.mjs). account: whose
@@ -1348,13 +1381,13 @@ function App() {
   // it is in the sidebar.
   const createTerminal = async (path, kind, accountId, autoHandoff, split, worktree, location) => {
     setTerminalChoice(null);
-    const here = standing();
+    const here = standing(), done = keepTerminals(screenTerminals);
     const result = await terminalPress.run(() => api("/terminals", {
       workspace: path, kind,
       ...(accountId && { claude_account_id: accountId }),
       ...(autoHandoff !== undefined && { auto_handoff: autoHandoff }),
       ...(kind === "claude" && typeof worktree === "string" && { worktree }),
-    }), location);
+    }), location).finally(done);
     if (!result) return;
     const waits = here();
     showTerminal(result, split, waits);
@@ -1464,8 +1497,10 @@ function App() {
     if (tab) showBrowserResult(tab);
     return result.id;
   };
-  // shown: false adds it to the sidebar only, for a user who went elsewhere.
-  const showTerminal = (result, split, shown = true) => {
+  // shown: false brings nothing to the front, for a user who went elsewhere.
+  // It takes the place of its session's terminal before it, or of ended, the
+  // tab a plain one was asked for in.
+  const showTerminal = (result, split, shown = true, ended = "") => {
     // A creation/open response belonging to a previous environment must not
     // replace the current environment's terminal catalog or layout.
     if (layoutScopeRef.current !== layoutScope) return;
@@ -1479,8 +1514,13 @@ function App() {
       terminalTabsScopeRef.current = layoutScope;
       setTerminalTabsScope(layoutScope);
     }
-    setTabs((list) => [...list.filter((t) => (!replacingScope || t.kind !== "terminal") &&
-      t.id !== tab.id && (!tab.cli_session_id || t.cli_session_id !== tab.cli_session_id)), tab]);
+    keptTerminals.current.delete(tab.id);
+    if (!split && !replacingScope) {
+      const replaced = layoutTabsRef.current.filter((t) => t.id !== tab.id &&
+        (t.id === ended || tab.cli_session_id && t.cli_session_id === tab.cli_session_id));
+      takePlaces(new Map(replaced.map((t) => [t.id, tab.id])), Boolean(tab.cli_session_id));
+    }
+    setTabs((list) => withTerminal(replacingScope ? list.filter((t) => t.kind !== "terminal") : list, tab));
     if (!shown) return;
     setTailnetLogin(null);
     setManagementPage("");
@@ -1501,6 +1541,9 @@ function App() {
     sessionOpenRequest.current = request;
     setOpeningSession(asked ? "" : session.id);
     setSessionOpenError(null);
+    // Its ended terminal, with what it says, stays until the new one is in its
+    // place; when that fails, until it is closed.
+    keepTerminals(tabs.filter((tab) => tab.closed && tab.cli_session_id === session.id).map((tab) => tab.id));
     const here = asked || standing();
     const timer = setTimeout(() => controller.abort(new Error("打开会话超时，历史已保留。请重新打开；若仍失败，请在设置中导出诊断包。")), 60000);
     try {
@@ -1529,14 +1572,21 @@ function App() {
     }
   };
   // 继续会话 or 新建终端 under a terminal that ended (views.jsx EndedNote): the
-  // session's terminal takes its place, or a plain one opens in its project.
-  // Why it failed is thrown, to be said there. The answer comes to the front
-  // only while the user still waits for it.
+  // session's terminal takes its place, or a plain one in its project does,
+  // and the ended one stays in the sidebar. Why it failed is thrown, to be
+  // said there. The answer comes to the front only while the user still waits
+  // for it.
   const reopenEnded = async (tab) => {
-    const here = standing();
+    // The other half of a split is another place too: pressing the button does
+    // not make this one active, so only the keyboard tells.
+    const still = standing(), here = () => {
+      const lane = document.activeElement?.closest(".pane-lane");
+      return still() && (!lane || [tab.id, succeeded.current.get(tab.id)].includes(lane.dataset.terminalPane));
+    };
     if (tab.cli_session_id) return openSessionTerminal({ id: tab.cli_session_id }, here);
+    keepTerminals([tab.id]);
     const result = await api("/terminals", { workspace: tab.workspace, kind: "shell" });
-    showTerminal(result, undefined, here());
+    showTerminal(result, undefined, here(), tab.id);
     sessionsChanged();
   };
   // The home page's recent sessions: one still open in a terminal is shown
@@ -2171,7 +2221,7 @@ function App() {
             if (!usingAccountBrowser && tabsBeforeLogin.current === activeRef.current) setManagementPage("claude-accounts");
             tabsBeforeLogin.current = "";
           }
-          const all = [
+          const listed = [
             ...b.tabs,
             ...t.filter(item => !item.background_login).map((item) => ({
               ...item,
@@ -2181,12 +2231,20 @@ function App() {
               kind: "terminal",
             })),
           ];
+          // The page the user reads or waits in stays: an ended terminal is
+          // kept, or gives its place to its session's new one.
+          const before = receivedScope === terminalTabsScopeRef.current ? layoutTabsRef.current : [];
+          const successors = terminalSuccessors(before, listed);
+          const all = [...listed, ...remainingTerminals(before, listed, keptTerminals.current, successors)];
+          const shownID = successors.get(activeRef.current) || activeRef.current;
+          notificationViewRef.current.takePlaces(successors);
           // The legacy client-wide tab remains the fallback when the environment
           // has no saved selection or its saved tab no longer exists.
           const restoredTab = receivedScope && receivedScope !== terminalTabsScopeRef.current
             ? savedLayoutTab(receivedScope, all) : "";
           terminalTabsScopeRef.current = receivedScope;
-          setTabs((previous) => mergeTabs(previous, all.filter(tab => !closingHidden(tab.id))));
+          const arrived = listed.filter(tab => [...successors.values()].includes(tab.id));
+          setTabs((previous) => mergeTabs(arrived.reduce(withTerminal, previous), all.filter(tab => !closingHidden(tab.id))));
           setTerminalTabsScope(receivedScope);
           if (b.tabs.some(t => t.login && t.id === b.active) && !browserIds.current.has(b.active)) setManagementPage("");
           if (!browserDismissed.current && initialized.current && b.active && b.active !== activeRef.current && !browserIds.current.has(b.active)) {
@@ -2197,13 +2255,13 @@ function App() {
             setLayout({ active: restoredTab });
           } else if (
             !activeRef.current ||
-            !all.some((item) => item.id === activeRef.current) ||
+            !all.some((item) => item.id === shownID) ||
             (!browserDismissed.current && initialized.current &&
               b.active &&
               !browserIds.current.has(b.active))
           ) {
             // Let split reconciliation promote the remaining pane on close.
-            const activeExists = all.some(item => item.id === activeRef.current);
+            const activeExists = all.some(item => item.id === shownID);
             const splitGroup = terminalGroupsRef.current.find(tree => containsPane(tree, activeRef.current));
             const waitForNeighbor = splitGroup && adjacentTerminal(splitGroup, activeRef.current,
               new Set(t.map(item => "terminal:" + item.id)));
@@ -2319,6 +2377,7 @@ function App() {
     layout,
     tabs,
     select,
+    takePlaces,
     accountDesktops,
     showLoginTab,
     showBrowserFailure,
