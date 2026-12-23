@@ -103,3 +103,41 @@ func TestCageSetupWithoutDataDownloadsAsBefore(t *testing.T) {
 		t.Fatalf("guest commands %q, output %s", commands, te.out())
 	}
 }
+
+// An installation that began from the full package can go on without it, as
+// after an update of the application. APT must then not stay on the copied
+// repositories, which lack what a newer version installs.
+func TestCageSetupResumedWithoutTheDataLeavesItsRepositories(t *testing.T) {
+	t.Setenv("CLAUDE_CAGE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	te := newTestEnv(t, vmtest.New())
+	run := func(data string, status int) string {
+		t.Helper()
+		t.Setenv(offlinepack.DataEnv, data)
+		script := ""
+		te.fake.ShellFunc = func(_ string, o vm.ShellOpts) int {
+			b, _ := io.ReadAll(o.Stdin)
+			if strings.Contains(string(b), "AGENT_VM_INSTALL_PYTHON=") {
+				script = string(b)
+				return status
+			}
+			return 0
+		}
+		if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != status {
+			t.Fatalf("exit status %d, want %d: %s", code, status, te.out())
+		}
+		return script
+	}
+	data := offlineDataDir(t, "deb file:/x trixie main\n")
+	for range 2 {
+		if strings.Contains(run(data, 1), offlinepack.LeaveScript) {
+			t.Fatal("an installation from the data gives its repositories up")
+		}
+	}
+	// Before the preparation, which uses APT.
+	if script := run(t.TempDir(), 0); !strings.HasPrefix(script, offlinepack.LeaveScript+"set -e\n") {
+		t.Fatalf("the resumed installation keeps APT on the copied repositories:\n%.300s", script)
+	}
+	if strings.Contains(run(t.TempDir(), 0), offlinepack.LeaveScript) {
+		t.Fatal("a new installation cleans up after one that was not there")
+	}
+}
