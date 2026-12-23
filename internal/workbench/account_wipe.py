@@ -47,14 +47,13 @@ CLAUDE_CONFIG_KEYS = ("oauthAccount", "primaryApiKey")
 # In ~/.codex: the ChatGPT or API sign-in, those of MCP servers, and the
 # encrypted store used instead of either.
 CODEX_SIGN_IN = ("auth.json", ".credentials.json", "secrets")
-# Parts of the names of the files Antigravity and the Gemini command line keep
-# sign-ins, keys and paired remote devices in; what they write before replacing
-# such a file has its name in it too.
-GOOGLE_SIGN_IN = (
-    "oauth-token", "oauth_token", "oauth_creds", "google_accounts", "gemini-credentials",
-    "plugin-secrets", "byok-secrets", "credential-user-scope",
-    "remote_control_mesh_identity", "remote_control_host_identity",
-)
+# The files Antigravity and the Gemini command line keep sign-ins, keys and
+# paired remote devices in, and what they write before replacing one.
+GOOGLE_SIGN_IN = re.compile(
+    r"([\w-]+-oauth-token(-[\w-]+)?"
+    r"|(mcp_oauth_tokens|mcp-oauth-tokens(-v\d+)?|a2a-oauth-tokens|oauth_creds|google_accounts|gemini-credentials"
+    r"|plugin-secrets|byok-secrets|remote_control_mesh_identity|remote_control_host_identity)\.json([.-].*)?"
+    r"|credential-user-scope(-\d+)?)\Z")
 # In a Firefox profile. It keeps session cookies with its open tabs
 # (sessionstore), and local storage by site (storage).
 FIREFOX_SIGN_IN = (
@@ -62,9 +61,11 @@ FIREFOX_SIGN_IN = (
     "signedInUser.json", "credentialstate.sqlite", "webappsstore.sqlite", "sessionstore.jsonlz4", "sessionstore-backups",
     "storage/ls-archive.sqlite", "storage/private", "storage/temporary",
 )
-# Command lines that write their sign-in back while they run.
+# Command lines that write their sign-in back while they run, and the packages
+# of those that are scripts.
 SIGN_IN_WRITERS = ("claude", "codex", "gemini", "agy")
-SIGN_IN_WRITER_PACKAGES = (b"@anthropic-ai/claude-code/", b"@openai/codex/", b"@google/gemini-cli/")
+SIGN_IN_WRITER_PACKAGES = ("@anthropic-ai/claude-code/", "@openai/codex/", "@google/gemini-cli/")
+SCRIPT_RUNNERS = ("node", "nodejs", "bun")
 
 
 def inside(path: Path, root: Path) -> bool:
@@ -79,7 +80,7 @@ def inside(path: Path, root: Path) -> bool:
         try:
             if stat.S_ISLNK(current.lstat().st_mode):
                 return False
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             return True
     return True
 
@@ -89,7 +90,7 @@ def remove(path: Path, root: Path, removed: list):
         return
     try:
         info = path.lstat()
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return
     if stat.S_ISDIR(info.st_mode):
         shutil.rmtree(path)
@@ -194,8 +195,15 @@ def clear_google_files(root: Path, base: Path, removed: list):
     if not root.is_dir() or not inside(root, base):
         return
     for folder in list(walk_dirs(root, 1)):
-        for path in sorted(folder.iterdir()):
-            if any(part in path.name for part in GOOGLE_SIGN_IN) and not path.is_dir():
+        try:
+            paths = sorted(folder.iterdir())
+        except OSError:
+            # Gone by now, or a mount of the user's that root cannot read.
+            if folder == root:
+                raise
+            continue
+        for path in paths:
+            if GOOGLE_SIGN_IN.match(path.name) and not path.is_dir():
                 remove(path, base, removed)
 
 
@@ -221,7 +229,8 @@ def clear_firefox(root: Path, base: Path, removed: list):
         sites = profile / "storage" / "default"
         if sites.is_dir() and inside(sites, base):
             for site in sorted(sites.iterdir()):
-                # Extensions keep their settings, as in the other browsers.
+                # Extensions keep their settings here; Chromium has those in a
+                # folder of their own.
                 if not site.name.startswith("moz-extension+++"):
                     remove(site, base, removed)
 
@@ -308,7 +317,7 @@ def wait_for_openings(home: Path):
         if not inside(lock, home):
             continue
         try:
-            handle = os.open(lock, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            handle = os.open(lock, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         except OSError:
             continue
         try:
@@ -335,6 +344,18 @@ def stop_services():
     subprocess.run(["systemctl", "stop", *units], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
 
 
+def writes_sign_in(comm: str, cmdline: bytes) -> bool:
+    """A command line is told by its program, or by the script a runner was
+    given: npm's link in a bin folder or the file in the package."""
+    if comm in SIGN_IN_WRITERS:
+        return True
+    words = cmdline.decode("utf-8", errors="replace").split("\0")
+    program = words[0]
+    if os.path.basename(program) in SCRIPT_RUNNERS:
+        program = next((word for word in words[1:] if word and not word.startswith("-")), "")
+    return os.path.basename(program) in SIGN_IN_WRITERS or any(package in program for package in SIGN_IN_WRITER_PACKAGES)
+
+
 def stop_sign_in_writers(home: Path):
     """The environment user's command lines that write their sign-in back."""
     try:
@@ -354,7 +375,7 @@ def stop_sign_in_writers(home: Path):
             cmdline = (proc / "cmdline").read_bytes()
         except OSError:
             continue
-        if comm in SIGN_IN_WRITERS or any(package in cmdline for package in SIGN_IN_WRITER_PACKAGES):
+        if writes_sign_in(comm, cmdline):
             pids.append(int(name))
     for pid in pids:
         try:

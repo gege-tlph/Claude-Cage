@@ -967,24 +967,53 @@ func TestUnfinishedDeletionTakesOnlyTheCopiesOfTheTime(t *testing.T) {
 }
 
 // A former storage folder that cannot be told to be this environment's is
-// named; the rest is deleted and no later start tries again.
+// named; the rest is deleted and no later start tries again. The container
+// that also stays is named with it.
 func TestDeleteAllNamesTheStorageItLeaves(t *testing.T) {
+	for _, container := range []bool{false, true} {
+		s, _ := accountResetServer(t)
+		if container {
+			containerProfileForTest(t, s, &fakeArchivedContainers{present: map[string]bool{}, current: true})
+			s.exe = os.Args[0]
+			t.Setenv("CAGE_TEST_STOP_CALLS", filepath.Join(t.TempDir(), "calls"))
+		}
+		custom := filepath.Join(t.TempDir(), "CageData")
+		disk := filepath.Join(custom, "state", "lima", "old", "diffdisk")
+		writeFileForTest(t, disk, "whose")
+		archive := filepath.Join(s.profile, "state-reset-20260101-000000")
+		writeFileForTest(t, filepath.Join(archive, "state", "lima", "old", "diffdisk"), "old environment")
+		if err := writePrivate(filepath.Join(archive, "environment-storage.json"), map[string]string{"directory": custom, "id": strings.Repeat("b", 32)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := deleteAllForTest(t, s); err == nil || !strings.Contains(err.Error(), custom) || strings.Contains(err.Error(), "容器工具") != container {
+			t.Fatalf("container %v: what stays is not named: %v", container, err)
+		}
+		wantPathsForTest(t, "after the deletion", true, []string{disk})
+		wantPathsForTest(t, "after the deletion", false, []string{filepath.Join(archive, "state")})
+		if s.loadAccountWipe() != nil {
+			t.Errorf("still on record: %+v", s.loadAccountWipe())
+		}
+		restartedForTest(t, s, false)
+	}
+}
+
+// A copy that a link made by hand put into use again is the new account's
+// environment by the time the deletion goes on.
+func TestUnfinishedDeletionLeavesACopyInUse(t *testing.T) {
 	s, _ := accountResetServer(t)
-	custom := filepath.Join(t.TempDir(), "CageData")
-	disk := filepath.Join(custom, "state", "lima", "old", "diffdisk")
-	writeFileForTest(t, disk, "whose")
-	archive := filepath.Join(s.profile, "state-reset-20260101-000000")
-	writeFileForTest(t, filepath.Join(archive, "state", "lima", "old", "diffdisk"), "old environment")
-	if err := writePrivate(filepath.Join(archive, "environment-storage.json"), map[string]string{"directory": custom, "id": strings.Repeat("b", 32)}); err != nil {
+	kept := filepath.Join(s.profile, "state-reset-20260101-000001", "state")
+	writeFileForTest(t, filepath.Join(kept, "lima", "vm", "diffdisk"), "environment")
+	if err := os.RemoveAll(filepath.Join(s.profile, "state")); err != nil {
 		t.Fatal(err)
 	}
-	if err := deleteAllForTest(t, s); err == nil || !strings.Contains(err.Error(), custom) {
-		t.Fatalf("the folder that stays is not named: %v", err)
+	linkFolderForTest(t, kept, filepath.Join(s.profile, "state"))
+	s.accountWipeGuest = func(context.Context) error { return nil }
+	if err := s.deleteAccount(context.Background(), accountWipeAll); err != nil {
+		t.Fatal(err)
 	}
-	wantPathsForTest(t, "after the deletion", true, []string{disk})
-	wantPathsForTest(t, "after the deletion", false, []string{filepath.Join(archive, "state")})
-	if s.loadAccountWipe() != nil {
-		t.Errorf("still on record: %+v", s.loadAccountWipe())
+	owner := newOwnerForTest(t, s)
+	if job := restartedForTest(t, s, true); job.Error != "" {
+		t.Error(job.Error)
 	}
-	restartedForTest(t, s, false)
+	owner("after the start")
 }

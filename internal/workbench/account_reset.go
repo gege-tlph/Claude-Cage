@@ -867,8 +867,9 @@ func (s *Server) removeAccountData() error {
 		s.removeDeviceArchives(s.operationContext(), every),
 		removeSetAsideGuests(filepath.Join(s.profile, "state"), every),
 		s.removeSessionRecords())
-	left, err := cage.RemoveKeptStorage(s.profile, every, removeKeptState)
-	failures = append(failures, err)
+	copies, err := cage.KeptStorage(s.profile)
+	left, e := cage.RemoveKeptStorage(s.profile, copies, removeKeptState)
+	failures = append(failures, err, e)
 	// Copies of a damaged ferry.json may hold a session, the user and the
 	// device seed too (review 12-12 #4).
 	paths := make([]string, 0, len(accountDataFiles))
@@ -913,6 +914,9 @@ func (s *Server) removeAccountData() error {
 	}
 	if container {
 		// Not this application's to delete, so nothing is left to go on with.
+		if len(left) > 0 {
+			return usererror.Fail("删除全部数据", "原因是容器环境需在容器工具中删除，旧存储 "+strings.Join(left, "、")+" 也没有删除，其余数据已经删除", "在容器工具中删除该容器；确认旧存储是这个环境留下的旧数据，再手动删除", nil)
+		}
 		return usererror.Fail("删除全部数据", "原因是容器环境需在容器工具中删除，其余数据已经删除", "在容器工具中删除该容器", nil)
 	}
 	return storageLeft("删除全部数据", left)
@@ -924,7 +928,7 @@ func storageLeft(lead string, left []string) error {
 	if len(left) == 0 {
 		return nil
 	}
-	return usererror.Fail(lead, "原因是旧存储 "+strings.Join(left, "、")+" 的磁盘没有连接，或无法确认它属于这个环境，其余数据已经删除", "连接磁盘，确认文件夹里没有需要的文件后手动删除", nil)
+	return usererror.Fail(lead, "原因是旧存储 "+strings.Join(left, "、")+" 的磁盘没有连接、不允许删除，或那里不是这个环境的数据，其余数据已经删除", "需要清理时，先确认文件夹里是这个环境留下的旧数据，再手动删除", nil)
 }
 
 // accountDataStorage is why the environment's storage cannot be reached now,
@@ -979,7 +983,7 @@ func (s *Server) removeOldEnvironments() error {
 		}
 		archives := s.deviceResetArchivesRoot()
 		var err error
-		left, err = cage.RemoveKeptStorage(s.profile, func(name string) bool { return slices.Contains(wipe.OldEnvironments, name) }, removeKeptState)
+		left, err = cage.RemoveKeptStorage(s.profile, wipe.OldEnvironments, removeKeptState)
 		if err = errors.Join(err,
 			s.removeDeviceArchives(s.operationContext(), then(filepath.Base(archives))),
 			removeSetAsideGuests(filepath.Join(s.profile, "state"), then(removedGuestsDir))); err != nil {

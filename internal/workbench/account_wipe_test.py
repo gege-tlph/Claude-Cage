@@ -132,7 +132,8 @@ class AccountWipeTest(unittest.TestCase):
         kept = [
             ".codex/config.toml", ".codex/sessions/2026/12/24/rollout.jsonl", ".codex/history.jsonl", ".config/Codex/settings.json",
             ".gemini/settings.json", ".gemini/config/config.json", ".gemini/antigravity/conversations/1.pb",
-            ".gemini/antigravity/brain/1/oauth-token-notes.md", ".gemini/antigravity-browser-profile/Default/Bookmarks",
+            ".gemini/antigravity/brain/1/oauth-token-notes.md", ".gemini/commands/refresh-oauth-token.toml", ".gemini/agents/oauth_token-reviewer.md",
+            ".gemini/policies/plugin-secrets-deny.toml", ".gemini/how-google_accounts-work.md", ".gemini/antigravity-browser-profile/Default/Bookmarks",
             ".config/Antigravity/app_storage.json", ".config/google-chrome/Default/Bookmarks", ".config/google-chrome/Default/History",
             ".config/google-chrome/Default/Local Extension Settings/a/000003.log", ".config/other-app/auth.json",
         ]
@@ -151,28 +152,58 @@ class AccountWipeTest(unittest.TestCase):
         self.assertEqual([path for path in gone if os.path.lexists(w / path)], [])
         self.assertEqual([path for path in kept if not (w / path).is_file()], [])
 
-    def test_the_command_lines_that_write_a_sign_in_back_end(self):
-        proc = Path(self.temp.name) / "proc"
-        for pid, (comm, cmdline) in {
-            "11": ("claude", b"claude"), "12": ("codex", b"codex\0resume"), "13": ("node", b"node\0/usr/lib/node_modules/@google/gemini-cli/dist/index.js"),
-            "14": ("bash", b"bash"), "15": ("node", b"node\0server.js"),
-        }.items():
-            write(proc / pid / "comm", comm + "\n")
-            (proc / pid / "cmdline").write_bytes(cmdline)
-        ended = []
+    def test_a_file_in_place_of_a_folder_stops_nothing(self):
+        w = self.work
+        write(w / ".codex")
+        write(w / ".gemini" / "antigravity-browser-profile")
+        write(w / ".mozilla" / "firefox" / "a.default" / "prefs.js")
+        write(w / ".mozilla" / "firefox" / "a.default" / "storage")
+        write(w / ".config" / "google-chrome" / "Default" / "Preferences", "{}")
+        write(w / ".config" / "google-chrome" / "Default" / "Network")
+        write(self.browser / "LoginProfiles" / "acct" / "cookies.json")
+        lstat = Path.lstat
 
-        def end(pid, _signal):
-            ended.append(pid)
-            for name in ("comm", "cmdline"):
-                (proc / str(pid) / name).unlink()
-            (proc / str(pid)).rmdir()
+        def linux_lstat(path):
+            # Below a file Linux says ENOTDIR, where Windows says ENOENT.
+            if any(parent.is_file() for parent in path.parents):
+                raise NotADirectoryError(path)
+            return lstat(path)
 
-        real = Path
-        with mock.patch.object(account_wipe, "Path", side_effect=lambda first, *rest: real(proc if first == "/proc" else first, *rest)), \
-                mock.patch.object(account_wipe.os, "listdir", return_value=["11", "12", "13", "14", "15", "self"]), \
-                mock.patch.object(account_wipe.os, "kill", side_effect=end):
-            account_wipe.stop_sign_in_writers(self.work)
-        self.assertEqual(sorted(ended), [11, 12, 13])
+        with mock.patch.object(Path, "lstat", linux_lstat):
+            account_wipe.wipe(self.work, self.browser, live=False)
+        self.assertFalse((self.browser / "LoginProfiles").exists())
+
+    def test_a_folder_root_cannot_read_stops_nothing(self):
+        write(self.work / ".gemini" / "mounted" / "x")
+        write(self.work / ".gemini" / "oauth_creds.json")
+        iterdir = Path.iterdir
+
+        def refused(path):
+            if path.name == "mounted":
+                raise PermissionError(path)
+            return iterdir(path)
+
+        with mock.patch.object(Path, "iterdir", refused):
+            account_wipe.wipe(self.work, self.browser, live=False)
+        self.assertFalse((self.work / ".gemini" / "oauth_creds.json").exists())
+
+    def test_the_command_lines_that_write_a_sign_in_back(self):
+        for comm, words, ends in (
+            ("claude", ["claude"], True),
+            ("claude.exe", ["/usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe", "--continue"], True),
+            ("codex", ["/usr/lib/node_modules/@openai/codex/vendor/codex", "resume"], True),
+            ("node", ["node", "/usr/bin/codex"], True),
+            ("node", ["node", "--no-warnings=DEP0040", "/usr/local/bin/gemini"], True),
+            ("node-MainThread", ["/usr/bin/node", "/home/dev/.npm-global/bin/gemini"], True),
+            ("node", ["node", "/usr/lib/node_modules/@google/gemini-cli/dist/index.js"], True),
+            ("agy", ["agy"], True),
+            ("bash", ["bash"], False),
+            ("node", ["node", "server.js"], False),
+            ("vim", ["vim", "/home/dev/x/node_modules/@openai/codex/README.md"], False),
+            ("tail", ["tail", "-f", "/home/dev/claude"], False),
+            ("", [""], False),
+        ):
+            self.assertEqual(account_wipe.writes_sign_in(comm, "\0".join(words + [""]).encode()), ends, words)
 
     def test_an_opening_under_way_ends_before_the_services_stop(self):
         write(self.work / ".local" / "share" / "desktop-apps" / ("1" * 24) / "launch.lock", "")
