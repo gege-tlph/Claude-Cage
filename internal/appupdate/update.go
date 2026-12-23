@@ -642,6 +642,11 @@ func download(ctx context.Context, client *http.Client, a asset, digest, path st
 			return err
 		}
 		if stalled && err != nil {
+			if resp != nil {
+				if route, ok := resp.Body.(*routeBody); ok {
+					route.stalled()
+				}
+			}
 			err = downloadFailure("原因是长时间没有收到数据（已下载的部分保留，重试时续传）", "重试更新")
 		}
 		last = err

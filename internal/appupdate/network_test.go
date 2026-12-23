@@ -423,3 +423,76 @@ func TestPluginMarketClientTakesTheUpdateRoute(t *testing.T) {
 		t.Fatalf("managed=%d err=%v", managed.Load(), err)
 	}
 }
+
+// A route that answers but then delivers nothing gives way to the next one,
+// which goes on from the bytes already stored. When no other route is left,
+// the first has another turn.
+func TestStalledTransferMovesToTheNextRoute(t *testing.T) {
+	const all = -1
+	for name, tc := range map[string]struct {
+		relay, host, managed []int // bytes per request before the transfer stops; none: no such route
+		want                 string
+	}{
+		"relay without data":        {relay: []int{0}, host: []int{all}, want: "relay ,host "},
+		"relay stops partway":       {relay: []int{100}, host: []int{all}, want: "relay ,host bytes=100-"},
+		"then the host too":         {relay: []int{100}, host: []int{50}, managed: []int{all}, want: "relay ,host bytes=100-,managed bytes=150-"},
+		"every route once":          {relay: []int{100, all}, host: []int{50}, managed: []int{50}, want: "relay ,host bytes=100-,managed bytes=150-,relay bytes=200-"},
+		"host alone":                {host: []int{100, all}, want: "host ,host bytes=100-"},
+		"relay and host, no others": {relay: []int{100, all}, host: []int{50}, want: "relay ,host bytes=100-,relay bytes=150-"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, content, digest, path := resumeFixture(t)
+			stall := downloadStall
+			downloadStall = 50 * time.Millisecond
+			t.Cleanup(func() { downloadStall = stall })
+			var asked []string
+			route := func(name string, served []int) http.RoundTripper {
+				source := &rangeSource{content: content, limit: func(n int) int { return served[n] }, hang: func(n int) bool { return served[n] != all }}
+				return roundTrip(func(r *http.Request) (*http.Response, error) {
+					asked = append(asked, name+" "+r.Header.Get("Range"))
+					return source.RoundTrip(r)
+				})
+			}
+			open := func(name string, served []int) func(context.Context) (*http.Client, error) {
+				return func(context.Context) (*http.Client, error) {
+					if len(served) == 0 {
+						return nil, errNoRelay
+					}
+					return &http.Client{Transport: route(name, served)}, nil
+				}
+			}
+			client := updateHTTPClient(&updateTransport{hostTimeout: time.Second,
+				openRelay: open("relay", tc.relay), host: route("host", tc.host), openManaged: open("managed", tc.managed)})
+			if err := download(context.Background(), client, a, digest, path, func(int64) {}, func() {}); err != nil {
+				t.Fatalf("%v after %q", err, asked)
+			}
+			if got, _ := os.ReadFile(path); string(got) != content {
+				t.Fatal("the archive differs")
+			}
+			if got := strings.Join(asked, ","); got != tc.want {
+				t.Fatalf("asked %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Neither a lost connection nor a pause says anything about the route.
+func TestOnlyAStallLeavesTheRoute(t *testing.T) {
+	a, content, digest, path := resumeFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	relay := &rangeSource{content: content, limit: func(int) int { return 100 }, hang: func(n int) bool { return n == 2 }}
+	tr := &updateTransport{hostTimeout: time.Second,
+		openRelay: func(context.Context) (*http.Client, error) { return &http.Client{Transport: relay}, nil },
+		host: roundTrip(func(*http.Request) (*http.Response, error) {
+			t.Error("the host was asked")
+			return nil, errors.New("unexpected")
+		}),
+		openManaged: func(context.Context) (*http.Client, error) { return nil, errNoRelay },
+	}
+	time.AfterFunc(100*time.Millisecond, cancel)
+	err := download(ctx, updateHTTPClient(tr), a, digest, path, func(int64) {}, func() {})
+	if err == nil || !strings.Contains(err.Error(), "已取消") || len(relay.requests) != 3 || tr.relayStalled.Load() {
+		t.Fatalf("err=%v, requests %q, left the relay: %v", err, relay.requests, tr.relayStalled.Load())
+	}
+}
