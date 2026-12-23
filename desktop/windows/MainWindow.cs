@@ -210,10 +210,7 @@ internal sealed class MainWindow : Form
         };
         FormClosing += (_, e) => {
             SaveWindowPlacement();
-            // A pending update being completed keeps running behind the
-            // tray: closing would end the backend in the middle of it. So does
-            // the first start of a new version, which its update waits for.
-            if (!allowQuit && (completingUpdate || starting && updater.ConfirmationSettling || web.Visible && !webFailed) && e.CloseReason is not (CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing)) { e.Cancel = true; Hide(); }
+            if (updater.ClosesToTray(allowQuit, completingUpdate, starting, pageShown: web.Visible && !webFailed, forced: e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing)) { e.Cancel = true; Hide(); }
         };
         FormClosed += (_, _) => {
             lifetime.Cancel(); updater.Dispose(); tray.Dispose(); trayMenu.Dispose(); web.Dispose();

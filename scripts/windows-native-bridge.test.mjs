@@ -47,6 +47,18 @@ test('the tray opens the release page of 关于, with or without the workbench',
   assert.doesNotMatch(source, /updateTrayItem\.Enabled/);
 });
 
+test('leaving the first start of an update waits for its confirmation', () => {
+  // Closing the window: the rule is AppUpdater.ClosesToTray, tested there.
+  const closing = source.match(/^ {8}FormClosing \+= [\s\S]*?^ {8}\};/m)?.[0] ?? '';
+  assert.match(closing, /if \(updater\.ClosesToTray\(allowQuit, completingUpdate, starting, pageShown: web\.Visible && !webFailed, forced: e\.CloseReason is CloseReason\.WindowsShutDown or CloseReason\.TaskManagerClosing\)\) \{ e\.Cancel = true; Hide\(\); \}/);
+  // Quitting from the tray or with Ctrl+Q: nothing closes the App before.
+  const quit = source.match(/^ {4}private async Task RequestQuit\(\)[\s\S]*?^ {4}\}/m)?.[0] ?? '';
+  const wait = quit.search(/if \(updater\.ConfirmationSettling\)\s*\{[^}]*?try \{ await updater\.ConfirmationSettled\(\(\) => retry\.Visible \|\| existing\.Visible, /);
+  assert.ok(wait > 0, 'RequestQuit does not wait for the confirmation');
+  assert.ok(wait < quit.indexOf('allowQuit = true'), 'RequestQuit can close the App before the confirmation');
+  assert.equal(source.match(/await RequestQuit\(\)|_ = RequestQuit\(\)/g)?.length, 2);
+});
+
 test('native file replies remain pending beyond four minutes and through the backend deadline', async () => {
   assert.ok(fileActions.length >= 10, 'fileActions not found in BridgeScript');
   for (const action of fileActions) {

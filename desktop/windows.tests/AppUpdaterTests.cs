@@ -456,12 +456,18 @@ internal static class AppUpdaterTests
                 var quit = starting.ConfirmationSettled(() => false, TimeSpan.FromSeconds(30), default);
                 await Task.Delay(300);
                 Check(!quit.IsCompleted, "a quit did not wait for the update's confirmation");
+                bool Hides(bool quitting = false, bool completingUpdate = false, bool atStart = false, bool pageShown = false, bool forced = false) => starting.ClosesToTray(quitting, completingUpdate, atStart, pageShown, forced);
+                Check(Hides(atStart: true) && Hides(completingUpdate: true) && Hides(pageShown: true), "closing the window ended an update's first start, its completion or a shown workbench");
+                // A start that failed waits for nothing; a quit and Windows
+                // closing the App always end it.
+                Check(!Hides() && !Hides(quitting: true, completingUpdate: true, atStart: true, pageShown: true) && !Hides(forced: true, completingUpdate: true, atStart: true, pageShown: true), "closing the window kept an App that has to end");
                 await starting.ConfirmationSettled(() => true, TimeSpan.FromSeconds(30), default).WaitAsync(TimeSpan.FromSeconds(5));
                 await starting.ConfirmationSettled(() => false, TimeSpan.FromMilliseconds(200), default).WaitAsync(TimeSpan.FromSeconds(5));
                 Check(starting.ConfirmationSettling, "the update was confirmed without its page");
                 starting.MarkReady();
                 await quit.WaitAsync(TimeSpan.FromSeconds(10));
                 Check(!starting.ConfirmationSettling, "a quit went on before the update helper could read the confirmation");
+                Check(!Hides(atStart: true), "a start with nothing left to confirm hid its window");
             }
             finally { Environment.SetEnvironmentVariable("CAGE_UPDATE_CONFIRMATION", null); }
             File.WriteAllText(Path.Combine(AppUpdater.Root, "last-result.json"), JsonSerializer.Serialize(new { success = false, message = "fixture failure" }));
