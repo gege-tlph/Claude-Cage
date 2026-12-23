@@ -456,13 +456,14 @@ export function SettingsPanel({
         // this click's draft still holds the old node's: saving it would bind
         // the old node's IPv4 to the new node (cage-ec 12-13). The settings are
         // saved on top of what is saved now: the new node's exit_policy, and
-        // what the user did not edit as the backend left it.
+        // what the user did not edit as the backend left it. Without what is
+        // saved now nothing is sent.
         if (changed) {
-          const saved = await api("/settings").catch(() => null);
-          if (saved) {
+          try {
+            const saved = await patient(api)("/settings");
             Object.assign(apply, { draft: draftOf(apply, saved), saved });
             rule = { exit_policy: saved.exit_policy };
-          }
+          } catch (error) { return { step: "settings", error }; }
         }
       }
       if (changed) {

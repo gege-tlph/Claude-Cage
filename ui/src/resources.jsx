@@ -5,6 +5,7 @@ import { useTranslation } from "./interface-language.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { resourceOutOfRange, resourceRestart } from "./settings-pending.mjs";
 import { keepReading, lastReading } from "./last-reading.mjs";
+import { patient } from "./failure-flows.mjs";
 
 // resourceNames names what the draft changes, for 「待应用：」.
 function resourceNames(draft, data, preallocate) {
@@ -82,7 +83,8 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
     setStarting(true);
     try {
       await api("/environment/resources", { allocation: draft });
-      const next = await api("/environment/resources");
+      // Stored: a moment without the backend now is waited out, no failure.
+      const next = await patient(api)("/environment/resources");
       setData(next);
       setDraft(allocationFrom(next));
       setError("");

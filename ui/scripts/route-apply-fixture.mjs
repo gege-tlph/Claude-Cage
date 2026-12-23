@@ -29,6 +29,13 @@ export async function open({ proxy = {}, settings = {}, status = {}, refuse = {}
     // How each job ends: "" as it should, else its error.
     fail: {},
     hold: null, // the kind of job kept running until release()
+    // The reads cut short (the backend out of reach) for a moment after a job
+    // of a kind has ended, or a request with this path was answered: longer
+    // than the page waits between two looks at the job. refuseReads: they are
+    // answered with an error instead.
+    cutAfter: {},
+    refuseReads: false,
+    cuts: [],
     proxy: {
       sources: [
         { id: "air", name: "旅行订阅", remote: true, interval_hours: 0, nodes: nodes(["洛杉矶 01", "洛杉矶 02", "伦敦 01", "东京 01"]) },
@@ -44,6 +51,8 @@ export async function open({ proxy = {}, settings = {}, status = {}, refuse = {}
       Object.assign(fixture.settings, { auto_timezone: true }, settings);
       let sequence = 0;
       const refused = (route, body, status = 409) => route.fulfill({ status, contentType: "text/plain; charset=utf-8", body });
+      let cut = [], cutUntil = 0;
+      const cutNow = (what) => { cut = b.cutAfter[what] || []; cutUntil = Date.now() + 1500; };
       const start = (kind, done, begin) => {
         if (fixture.status.job.running) jobs[fixture.status.job.id] = { ...fixture.status.job, running: false, canceled: true };
         const job = { id: `${kind}-${++sequence}`, kind, running: true, stage: kind, message: kind };
@@ -55,6 +64,7 @@ export async function open({ proxy = {}, settings = {}, status = {}, refuse = {}
           if (!error) done?.();
           jobs[job.id] = { ...job, running: false, error, stage: error ? kind + "失败" : "", ...(error ? { failure: { level: "error", lead: kind + "失败", reason: error } } : {}) };
           if (fixture.status.job.id === job.id) fixture.status.job = jobs[job.id];
+          cutNow(kind);
         };
         if (b.hold === kind) b.release = () => { b.hold = null; end(); }; else setTimeout(end, 350);
         return job;
@@ -120,9 +130,16 @@ export async function open({ proxy = {}, settings = {}, status = {}, refuse = {}
         if (b.answer) await b.answer;
         if (refuse["/environment/resources"]) return refused(route, refuse["/environment/resources"], 400);
         Object.assign(allocation, next);
+        cutNow("/environment/resources");
         return route.fulfill({ json: { ok: true } });
       });
       b.allocation = allocation;
+      await page.route("**/api/**", (route) => {
+        const path = new URL(route.request().url()).pathname.replace("/api", "");
+        if (route.request().method() !== "GET" || Date.now() > cutUntil || !cut.includes(path)) return route.fallback();
+        b.cuts.push(path);
+        return b.refuseReads ? refused(route, "读取失败", 500) : route.abort("connectionreset");
+      });
       await page.exposeFunction("dialogShown", (text) => dialogs.push(text));
     },
   });

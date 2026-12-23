@@ -1,6 +1,9 @@
-// 设置's 应用并重启 with the page left before it ends (route-apply-fixture.mjs):
+// 设置's 应用并重启 with the page left, or the backend out of reach for a
+// moment, before it ends (route-apply-fixture.mjs):
 //   the page opened again shows the user's changes over what the backend
 //   saved meanwhile, and nothing the user did not change waits afterwards;
+//   a read cut short after a step went in fails nothing, and the steps after
+//   it still run;
 //   a failure left on home goes with the next apply.
 import assert from "node:assert/strict";
 import { open, runScenes, until } from "./route-apply-fixture.mjs";
@@ -79,6 +82,54 @@ const scenes = {
       await b.close();
     }
   },
+  // The backend out of reach for a moment right after a step went in: that
+  // step is no failure, and what follows it still runs.
+  async "cut short after a step"() {
+    const quiet = async (b) => {
+      await b.page.waitForTimeout(900);
+      assert.equal(await b.page.locator(".failure-card").count(), 0, "a failure card");
+      assert.equal(await b.page.locator(".status-message.is-fail").count(), 0, "a failure in the status bar");
+    };
+    // The page left: the restart follows, also when the read is refused.
+    for (const refuseReads of [false, true]) {
+      const left = await open();
+      Object.assign(left, { cutAfter: { proxy: ["/proxy"] }, refuseReads });
+      await left.pick("伦敦 01");
+      await left.applyAndLeave();
+      await until(() => left.state.settings.timezone === "Europe/London", `the restart after the node, reads ${refuseReads ? "refused" : "cut short"}`);
+      assert.deepEqual([left.posts(), left.cuts.length > 0], [["/proxy/route", "/environment/restart"], true]);
+      await quiet(left);
+      await left.close();
+    }
+    // On the page, with a setting: the settings read after the node, and
+    // again before they are saved over the new node's rule.
+    const b = await open();
+    b.cutAfter = { proxy: ["/settings"], restart: ["/settings"] };
+    await b.pick("伦敦 01");
+    await b.openDNS();
+    await b.dns().fill("https://dns.example/dns-query");
+    await b.button.click();
+    await b.agree();
+    await until(() => b.posts().includes("/settings"), "the setting saved after the node and the restart");
+    assert.deepEqual(b.posts(), ["/proxy/route", "/environment/restart", "/settings"]);
+    assert.ok(b.cuts.length > 1, "nothing was cut short");
+    assert.equal(b.sent.at(-1).body.exit_policy.country_code, "GB", "the old node's rule saved for the new one");
+    await b.shut();
+    await quiet(b);
+    await b.close();
+    // 计算资源 stored, its read cut short: the node still goes in.
+    const c = await open();
+    c.cutAfter = { "/environment/resources": ["/environment/resources"] };
+    await c.openResources();
+    await c.cpus().fill("6");
+    await c.button.click();
+    await c.agree();
+    await until(() => c.restarts() === 1, "the restart after 计算资源");
+    assert.deepEqual([c.allocation.cpus, c.cuts.length > 0], [6, true]);
+    await c.shut();
+    await quiet(c);
+    await c.close();
+  },
   // A failure left on home goes with the next apply, also one without a job.
   async "applied again after a failure"() {
     const b = await open({ refuse: { "/environment/resources": "磁盘空间不足" } });
@@ -109,4 +160,4 @@ const scenes = {
   },
 };
 
-await runScenes(scenes, "route apply left: a page opened again shows only the user's own changes, the next apply takes an old failure away.");
+await runScenes(scenes, "route apply left: a page opened again shows only the user's own changes, a read cut short fails no step, the next apply takes an old failure away.");
