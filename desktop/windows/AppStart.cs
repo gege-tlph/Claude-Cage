@@ -10,7 +10,8 @@ internal enum StartStep
     Open,
     // As Open, once a helper that shows no window of its own is done.
     OpenAfterUpdate,
-    // The installation was left halfway: repaired first (InstallationRecovery).
+    // The installation was left halfway, or a program of it is gone: it is
+    // repaired first, or the user learns what to do (InstallationRecovery).
     Repair,
     // Another program works on the installation, and its window came forward
     // when it has one.
@@ -22,7 +23,7 @@ internal enum StartStep
 // What a start sees of other programs and of its installation folder; tests
 // put their own here.
 internal sealed record StartProbes(Func<bool> BringForward, Func<bool> Locked, Func<string?> Helper, Func<string, bool> Legacy,
-    Func<bool> RollingBack, Func<bool> Pending, Func<bool> Abandoned)
+    Func<bool> RollingBack, Func<bool> Pending, Func<bool> Damaged, Func<bool> Abandoned)
 {
     public static StartProbes Real(string target, string instanceKey) => new(
         () => UpdateProgress.BringForward(instanceKey),
@@ -30,6 +31,7 @@ internal sealed record StartProbes(Func<bool> BringForward, Func<bool> Locked, F
         UpdateWait.RunningHelper, UpdateWait.Legacy,
         () => UpdateWait.RollingBack(target),
         () => UpdateRecovery.Pending(target),
+        () => UpdateRecovery.Missing(target) != null,
         () => InstallationRecovery.Abandoned(target, TimeSpan.FromSeconds(3)));
 }
 
@@ -52,7 +54,7 @@ internal static class AppStart
             see.BringForward();
             return StartStep.Done;
         }
-        if (by is StartedBy.User or StartedBy.Repair && see.Pending()) return StartStep.Repair;
+        if (by is StartedBy.User or StartedBy.Repair && (see.Pending() || see.Damaged())) return StartStep.Repair;
         return helper != null && see.Legacy(helper) ? StartStep.OpenAfterUpdate : StartStep.Open;
     }
 }

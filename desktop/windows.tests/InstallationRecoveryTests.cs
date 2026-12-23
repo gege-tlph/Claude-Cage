@@ -266,6 +266,18 @@ internal static class InstallationRecoveryTests
         Check(await InstallationRecovery.Repair(target, Host(view, _ => opened++)) == 1 && opened == 2, "a damaged App was opened");
         Check(offered == (false, true) && view.Asked[0].Contains(@"resources", StringComparison.Ordinal), "a damaged App does not lead to a new installation: " + string.Join(" ", view.Asked));
         Check(!UpdateRecovery.Pending(target) && File.Exists(Path.Combine(target, "my project", "work.txt")), "a damaged App blocks its new installation or cost a project");
+
+        // Opened again there is no record any more, or the repair leaves no
+        // Cage.exe: the window still says what to do instead of an App that
+        // cannot open.
+        foreach (var gone in new[] { @"resources\cage.exe", "Cage.exe" })
+        {
+            File.Delete(Path.Combine(target, gone));
+            offered = (true, false);
+            Check(await InstallationRecovery.Run(target, "0", "0", Host(view, _ => opened++)) == 1 && opened == 2 && offered == (false, true), $"without {gone} the App was opened");
+            Check(view.Asked[^1].Contains(Path.Combine(target, gone), StringComparison.Ordinal), "the missing program is not named: " + view.Asked[^1]);
+            File.WriteAllText(Path.Combine(target, @"resources\cage.exe"), "backend");
+        }
     }
 
     // The update helper itself, when its installer was ended or failed.

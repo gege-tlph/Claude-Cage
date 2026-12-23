@@ -61,6 +61,10 @@ internal static class UpdateRecovery
     public static string Record(string target) => target + ".cage-installation.json";
     public static bool Pending(string target) => File.Exists(Record(target)) || File.Exists(Record(target) + ".prepared");
 
+    // A program that the App cannot open without, when it is not there.
+    public static string? Missing(string target) =>
+        new[] { Path.Combine(target, "Cage.exe"), BackendPath(target) }.FirstOrDefault(path => !File.Exists(path));
+
     // The installer registers a version last: one that was interrupted, or
     // undone, left another. Only an entry of this very folder is changed.
     public static void RegisterVersion(string target, IAppRegistration registration)

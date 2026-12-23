@@ -109,7 +109,7 @@ internal static class InstallationRecovery
     // In the copy, once the program that started it has let go of Cage.exe.
     public static async Task<int> Run(string target, string parent, string started, RecoveryHost host)
     {
-        if (!Path.IsPathFullyQualified(target) || !File.Exists(Path.Combine(target, "Cage.exe"))) return 2;
+        if (!Path.IsPathFullyQualified(target)) return 2;
         if (int.TryParse(parent, out var id) && long.TryParse(started, out var ticks))
             try
             {
@@ -136,6 +136,9 @@ internal static class InstallationRecovery
                 while (true)
                 {
                     var settled = await UpdateInstaller.SettleInterrupted(target);
+                    // The App would not open, or come straight back here.
+                    if (settled.Repaired && UpdateRecovery.Missing(target) is { } missing) settled = new Settled("damaged", missing);
+                    else if (settled.Repaired && UpdateRecovery.Pending(target)) settled = new Settled("failed", UpdateRecovery.Record(target));
                     if (settled.Repaired)
                     {
                         // The installed version, as the App shows it at its start.
