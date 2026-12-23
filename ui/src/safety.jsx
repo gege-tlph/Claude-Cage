@@ -157,7 +157,7 @@ export function SafetyPanel({
           )}
           {/* While the network is paused another operation is no check of it:
               the button waits for that one. */}
-          <ActionButton className="primary" phase={busy && !network.paused ? "busy" : resumePhase === "done" ? "done" : "idle"}
+          <ActionButton once className="primary" phase={busy && !network.paused ? "busy" : resumePhase === "done" ? "done" : "idle"}
             icon={network.paused || resumePhase !== "idle" ? <Play size={15} /> : <ShieldCheck size={15} />} busyLabel={tr("检查进行中")}
             disabled={busy && network.paused} title={busy && network.paused ? tr("另一个操作仍在进行") : undefined} onClick={run}>
             {network.paused
