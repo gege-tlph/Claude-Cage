@@ -34,6 +34,14 @@ Function .onInit
   FileOpen $0 "${REPORT}" w
   FileWrite $0 "$CageInstallDirectory|$DesktopShortcut|$StartMenuShortcuts|$UpdateMode|$DiagnosticFile|$CageOptionError"
   FileClose $0
+  ; Whether an uninstaller owns the shortcuts and the registration.
+  !insertmacro SameInstallFolder "D:\Cage" "d:\cage\" $1
+  !insertmacro SameInstallFolder "D:\Cage" "E:\Cage" $2
+  !insertmacro SameInstallFolder "D:\Cage" "D:\Cage 2" $3
+  !insertmacro SameInstallFolder "" "D:\Cage" $4
+  FileOpen $0 "${REPORT}.folders" w
+  FileWrite $0 "$1$2$3$4"
+  FileClose $0
   ${If} $CageOptionError != ""
     SetErrorLevel 2
     Quit
@@ -74,6 +82,7 @@ SectionEnd
         Check-InstallerOptions '/S' 0 '^\\|1\\|1\\|0\\|\\|$'
         if ((Get-Content -LiteralPath "$report.directory" -Raw) -ne 'fallback') { throw 'Unwritable preferred drive was selected.' }
     } finally { Set-Acl -LiteralPath $preferred -AclObject $acl }
+    if ((Get-Content -LiteralPath "$report.folders" -Raw) -ne '1000') { throw "Installation folders were compared wrongly: $(Get-Content -LiteralPath "$report.folders" -Raw)" }
     Write-Host 'Windows installer argument and default-directory tests passed.'
 
     # An interrupted installation at the start of the installer: the real

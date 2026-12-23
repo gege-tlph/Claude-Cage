@@ -83,6 +83,8 @@ Var TrustPublisher
 Var PublisherChecked
 Var InstallationMutex
 Var TransactionRecord
+; Where the App was registered before this installation.
+Var PreviousLocation
 Var UninstallManifest
 Var InstallPhase
 Var InstallOutcome
@@ -1115,6 +1117,7 @@ Section "Cage" Main
     ${EndIf}
   ${EndIf}
   !insertmacro InstallPhase "registering_installation"
+  ReadRegStr $PreviousLocation HKCU "${UNINSTALL_KEY}" "InstallLocation"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Cage lite"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Cage lite contributors"
@@ -1166,6 +1169,14 @@ Section "Cage" Main
   ; its type (REG_EXPAND_SZ) and any length survive. A failure leaves the
   ; installation as it is.
   !insertmacro InstallPhase "adding_user_path"
+  !insertmacro SameInstallFolder "$PreviousLocation" "$INSTDIR" $0
+  ${If} $PreviousLocation != ""
+  ${AndIf} $0 != 1
+    ; Installed into another folder than before: the entry of the old folder
+    ; comes first in PATH and would keep running the old version.
+    nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\resources\cage.exe" user-path remove "$PreviousLocation\resources"'
+    Pop $0
+  ${EndIf}
   nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\resources\cage.exe" user-path add "$INSTDIR\resources"'
   Pop $0
   ${If} $0 != 0
@@ -1270,11 +1281,18 @@ Section "Uninstall"
     Abort "$(CageSetupDetail15)"
   ${EndIf}
   !insertmacro UninstallPhase "removing_shortcuts_and_registration"
-  Delete "$DESKTOP\Cage.lnk"
-  Delete "$SMPROGRAMS\Cage\Cage.lnk"
-  Delete "$SMPROGRAMS\Cage\Uninstall Cage.lnk"
-  RMDir "$SMPROGRAMS\Cage"
-  DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  ; After an installation into another folder the shortcuts and the entry in
+  ; Windows' list of apps lead there, not to this older copy.
+  ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+  !insertmacro SameInstallFolder "$0" "$INSTDIR" $1
+  ${If} $0 == ""
+  ${OrIf} $1 == 1
+    Delete "$DESKTOP\Cage.lnk"
+    Delete "$SMPROGRAMS\Cage\Cage.lnk"
+    Delete "$SMPROGRAMS\Cage\Uninstall Cage.lnk"
+    RMDir "$SMPROGRAMS\Cage"
+    DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  ${EndIf}
   !insertmacro UninstallPhase "removing_install_directory"
   RMDir "$INSTDIR"
 SectionEnd

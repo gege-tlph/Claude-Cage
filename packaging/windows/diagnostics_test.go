@@ -529,3 +529,23 @@ func TestInterruptedInstallationIsRepairedFirst(t *testing.T) {
 		}
 	}
 }
+
+// Installing into another folder left the old one's PATH entry in front, and
+// the old folder's uninstaller deleted the new installation's shortcuts and
+// its entry in Windows' list of apps.
+func TestMovedInstallationKeepsItsRegistration(t *testing.T) {
+	source, err := os.ReadFile("Cage.nsi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	orderOf(t, sectionBody(t, text, `Section "Cage" Main`), "installing into another folder",
+		`ReadRegStr $PreviousLocation HKCU "${UNINSTALL_KEY}" "InstallLocation"`, `WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"`,
+		`!insertmacro SameInstallFolder "$PreviousLocation" "$INSTDIR" $0`, `user-path remove "$PreviousLocation\resources"`, `user-path add "$INSTDIR\resources"`)
+	orderOf(t, sectionBody(t, text, `Section "Uninstall"`), "uninstalling an older copy", "-Operation uninstall ",
+		`ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"`, `!insertmacro SameInstallFolder "$0" "$INSTDIR" $1`, `${If} $0 == ""`, "${OrIf} $1 == 1",
+		`Delete "$DESKTOP\Cage.lnk"`, `DeleteRegKey HKCU "${UNINSTALL_KEY}"`, "${EndIf}", `RMDir "$INSTDIR"`)
+	if strings.Count(text, "DeleteRegKey") != 1 {
+		t.Fatal("the registration is deleted in another place too")
+	}
+}
