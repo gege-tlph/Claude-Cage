@@ -108,6 +108,26 @@ internal static class AppUpdaterTests
                 if (!File.Exists(unrelated)) throw new Exception("an unrelated update file was deleted");
             }
             File.Delete(runningHelper); File.Delete(unrelated);
+            // The backup of an update that was cut off goes after a week, but
+            // not while a helper runs or an installation is unfinished.
+            var target = Path.Combine(root, "installed");
+            var backup = Path.Combine(AppUpdater.Root, "previous-" + Guid.NewGuid());
+            var other = Path.Combine(AppUpdater.Root, "previous-kept");
+            Directory.CreateDirectory(Path.Combine(backup, "resources")); File.WriteAllText(Path.Combine(backup, "resources", "cage.exe"), "fixture");
+            Directory.CreateDirectory(other);
+            var week = DateTime.UtcNow.AddDays(7);
+            foreach (var (blocker, now, kept) in new (string?, DateTime, bool)[] {
+                (null, week.AddMinutes(-10), true), (null, DateTime.UtcNow.AddDays(-30), true),
+                (target + ".cage-installation.json", week.AddMinutes(10), true), (Path.Combine(AppUpdater.Root, "helper-" + Guid.NewGuid() + ".exe"), week.AddMinutes(10), true),
+                (null, week.AddMinutes(10), false),
+            })
+            {
+                if (blocker != null) File.WriteAllText(blocker, "fixture");
+                AppUpdater.RemoveOldBackups(target, now);
+                if (Directory.Exists(backup) != kept || !Directory.Exists(other)) throw new Exception($"backup kept={Directory.Exists(backup)} at {now:O} beside {Path.GetFileName(blocker)}");
+                if (blocker != null) File.Delete(blocker);
+            }
+            Directory.Delete(other);
             var requests = Path.Combine(root, "update-requests");
             var phases = new ConcurrentQueue<string>();
             void Check(bool value, string message) { if (!value) throw new Exception(message); }
