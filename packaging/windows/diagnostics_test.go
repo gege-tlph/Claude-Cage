@@ -504,7 +504,8 @@ func TestInterruptedInstallationIsRepairedFirst(t *testing.T) {
 	install := sectionBody(t, text, `Section "Cage" Main`)
 	orderOf(t, install, "installing", "-Operation heal ", "-Operation recover-rollback ",
 		"!insertmacro CageTransactionPending $2", "Call SettleInstallation", "${If} $SettleExit != 0", `Abort "$(CageSetupDetail5)"`,
-		"Call CheckDestination", `File /r "${APP_DIR}\*"`, "-Operation prepare ", "-Operation detach ")
+		"-Operation discard-stage ", "Call CheckDestination", "!insertmacro CreateCageStage", `FileWriteUTF16LE $1 "$StageDir"`,
+		`File /r "${APP_DIR}\*"`, "-Operation prepare ", `Delete "$StageNote"`, "-Operation detach ")
 	orderOf(t, install, "an update's record", `${If} $ExistingInstall == "1"`, `StrCpy $2 "-Deferred"`, "-KeepInPlace CageData $2 ")
 	for step, abort := range map[string]string{"-Operation detach ": "CageSetupBusyFiles", "-Operation move ": "CageSetupDetail9", "-Operation attach ": "CageSetupRestore"} {
 		orderOf(t, install, "going back after"+step, step, "Call FinishCancelledUpgrade", `Abort "$(`+abort+`)"`)

@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('prepare', 'move', 'restore', 'cleanup', 'complete', 'abandon', 'uninstall', 'detach', 'attach', 'verify-rollback', 'recover-rollback', 'heal', 'settle', 'close-app', 'inspect-stage', 'verify-stage')][string]$Operation,
+    [Parameter(Mandatory)][ValidateSet('prepare', 'move', 'restore', 'cleanup', 'complete', 'abandon', 'uninstall', 'detach', 'attach', 'verify-rollback', 'recover-rollback', 'heal', 'settle', 'discard-stage', 'close-app', 'inspect-stage', 'verify-stage')][string]$Operation,
     [Parameter(Mandatory)][string]$Target,
     [string]$Source,
     [string]$Receipt,
@@ -1120,6 +1120,23 @@ if ($Operation -eq 'prepare') {
     Remove-RecordHalves
     Write-Report $outcome $(if ($outcome -eq 'damaged') { $changing }) 0
     Write-Output ('settled ' + $outcome)
+} elseif ($Operation -eq 'discard-stage') {
+    # Source is the installer's note of the folder it unpacked into, left by
+    # an installation that stopped before it had a record. Only that folder
+    # goes, and only while no record needs it.
+    $diagnosticStep = 'discarding_unpacked_files'
+    $stage = [IO.File]::ReadAllText($Source, [Text.Encoding]::Unicode).Trim([char]0xFEFF, [char]0, [char]13, [char]10, ' ')
+    $parent = Split-Path $Target -Parent
+    $item = $null
+    if ($stage -match '\\nsa[0-9a-f]{1,4}\.tmp$' -and [IO.Path]::IsPathRooted($stage) -and [IO.Path]::GetFullPath($stage) -eq $stage -and (Split-Path $stage -Parent) -eq $parent) {
+        $item = Get-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue
+    }
+    Remove-RecordHalves
+    $needed = @(Get-ChildItem -LiteralPath $parent -File -Force -Filter '*.cage-installation.json*' | Where-Object {
+        [IO.File]::ReadAllText($_.FullName, [Text.Encoding]::UTF8).Replace('\\', '\').IndexOf($stage, [StringComparison]::OrdinalIgnoreCase) -ge 0
+    }).Count
+    if ($item -and $item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and !$needed) { [IO.Directory]::Delete($stage, $true) }
+    [IO.File]::Delete($Source)
 } elseif ($Operation -eq 'close-app') {
     # An in-app update closed the App before it started the installer. A
     # window opened from the program folder since then runs the previous

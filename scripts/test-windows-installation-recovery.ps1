@@ -290,12 +290,18 @@ function Expected-Folders([string]$Kind) {
     return $expected[$Kind]
 }
 function Check-Settled($Computer, [string]$State, [string]$Outcome) {
+    if ($Outcome -eq 'none' -and $Computer.stage -like '*.tmp' -and (Test-Path -LiteralPath $Computer.stage)) {
+        # Stopped before there was a record: the next installation deletes
+        # what this one unpacked, by its note.
+        $note = $Computer.folder + '\note'
+        [IO.File]::WriteAllText($note, $Computer.stage, [Text.Encoding]::Unicode)
+        Invoke-Operation @{Operation = 'discard-stage'; Target = $Computer.target; Source = $note}
+        Check (!(Test-Path -LiteralPath $note)) "The note of an unpacked folder stayed: $State"
+    }
     # The updater's copy of the previous version stays unless it was installed.
     $left = @(Get-ChildItem -LiteralPath $Computer.folder -Force | Where-Object {
         $_.Name -notin @('Cage', 'elsewhere', 'report.txt') -and
-        !($_.Name -like 'Cage.restore-*' -and $Outcome -in @('none', 'installed')) -and
-        # Stopped before there was a record.
-        !($Outcome -eq 'none' -and $Computer.stage -like '*.tmp' -and $_.FullName -eq $Computer.stage)
+        !($_.Name -like 'Cage.restore-*' -and $Outcome -in @('none', 'installed'))
     } | ForEach-Object Name)
     Check (!$left.Count) ("Left beside the installation: " + ($left -join ', ') + ": $State")
     if (!$Computer.first) { Check ([IO.File]::ReadAllText("$($Computer.folder)\elsewhere\disk.img") -eq 'environment disk') "CageData changed: $State" }
@@ -480,6 +486,20 @@ function Test-States {
     Invoke-Settle $computer
     Check ((Read-Folder $computer.target) -ceq (Expected-Folders 'rollback').before -and (Read-Report $computer)[0] -eq 'installed') 'A damaged restore copy replaced the installed version.'
     Check (Test-Path -LiteralPath $computer.stage) 'The restore copy was deleted without having been installed.'
+    Remove-Computer $computer
+
+    # The note of an unpacked folder deletes exactly that folder.
+    $computer = New-Computer 'update'
+    $note = "$($computer.folder)\note"
+    foreach ($case in @(
+        @{path = "$($computer.folder)\elsewhere"; name = 'another folder'}, @{path = "$($computer.folder)\elsewhere\nsa1.tmp"; name = 'a folder elsewhere'},
+        @{path = $computer.stage; name = 'a folder a record needs'; record = $true}, @{path = ''; name = 'nothing'})) {
+        if ($case.path) { [IO.Directory]::CreateDirectory($case.path) | Out-Null }
+        if ($case.record) { [IO.File]::WriteAllText("$($computer.folder)\Other.cage-installation.json", (@{stagePath = $case.path} | ConvertTo-Json)) }
+        [IO.File]::WriteAllText($note, $case.path, [Text.Encoding]::Unicode)
+        Invoke-Operation @{Operation = 'discard-stage'; Target = $computer.target; Source = $note}
+        Check (!(Test-Path -LiteralPath $note) -and (!$case.path -or (Test-Path -LiteralPath $case.path))) "The note deleted $($case.name)."
+    }
     Remove-Computer $computer
 }
 
