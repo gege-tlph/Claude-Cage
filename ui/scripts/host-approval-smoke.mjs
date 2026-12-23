@@ -201,8 +201,13 @@ try {
   // at once as well.
   await status.click();
   await page.locator(".plugin-sidebar .plugin-market-entry", { hasText: "插件设置" }).click();
+  // Not every operation is asked about while something is allowed for good.
+  await page.locator(".plugin-grants-card").getByText("主机模式", { exact: true }).first().waitFor();
+  const alwaysAsks = page.locator(".plugin-facts").getByText("每次操作都先征求同意", { exact: true });
+  assert.equal(await alwaysAsks.count(), 0, "the page says every operation is asked about, over the grants");
   await page.locator(".plugin-grants-card").getByRole("button", { name: /^撤销 .* 的授权$/ }).first().click();
   await page.locator(".status-bar").getByRole("button", { name: "主机模式", exact: true }).waitFor({ timeout: 2_000 });
+  await alwaysAsks.waitFor({ timeout: 2_000 });
   assert.deepEqual(errors, []);
   console.log("host approval smoke passed");
 } finally {

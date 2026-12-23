@@ -30,6 +30,14 @@ export function grantList(view) {
   return list;
 }
 
+// alwaysAsks says whether every operation is asked about first: nothing is
+// listed as allowed for good. client is this computer's own list while a remote
+// host is selected (remote); one that could not be read says nothing.
+export function alwaysAsks(view, { remote = false, client = null } = {}) {
+  if (!view || grantList(view).length) return false;
+  return !remote || Boolean(client && !client.error && !client.grants.length);
+}
+
 // grantRevoke is what the host is asked to take one back, by its key where
 // the host gives one.
 export function grantRevoke(grant) {
