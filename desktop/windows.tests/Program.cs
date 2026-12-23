@@ -2,6 +2,14 @@ using Cage.Windows;
 
 if (args is ["--install-update"])
 {
+    // A helper whose preparation passed: it installs nothing.
+    if (Environment.GetEnvironmentVariable("CAGE_UPDATER_TEST_HELPER") is { } helperAnswer)
+    {
+        await Console.In.ReadLineAsync();
+        Console.WriteLine(helperAnswer);
+        await Console.In.ReadLineAsync();
+        return;
+    }
     Environment.ExitCode = await UpdateInstaller.Run();
     return;
 }
@@ -43,6 +51,13 @@ if (args is ["prepare-update", "--json", "--check"])
 {
     File.AppendAllText(Path.Combine(Backend.Root, "environment-asked"), "x");
     Console.WriteLine(Environment.GetEnvironmentVariable("CAGE_UPDATER_TEST_ENVIRONMENT") ?? "{\"status\":\"stopped\"}");
+    return;
+}
+
+// Whether the environment lets the update go on, once the helper is ready.
+if (args is ["prepare-update", "--json"])
+{
+    Console.WriteLine(Environment.GetEnvironmentVariable("CAGE_UPDATER_TEST_PREPARATION") ?? "{\"status\":\"error\"}");
     return;
 }
 
