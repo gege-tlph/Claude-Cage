@@ -72,6 +72,23 @@ for (const reduced of [false, true]) {
     await page.waitForTimeout(400);
     await moves("a chain's rows trading places", ".proxy-route-hop", [".proxy-hop-tools button", "下移"]);
     await moves("a group of nodes folding", ".proxy-region-group", [".proxy-region-group-header"]);
+    // Its rows are cut at the frame, not above it.
+    const cut = await page.evaluate(async () => {
+      const header = document.querySelector(".proxy-region-group-header");
+      if (!header.closest(".proxy-region-group").querySelector(".fold")) { header.click(); await new Promise((done) => setTimeout(done, 400)); }
+      header.click();
+      let empty = 0, frames = 0;
+      for (const until = performance.now() + 180; performance.now() < until;) {
+        await new Promise(requestAnimationFrame);
+        const fold = document.querySelector('.fold[data-moving="close"]');
+        if (!fold) continue;
+        frames += 1;
+        const body = fold.firstElementChild, row = body.getBoundingClientRect(), frame = fold.getBoundingClientRect();
+        if (getComputedStyle(body).overflowY !== "visible") empty = Math.max(empty, frame.height - row.height);
+      }
+      return { empty: Math.round(empty), frames };
+    });
+    if (!reduced) assert.ok(cut.frames > 3 && cut.empty <= 6, `an empty band while folding: ${JSON.stringify(cut)}`);
     await moves("高级", ".settings-disclosure-card", [".settings-disclosure-card > summary"]);
     // Twice, the second while the first still moves.
     const twice = await places(page, ".proxy-route-hop", [".proxy-hop-tools button", "下移"], 2);
