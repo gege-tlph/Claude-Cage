@@ -12,8 +12,10 @@ import { pageJob } from "./desktop-install-job.mjs";
 // environment: "running", "stopped", "starting", "stopping", "busy", "error"
 // (a real error: the backend cannot be reached, or the page broke), or
 // "unknown". status names it, "" for nothing to say; network goes after it.
+// outage: the environment runs, but its network closed by itself: the icon's
+// red mark, with 停止环境 still in the menu.
 // workbench: the page takes 启动/停止环境, 关于 and 检查更新.
-const NOTHING = { environment: "unknown", status: "", network: "", workbench: false };
+const NOTHING = { environment: "unknown", status: "", network: "", outage: false, workbench: false };
 
 // createTray reports the state of the page that took the tray last. Changes
 // made together (one page going, the next one coming) are one report.
@@ -62,11 +64,13 @@ const STARTING_JOBS = new Set(["start", "restart", "rebuild", "setup", "guest-in
 // before the first one: until then nothing is known, and a stopped environment
 // is not assumed. disconnected: it can no longer be read. A Claude Desktop
 // install, update or opening leaves the environment as it is: its progress is
-// the Desktop page's (desktop-install-job.mjs).
-export function environmentState(value, { disconnected = false, networkMode } = {}) {
+// the Desktop page's (desktop-install-job.mjs). outage: the network closed by
+// itself (safety-state.mjs networkState); a recheck does not change that.
+export function environmentState(value, { disconnected = false, networkMode, outage = false } = {}) {
   if (disconnected) return { environment: "error", status: "连接中断" };
   if (!value) return { environment: "unknown", status: "" };
   const running = Boolean(value.vm_running);
+  if (outage && value.ready) return { environment: "running", status: "外网已关闭", outage: true };
   const job = value.job?.running && !pageJob(value.job) ? value.job : null;
   if (job?.kind === "stop") return { environment: "stopping", status: "停止中" };
   if (job) {
@@ -88,9 +92,18 @@ export function environmentState(value, { disconnected = false, networkMode } = 
 }
 
 // trayNetwork is the network's name after the environment's, "" while the
-// environment is not up or the two are one name (外网已暂停).
+// environment is not up or the two are one name (外网已暂停, 外网已关闭).
 export function trayNetwork(runtime, network, ready) {
   return runtime.environment === "running" && ready && network.label !== runtime.status ? network.label : "";
+}
+
+// barNetwork is the state the status bar's network item names. Without a
+// running environment there is no network to name: that is the state then,
+// except on the way to one, when the item keeps its name.
+export function barNetwork(status, network, runtime) {
+  if (status.vm_running || network.mode === "unknown") return { label: network.label, stopped: false };
+  if (runtime.environment === "starting") return { label: "网络检查", stopped: false };
+  return { label: status.vm_orphaned ? "未完全停止" : "环境已停止", stopped: true };
 }
 
 // setupState is what first run says once there is an account.

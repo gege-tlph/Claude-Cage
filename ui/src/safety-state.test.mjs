@@ -11,6 +11,9 @@ import {
   canonicalExitPolicy,
   gateCloseReasons,
   isSafetyCheckMessage,
+  outageReason,
+  outageRecheck,
+  recheckLine,
   welcomeNotice,
   welcomeStatus,
 } from "./safety-state.mjs";
@@ -67,7 +70,10 @@ test("the welcome line names the state; the notice decides the checklist on the 
   const line = welcomeStatus(status, false, network, english);
   assert.deepEqual(line, { message: "Internet access closed", source: "" });
   assert.deepEqual(welcomeStatus(status, false, network, chinese), { message: "外网已关闭", source: "" });
-  const checklist = (value, tr) => welcomeNotice({ vm_running: true, ...value }, false, network, tr)?.tools.includes("checklist") ?? false;
+  const checklist = (value, tr) => {
+    const closed = { vm_running: true, safety: { gate: { mode: "closed" } }, ...value };
+    return welcomeNotice(closed, false, networkState(closed), tr)?.tools.includes("checklist") ?? false;
+  };
   for (const tr of [english, chinese]) {
     assert.equal(checklist(status, tr), true);
     // Old wording from an old host agent, an unrecorded reason, a pause.
@@ -196,15 +202,112 @@ test("the home notice carries the sentence the welcome line leaves out", () => {
   assert.deepEqual(welcomeNotice({ vm_running: true, ready: false, environment_update_error: "连接信息无法读取" }, false, open, tr),
     { level: "warn", lead: "浏览器连接暂时不可用", note: "连接信息无法读取", tools: [] });
   assert.equal(welcomeNotice({ vm_running: true, ready: false }, false, open, tr), null);
-  assert.deepEqual(welcomeNotice({ vm_running: true, ready: true, network_interruption: { reason: "内置代理已停止" } }, false, closed, tr),
-    { level: "warn", lead: "外网已关闭", note: "首次关闭原因：内置代理已停止", tools: ["checklist", "recheck"] });
-  assert.deepEqual(welcomeNotice({ vm_running: true, ready: true, network_interruption: {} }, false, closed, tr).tools, ["recheck"]);
+  assert.deepEqual(welcomeNotice({ vm_running: true, ready: true, network_interruption: { reason: "内置代理已停止" } }, false, { ...closed, outage: true }, tr),
+    { level: "error", lead: "外网已关闭", note: "首次关闭原因：内置代理已停止", tools: ["checklist", "recheck"] });
+  assert.deepEqual(welcomeNotice({ vm_running: true, ready: true, network_interruption: {} }, false, { ...closed, outage: true }, tr),
+    { level: "error", lead: "外网已关闭", note: "首次关闭原因未记录", tools: ["recheck"] });
   // Nothing while a job runs, when stopped, paused, open or unbroken.
   assert.equal(welcomeNotice({ vm_running: true, ready: false, environment_update_required: true }, true, open, tr), null);
   assert.equal(welcomeNotice({ vm_running: false, ready: false, environment_update_required: true }, false, open, tr), null);
   assert.equal(welcomeNotice({ vm_running: true, ready: true, network_paused: true, network_interruption: { reason: "内置代理已停止" } }, false, closed, tr), null);
   assert.equal(welcomeNotice({ vm_running: true, ready: true, network_interruption: { reason: "内置代理已停止" } }, false, open, tr), null);
   assert.equal(welcomeNotice({ vm_running: true, ready: true }, false, closed, tr), null);
+});
+
+// The states the backend goes through when the network closes by itself and it
+// checks again (internal/workbench network_recovery.go recoverNetwork,
+// runNetworkRecovery, finishNetworkRecovery; safety.go runSafetyCheck).
+const NOW = Date.parse("2026-12-24T06:31:30Z");
+const REASON = "检查或监测授权已到期";
+const at = (seconds) => new Date(NOW + seconds * 1000).toISOString();
+const gate = (mode) => ({ mode, reason: REASON, until: at(mode === "closed" ? -5 : 120) });
+const outage = {
+  closed: { vm_running: true, ready: true, job: { id: "start", kind: "start", running: false }, safety: { gate: gate("closed") },
+    network_interruption: { reason: REASON, closed_at: at(-10), recovery_status: "自动重检将在 5 秒后尝试", next: at(5) } },
+};
+const recovering = { id: "one", kind: "network-recovery", running: true, message: "正在重新检查环境与出口，通过后自动恢复联网…", stage: "检查网络" };
+const FAILED = { level: "error", lead: "联网检查未通过", reason: "原因是本次采样超时，未取得出口地址", next: "换一个节点", tools: ["recheck", "settings:network"] };
+outage.queued = { ...outage.closed, job: { ...recovering, message: "正在准备…" }, network_interruption: { reason: REASON, closed_at: at(-10), recovery_status: "正在执行自动完整重检，通过后恢复联网" } };
+outage.checking = { ...outage.queued, job: recovering, safety: { gate: gate("checking") } };
+outage.failed = { ...outage.closed, job: { ...recovering, running: false, message: "恢复联网失败", stage: "恢复联网失败", error: "联网检查未通过，原因是本次采样超时，未取得出口地址", failure: FAILED },
+  network_interruption: { ...outage.closed.network_interruption, last_error: "自动完整重检失败", next: at(30) } };
+outage.waiting = { ...outage.failed, network_interruption: { reason: REASON, recovery_status: "自动重检正在等待内存压力缓解" } };
+
+test("a network that closed by itself is an outage, through every recheck", () => {
+  for (const [step, status] of Object.entries(outage)) {
+    const network = networkState(status, NOW);
+    assert.equal(network.label, "外网已关闭", step);
+    assert.equal(network.outage, true, step);
+    assert.equal(networkDot(network), "outage", step);
+    assert.equal(networkHealthy(network, true), false, step);
+    assert.equal(Boolean(network.rechecking), step === "queued" || step === "checking", step);
+  }
+  assert.equal(networkState(outage.checking, NOW).mode, "checking", "a check can still be called off");
+  // Asked for by hand it is the same recheck; a page's own job changes nothing.
+  assert.equal(networkState({ ...outage.checking, job: { kind: "safety", running: true } }, NOW).outage, true);
+  assert.equal(networkState({ ...outage.closed, job: { kind: "claude-desktop-install", running: true } }, NOW).outage, true);
+  // An automatic recheck is one also in the moment the backend tells of none.
+  assert.equal(networkState({ ...outage.checking, network_interruption: undefined }, NOW).outage, true);
+});
+
+test("a closure of another kind is no outage", () => {
+  const plain = { mode: "closed", label: "外网已关闭" };
+  // Without the backend's word: a restarted backend, another node.
+  assert.deepEqual(networkState({ ...outage.closed, network_interruption: undefined }, NOW), plain);
+  // Closed for a job: a node applied, the environment stopping or restarting.
+  for (const kind of ["proxy", "settings", "stop", "start", "restart"])
+    assert.deepEqual(networkState({ ...outage.closed, job: { kind, running: true } }, NOW), plain, kind);
+  // A check of a network that was open, or paused; the user's pause.
+  assert.deepEqual(networkState({ ...outage.checking, job: { kind: "safety", running: true }, network_interruption: undefined }, NOW), { mode: "checking", label: "正在检查" });
+  assert.equal(networkState({ ...outage.closed, network_paused: true }, NOW).mode, "paused");
+  assert.equal(networkState({ ...outage.closed, vm_running: false }, NOW).label, "环境已停止");
+});
+
+test("why the network closed, and what comes next: a clock time, a recheck, or what it waits for", () => {
+  const en = JSON.parse(readFileSync(new URL("./locales/en.json", import.meta.url), "utf8"));
+  const english = (source, ...values) => formatMessage(Object.hasOwn(en, source) ? en[source] : source, ...values);
+  const chinese = (source, ...values) => formatMessage(source, ...values);
+  const line = (status, options) => recheckLine(status, networkState(status, NOW), { tr: chinese, ...options });
+  const local = (iso, options) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", ...options });
+  assert.equal(line(outage.failed), "下次重检：" + local(at(30)));
+  assert.match(line(outage.failed, { tr: english, clock12Hour: true }), /^Next recheck: \d\d:\d\d\s[AP]M$/);
+  assert.equal(line(outage.queued), "正在重检");
+  assert.equal(line(outage.checking, { tr: english }), "Rechecking");
+  assert.equal(line(outage.waiting), "自动重检正在等待内存压力缓解");
+  assert.equal(line(outage.waiting, { tr: english }), "The automatic recheck is waiting for memory pressure to ease");
+  assert.equal(line({ ...outage.closed, network_interruption: { reason: REASON } }), "");
+  assert.equal(outageReason(outage.closed, chinese), REASON);
+  assert.equal(outageReason({ ...outage.closed, network_interruption: {} }, chinese), REASON, "the gate's reason when the first is not known");
+  assert.equal(outageReason({ ...outage.closed, network_interruption: {}, safety: { gate: { mode: "closed" } } }, chinese), "首次关闭原因未记录");
+});
+
+test("the home keeps one card through an outage, and the line above it names the recheck", () => {
+  const tr = (source, ...values) => formatMessage(source, ...values);
+  const card = (status, failure) => welcomeNotice(status, Boolean(status.job.running), networkState(status, NOW), tr, { failure });
+  const time = new Date(at(30)).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  assert.deepEqual(card(outage.checking), { level: "error", lead: "外网已关闭", note: `首次关闭原因：${REASON} · 正在重检`, tools: ["recheck"] });
+  // How the last recheck ended joins the card: its reason, advice and tools.
+  assert.deepEqual(card(outage.failed, FAILED), { level: "error", lead: "外网已关闭", reason: FAILED.reason, subject: undefined, next: "换一个节点",
+    note: `首次关闭原因：${REASON} · 下次重检：${time}`, tools: ["recheck", "settings:network"] });
+  assert.deepEqual(card({ ...outage.failed, network_interruption: { reason: "内置代理已停止" } }, { ...FAILED, tools: ["reapply"] }).tools, ["reapply", "recheck", "checklist"]);
+  // No first reason, and one from the recheck: nothing is said about the first.
+  assert.equal(card({ ...outage.failed, network_interruption: { next: at(30) } }, FAILED).note, `下次重检：${time}`);
+  assert.deepEqual(welcomeStatus(outage.checking, false, networkState(outage.checking, NOW), tr), { message: "正在检查网络", source: "" });
+  assert.deepEqual(welcomeStatus(outage.failed, false, networkState(outage.failed, NOW), tr), { message: "外网已关闭", source: "" });
+});
+
+test("a recheck speaks through the outage; one of another closure for itself", () => {
+  for (const status of [outage.queued, outage.checking, outage.failed]) assert.equal(outageRecheck(status, status.job), true);
+  assert.equal(outageRecheck(outage.closed, outage.closed.job), false);
+  // A check that failed without an outage has its own card, as before.
+  const checked = { ...outage.failed, network_interruption: undefined, job: { ...outage.failed.job, kind: "safety" } };
+  assert.equal(outageRecheck(checked, checked.job), false);
+  // An automatic one is over with the pause, or with the environment.
+  for (const over of [{ network_paused: true }, { vm_running: false, ready: false }]) {
+    assert.equal(outageRecheck({ ...outage.failed, ...over }, outage.failed.job), true);
+    assert.equal(outageRecheck({ ...checked, ...over }, checked.job), false);
+  }
+  assert.equal(outageRecheck(null, undefined), false);
 });
 
 test("a DNS outage under an open exit warns until a query is answered again", () => {
@@ -258,6 +361,8 @@ test("the DNS failure names every endpoint with its reason, in both languages", 
 test("the shield, the sidebar and the status bar show the warning; the checklist opens 加密 DNS and checks it", () => {
   const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
   const main = read("./main.jsx");
+  // Each state has a shape of its own, not only a colour.
+  assert.match(read("./environment-shield.jsx"), /healthy \? ShieldCheck : outage \? ShieldX : warning \? ShieldAlert : Shield;/);
   assert.match(main, /<EnvironmentShield\s+healthy=\{networkHealthy\(network, status\.ready\)\}\s+warning=\{network\.warning\}/);
   assert.match(main, /<i className=\{`status-dot \$\{networkDot\(network\)\}`\} \/>/);
   assert.match(main, /<NetworkChip [^>]*healthy=\{networkHealthy\(p\.network, p\.status\.ready\)\} warning=\{p\.network\.warning\}/);

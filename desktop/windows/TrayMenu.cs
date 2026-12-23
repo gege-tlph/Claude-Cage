@@ -128,6 +128,8 @@ internal sealed class TrayHeaderItem : ToolStripItem
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] internal string Version { get; set; } = "";
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] internal string Status { get; set; } = "";
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] internal TrayEnvironment Environment { get; set; }
+    // The environment runs with its network closed by itself: a red dot.
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] internal bool Outage { get; set; }
 
     public override bool CanSelect => false;
 
@@ -215,6 +217,10 @@ internal sealed class TrayHeaderItem : ToolStripItem
         g.SmoothingMode = SmoothingMode.AntiAlias;
         switch (Environment)
         {
+            case TrayEnvironment.Running when Outage:
+                using (var red = new SolidBrush(contrast ? SystemColors.MenuText : palette.Danger))
+                    g.FillEllipse(red, dotBox);
+                break;
             case TrayEnvironment.Running:
                 using (var green = new SolidBrush(contrast ? SystemColors.Highlight : palette.Dark ? Color.FromArgb(0x70, 0xbf, 0x56) : Color.FromArgb(0x35, 0x7c, 0x3c)))
                     g.FillEllipse(green, dotBox);

@@ -57,7 +57,10 @@ function UDPMark() {
 // network whose line does not reach Anthropic, that takes the place's place.
 // paused: the user paused the network. No place then, and the popup starts
 // with 恢复外网 (onResume; resumeHeld: why it waits), the pause's time beside it.
-export function NetworkChip({ label, healthy, warning, paused, pausedAt, resumeHeld, onResume, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
+// outage: the network closed by itself: { reason, line }, why and when it is
+// checked again, at the top of the popup. No place either; the bar's item
+// stays as it is until the network opens. stopped: there is no network.
+export function NetworkChip({ label, healthy, warning, paused, outage = null, stopped = false, pausedAt, resumeHeld, onResume, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const close = (then) => () => { setAnchor(null); then(); };
@@ -66,11 +69,12 @@ export function NetworkChip({ label, healthy, warning, paused, pausedAt, resumeH
   return <>
     <button className="status-network" aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-      <EnvironmentShield size={14} healthy={healthy} warning={warning} paused={paused} />
-      <span className="status-network-state">{label}</span>
+      <EnvironmentShield size={14} healthy={healthy} warning={warning} paused={paused} outage={Boolean(outage)} label={label} />
+      {/* Unless healthy the shield is called what this says. */}
+      <span className="status-network-state" aria-hidden={healthy ? undefined : true}>{label}</span>
       {unreachable
         ? <span className="status-network-anthropic" title={anthropicReason(anthropic, tr)}>· Anthropic {anthropicState}</span>
-        : !paused && place && <span className="status-network-place" data-fold="4" data-fold-key="location">· {place}</span>}
+        : !paused && !outage && !stopped && place && <span className="status-network-place" data-fold="4" data-fold-key="location">· {place}</span>}
       <ChevronUp size={12} className="status-network-chevron" aria-hidden="true" />
     </button>
     {anchor && <PopupMenu anchor={anchor} role="dialog" label={tr("网络")} className="status-network-menu" align="center" onClose={() => setAnchor(null)}>
@@ -80,6 +84,13 @@ export function NetworkChip({ label, healthy, warning, paused, pausedAt, resumeH
           onClick={() => { anchor.focus(); setAnchor(null); onResume(); }}>
           <Play size={14} /><span><span>{tr("恢复外网")}</span>{pausedAt && <small>{pausedAt}</small>}</span>
         </button>
+        <div className="status-menu-sep" />
+      </>}
+      {outage && <>
+        <div className="status-outage">
+          <EnvironmentShield size={14} outage label={label} />
+          <span><strong>{outage.reason}</strong>{outage.line && <small>{outage.line}</small>}</span>
+        </div>
         <div className="status-menu-sep" />
       </>}
       <MenuGroup label={tr("网络")}>
@@ -110,7 +121,7 @@ export function NetworkChip({ label, healthy, warning, paused, pausedAt, resumeH
       </MenuGroup>
       <div className="status-menu-sep" />
       <button type="button" className="popup-menu-item" onClick={close(onSafety)}>
-        <span className="status-menu-glyph" aria-hidden="true"><EnvironmentShield size={14} healthy={healthy} warning={warning} /></span><span>{tr("网络检查")}</span>
+        <span className="status-menu-glyph" aria-hidden="true"><EnvironmentShield size={14} healthy={healthy} warning={warning} outage={Boolean(outage)} /></span><span>{tr("网络检查")}</span>
       </button>
       <button type="button" className="popup-menu-item" onClick={close(onNetworkSettings)}>
         <Settings2 size={14} /><span>{tr("网络设置")}</span>

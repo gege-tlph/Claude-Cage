@@ -472,6 +472,7 @@ internal sealed class MainWindow : Form
     {
         trayHeader.Version = AppUpdater.Version;
         trayHeader.Environment = trayState.Environment;
+        trayHeader.Outage = trayState.Outage;
         trayHeader.Status = trayState.Status(InterfaceLanguage.Text("未连接"));
         environmentTrayItem.Visible = trayState.Workbench && trayState.Environment is not (TrayEnvironment.Unknown or TrayEnvironment.Error);
         offeredEnvironmentCommand = trayState.EnvironmentCommand;
@@ -493,8 +494,9 @@ internal sealed class MainWindow : Form
     }
 
     // The tray icon follows the environment: the app icon, its
-    // crab grey when stopped, with a dot while busy (orange), on an error
-    // (red) or when a newer release is out (blue) (tray T3).
+    // crab grey when stopped, with a dot while busy (orange), on an error or
+    // with its network closed by itself (red), or when a newer release is out
+    // (blue) (tray T3).
     // Its tooltip names the state as the menu's header does.
     private void UpdateTrayIcon()
     {
@@ -1120,7 +1122,8 @@ internal sealed class MainWindow : Form
                     result = true; break;
                 case "trayState":
                     trayState.PageSays(TrayReport.Parse(request.Text("environment"), request.Text("status"), request.Text("network"),
-                        request.TryGetProperty("workbench", out var workbench) && workbench.ValueKind == JsonValueKind.True));
+                        request.TryGetProperty("workbench", out var workbench) && workbench.ValueKind == JsonValueKind.True,
+                        request.TryGetProperty("outage", out var outage) && outage.ValueKind == JsonValueKind.True));
                     UpdateTrayIcon();
                     result = true; break;
                 case "accountDevice":
