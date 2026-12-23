@@ -10,7 +10,9 @@
 //     and one more asked then does not either;
 //   - or a request went out SILENT_AFTER ago and nothing has answered since. One
 //     without an answer for ANSWER_WITHIN counts as a failure, but it is not
-//     taken back: a late answer is as good as any.
+//     taken back: a late answer is as good as any. A backend that answers late
+//     is slow, not gone: after such an answer the next ones have twice its
+//     time (SILENT_MOST at most), until one comes within ANSWER_WITHIN again.
 // An answer of any kind ends the break. One that says the backend failed
 // (500), or refuses the request, is named at once.
 //
@@ -27,6 +29,7 @@ export const LOST_AFTER = 5_000;
 export const LOST_FAILURES = 3;
 export const ANSWER_WITHIN = 5_000;
 export const SILENT_AFTER = 10_000;
+export const SILENT_MOST = 60_000;
 // During a wait or a break the time is looked at every BEAT. More than ASLEEP
 // since the last look: the computer slept, and every timer with it.
 export const BEAT = 1_000;
@@ -56,6 +59,11 @@ export function workbenchConnection({ send, onChange = () => {}, watching = true
     failures = 0,
     reason = null,
     looked = null,
+    // When the time last started over: a request from before it has slept, or
+    // waited for the unlock, and says nothing of how long an answer takes.
+    began = -Infinity,
+    // How long the backend may stay silent now.
+    silentAfter = SILENT_AFTER,
     message = "",
     disposed = false;
   const handles = new Map();
@@ -78,10 +86,11 @@ export function workbenchConnection({ send, onChange = () => {}, watching = true
     later("look", BEAT, look);
   };
   const slept = () => {
-    const asleep = looked !== null && Math.abs(now() - looked) > ASLEEP && watching;
+    const asleep = looked !== null && Math.abs(now() - looked) > ASLEEP;
     if (looked !== null) looked = now();
-    if (asleep) startOver();
-    return asleep;
+    if (asleep) began = now();
+    if (asleep && watching) startOver();
+    return asleep && watching;
   };
 
   // Lost: whoever waits to ask again has waited in vain.
@@ -99,16 +108,16 @@ export function workbenchConnection({ send, onChange = () => {}, watching = true
   const silence = () => Object.assign(new Error(translate("等待后台响应超时。请检查环境负载，恢复连接后核对操作是否已生效。")), { unreachable: true });
 
   const ask = () => {
-    const sent = current = { number: ++count, control: new AbortController() };
+    const sent = current = { number: ++count, at: now(), control: new AbortController() };
     for (const extra of requests.splice(1)) extra.control.abort();
     requests.push(sent);
     clear("again");
-    if (watching && !handles.has("silent")) later("silent", SILENT_AFTER, () => say((requests.length ? silence() : reason).message));
-    later("unanswered", ANSWER_WITHIN, () => failed(silence()));
+    if (watching && !handles.has("silent")) later("silent", silentAfter, () => say((requests.length ? silence() : reason).message));
+    later("unanswered", ANSWER_WITHIN, () => failed(silence(), true));
     look();
     Promise.resolve().then(() => send(sent.control.signal)).then((value) => ended(sent, { value }), (error) => ended(sent, { error }));
   };
-  const failed = (error) => {
+  const failed = (error, unanswered = false) => {
     current = null;
     reason = error;
     clear("unanswered");
@@ -116,7 +125,8 @@ export function workbenchConnection({ send, onChange = () => {}, watching = true
       failures += 1;
       // A request in time to end the break as it is named would flash the page.
       if (failures === 1) later("lost", LOST_AFTER, () => { if (!current) ask(); });
-      if (message || (failures >= LOST_FAILURES && !handles.has("lost"))) say(error.message);
+      // With a slow backend the silence alone says when it has lasted.
+      if (message || (failures >= LOST_FAILURES && !handles.has("lost") && !(unanswered && silentAfter > SILENT_AFTER))) say(error.message);
     }
     later("again", watching ? RETRY_AFTER : RETRY_UNSEEN, ask);
   };
@@ -130,6 +140,10 @@ export function workbenchConnection({ send, onChange = () => {}, watching = true
       if (sent === current) failed(result.error);
       return;
     }
+    if (sent.at >= began) {
+      const took = now() - sent.at;
+      silentAfter = took <= ANSWER_WITHIN ? SILENT_AFTER : Math.min(Math.max(2 * took, SILENT_AFTER), SILENT_MOST);
+    }
     for (const other of requests) other.control.abort();
     requests = [];
     current = looked = null;
@@ -140,6 +154,7 @@ export function workbenchConnection({ send, onChange = () => {}, watching = true
     if (waiting.length && !current) ask();
   };
   const startOver = () => {
+    began = now();
     failures = 0;
     looked = null;
     clear("lost", "silent", "unanswered", "again", "look");
