@@ -13,9 +13,11 @@ internal enum StartStep
     // The installation was left halfway, or a program of it is gone: it is
     // repaired first, or the user learns what to do (InstallationRecovery).
     Repair,
-    // Another program works on the installation, and its window came forward
-    // when it has one.
+    // Another program works on the installation, and its window came forward.
+    // For the update helper's own start also without one: the helper reports.
     Done,
+    // As Done, without a window to bring forward: the user is told.
+    InUse,
     // The same for a smoke test, whose caller needs to know.
     Refused,
 }
@@ -73,7 +75,8 @@ internal static class AppStart
             if (locked) lastLocked = now;
             // Nobody works on the installation.
             else if (helper == null || !(see.RollingBack() || see.Pending()) || now - lastLocked >= Quiet) break;
-            if (see.BringForward() || locked && now - began >= WindowOpens) return StartStep.Done;
+            if (see.BringForward()) return StartStep.Done;
+            if (locked && now - began >= WindowOpens) return StartStep.InUse;
             see.Pause();
         }
         if (see.Pending() || see.Damaged()) return StartStep.Repair;

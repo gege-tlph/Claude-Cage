@@ -263,6 +263,12 @@ Function .onInstFailed
   ${EndIf}
   StrCpy $InstallOutcome "failed"
   Call WriteInstallDiagnostic
+  ; Nothing changes any more, but this window stays until it is closed, and a
+  ; Cage opened meanwhile, as the message says, would find the lock.
+  ${If} $InstallationMutex != ""
+    System::Call 'kernel32::CloseHandle(p $InstallationMutex)'
+    StrCpy $InstallationMutex ""
+  ${EndIf}
 FunctionEnd
 
 Function .onInstSuccess
