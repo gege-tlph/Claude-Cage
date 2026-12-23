@@ -125,6 +125,9 @@ func (s *Server) guestControlWithStderr(ctx context.Context, script string) ([]b
 	return s.link().output(ctx, script, "", true)
 }
 func (s *Server) attach() error {
+	if s.attachGuest != nil {
+		return s.attachGuest()
+	}
 	if err := s.requireStorageReady(); err != nil {
 		return err
 	}
