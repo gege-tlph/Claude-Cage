@@ -1274,11 +1274,32 @@ func (s *Server) applyAutomatically(p managedproxy.Store, cfg cage.Config) error
 	return s.applyAndRecheck(p, cfg, recheck)
 }
 
+// exitRefused is a check that ended before it had a report, because the exit
+// does not meet the rules: as final as a critical check that failed.
+type exitRefused struct{ error }
+
+func (e exitRefused) Unwrap() error { return e.error }
+
+// exitVerdict is a verdict on the exit as an error, nil when it passed. Only
+// a failed one is final: an unknown one can pass the next time.
+func exitVerdict(state cage.CheckState, message string) error {
+	switch state {
+	case cage.CheckPassed:
+		return nil
+	case cage.CheckFailed:
+		return exitRefused{errors.New(message)}
+	}
+	return errors.New(message)
+}
+
 // applyAndRecheck is applyProxy, then with recheck a check of the network by
 // itself when the one after the apply fails for a reason that can pass.
 func (s *Server) applyAndRecheck(p managedproxy.Store, cfg cage.Config, recheck bool) error {
 	err := s.applyProxy(p, cfg, proxyApplyOptions{})
 	if err == nil || !recheck || errors.Is(err, context.Canceled) || !s.vmRunning() {
+		return err
+	}
+	if _, refused := errors.AsType[exitRefused](err); refused {
 		return err
 	}
 	s.mu.Lock()

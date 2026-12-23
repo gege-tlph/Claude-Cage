@@ -99,6 +99,7 @@ func TestUnresponsiveProxyCoreIsReappliedAfterItKeepsFailing(t *testing.T) {
 func TestFailedCheckAfterACoreRestartIsRepeated(t *testing.T) {
 	for name, tc := range map[string]struct {
 		state   cage.CheckState
+		err     error         // without a report, when set
 		before  func(*Server) // before the restart
 		during  func(*Server) // while the network is checked
 		recheck bool
@@ -106,6 +107,10 @@ func TestFailedCheckAfterACoreRestartIsRepeated(t *testing.T) {
 	}{
 		"times out": {state: cage.CheckUnknown, recheck: true, starts: 1},
 		"refused":   {state: cage.CheckFailed, starts: 1},
+		// The node's rules are bound first, before there is a report.
+		"refused at the first binding":  {err: exitVerdict(cage.CheckFailed, "当前出口位于中国大陆"), starts: 1},
+		"unknown at the first binding":  {err: exitVerdict(cage.CheckUnknown, "无法确认出口国家或地区"), recheck: true, starts: 1},
+		"failed without a check's word": {err: errors.New("出口检测超时"), recheck: true, starts: 1},
 		"paused meanwhile": {state: cage.CheckUnknown, starts: 1, during: func(s *Server) {
 			s.mu.Lock()
 			s.networkPaused = true
@@ -124,6 +129,9 @@ func TestFailedCheckAfterACoreRestartIsRepeated(t *testing.T) {
 			safetyCheckAfterApply = func(s *Server) error {
 				if tc.during != nil {
 					tc.during(s)
+				}
+				if tc.err != nil {
+					return tc.err
 				}
 				s.publishReport(cage.SafetyReport{Checks: []cage.SafetyCheck{{ID: "proxy_transport", Critical: true, State: tc.state}}})
 				return errors.New("出口检测超时")
