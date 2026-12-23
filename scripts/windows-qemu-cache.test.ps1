@@ -55,6 +55,36 @@ try {
     } finally { $lock.Dispose() }
     (Enter-WindowsQemuOutputLock $cached).Dispose()
 
+    # Host archives are compressed on demand, so their bytes can change. The
+    # virglrenderer pin names a commit and the digest of the tar Git makes of it.
+    $pins = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../packaging/windows/dependencies.json') -Raw | ConvertFrom-Json
+    if ($pins.virglrendererSource.commit -notmatch '^[0-9a-f]{40}$' -or $pins.virglrendererSource.file -notlike '*.tar' -or
+        $pins.virglrendererSource.PSObject.Properties['url']) {
+        throw 'Pin the virglrenderer source by commit and tar digest, not by a compressed archive URL.'
+    }
+    $git = Get-BuildCommand @('git.exe', 'git')
+    $upstream = Join-Path $root 'upstream'
+    Invoke-BuildTool $git @('init', '--quiet', $upstream)
+    [IO.File]::WriteAllText((Join-Path $upstream 'source.c'), "int main;`n")
+    Invoke-BuildTool $git @('-C', $upstream, '-c', 'core.autocrlf=false', 'add', 'source.c')
+    Invoke-BuildTool $git @('-C', $upstream, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'fixture')
+    $commit = & $git '-C' $upstream 'rev-parse' 'HEAD'
+    $expectedTar = Join-Path $root 'expected.tar'
+    Invoke-BuildTool $git @('-C', $upstream, '-c', 'core.autocrlf=false', '-c', 'tar.umask=0002', 'archive', '--format=tar', '--prefix=fixture/', "--output=$expectedTar", $commit)
+    $source = [pscustomobject]@{
+        file = 'fixture-source.tar'; repository = $upstream; commit = $commit; prefix = 'fixture/'
+        hash = (Get-FileHash -LiteralPath $expectedTar -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    $gitCache = Join-Path $root 'git-cache'
+    $fetched = Get-VerifiedGitArchive $source $gitCache
+    if ((Get-FileHash -LiteralPath $fetched -Algorithm SHA256).Hash -ne $source.hash) { throw 'The pinned commit did not produce the pinned source tar.' }
+    $source.file = 'changed-source.tar'
+    $source.hash = '0' * 64
+    $rejected = $false
+    try { $null = Get-VerifiedGitArchive $source $gitCache }
+    catch { $rejected = $_.Exception.Message -like 'Source archive checksum mismatch*' }
+    if (-not $rejected -or (Test-Path -LiteralPath (Join-Path $gitCache $source.file))) { throw 'A source tar with another digest was accepted.' }
+
     $log = Join-Path $root 'compiler-preflight.log'
     $diagnostic = @{LogPath = $log; ExitCode = 1; MsysDirectory = 'D:\msys64\'; SystemDirectory = 'C:\Windows\System32'}
     @('fake local compiler detail', 'Preflight: CC compile/link exited with 3221225781 (0xC0000135).') | Set-Content -LiteralPath $log

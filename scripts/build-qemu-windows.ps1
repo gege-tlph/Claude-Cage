@@ -101,7 +101,7 @@ function Build-WindowsQemuRuntime {
         # wheels so configure never needs PyPI.
         $wheels = Join-Path $DependencyCache 'qemu-python-wheels'
         foreach ($wheel in $dependencies.qemuPythonWheels) { [void](Get-VerifiedDependency $wheel $wheels) }
-        $virglArchive = Get-VerifiedDependency $dependencies.virglrendererSource $DependencyCache
+        $virglArchive = Get-VerifiedGitArchive $dependencies.virglrendererSource $DependencyCache
         $pyyamlArchive = Get-VerifiedDependency $dependencies.virglrendererPyYAML $DependencyCache
         Invoke-BuildTool $bash ($shell + @('virglrenderer', $stage, $virglArchive, $virglPatchDirectory, $pyyamlArchive, $archive)) | Out-Host
         Invoke-BuildTool $bash ($shell + @('configure', $stage, $archive, $keymapArchive, $patchDirectory, $wheels)) | Out-Host
