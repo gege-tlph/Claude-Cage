@@ -431,9 +431,10 @@ sudo systemctl stop "$unit"`
 
 // awaitStoppedUnit precedes an operation's systemd-run: a unit of that name
 // still stopping, as after a cancellation the guest answered late, would
-// refuse the new one. One that runs is another operation's and stays.
+// refuse the new one. One that runs is another operation's and stays. The
+// operation's own script is on standard input, for systemd-run alone.
 func awaitStoppedUnit(unit string) string {
-	return `if [ "$(systemctl is-active ` + unit + `.service)" = deactivating ]; then sudo timeout 30 systemctl stop ` + unit + `.service; fi; `
+	return `if [ "$(systemctl is-active ` + unit + `.service)" = deactivating ]; then sudo timeout 30 systemctl stop ` + unit + `.service </dev/null; fi; `
 }
 
 // maintenanceSSH prepares the operation's connection to the guest. Tests
@@ -517,7 +518,7 @@ func runMaintenanceScriptWith(ctx context.Context, configPath string, cfg cage.C
 	forward := fmt.Sprintf("127.0.0.1:%d:%s", port, listener.Addr().String())
 	command := "sudo systemd-run --quiet --pipe --wait --collect --unit=" + unit + " --property=User=cage --property=RuntimeMaxSec=" + limit + " --property=KillMode=control-group --setenv=HOME=/home/cage "
 	command = awaitStoppedUnit(unit) + cfg.GuestProfile.Linux(command) + "--working-directory=" + shellescape.Quote(guestPath(s.environmentDir())) + " /bin/bash -se"
-	cmd := maintenanceSSH(s, ctx, "-o", "ExitOnForwardFailure=yes", "-R", forward, "-T", s.sshTarget(), "--", command)
+	cmd := maintenanceSSH(s, ctx, "-o", "ExitOnForwardFailure=yes", "-R", forward, "-T", s.sshTarget(), "--", inGuestBash(command))
 	cmd.Stdin = strings.NewReader(maintenanceScriptOn(prepare+script, proxy.token, containerenv.Configured(profile), opts.allowedAPTAppID, port))
 	var output failureOutput
 	cmd.Stdout = progressWriter{output.writer(stdout), progress.moved}
