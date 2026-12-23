@@ -34,6 +34,8 @@ export function useAnchoredPlacement(ref, anchor, align = "end") {
         : Math.max(floor, Math.min(align === "start" ? box.left : box.left + (box.width - width) / 2, window.innerWidth - width - 8));
       const top = bar ? Math.max(8, bar.getBoundingClientRect().top - height)
         : below + height <= window.innerHeight - 8 ? below : Math.max(8, box.top - height - 6);
+      // It opens away from its button (popover-in).
+      element.style.setProperty("--popover-from", top < box.top ? "4px" : "-4px");
       element.style.left = `${Math.round(left)}px`;
       element.style.top = `${Math.round(top)}px`;
       element.style.visibility = "visible";

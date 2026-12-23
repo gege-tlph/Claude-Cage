@@ -71,6 +71,8 @@
 .plugin-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
 .plugin-search input { flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; color: var(--ink); font: inherit; font-size: 0.9286rem; outline: none; }
 .plugin-search input::-webkit-search-cancel-button { cursor: pointer; }
+/* It takes the focus when it opens; a ring around all of it says nothing. */
+.plugin-sidebar:focus { outline: none; }
 .plugin-sidebar-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: clip; padding: 4px 0 24px; mask-image: var(--sidebar-list-end); }
 .plugin-sidebar-section { margin-top: 4px; }
 .plugin-sidebar-heading { display: flex; align-items: center; padding: 0 8px 0 6px; height: 30px; }
