@@ -63,7 +63,10 @@ for (const platform of ["darwin", "windows", "linux"]) {
     await desktopIcon.hover();
     await page.getByRole("tooltip",{name:/Claude Desktop 占用中/}).waitFor();
     await page.mouse.move(1200,10);
+    // Reached with the keyboard: a focus set by the page shows no name.
     await desktopIcon.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
     await page.getByRole("tooltip",{name:/Claude Desktop 占用中/}).waitFor();
     await page.keyboard.press("Escape");
     assert.equal(await page.getByRole("tooltip").isVisible(),false);

@@ -62,8 +62,9 @@ details[data-instant]::details-content { transition: none; }
 /* Fold (fold.jsx): the same for content that React mounts and unmounts. */
 .fold { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; min-width: 0; }
 .fold > .fold-body { min-width: 0; min-height: 0; }
-.fold[data-moving] { transition: grid-template-rows 200ms var(--ease-out), opacity 150ms ease-out; }
-.fold[data-moving] > .fold-body { overflow: clip; overflow-clip-margin: 6px; }
+/* Cut at the frame, not at the row in it: the row's height is a share of the
+   frame's, which shrinks as well, and would leave an empty band between. */
+.fold[data-moving] { overflow: clip; overflow-clip-margin: 6px; transition: grid-template-rows 200ms var(--ease-out), opacity 150ms ease-out; }
 .fold[data-moving="close"] { grid-template-rows: 0fr; opacity: 0; }
 @starting-style { .fold[data-moving="open"] { grid-template-rows: 0fr; opacity: 0; } }
 
