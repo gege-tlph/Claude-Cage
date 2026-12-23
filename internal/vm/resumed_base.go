@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
+	"github.com/lima-vm/lima/v2/pkg/limatype"
 )
 
 // ResumedBase makes a start one of an unfinished base that a setup goes on
@@ -61,11 +62,12 @@ var (
 
 // watchResumedBase ends a start of an unfinished base (cancel with
 // errBootEnded or errNoKernel) whose console says that nothing comes up, or
-// shows no kernel within wait of the firmware's first output. Time the host
-// spends asleep does not count. With the host's processor, a kernel that is
+// shows no kernel within wait of the firmware's first output, and ends its
+// QEMU (hold): neither the firmware, the boot loader nor a kernel that gave up
+// answers the power button. Time the host spends asleep does not count. With the host's processor, a kernel that is
 // late or panics is watchHostCPUBoot's to judge: the processor may be the
 // cause. It returns when the start ends or the root file system is there.
-func watchResumedBase(ctx context.Context, cancel context.CancelCauseFunc, instanceDir string, since time.Time, start serialStart, wait time.Duration) {
+func watchResumedBase(ctx context.Context, cancel context.CancelCauseFunc, inst *limatype.Instance, since time.Time, start serialStart, wait time.Duration, hold func(*limatype.Instance) (qemuEnder, error)) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var firmware, kernel time.Time
@@ -79,27 +81,27 @@ func watchResumedBase(ctx context.Context, cancel context.CancelCauseFunc, insta
 				firmware, kernel = shifted(firmware, gap), shifted(kernel, gap)
 			}
 			last = now
-			console := readConsole(instanceDir, start)
+			console := readConsole(inst.Dir, start)
 			if len(console) == 0 {
 				continue
 			}
 			if firmware.IsZero() {
 				firmware = now
 			}
-			hostCPU := cpuchoice.HostCPUAttempted(instanceDir, since)
+			hostCPU := cpuchoice.HostCPUAttempted(inst.Dir, since)
 			if !bytes.Contains(console, kernelBanner) {
 				switch {
 				case diskWithoutSystem(console):
-					cancel(errBootEnded)
+					endStart(cancel, errBootEnded, inst, hold)
 					return
 				case !hostCPU && now.Sub(firmware) > wait:
-					cancel(errNoKernel)
+					endStart(cancel, errNoKernel, inst, hold)
 					return
 				}
 				continue
 			}
 			if !hostCPU && (diskWithoutSystem(console) || kernelPanicked(console)) {
-				cancel(errBootEnded)
+				endStart(cancel, errBootEnded, inst, hold)
 				return
 			}
 			if kernel.IsZero() {

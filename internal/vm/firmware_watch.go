@@ -87,20 +87,27 @@ func watchFirmware(ctx context.Context, cancel context.CancelCauseFunc, inst *li
 			if now.Sub(began) <= wait {
 				continue
 			}
-			// Held before the cause is given: what ends it then ends this
-			// start's QEMU, whatever starts after it.
-			held, holdErr := hold(inst)
-			// The cause first: the start's error then names it, whichever
-			// of the two the hostagent reports first.
-			cancel(errNoFirmware)
-			if holdErr == nil && held != nil {
-				holdErr = held.end(qemuEndGrace)
-			}
-			if holdErr != nil {
-				diagnostics.Log("warn", "vm/start", "QEMU, whose guest's firmware did not run, was left to the hostagent to stop: "+diagnostics.Redact(holdErr.Error()))
-			}
+			endStart(cancel, errNoFirmware, inst, hold)
 			return
 		}
+	}
+}
+
+// endStart ends a start (cancel with cause) and its QEMU (hold), for a guest
+// that has nothing to save and does not answer the power button: the
+// hostagent would press that for three minutes.
+func endStart(cancel context.CancelCauseFunc, cause error, inst *limatype.Instance, hold func(*limatype.Instance) (qemuEnder, error)) {
+	// Held before the cause is given: what ends it then ends this start's
+	// QEMU, whatever starts after it.
+	held, err := hold(inst)
+	// The cause first: the start's error then names it, whichever of the two
+	// the hostagent reports first.
+	cancel(cause)
+	if err == nil && held != nil {
+		err = held.end(qemuEndGrace)
+	}
+	if err != nil {
+		diagnostics.Log("warn", "vm/start", "QEMU was left to the hostagent to stop ("+cause.Error()+"): "+diagnostics.Redact(err.Error()))
 	}
 }
 

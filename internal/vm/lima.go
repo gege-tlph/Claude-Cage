@@ -945,7 +945,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 				if display.mode == "" {
 					wait = resumedLastKernelWait
 				}
-				go watchResumedBase(startCtx, cancel, inst.Dir, started, console, wait)
+				go watchResumedBase(startCtx, cancel, inst, started, console, wait, holdQEMU)
 			}
 			sleep := gaugeSleep(startCtx)
 			stopWatch := tries.watch(startCtx, console, display)
