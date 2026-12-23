@@ -211,8 +211,9 @@ internal sealed class MainWindow : Form
         FormClosing += (_, e) => {
             SaveWindowPlacement();
             // A pending update being completed keeps running behind the
-            // tray: closing would end the backend in the middle of it.
-            if (!allowQuit && (completingUpdate || web.Visible && !webFailed) && e.CloseReason is not (CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing)) { e.Cancel = true; Hide(); }
+            // tray: closing would end the backend in the middle of it. So does
+            // the first start of a new version, which its update waits for.
+            if (!allowQuit && (completingUpdate || starting && updater.ConfirmationSettling || web.Visible && !webFailed) && e.CloseReason is not (CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing)) { e.Cancel = true; Hide(); }
         };
         FormClosed += (_, _) => {
             lifetime.Cancel(); updater.Dispose(); tray.Dispose(); trayMenu.Dispose(); web.Dispose();
@@ -380,6 +381,16 @@ internal sealed class MainWindow : Form
     private async Task RequestQuit()
     {
         RestoreWindow();
+        if (updater.ConfirmationSettling)
+        {
+            if (quitProbeInFlight) return;
+            // The update helper gives the new version two minutes as well.
+            quitProbeInFlight = true;
+            try { await updater.ConfirmationSettled(() => retry.Visible || existing.Visible, TimeSpan.FromMinutes(2), lifetime.Token); }
+            catch (OperationCanceledException) { return; }
+            finally { quitProbeInFlight = false; }
+            if (allowQuit || IsDisposed) return;
+        }
         if (!web.Visible || web.IsDisposed || web.CoreWebView2 == null || webFailed)
         {
             allowQuit = true; Close(); return;

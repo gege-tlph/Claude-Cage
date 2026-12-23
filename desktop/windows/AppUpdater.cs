@@ -162,6 +162,15 @@ internal sealed class AppUpdater : IDisposable
     public bool ConfirmationSettling =>
         PendingConfirmation() != null || DateTime.UtcNow - confirmedAt < TimeSpan.FromSeconds(2);
 
+    // A quit asked for meanwhile waits here instead, unless the new version
+    // did not start (failed): quitting then lets the helper restore the
+    // previous one at once.
+    public async Task ConfirmationSettled(Func<bool> failed, TimeSpan timeout, CancellationToken token)
+    {
+        var waited = Stopwatch.StartNew();
+        while (ConfirmationSettling && !failed() && waited.Elapsed < timeout) await Task.Delay(100, token);
+    }
+
     public void MarkReady()
     {
         if (!Guid.TryParse(Environment.GetEnvironmentVariable("CAGE_UPDATE_CONFIRMATION"), out var token)) return;
