@@ -152,6 +152,35 @@ run("a short break changes nothing on the other pages", {}, async ({ page, watch
   }
 });
 
+run("a short break is not said in the account menu of a session's title bar", {}, async ({ page, state, until, answer }) => {
+  const account = { json: { session: { id: "chat", workspace, title: "账号测试", account_id: "a", account_label: "账号 A", desktop_terminal_id: "claude", revision: 1 },
+    supported: true, source_id: "source", switch_policy: "ask", candidates: [{ id: "b", label: "账号 B" }] } };
+  let down = false, refused = 0, read = 0;
+  answer((path) => {
+    const own = path === "/cli/sessions/chat/account";
+    if (own) down ? refused++ : read++;
+    return down ? GONE : own ? account : false;
+  });
+  state.terminals.push({ id: "claude", kind: "claude", title: "账号测试", workspace, cli_session_id: "chat", claude_account_id: "a", claude_account_label: "账号 A", claude_account_source: "managed" });
+  await page.locator(".workspace-sidebar").getByText("账号测试", { exact: true }).first().click();
+  await page.locator(".terminal-chrome .session-account-trigger").click();
+  const panel = page.getByRole("dialog", { name: "会话账号" });
+  await panel.getByRole("combobox", { name: "换成", exact: true }).waitFor();
+  await page.evaluate(() => {
+    window.__alerts = [];
+    new MutationObserver(() => { for (const alert of document.querySelectorAll("[role=dialog] [role=alert]")) window.__alerts.push(alert.innerText); })
+      .observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  down = true;
+  await until(() => refused, "a read in the break");
+  await page.waitForTimeout(1200);
+  down = false;
+  const before = read;
+  await until(() => read > before + 1, "the reads after the break");
+  assert.deepEqual(await page.evaluate(() => window.__alerts), []);
+  assert.equal(await panel.isVisible(), true);
+});
+
 run("a lasting break is named everywhere at once, and gone everywhere at once", {}, async ({ page, tray, veil, watch, looks, until, shot, breaks, mend }) => {
   await watch();
   const said = tray.length, first = await breaks(GONE);

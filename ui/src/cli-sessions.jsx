@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Folder, ListFilter, RefreshCw, Search, Trash2 } from "lucide-react";
-import { api } from "./api";
+import { cliRequest } from "./api";
 import { InlineSelect } from "./inline-select";
 import { Fold } from "./fold";
 import { useListMotion } from "./list-motion.mjs";
@@ -10,7 +10,7 @@ import { PageWait } from "./page-wait.jsx";
 import { useWait } from "./page-wait.mjs";
 import { reconcileSessionSnapshot, retainArchivedSelection, startSessionPolling } from "./cli-session-state.mjs";
 
-export const desktopSessionRequest = (path, options = {}) => api("/cli" + path, options.body, undefined, {}, options);
+export const desktopSessionRequest = cliRequest;
 export const sessionsChanged = () => window.dispatchEvent(new Event("cage-cli-sessions-changed"));
 const archiveDateCache = new Map();
 // One project's archived sessions.

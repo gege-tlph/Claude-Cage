@@ -16,7 +16,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import RFB from "../.generated/novnc/core/rfb.js";
-import { api, writeClipboard, nativeAvailable } from "./api";
+import { api, cliRequest, writeClipboard, nativeAvailable } from "./api";
 import { ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { Veil } from "./environment-veil.jsx";
 import { runtimeSocketURL } from "./client-context.mjs";
@@ -48,7 +48,7 @@ import "@xterm/xterm/css/xterm.css";
 import { useTranslation, translate } from "./interface-language.mjs";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
 
-export const terminalAccountRequest = (path, options) => api("/cli" + path, options.body);
+export const terminalAccountRequest = cliRequest;
 
 // The remote screen (noVNC) of the browser and Claude Desktop pages. What it
 // shows while its connection comes and goes is screen-connection.mjs's call:

@@ -17,7 +17,7 @@ test("address input retains loopback inside guest and rejects active schemes", (
 });
 
 import { readFileSync } from "node:fs";
-import { api, followConnection, native, nativeAvailable } from "./api.js";
+import { api, cliRequest, followConnection, native, nativeAvailable } from "./api.js";
 function nativeRuntime(t, fetcher, bridge) {
   const saved = {
     fetch: globalThis.fetch,
@@ -225,6 +225,19 @@ test("a read that did not get through waits for the end of the break and is sent
   const { sent } = followed(t, true, () => plain("与本机后台的连接已中断；已提交的操作请核对后再试", 502));
   await assert.rejects(api("/vault/browser", { action: "status" }, undefined, {}, { read: true }), (error) => error.gateway && !error.lost);
   assert.equal(sent.length, 2);
+});
+
+test("a session's account is read again after a break; what is sent there is not", async (t) => {
+  const gone = () => plain("与本机后台的连接已中断；已提交的操作请核对后再试", 502);
+  const { sent, asked } = followed(t, true, (_, turn) => turn > 1 ? json({ supported: true }) : gone());
+  assert.deepEqual(await cliRequest("/sessions/one/account", { body: { action: "inspect" }, read: true }), { supported: true });
+  assert.deepEqual([sent, asked.length], [["POST /api/cli/sessions/one/account", "POST /api/cli/sessions/one/account"], 1]);
+  const { sent: once } = followed(t, true, gone);
+  await assert.rejects(cliRequest("/sessions/one/account", { body: { action: "switch" } }), (error) => error.gateway);
+  assert.equal(once.length, 1);
+  // The title bar's menu and the dialog make their requests with it.
+  for (const [file, name] of [["views.jsx", "terminalAccountRequest"], ["cli-sessions.jsx", "desktopSessionRequest"]])
+    assert.ok(readFileSync(new URL(file, import.meta.url), "utf8").includes(`export const ${name} = cliRequest;`), file);
 });
 
 test("with the connection lost a read fails, and says the workbench has said so", async (t) => {
