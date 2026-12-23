@@ -104,10 +104,7 @@ while true; do sleep 0.05; done`)
 }
 
 func TestClaudeDesktopSessionStopMarkerDistinguishesCleanStopFromCrash(t *testing.T) {
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("bash unavailable")
-	}
+	bash := guestBash(t)
 	cases := []struct {
 		name           string
 		staleMarker    bool

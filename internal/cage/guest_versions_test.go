@@ -97,6 +97,33 @@ func skipGuestScriptOnWindows(t *testing.T) {
 	}
 }
 
+// The guest scripts size a partial download with GNU find's -printf, which
+// the BSD find of a macOS host does not have.
+func skipWithoutGNUFind(t *testing.T) {
+	t.Helper()
+	if exec.Command("find", os.DevNull, "-maxdepth", "0", "-printf", "").Run() != nil {
+		t.Skip("find has no -printf here; the script runs with GNU find in the Linux guest")
+	}
+}
+
+// guestBash returns the host's bash for a script that needs what the guest's
+// has and macOS's own 3.2 lacks (mapfile, BASHPID), and skips the test there.
+func guestBash(t *testing.T) string {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash unavailable")
+	}
+	out, err := exec.Command(bash, "-c", `printf %s "${BASH_VERSINFO[0]}"`).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if major, err := strconv.Atoi(string(out)); err != nil || major < 4 {
+		t.Skipf("bash %s is older than 4; the script runs with the Linux guest's", out)
+	}
+	return bash
+}
+
 func runGuestManifestStart(t *testing.T, dir, body, initial string, failPublish bool) ([]byte, error) {
 	t.Helper()
 	python := "python3"

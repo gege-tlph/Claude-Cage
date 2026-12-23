@@ -408,6 +408,12 @@ func TestFerryDamagedStateIsKeptAsideAndStartedAfresh(t *testing.T) {
 // readable and an older Ferry (no seat_reused) the place may be this
 // computer's own, so nothing is signed out (review 12-12 #6, #1).
 func TestFerrySignInThatCannotBeStoredFails(t *testing.T) {
+	// The computer's ID comes from a machine ID here, on every system: a host
+	// without one takes it from ferry.json, which this test makes unusable,
+	// and then the sign-in stops before Ferry is asked at all.
+	old := ferryDeviceRaw
+	t.Cleanup(func() { ferryDeviceRaw = old })
+	ferryDeviceRaw = func() string { return "4c4c4544-0042-3510-8052-b4c04f564433" }
 	f := newSessionFerry(t)
 	s := &Server{profile: t.TempDir()}
 	// A ferry.json that cannot be read at all (here a folder).
