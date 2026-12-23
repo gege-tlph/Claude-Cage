@@ -19,7 +19,7 @@ import { Modal } from "./views";
 import { DeviceChecks } from "./device-checks";
 import { EnvironmentShield } from "./environment-shield";
 import { ActionButton } from "./action-button";
-import { checkedNetwork } from "./network-pause.mjs";
+import { checkedNetwork, checkNamed } from "./network-pause.mjs";
 import { dnsFailure, interruptionReason, networkDot, networkState, recheckLine, reportForSharing, stateCheck } from "./safety-state.mjs";
 import { openSettingsSection } from "./failure-flows.mjs";
 import { udpStateLabel, udpStateReason } from "./udp-state.mjs";
@@ -72,7 +72,9 @@ function InterruptionDetails({ interruption, status, network, clock12Hour, tr })
 // onCheck checks the network, or starts the environment for it
 // (network-resume.js run); checkSending: it has no answer yet; resumePhase:
 // that check's, while it resumes a paused network; pausedNote: when the pause
-// began. onPause pauses the network; pausing: that has no answer yet.
+// began. onPause pauses the network; pausing: that has no answer yet. failed:
+// why one of the two was refused; the caller has it, as this window may be
+// another by then than the one it was asked for in.
 export function SafetyPanel({
   status,
   resumePhase,
@@ -85,6 +87,7 @@ export function SafetyPanel({
   onCheck,
   onPause,
   pausing = false,
+  failed = "",
 }) {
   const tr = useTranslation();
   const [error, setError] = useState(""),
@@ -107,23 +110,8 @@ export function SafetyPanel({
     report?.checks?.filter((c) => c.critical && c.state === "passed").length ||
     0;
   const total = report?.checks?.filter((c) => c.critical).length || 0;
-  const canRecheck = Boolean(status.ready && safety.gate);
-  const run = async () => {
-    setError("");
-    try {
-      await onCheck();
-    } catch (e) {
-      setError(e.message);
-    }
-  };
-  const pause = async () => {
-    setError("");
-    try {
-      await onPause();
-    } catch (e) {
-      setError(e.message);
-    }
-  };
+  const run = () => { setError(""); void onCheck(); };
+  const pause = () => { setError(""); void onPause(); };
   const copy = async () => {
     try {
       await writeClipboard(JSON.stringify(reportForSharing(report), null, 2));
@@ -165,15 +153,7 @@ export function SafetyPanel({
           <ActionButton once className="primary" phase={busy && !network.paused || checkSending ? "busy" : resumePhase === "done" ? "done" : "idle"}
             icon={network.paused || resumePhase !== "idle" ? <Play size={15} /> : <ShieldCheck size={15} />} busyLabel={tr("检查进行中")}
             disabled={busy && network.paused} title={busy && network.paused ? tr("另一个操作仍在进行") : undefined} onClick={run}>
-            {network.paused
-              ? tr("恢复外网")
-              : online
-                ? tr("暂停外网并重检")
-                : canRecheck
-                  ? tr("重新检测")
-                  : status.vm_running
-                    ? tr("重启并检查")
-                    : tr("启动并检查")}
+            {tr(checkNamed(status, network).name)}
           </ActionButton>
         </>
       }
@@ -214,12 +194,12 @@ export function SafetyPanel({
             {tr("出口规则")}
           </button>}
         </div>
-        {(error || notice) && (
+        {(failed || error || notice) && (
           <div
             role="status"
-            className={error ? "error-message" : "inline-info"}
+            className={failed || error ? "error-message" : "inline-info"}
           >
-            {localizeBackendMessage(error || notice, tr)}
+            {localizeBackendMessage(failed || error || notice, tr)}
           </div>
         )}
         <div className="safety-section-heading">

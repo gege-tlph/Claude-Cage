@@ -10,30 +10,46 @@ import { MIN_BUSY_MS } from "./status-phase.mjs";
 
 export const IDLE = { phase: "idle", key: "" };
 
+// A request that nothing answers for this long gives its button back.
+export const SILENCE_MS = 60_000;
+
 // createPress drives one action, or several that wait for each other: key
-// names the one pressed. run(action, key) resolves or rejects as the action
-// does, and to undefined, sending nothing, during another. Timers are
-// injected for tests.
+// names the one pressed. run(action, key, onSilence) resolves or rejects as
+// the action does, and to undefined, sending nothing, during another. The
+// action calls the function it is given once its request has an answer.
+// Without one for SILENCE_MS onSilence is called and the next press is taken;
+// the action goes on, and an answer that still comes is worth what it always
+// is. What onSilence gives back is called then. Timers are injected for tests.
 export function createPress(onChange, { now = () => performance.now(), setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
-  let phase = "idle", shown = 0, timer = 0;
+  let phase = "idle", shown = 0, timer = 0, waiting = 0;
   const set = (next, key = "") => {
     phase = next;
     onChange(next === "idle" ? IDLE : { phase, key });
   };
   return {
     get phase() { return phase; },
-    async run(action, key = "") {
+    async run(action, key = "", onSilence) {
       if (phase !== "idle") return undefined;
       set("held", key);
       timer = setTimer(() => { shown = now(); set("busy", key); }, SHOW_WAIT_AFTER);
-      try { return await action(); }
-      finally {
+      // Once only: after a silence the button may be at work for another press.
+      let ended = false, answeredLate;
+      const end = () => {
+        if (ended) return;
+        ended = true;
         clearTimer(timer);
         if (phase === "busy") timer = setTimer(() => set("idle"), Math.max(0, shown + MIN_BUSY_MS - now()));
         else set("idle");
+      };
+      const silence = waiting = setTimer(() => { end(); answeredLate = onSilence?.(); }, SILENCE_MS);
+      try { return await action(() => clearTimer(silence)); }
+      finally {
+        clearTimer(silence);
+        end();
+        answeredLate?.();
       }
     },
-    dispose() { clearTimer(timer); },
+    dispose() { clearTimer(timer); clearTimer(waiting); },
   };
 }
 

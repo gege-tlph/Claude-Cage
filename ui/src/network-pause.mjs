@@ -46,6 +46,16 @@ export function checkRequest(status) {
   } : null };
 }
 
+// checkNamed is what the button that sends it is called, and how a check that
+// was refused reads. network: before the check (safety-state.mjs networkState).
+export function checkNamed(status, network) {
+  if (network.paused) return { name: "恢复外网", failed: "恢复外网失败，原因是{0}" };
+  if (network.mode === "open") return { name: "暂停外网并重检", failed: "暂停外网并重检失败，原因是{0}" };
+  if (status?.ready && status.safety?.gate) return { name: "重新检测", failed: "重新检测失败，原因是{0}" };
+  return status?.vm_running ? { name: "重启并检查", failed: "重启并检查失败，原因是{0}" }
+    : { name: "启动并检查", failed: "启动并检查失败，原因是{0}" };
+}
+
 const checkRuns = (status) => Boolean(status?.job?.running && status.job.kind === "safety");
 
 // followCheck is what the status now read says of the resuming check:
