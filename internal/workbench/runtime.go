@@ -990,6 +990,10 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 // force when the save was asked for; nil stands for the ones in force when
 // it begins. Fields equal to base's are left to their latest value.
 func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStaticDraft bool) error {
+	// Before the environment stops for settings that cannot be saved.
+	if err := s.preferencesHeld(); err != nil {
+		return err
+	}
 	old, err := loadConfig(s.configPath)
 	if err != nil {
 		return err

@@ -115,6 +115,8 @@ func TestDeleteAllRemovesSessionsAndOldEnvironments(t *testing.T) {
 
 	// The settings before the last save hold the proxies too.
 	previous := []string{filepath.Join(s.profile, "previous-profile.json"), filepath.Join(s.profile, previousDNSFile)}
+	// A damaged settings file set aside at a start.
+	previous = append(previous, filepath.Join(s.profile, "workbench.json.bad-1"))
 	for _, path := range previous {
 		writeFileForTest(t, path, "{}")
 	}

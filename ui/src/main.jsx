@@ -3732,6 +3732,7 @@ function App() {
                     </div>
                   )}
                   {failureCard && endedJob.failure && <FailureCard failure={endedJob.failure} onTool={failureTool} busy={Boolean(connectionError)} />}
+                  {status.settings_notice && <FailureCard failure={status.settings_notice} />}
                   {homeNotice && <FailureCard failure={homeNotice} onTool={failureTool} busy={Boolean(connectionError)} />}
                   {failureCard && !endedJob.failure && (() => {
                     const heading = endedJob.message ? localizeBackendMessage(endedJob.message, tr) : tr("本次操作未完成");

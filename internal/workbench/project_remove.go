@@ -52,6 +52,12 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// An unread workbench.json may name this project as the current one,
+	// which the next start would add again.
+	if err := s.preferencesHeld(); err != nil {
+		requestError(w, err)
+		return
+	}
 	folders, err := s.projectFolders(path)
 	if err != nil {
 		requestError(w, err)

@@ -877,6 +877,9 @@ func (s *Server) removeAccountData() error {
 		paths = append(paths, filepath.Join(s.profile, name))
 	}
 	kept, _ := filepath.Glob(filepath.Join(s.profile, "ferry.json.bad-*"))
+	// A damaged workbench.json set aside names projects.
+	settings, _ := filepath.Glob(filepath.Join(s.profile, "workbench.json.bad-*"))
+	kept = append(kept, settings...)
 	for _, path := range append(paths, kept...) {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			failures = append(failures, err)

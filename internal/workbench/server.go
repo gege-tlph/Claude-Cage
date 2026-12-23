@@ -140,6 +140,8 @@ type Server struct {
 	mu                                               sync.Mutex
 	preferences                                      Preferences
 	preferencesSave                                  sync.Mutex       // one change of workbench.json at a time (updatePreferences)
+	preferencesUnread                                error            // why workbench.json was not read at the start; s.mu (preferences_load.go)
+	preferencesBad                                   string           // where the start set a damaged workbench.json aside
 	applied                                          *appliedSettings // restart-time settings in use (restart_pending.go)
 	jobs                                             jobManager
 	desktopOnboardingUntil                           time.Time
@@ -357,20 +359,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		s.resumeAccountWipe()
 		defer s.account.lock()
 		defer func() { returned = errors.Join(returned, s.closeService()) }()
-		if b, e := os.ReadFile(filepath.Join(profile, "workbench.json")); e == nil {
-			// Existing profiles without this field used manual language settings.
-			s.preferences.AutoLanguage = false
-			// 优先流畅 is on for new installs only; a saved profile keeps its value.
-			s.preferences.BalancedDisplay = false
-			// A profile saved before GPUDisplayRestored has it turned on once;
-			// one that cannot be read is left as it is on disk.
-			s.preferences.GPUDisplayRestored = false
-			if json.Unmarshal(b, &s.preferences) == nil {
-				s.restoreGPUDisplay()
-			} else {
-				s.preferences.GPUDisplayRestored = true
-			}
-		}
+		s.loadPreferences()
 		s.preferences.settleDisplay()
 		managedproxy.SetOutboundInterface(s.preferences.OutboundInterface)
 		if !s.storageRecoveryStatus().Required {
@@ -1059,6 +1048,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		view["host_cli_browser"] = s.hostCLIBrowser
 	}
 	s.mu.Unlock()
+	if notice := s.preferencesNotice(); notice != nil {
+		view["settings_notice"] = notice
+	}
 	view["abandoned_guests"] = s.abandonedGuestList()
 	view["abandoned_environment"] = s.abandonedEnvironmentSystem()
 	if system, err := s.installedLinuxSystem(); err != nil {

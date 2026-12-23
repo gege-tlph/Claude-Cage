@@ -231,7 +231,7 @@ func (s *Server) chooseDebianMirror(w http.ResponseWriter, r *http.Request) {
 		p.DebianMirror = input.Preference
 		return true, nil
 	}); err != nil {
-		requestError(w, errors.New("保存软件源选择失败，请重试"))
+		requestError(w, preferencesSaveError(err, errors.New("保存软件源选择失败，请重试")))
 		return
 	}
 	jsonReply(w, map[string]any{"preference": input.Preference, "decided": true})
