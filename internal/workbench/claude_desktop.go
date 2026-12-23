@@ -204,7 +204,7 @@ func (s *Server) installClaudeDesktop() error {
 	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
 		err = s.claudeDesktopHooks.maintenance(ctx, script)
 	} else {
-		err = RunMaintenanceScript(ctx, s.configPath, script, e, e)
+		err = runMaintenanceScript(ctx, s.configPath, script, e, e)
 	}
 	if err != nil {
 		return desktopInstallFailure(false, err, s.jobs.snapshot().Log)
@@ -397,7 +397,7 @@ func (s *Server) replaceClaudeDesktop(action string) error {
 	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
 		err = s.claudeDesktopHooks.maintenance(ctx, script)
 	} else {
-		err = RunMaintenanceScript(ctx, s.configPath, script, s.jobs.execution(), s.jobs.execution())
+		err = runMaintenanceScript(ctx, s.configPath, script, s.jobs.execution(), s.jobs.execution())
 	}
 	if err != nil {
 		return desktopChangeFailure(action, err, s.jobs.snapshot().Log)

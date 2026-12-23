@@ -120,7 +120,7 @@ func TestMaintenanceCancelStopsTheGuestUnit(t *testing.T) {
 	t.Cleanup(func() { stopMaintenanceUnit = original })
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	err := RunMaintenanceScript(ctx, s.configPath, "true", io.Discard, io.Discard)
+	err := runMaintenanceScript(ctx, s.configPath, "true", io.Discard, io.Discard)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled maintenance: %v", err)
 	}

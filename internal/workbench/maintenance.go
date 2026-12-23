@@ -447,26 +447,32 @@ var maintenanceSSH = func(s *Server, ctx context.Context, args ...string) *exec.
 	return s.sshCommandWithForwarding(ctx, args...)
 }
 
-// UpdateTools runs 更新环境工具's script in the guest. It takes as long as the
-// route needs, and ends when nothing moves any more.
-func UpdateTools(ctx context.Context, configPath, script string, stdout, stderr io.Writer) error {
+// maintenanceDial reaches the download sources through the selected proxy.
+// Tests replace it.
+var maintenanceDial = func(egress *cage.Egress) func(context.Context, string, string) (net.Conn, error) {
+	return egress.DialContext
+}
+
+// UpdateTools runs 更新环境工具 in the guest, for every kind of environment.
+// It takes as long as the route needs, and ends when nothing moves any more:
+// the guest's unit has no limit of its own.
+func UpdateTools(ctx context.Context, configPath string, stdout, stderr io.Writer) error {
 	cfg, err := cage.Load(configPath)
 	if err != nil {
 		return err
 	}
+	script := cage.ToolsUpdateScriptFor(os.Getenv(cage.InstallTLS12Env) == "1")
 	return runMaintenanceScriptWith(ctx, configPath, cfg, cfg.GuestProfile.Linux(script), maintenanceOptions{watched: true}, stdout, stderr)
 }
 
-func RunMaintenanceScript(ctx context.Context, configPath, script string, stdout, stderr io.Writer) error {
+// runMaintenanceScript does not watch the script's progress, so it stays
+// inside the workbench, whose operations the user sees and can stop.
+func runMaintenanceScript(ctx context.Context, configPath, script string, stdout, stderr io.Writer) error {
 	cfg, err := cage.Load(configPath)
 	if err != nil {
 		return err
 	}
-	return runMaintenanceScript(ctx, configPath, cfg, cfg.GuestProfile.Linux(script), stdout, stderr)
-}
-
-func runMaintenanceScript(ctx context.Context, configPath string, cfg cage.Config, script string, stdout, stderr io.Writer) error {
-	return runMaintenanceScriptWith(ctx, configPath, cfg, script, maintenanceOptions{}, stdout, stderr)
+	return runMaintenanceScriptWith(ctx, configPath, cfg, cfg.GuestProfile.Linux(script), maintenanceOptions{}, stdout, stderr)
 }
 
 // runMaintenanceScriptWith is runMaintenanceScript for one operation that
@@ -491,14 +497,15 @@ func runMaintenanceScriptWith(ctx context.Context, configPath string, cfg cage.C
 	if stderr != nil {
 		stderr = &syncWriter{dst: stderr}
 	}
-	proxy := &maintenanceProxy{token: randomToken(), installHTTPSHosts: opts.installHTTPSHosts, ctx: ctx, dial: egress.DialContext, connections: make(map[net.Conn]bool)}
+	dial := maintenanceDial(egress)
+	proxy := &maintenanceProxy{token: randomToken(), installHTTPSHosts: opts.installHTTPSHosts, ctx: ctx, dial: dial, connections: make(map[net.Conn]bool)}
 	proxy.onReject = func(destination string) {
 		diagnostics.Log("warn", "maintenance", "blocked software source="+destination)
 		if stderr != nil {
 			_, _ = fmt.Fprintf(stderr, "安装代理拒绝了未放行的下载源：%s\n", destination)
 		}
 	}
-	proxy.transport = &http.Transport{Proxy: nil, DialContext: egress.DialContext, DisableKeepAlives: true}
+	proxy.transport = &http.Transport{Proxy: nil, DialContext: dial, DisableKeepAlives: true}
 	var progress maintenanceProgress
 	proxy.received = progress.moved
 	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}

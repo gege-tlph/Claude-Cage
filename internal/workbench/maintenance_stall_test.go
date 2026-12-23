@@ -5,13 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
@@ -28,10 +34,50 @@ func runTestMaintenanceCommand(mode string) {
 			fmt.Println("downloading")
 			time.Sleep(400 * time.Millisecond)
 		}
+	case "quiet":
+		quietDownload(os.Getenv("TEST_MAINTENANCE_PROXY"))
 	case "display-scale":
 		fmt.Println("density=" + guestDisplayScale(os.Getenv("TEST_PROFILE")))
 	case "brief":
 		time.Sleep(time.Second)
+	}
+}
+
+// quietDownload takes a file through the installation proxy without a word.
+func quietDownload(address string) {
+	script, _ := io.ReadAll(os.Stdin)
+	if !strings.Contains(string(script), cage.ToolsUpdateScript()) {
+		os.Exit(4)
+	}
+	_, token, _ := strings.Cut(string(script), "http://install:")
+	token, _, _ = strings.Cut(token, "@")
+	proxy := &url.URL{Scheme: "http", User: url.UserPassword("install", token), Host: address}
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}
+	response, err := client.Get("http://deb.debian.org/debian/pool/file.deb")
+	if err != nil {
+		os.Exit(2)
+	}
+	if _, err = io.Copy(io.Discard, response.Body); err != nil || response.StatusCode != 200 {
+		os.Exit(3)
+	}
+}
+
+// slowSource sends a file in pieces, each before a stall and all of them
+// longer than one, whatever the address asked for.
+func slowSource(t *testing.T) func(*cage.Egress) func(context.Context, string, string) (net.Conn, error) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		for range 14 {
+			_, _ = io.WriteString(w, "part")
+			w.(http.Flusher).Flush()
+			time.Sleep(400 * time.Millisecond)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return func(*cage.Egress) func(context.Context, string, string) (net.Conn, error) {
+		return func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+		}
 	}
 }
 
@@ -100,24 +146,29 @@ func TestMaintenanceStallNamesItsLength(t *testing.T) {
 	}
 }
 
-// An update runs as long as its output goes on. Once nothing moves, it ends
+// An update runs as long as its output or its downloads go on: a large file
+// may arrive for longer than a stall without a word. Once nothing moves, it ends
 // with the reason and its unit in the guest is stopped.
 func TestToolsUpdateEndsOnlyWhenNothingMoves(t *testing.T) {
-	tick, connect := maintenanceStallTick, maintenanceSSH
+	tick, connect, dial := maintenanceStallTick, maintenanceSSH, maintenanceDial
 	maintenanceStallTick = 150 * time.Millisecond
-	t.Cleanup(func() { maintenanceStallTick, maintenanceSSH = tick, connect })
-	for mode, stalls := range map[string]bool{"slow": false, "silent": true} {
+	maintenanceDial = slowSource(t)
+	t.Cleanup(func() { maintenanceStallTick, maintenanceSSH, maintenanceDial = tick, connect, dial })
+	for mode, stalls := range map[string]bool{"slow": false, "quiet": false, "silent": true} {
 		t.Run(mode, func(t *testing.T) {
 			stopped := recordMaintenanceStops(t)
 			var remote string
 			maintenanceSSH = func(_ *Server, ctx context.Context, args ...string) *exec.Cmd {
 				remote = args[len(args)-1]
 				cmd := exec.CommandContext(ctx, os.Args[0])
-				cmd.Env = append(os.Environ(), "TEST_MAINTENANCE_COMMAND="+mode)
+				// -R 127.0.0.1:<guest port>:<proxy>
+				_, forward, _ := strings.Cut(args[slices.Index(args, "-R")+1], ":")
+				_, proxy, _ := strings.Cut(forward, ":")
+				cmd.Env = append(os.Environ(), "TEST_MAINTENANCE_COMMAND="+mode, "TEST_MAINTENANCE_PROXY="+proxy)
 				return cmd
 			}
 			s := testServer(t)
-			err := UpdateTools(context.Background(), s.configPath, "true", io.Discard, io.Discard)
+			err := UpdateTools(context.Background(), s.configPath, io.Discard, io.Discard)
 			if !stalls {
 				if err != nil || len(*stopped) != 0 {
 					t.Fatalf("a slow update was stopped: %v, %v", err, *stopped)
