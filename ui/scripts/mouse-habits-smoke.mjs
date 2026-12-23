@@ -141,6 +141,17 @@ try {
     }
   });
 
+  await check("a list opens once as well", async () => {
+    await page.keyboard.press("Control+,");
+    const list = page.locator('.settings-page button[role="combobox"]').first();
+    await list.dblclick();
+    await page.waitForTimeout(400);
+    assert.equal(await page.locator(".inline-select-list").count(), 1, "the list went with the second click");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.locator(".settings-page").waitFor({ state: "detached" });
+  });
+
   await check("a right click on a row moves no focus; the menu key does", async () => {
     await type();
     await tab.click({ button: "right" });
