@@ -7,7 +7,7 @@ import { desktopInstallJob } from "./desktop-install-job.mjs";
 
 // Jobs that end with the environment started (tray-state.mjs STARTING_JOBS),
 // and those that restart a running one.
-const STARTING_JOBS = new Set(["start", "restart", "rebuild", "setup", "guest-install", "restore", "resources"]);
+export const STARTING_JOBS = new Set(["start", "restart", "rebuild", "setup", "guest-install", "restore", "resources"]);
 // Jobs that close the network while they check it again.
 const CHECKING_JOBS = new Set(["safety", "network-recovery"]);
 

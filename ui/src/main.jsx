@@ -17,7 +17,7 @@ import { CageLogo } from "./cage-logo.jsx";
 import { homeMood } from "./crab-motion.mjs";
 import { HolidayScene } from "./holiday-scene.jsx";
 import { HomeGreeting, HomeProgress, RecentSessions, recentLift, recentRows, useEnvironmentInstalled, useRecentSessionPrefs } from "./home-greeting.jsx";
-import { StepCount, StepEdge, openJobDetails } from "./job-steps.jsx";
+import { StepCount, StepEdge, StepTook, openJobDetails } from "./job-steps.jsx";
 import { aboutJob } from "./job-steps.mjs";
 import { installingDisplay } from "./home-progress.mjs";
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -128,7 +128,7 @@ import { networkDot, networkHealthy, networkState, isGuestLocalURL, welcomeNotic
 import { checkedNetwork, promptPage } from "./network-pause.mjs";
 import { useNetworkResume, usePausedTime } from "./network-resume.js";
 import { HomePaused, PausedPrompt } from "./paused-network";
-import { environmentVeil, VEIL_TITLES, veilDetail, vmEndReason } from "./environment-veil.mjs";
+import { STARTING_JOBS, environmentVeil, VEIL_TITLES, veilDetail, vmEndReason } from "./environment-veil.mjs";
 import { desktopPageJob, pageJob, sharedLockJob } from "./desktop-install-job.mjs";
 import {
   canCheckNetwork, canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
@@ -855,6 +855,12 @@ function App() {
   // (crab-motion.mjs): asleep while stopped, working while busy or
   // connecting, awake when ready.
   const homeEnvironment = !status ? "" : homeBusy ? "busy" : !running ? "stopped" : status.ready ? "ready" : "connecting";
+  // A start says its step in the line under the greeting, and its button
+  // spins: the rest of the page and the status bar do not say it again. An
+  // installation has its card for that.
+  const homeStarting = homeVisible && homeBusy && !setupProgress && STARTING_JOBS.has(status.job.kind);
+  // What the page on screen says, for the status bar not to repeat.
+  const pageSays = homeStarting ? "step" : "";
   const [homeVisit, setHomeVisit] = useState(0);
   // Elsewhere the status bar names the step only, and the operation log has
   // no job to say why.
@@ -2915,6 +2921,7 @@ function App() {
       busy={state === "stopped" ? !canStart(availability) : !canRecoverBrowser(availability)}
       className={page === "desktop" ? "desktop-veil" : ""}
       detail={state === "stopped" ? vmEndReason(status.vm_end, tr) : veilDetail(tr(VEIL_TITLES[state]), step)}
+      job={environmentBusy ? status.job : null}
       onStart={() => void startHere()} onRecover={() => startEnvironment({})} />;
   };
   const sidebarButton = side => sidebarCollapsed && side !== "right" &&
@@ -3341,10 +3348,10 @@ function App() {
           />
         )}
         <div className="workbench-main">
-          {!managementPage && showHome && (sidebarCollapsed || homeBusy) && (
+          {!managementPage && showHome && (sidebarCollapsed || homeBusy && !homeStarting) && (
             <div className="home-floating-chrome">
               {sidebarButton()}
-              {homeBusy && <div className="progress-line" />}
+              {homeBusy && !homeStarting && <div className="progress-line" />}
             </div>
           )}
           {/* The workbench's own connection: a veil over every page, which
@@ -3568,6 +3575,7 @@ function App() {
                     {homeTransitTitle && tr(homeTransitTitle)}
                     {!homeDetails && !homeDisplay && homeTransitTitle && homeTransitDetail.message && " · "}
                     {!homeDetails && !homeDisplay && homeTransitDetail.message && <SafetyMessage {...homeTransitDetail} />}
+                    {homeBusy && !homeDetails && !homeDisplay && <StepTook job={status.job} />}
                   </> : null} /> : <>
                   <h1>
                     {homeBusy
@@ -3593,6 +3601,7 @@ function App() {
                   {homeTransit ? (
                     <p className="welcome-subtitle">
                       <SafetyMessage {...welcomeStatus(status, environmentBusy, network, tr)} />
+                      {homeBusy && !homeDetails && <StepTook job={status.job} />}
                     </p>
                   ) : !running && (
                     <ol className="onboarding-steps" aria-label={tr("开始使用 Cage lite")}>
@@ -3628,7 +3637,7 @@ function App() {
                         </span>
                         <span className="environment-summary-copy">
                           <strong>{tr("隔离环境")}</strong>
-                          <small className="environment-status-line">
+                          {!homeStarting && <small className="environment-status-line">
                             <i className={`status-dot ${networkDot(network)}`} />
                             {homeBusy
                               ? homeDetails && status.job.steps?.length ? <span>{localizeBackendMessage(status.job.message, tr)}<StepCount job={status.job} /></span> : runtimeLabel
@@ -3639,7 +3648,7 @@ function App() {
                                   : status.vm_end
                                     ? `${tr("环境已停止")} · ${vmEndReason(status.vm_end, tr)}`
                                     : tr("环境已停止")}
-                          </small>
+                          </small>}
                         </span>
                       </div>
                       {homeDetails ? <button type="button" className="home-job-details" onClick={openJobDetails}>{tr("查看详情")}</button> : <button
@@ -3749,7 +3758,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork, pageSays }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -4079,7 +4088,7 @@ function StatusBar(p) {
     {/* Messages grow toward the start from here. */}
     <span className="status-spacer">
       <StatusActivity job={p.endedJob} toast={p.toast} toastCount={p.toastCount}
-        running={p.running} ready={p.status.ready} remote={isRemoteClient()} />
+        running={p.running} ready={p.status.ready} remote={isRemoteClient()} page={p.pageSays} />
     </span>
     <span className="status-dynamic">
       {p.sidebarCollapsed && <AppUpdateButton updates={p.appUpdates} />}

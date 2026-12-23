@@ -78,8 +78,8 @@ function LogIcon() {
 // icon opens or closes the log; the icon shows a red dot after a failure
 // until then.
 // hideMessage keeps only the icon (first run, while the install card shows
-// the progress).
-export function StatusActivity({ job, toast, toastCount = 0, running, ready, remote, hideMessage = false, exportAlways = false }) {
+// the progress). page: what the page on screen says already (status-message.mjs).
+export function StatusActivity({ job, toast, toastCount = 0, running, ready, remote, page = "", hideMessage = false, exportAlways = false }) {
   const tr = useTranslation();
   const anchor = useRef(null), iconRef = useRef(null), textRef = useRef(null);
   const [open, setOpen] = useState(false);
@@ -88,7 +88,7 @@ export function StatusActivity({ job, toast, toastCount = 0, running, ready, rem
   const seen = useSyncExternalStore(subscribeSeen, readSeen);
   useStatusBarHeight(anchor);
 
-  const message = statusMessage({ job, running, ready, remote });
+  const message = statusMessage({ job, running, ready, remote, page });
   const text = message.text ? localizeBackendMessage(message.text, tr) + (message.count ? " " + message.count : "") : "";
   const dot = !open && unreadFailure(job, seen);
 
