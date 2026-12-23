@@ -107,7 +107,7 @@ func (s *Server) openProject(w http.ResponseWriter, r *http.Request) {
 		s.clientWorkspace = workspace
 		s.mu.Unlock()
 	} else if activateLocal {
-		if _, err = s.updatePreferences(func(p *Preferences) (bool, error) {
+		if _, err = s.settlePreferences(func(p *Preferences) (bool, error) {
 			p.Workspace = workspace
 			return true, nil
 		}); err != nil {
@@ -488,7 +488,7 @@ func (s *Server) restoreProjectShares() {
 		}
 	}
 	if current == "" && firstRestored != "" {
-		_, _ = s.updatePreferences(func(p *Preferences) (bool, error) {
+		_, _ = s.settlePreferences(func(p *Preferences) (bool, error) {
 			if p.Workspace != "" {
 				return false, nil
 			}

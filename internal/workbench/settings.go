@@ -165,7 +165,7 @@ func (s *Server) prepareEnvironment() error {
 	if err = writePrivate(filepath.Join(s.profile, "environment.json"), record); err != nil {
 		return err
 	}
-	_, err = s.updatePreferences(func(p *Preferences) (bool, error) {
+	_, err = s.settlePreferences(func(p *Preferences) (bool, error) {
 		if p.Workspace != "" && record.IdentityDirectory != "" && paths.Equal(paths.Host(p.Workspace), paths.Host(record.IdentityDirectory)) {
 			// A private legacy directory cannot remain an authorized project.
 			if _, err := validateWorkspace(p.Workspace, s.profile); err != nil {

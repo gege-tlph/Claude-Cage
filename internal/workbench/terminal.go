@@ -183,7 +183,7 @@ func (s *Server) terminalAutoDismiss(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		failure := usererror.Fail("切换「本机 Claude 退出后关闭标签」", "原因是设置文件无法写入，开关保持原样", "检查数据目录所在磁盘的空间后重试", err)
 		failure.Raw = err.Error()
-		requestError(w, failure)
+		requestError(w, preferencesSaveError(err, failure))
 		return
 	}
 	jsonReply(w, map[string]bool{"auto_dismiss_host_terminals": input.On})

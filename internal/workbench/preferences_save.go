@@ -15,7 +15,21 @@ import (
 // takes long happens before, and only the fields are set here. It returns
 // false to leave the file as it is. The reply is the preferences in force
 // afterwards; on a failed save, the ones still in force.
+//
+// Settings the start could not read are not written over: change is then
+// refused (preferencesHeld).
 func (s *Server) updatePreferences(change func(*Preferences) (bool, error)) (Preferences, error) {
+	return s.changePreferences(change, false)
+}
+
+// settlePreferences is updatePreferences for what Cage itself sets, and for
+// the current project: with a workbench.json this run may not write, the
+// change holds until Cage closes instead of being refused.
+func (s *Server) settlePreferences(change func(*Preferences) (bool, error)) (Preferences, error) {
+	return s.changePreferences(change, true)
+}
+
+func (s *Server) changePreferences(change func(*Preferences) (bool, error), thisRun bool) (Preferences, error) {
 	s.preferencesSave.Lock()
 	defer s.preferencesSave.Unlock()
 	s.mu.Lock()
@@ -26,8 +40,14 @@ func (s *Server) updatePreferences(change func(*Preferences) (bool, error)) (Pre
 	if err != nil || !save {
 		return current, err
 	}
-	if err = writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
-		return current, err
+	held := s.preferencesHeld()
+	if held != nil && !thisRun {
+		return current, held
+	}
+	if held == nil {
+		if err = writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+			return current, err
+		}
 	}
 	s.mu.Lock()
 	s.preferences = next
