@@ -67,7 +67,10 @@ try {
   await pluginSidebar.waitFor({ state: "hidden" });
   await page.waitForFunction(element => document.activeElement === element, await plugins.elementHandle());
   assert.equal(await mainSidebar.evaluate((el, original) => el === original, mainSidebarElement), true);
+  // The sidebar's own button lies under Back: the resting pointer did not ask for its name.
+  await page.waitForTimeout(400);
   assert.equal(await hint.isVisible(), false, "Back must dismiss its hint when the sidebar closes");
+  await page.mouse.move(1200, 800);
 
   await button.hover();
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));

@@ -16,6 +16,9 @@ export function IconHints() {
     let focused = null;
     let touchTimer;
     let longPressed = null;
+    // Where the last click was. What that click brought under the pointer
+    // (a panel closed, a button in another's place) was not pointed at.
+    let clickedAt = null;
     // A control can stay under the pointer while its label changes, as when
     // the privacy mask is switched: the hint closes instead of going stale.
     const labelObserver = new MutationObserver(() => dismiss());
@@ -70,6 +73,9 @@ export function IconHints() {
     }
     function over(event) {
       if (event.pointerType === "touch") return;
+      // A click counts whole pixels, a pointer parts of them.
+      if (clickedAt && Math.abs(event.clientX - clickedAt.x) < 1 && Math.abs(event.clientY - clickedAt.y) < 1) return;
+      clickedAt = null;
       hovering = candidate(event.target);
       if (hovering) show(hovering);
     }
@@ -101,6 +107,8 @@ export function IconHints() {
       const wasLongPress = longPressed?.contains(event.target);
       if (wasLongPress) { event.preventDefault(); event.stopImmediatePropagation(); }
       longPressed = null;
+      // detail 0: a key, or a script.
+      clickedAt = event.detail ? { x: event.clientX, y: event.clientY } : null;
       if (!wasLongPress) dismiss();
     }
     function contextMenu(event) { if (longPressed?.contains(event.target)) event.preventDefault(); }
