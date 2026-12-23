@@ -30,8 +30,11 @@ internal static class InstallationRecoveryTests
         private ShowRequests? requests;
         public View Opened() { if (target != null) requests ??= new ShowRequests(Key, target, () => Interlocked.Increment(ref Shown)); return this; }
         public bool Working { set { if (requests != null) requests.Working = value; } }
-        public Task<bool> Ask(string reason, bool retry, bool releases) { Asked.Add(reason); return Task.FromResult(answer(reason, retry, releases)); }
-        public void Dispose() { Closed = true; requests?.Dispose(); requests = null; }
+        // Null: the window stays open until something else closes it.
+        public Func<string, bool, bool, bool?> Answer { private get; init; } = (reason, retry, releases) => answer(reason, retry, releases);
+        private readonly TaskCompletionSource<bool> closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<bool> Ask(string reason, bool retry, bool releases) { Asked.Add(reason); return Answer(reason, retry, releases) ?? await closed.Task; }
+        public void Dispose() { Closed = true; requests?.Dispose(); requests = null; closed.TrySetResult(false); }
     }
     private static readonly string Key = "test-" + Environment.ProcessId;
 
@@ -164,6 +167,7 @@ internal static class InstallationRecoveryTests
             await EveryState(Path.Combine(root, "states"));
             await Obstacles(Path.Combine(root, "obstacles"));
             await WayOut(Path.Combine(root, "way-out"));
+            await OneWindow(Path.Combine(root, "one-window"));
             await AfterTheInstallerStopped(Path.Combine(root, "helper"));
             await HandOver(Path.Combine(root, "handover"));
             await CopyRun(Path.Combine(root, "copy"));
@@ -299,7 +303,7 @@ internal static class InstallationRecoveryTests
     // a start from this folder still leads to the window.
     private static async Task WayOut(string root)
     {
-        await MakeStates(root, "attached", "moved", "detached", "half-attached");
+        await MakeStates(root, "attached", "moved", "detached", "half-attached", "half-detached");
         string Folder(string state) => Path.Combine(root, state, "Cage");
         File.Delete(Path.Combine(Folder("attached"), "resources", "cage.exe"));
         File.Delete(Path.Combine(root, "attached", "nsaBEEF.tmp", "Cage.install-id"));
@@ -338,23 +342,62 @@ internal static class InstallationRecoveryTests
         held.Dispose();
 
         // Trying again while an installer runs changes nothing and says so;
-        // after it ended the repair goes on.
+        // after it ended the repair goes on, with or without a click.
+        foreach (var click in new[] { true, false })
         {
-            var target = Folder("half-attached");
-            using var blocked = new FileStream(Path.Combine(root, "half-attached", "nsaBEEF.tmp", "resources", "cage.exe"), FileMode.Open, FileAccess.Read, FileShare.Read);
+            var state = click ? "half-attached" : "half-detached";
+            var target = Folder(state);
+            using var blocked = new FileStream(Path.Combine(root, state, "nsaBEEF.tmp", click ? @"resources\cage.exe" : "program.txt"), FileMode.Open, FileAccess.Read, FileShare.Read);
             Mutex? installer = null;
             var opened = 0;
-            var view = new View((reason, retry, releases) =>
+            var view = new View((_, _, _) => false, target) { Answer = (reason, retry, releases) =>
             {
                 if (installer == null) { installer = new Mutex(false, Lock); blocked.Dispose(); return true; }
                 Check((reason, retry, releases) == InstallationRecovery.Explain(new Settled("installing")), "a running installer is not named: " + reason);
                 Check(UpdateRecovery.Pending(target), "the repair went on beside an installer");
-                installer.Dispose();
-                return true;
-            }, target);
+                if (click) { installer.Dispose(); return true; }
+                _ = Task.Delay(1000).ContinueWith(_ => installer.Dispose());
+                return null;
+            } };
             Check(await InstallationRecovery.Repair(target, Host(view, _ => opened++)) == 0 && opened == 1 && view.Asked.Count == 2, "the repair did not go on after the installer: " + string.Join(" ", view.Asked));
             CheckWhole(target, "old", "after an installer that ran meanwhile");
         }
+    }
+
+    // A window of the App itself, which could not make its copy, is open:
+    // opening the shortcut again leads to it rather than to another one, and
+    // it gives way to an installer, which replaces the Cage.exe it runs from.
+    private static async Task OneWindow(string root)
+    {
+        await MakeStates(root, "detached");
+        var target = Path.Combine(root, "detached", "Cage");
+        // An empty temporary folder is deleted and made again.
+        Libraries(UpdateWait.HelperFolders[1]);
+        using (new Closed(UpdateWait.HelperFolders[0]))
+        using (new Closed(UpdateWait.HelperFolders[1]))
+        {
+            var windows = 0;
+            var view = new View((_, _, _) => false, target) { Answer = (_, _, _) => null };
+            var host = Host(null, _ => { }) with { Open = () => { windows++; return view.Opened(); } };
+            var start = InstallationRecovery.Begin(target, NewLauncher, host);
+            Check(SpinWait.SpinUntil(() => view.Asked.Count == 1, 20000), "a copy that went nowhere was not reported");
+            var probes = StartProbes.Real(target, Key) with { Locked = () => UpdateInstaller.InstallationInProgress(Lock) };
+            for (var click = 1; click <= 3; click++)
+                Check(AppStart.Next(StartedBy.User, probes) == StartStep.Done && SpinWait.SpinUntil(() => Volatile.Read(ref view.Shown) >= click, 5000), $"double click {click} did not lead to the open window");
+            Check(windows == 1 && !start.IsCompleted, $"{windows} windows after three more double clicks");
+            Check(AppStart.Next(StartedBy.User, StartProbes.Real(Path.Combine(root, "elsewhere", "Cage"), Key) with { Locked = probes.Locked, Damaged = () => false }) == StartStep.Open, "the App in another folder does not open");
+            using (new Mutex(false, Lock)) Check(await start.WaitAsync(TimeSpan.FromSeconds(5)) == 1 && view.Closed, "the window did not give way to an installer");
+            Check(AppStart.Next(StartedBy.User, probes) == StartStep.Repair, "the next double click does not repair");
+        }
+
+        // Without a window it asks in a message, which gives way as well.
+        using var asked = new ManualResetEventSlim();
+        using var done = new ManualResetEventSlim();
+        using var held = new FileStream(Path.Combine(root, "detached", "nsaBEEF.tmp", "resources", "cage.exe"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        var repair = InstallationRecovery.Repair(target, Host(null, _ => { }) with { Message = (_, _, _) => { asked.Set(); done.Wait(TimeSpan.FromSeconds(30)); return true; } });
+        Check(await Task.Run(() => asked.Wait(TimeSpan.FromSeconds(30))), "nothing was asked without a window");
+        using (new Mutex(false, Lock)) Check(await repair.WaitAsync(TimeSpan.FromSeconds(5)) == 1, "the message did not give way to an installer");
+        done.Set();
     }
 
     // The update helper itself, when its installer was ended or failed.

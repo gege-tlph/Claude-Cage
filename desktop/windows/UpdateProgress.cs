@@ -93,7 +93,14 @@ internal sealed class UpdateProgress : IUpdateProgressView, IRecoveryView
 
     public void Raise() => Post(Restore);
 
-    public bool Working { set { if (requests != null) requests.Working = value; } }
+    public bool Working
+    {
+        set
+        {
+            if (requests != null) requests.Working = value;
+            if (value) Post(window.Resume);
+        }
+    }
 
     // Unlike Fail, a start from the same folder keeps bringing this window
     // forward: it would only meet the same obstacle.
@@ -103,7 +110,7 @@ internal sealed class UpdateProgress : IUpdateProgressView, IRecoveryView
         Post(() =>
         {
             var next = new List<(string, Action<Button>)>();
-            if (retry) next.Add(("重试", _ => { window.Resume(); answer.TrySetResult(true); }));
+            if (retry) next.Add(("重试", _ => answer.TrySetResult(true)));
             if (releases) next.Add(("打开发布页", _ => OpenReleases()));
             window.SetReason(reason);
             window.Fail(0, InterfaceLanguage.Text("恢复未完成"), next.ToArray());

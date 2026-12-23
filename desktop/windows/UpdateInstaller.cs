@@ -35,11 +35,11 @@ internal static class UpdateInstaller
     // started after that keeps running from the folder detach renames
     // (upstream #1100). The update helper's own window is brought forward
     // before this (Program.Main); this covers any installer run.
-    public static bool InstallationInProgress()
+    public static bool InstallationInProgress(string installationMutex = InstallationMutex)
     {
         try
         {
-            if (!Mutex.TryOpenExisting(InstallationMutex, out var mutex)) return false;
+            if (!Mutex.TryOpenExisting(installationMutex, out var mutex)) return false;
             mutex.Dispose(); return true;
         }
         catch (UnauthorizedAccessException) { return true; }
