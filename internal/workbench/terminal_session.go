@@ -112,6 +112,14 @@ func (t *terminalSession) ownsConversation() bool {
 	return !t.closed && !t.conversationEnded
 }
 
+// servedConversation: whether this terminal is the given conversation's. No
+// conversation at all ("") is nobody's.
+func (t *terminalSession) servedConversation(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return id != "" && t.sharedID == id
+}
+
 func newTerminalSession(file terminalPTY) *terminalSession {
 	return &terminalSession{file: file, clients: map[*terminalViewer]bool{}, done: make(chan struct{}), inputs: make(chan string, 8), stopping: make(chan struct{})}
 }
