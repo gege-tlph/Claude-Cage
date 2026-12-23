@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
@@ -136,6 +137,38 @@ func TestDamagedPreferencesAreSetAside(t *testing.T) {
 				t.Fatal("the notice names a file that is gone")
 			}
 		})
+	}
+}
+
+// The card asks to check the settings and save them again: done, it goes.
+func TestDamagedPreferencesNoticeEndsWithASave(t *testing.T) {
+	s := testServer(t)
+	path := filepath.Join(s.profile, "workbench.json")
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.loadPreferences()
+	if err := s.prepareEnvironment(); err != nil {
+		t.Fatal(err)
+	}
+	if s.preferencesNotice() == nil {
+		t.Fatal("damaged settings without a notice")
+	}
+	cfg, err := cage.Load(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := s.preferences
+	proposed := base
+	proposed.Clock12Hour = true
+	if err := s.applyFrom(savedProfile{cfg, proposed}, &base, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if notice := s.preferencesNotice(); notice != nil {
+		t.Fatalf("after the settings were saved: %+v", notice)
+	}
+	if kept, _ := filepath.Glob(path + ".bad-*"); len(kept) != 1 {
+		t.Fatalf("set aside: %v", kept)
 	}
 }
 
