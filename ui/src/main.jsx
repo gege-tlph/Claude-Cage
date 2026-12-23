@@ -38,7 +38,7 @@ import {
   resolveTextTransferTarget,
   supersedeDialog,
 } from "./workbench-dialog-state.mjs";
-import { api, normalizeURL, native, nativeAvailable } from "./api";
+import { api, followConnection, normalizeURL, native, nativeAvailable } from "./api";
 import { clientKeyboard, clientStorageKey, getClientContext, isRemoteClient, runtimeURL, runtimeSocketURL } from "./client-context.mjs";
 import { clipboardMemory, shareClipboard } from "./shared-clipboard.mjs";
 import { ProductName } from "./product-name.jsx";
@@ -55,7 +55,7 @@ import { AppearanceProvider } from "./appearance";
 import { EnvironmentShield } from "./environment-shield";
 import { closeMenus } from "./menu-placement.mjs";
 import { modalOpen } from "./modal";
-import { environmentState, trayNetwork } from "./tray-state.mjs";
+import { barNetwork, environmentState, trayNetwork } from "./tray-state.mjs";
 import { useTrayState } from "./tray-page";
 import { TailscalePanel } from "./tailscale";
 import { HostPluginsPanel, pluginPages, pluginPageTitle, useHostPlugins } from "./host-plugins";
@@ -124,7 +124,7 @@ import {
 } from "./workspace-state.mjs";
 import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
-import { networkDot, networkHealthy, networkState, isGuestLocalURL, welcomeNotice, welcomeStatus } from "./safety-state.mjs";
+import { networkDot, networkHealthy, networkState, isGuestLocalURL, outageReason, outageRecheck, recheckLine, welcomeNotice, welcomeStatus } from "./safety-state.mjs";
 import { checkedNetwork, promptPage } from "./network-pause.mjs";
 import { useNetworkResume, usePausedTime } from "./network-resume.js";
 import { HomePaused, PausedPrompt } from "./paused-network";
@@ -136,6 +136,9 @@ import {
   canStop, canSwitchSessionAccount, canTestLatency, canUseBrowser, homeAction, startRoute, tabActions,
 } from "./action-availability.mjs";
 import { EnvironmentVeil, Veil } from "./environment-veil.jsx";
+import { ANSWER_WITHIN, RETRY_AFTER, SILENT_AFTER, unreachable, workbenchConnection } from "./workbench-connection.mjs";
+import { WorkbenchLost } from "./workbench-lost.jsx";
+import { reportDiagnostic } from "./diagnostics.mjs";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { statusExitLines } from "./status-exit.mjs";
 import { StatusActivity, StatusBarHost, operationLogOpen } from "./status-activity";
@@ -388,6 +391,7 @@ function App() {
     // before that still name the page shown earlier (precedesTabChoice).
     tabChoice = useRef(null),
     refreshStatus = useRef(null),
+    connection = useRef(null),
     lastJob = useRef(""),
     quitAfterStop = useRef(null);
   readyRef.current = Boolean(status?.ready);
@@ -446,7 +450,7 @@ function App() {
   const unseenFailure = useUnseenFailure(status);
   const endedJob = unseenFailure && !busy ? unseenFailure : status?.job;
   const desktopJobFailed = Boolean(endedJob?.error && !endedJob.running && !endedJob.canceled && pageJob(endedJob));
-  const failureCard = !storageRecovery && !setupProgress && Boolean(endedJob?.error) && !desktopJobFailed && endedJob.id !== troubleAway && !trouble?.ended;
+  const failureCard = !storageRecovery && !setupProgress && Boolean(endedJob?.error) && !desktopJobFailed && endedJob.id !== troubleAway && !trouble?.ended && !outageRecheck(status, endedJob);
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
     if (storageRecovery) {
@@ -812,7 +816,7 @@ function App() {
   const resumeHeld = canCheckNetwork(availability) ? "" : connectionError ? "工作台连接中断" : "另一个操作仍在进行";
   const resumeNetwork = () => networkResume.run().catch((error) => notify(error.message, "error"));
   // The sidebar, the start card and the Windows tray name the same state.
-  const runtime = environmentState(status, { disconnected: Boolean(connectionError || fatal), networkMode: network.mode });
+  const runtime = environmentState(status, { disconnected: Boolean(connectionError || fatal), networkMode: network.mode, outage: network.outage });
   const runtimeLabel = tr(runtime.status);
   // Home page greeting and recent sessions (home-greeting.jsx, 12-08).
   const [recentPrefs] = useRecentSessionPrefs();
@@ -820,7 +824,8 @@ function App() {
   // environment card says it, on a row of its own that also shows the check
   // resuming it (HomePaused). homeBusy: any other job of the environment.
   const homeOnline = network.mode === "open" || network.paused || resuming;
-  const homeBusy = environmentBusy && !(resuming && status.job.kind === "safety");
+  // A recheck of a closed network is part of that state: the page keeps it.
+  const homeBusy = environmentBusy && !(resuming && status.job.kind === "safety") && !network.rechecking;
   const homeReady = Boolean(status?.vm_running && status.ready && (!busy || resuming) && homeOnline && !storageRecovery && !status.storage_missing && !connectionError);
   // The user's stop, or a restart on its way down: the terminals end with it.
   const environmentStopping = Boolean(status?.job?.running && (status.job.kind === "stop" || status.job.stage === "停止环境"));
@@ -836,12 +841,17 @@ function App() {
   const greeting = Boolean(status && !firstUse && !storageRecovery && !status.storage_missing && !connectionError && !setupProgress);
   const homeTransit = Boolean(status && (homeBusy || (status.vm_running && (!status.ready || !homeOnline))));
   const homeTransitTitle = !homeTransit ? "" : homeBusy
-    ? ({ stop: "正在停止环境", storage: "正在调整环境存储", project: "正在打开项目", "environment-tools": "正在更新环境工具", "environment-update": "正在更新环境组件" })[status.job.kind] || "正在准备环境"
+    ? ({ stop: "正在停止环境", safety: "正在检查网络", storage: "正在调整环境存储", project: "正在打开项目", "environment-tools": "正在更新环境工具", "environment-update": "正在更新环境组件" })[status.job.kind] || "正在准备环境"
     : !status.ready ? "环境正在连接" : "";
   const homeTransitDetail = homeTransit ? welcomeStatus(status, homeBusy, network, tr) : { message: "" };
+  // How the last recheck of an outage ended, kept while the next one runs.
+  const recheckFailure = useRef(null);
+  if (!network.outage) recheckFailure.current = null;
+  else if (!busy && outageRecheck(status, status.job)) recheckFailure.current = status.job.failure || null;
   // The welcome line names the state; its sentence is a card under the
   // environment card, unless a failure's card is there.
-  const homeNotice = status && !failureCard && !trouble ? welcomeNotice(status, environmentBusy || resuming, network, tr) : null;
+  const homeNotice = status && !failureCard && !trouble ? welcomeNotice(status, environmentBusy || resuming, network, tr,
+    { failure: recheckFailure.current, clock12Hour: settings?.clock_12_hour }) : null;
   // The block rises by what the recent list below it needs, only while the
   // list shows: stopped, it sits in the middle; once running and read, it
   // glides up as the rows fade in.
@@ -944,12 +954,18 @@ function App() {
   const browserDownloads = browser.downloads || [];
   const downloads = [...browserDownloads, ...desktopFiles.downloads];
   useDownloadNotifications(downloads, notify, Boolean(browser.uploads?.length || desktopFiles.uploads.length));
-  const refreshSettings = async () => {
-    const results = await Promise.allSettled([api("/settings"), api("/proxy")]);
-    if (results[0].status === "fulfilled") setSettings(results[0].value);
-    else notify(results[0].reason.message, "error");
-    if (results[1].status === "fulfilled") setProxy(results[1].value);
-    else setProxy(null);
+  // poll: the status poll reads them after a job. What it cannot read stays
+  // as it was, without a word, and false is returned to read it again.
+  const refreshSettings = async (options) => {
+    const poll = options?.poll === true;
+    const read = (path) => api(path, undefined, undefined, {}, poll ? { signal: AbortSignal.timeout(ANSWER_WITHIN), direct: true } : {});
+    const [saved, core] = await Promise.allSettled([read("/settings"), read("/proxy")]);
+    if (saved.status === "fulfilled") setSettings(saved.value);
+    else if (!poll) notify(saved.reason.message, "error");
+    const missed = poll && unreachable(core.reason);
+    if (core.status === "fulfilled") setProxy(core.value);
+    else if (!missed) setProxy(null);
+    return saved.status === "fulfilled" && !missed;
   };
   const displayDialog = (next) => {
     dialogRef.current = next;
@@ -2023,27 +2039,36 @@ function App() {
     let live = true,
       timer,
       polling = false;
+    // A break shorter than a few seconds only makes this wait; one that lasts
+    // is connectionError, which every place that shows a lost connection asks.
+    const link = connection.current = workbenchConnection({
+      send: (signal) => api("/status", undefined, undefined, {}, { signal, direct: true }),
+      onChange: setConnectionError,
+      watching: windowVisibleRef.current && !lockedRef.current,
+    });
+    const unfollow = followConnection(link);
     const poll = async () => {
       if (!live || polling) return;
       clearTimeout(timer);
       // Every read is refused while locked; unlocking polls at once.
       if (lockedRef.current) return;
       polling = true;
-      let jobRunning = false, refreshTerminals = false;
+      let jobRunning = false, refreshTerminals = false, answered = false, again = false;
       try {
-        const next = await api("/status");
+        const next = await link.read();
         if (!live) return;
+        answered = true;
         jobRunning = next.job.running;
         setStatus((previous) => (sameState(previous, next) ? previous : next));
         setStartRequest(pending => pending?.id && pending.id === next.job.id ? null : pending);
-        setConnectionError("");
         if (
           !next.job.running &&
           next.job.id &&
           lastJob.current !== next.job.id
         ) {
+          const before = lastJob.current;
           lastJob.current = next.job.id;
-          await refreshSettings();
+          if (!(await refreshSettings({ poll: true })) && live) lastJob.current = before;
         }
         if (next.ready) {
           const receivedScope = terminalLayoutScope(next, clientStorageKey("cage-terminal-splits"));
@@ -2051,14 +2076,17 @@ function App() {
           const fetchBrowser = !next.environment_update_required && (!browserStreamReady.current || !initialized.current || browserRecheck.current);
           browserRecheck.current = false;
           const [browserResult, t] = await Promise.all([
-            fetchBrowser ? api("/browser/tabs").then(result => {
+            fetchBrowser ? api("/browser/tabs", undefined, undefined, {}, { signal: AbortSignal.timeout(SILENT_AFTER), direct: true }).then(result => {
               if (live) setBrowserError("");
               return result;
             }).catch(error => {
-              if (live) setBrowserError(error.message);
+              // A read that did not get through says nothing about the
+              // browser: the pages stay, and the next poll reads them.
+              if (unreachable(error)) browserRecheck.current = true;
+              else if (live) setBrowserError(error.message);
               return null;
             }) : null,
-            api("/terminals"),
+            api("/terminals", undefined, undefined, {}, { signal: AbortSignal.timeout(ANSWER_WITHIN), direct: true }),
           ]);
           if (!live) return;
           const b = browserResult ? readBrowserState(browserResult) : browserSnapshot.current;
@@ -2194,13 +2222,16 @@ function App() {
           setPagesRead(false);
         }
       } catch (e) {
-        if (live) setConnectionError(e.message);
+        // The status: link has named it. The terminals: their list stays as it
+        // was and is read again. Anything else is an error of this page.
+        again = unreachable(e);
+        if (answered && !again && !e.status) reportDiagnostic("frontend", e);
       } finally {
         polling = false;
         if (live)
           timer = setTimeout(
             poll,
-            refreshTerminals ? 0 : jobRunning ? 1200 : windowVisibleRef.current ? 3000 : 15000,
+            refreshTerminals ? 0 : again && windowVisibleRef.current ? RETRY_AFTER : jobRunning ? 1200 : windowVisibleRef.current ? 3000 : 15000,
           );
       }
     };
@@ -2232,8 +2263,12 @@ function App() {
       live = false;
       refreshStatus.current = null;
       clearTimeout(timer);
+      unfollow();
+      link.dispose();
     };
   }, []);
+  // Before the reads that follow a window seen again, and unlocking.
+  useEffect(() => { connection.current?.watch(windowVisible && !locked); }, [windowVisible, locked]);
   useEffect(() => {
     if (windowVisible) refreshStatus.current?.();
   }, [windowVisible]);
@@ -3391,12 +3426,7 @@ function App() {
           )}
           {/* The workbench's own connection: a veil over every page, which
               all show what was read before it ended. */}
-          {connectionError && (
-            <Veil key="workbench-disconnected" className="workbench-veil" trouble title={tr("工作台连接中断")} detail={connectionError}
-              action={<button className="primary" onClick={() => nativeAvailable() ? native("reconnect") : location.reload()}>
-                <RefreshCw size={16} aria-hidden="true" />{tr("重新连接工作台")}
-              </button>} />
-          )}
+          <WorkbenchLost reason={connectionError} />
           {managementPage && (
             <main className="management-page" aria-labelledby={appPageOpen ? undefined : managementPage + "-title"}
               aria-label={appPageOpen ? openPage.app.title || openPage.app.id : undefined}>
@@ -3621,6 +3651,8 @@ function App() {
                         ? tr("正在停止环境")
                         : status.job.kind === "storage"
                           ? tr("正在调整环境存储")
+                        : status.job.kind === "safety"
+                          ? tr("正在检查网络")
                         : status.job.kind === "project"
                           ? tr("正在打开项目")
                           : tr("正在准备环境")
@@ -3670,6 +3702,7 @@ function App() {
                             healthy={networkHealthy(network, status.ready)}
                             warning={network.warning}
                             paused={network.paused}
+                            outage={network.outage}
                             size={20}
                           />
                         </span>
@@ -3778,7 +3811,7 @@ function App() {
                   )}
                   {failureCard && endedJob.failure && <FailureCard failure={endedJob.failure} onTool={failureTool} busy={Boolean(connectionError)} onClose={trouble?.id === endedJob.id ? trouble.close : undefined} />}
                   {trouble?.ended && !storageRecovery && !setupProgress && <FailureCard key={trouble.id} failure={trouble.failure} onTool={failureTool} busy={Boolean(connectionError)} onClose={trouble.close} />}
-                  {homeNotice && <FailureCard failure={homeNotice} onTool={failureTool} busy={Boolean(connectionError)} />}
+                  {homeNotice && <FailureCard failure={homeNotice} onTool={failureTool} busy={Boolean(connectionError || network.rechecking)} />}
                   {failureCard && !endedJob.failure && (() => {
                     const heading = endedJob.message ? localizeBackendMessage(endedJob.message, tr) : tr("本次操作未完成");
                     return <div className="start-error" role="alert">
@@ -3795,7 +3828,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork, pageSays }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork, pageSays, runtime, homeVisible }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -4052,6 +4085,7 @@ function App() {
           onOpenPage={openBrowserPage}
           resumePhase={networkResume.phase}
           pausedNote={pausedSince.note}
+          clock12Hour={settings?.clock_12_hour}
           onCheck={networkResume.run}
         />
       )}
@@ -4090,6 +4124,10 @@ function StatusBar(p) {
   const [menuAt, setMenuAt] = useState(null);
   // The place is not private: the mask hides addresses only.
   const place = [p.status.location?.country, p.status.location?.city].filter(Boolean).join(" · ");
+  const chip = barNetwork(p.status, p.network, p.runtime);
+  // The home page and its card say the rechecks of an outage. Elsewhere an
+  // automatic one that failed changes nothing: the network item says it all.
+  const quiet = outageRecheck(p.status, p.endedJob) && (p.homeVisible || (p.endedJob.kind === "network-recovery" && !p.endedJob.running));
   const clock = <EnvironmentClock timezone={p.settings.timezone} clock12Hour={p.settings.clock_12_hour} />;
   // One sample of each feeds the bar items, the bar's menu and the network popup.
   const latencySample = useLatencySampler({ enabled: live, revision: p.proxy?.revision, selected: p.proxy?.selected, key: liveKey });
@@ -4110,7 +4148,8 @@ function StatusBar(p) {
         label={tr("展开侧栏")} aria-description={markText(strongestAttention(p.attention), tr)} {...p.sidebarPeek.button}
         onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><SidebarMark kind={strongestAttention(p.attention)} /></SidebarToggle>
     )}
-    <NetworkChip label={p.running ? tr(p.network.label) : tr("网络检查")} healthy={networkHealthy(p.network, p.status.ready)} warning={p.network.warning}
+    <NetworkChip label={tr(chip.label)} stopped={chip.stopped} healthy={networkHealthy(p.network, p.status.ready)} warning={p.network.warning}
+      outage={p.network.outage ? { reason: outageReason(p.status, tr), line: recheckLine(p.status, p.network, { clock12Hour: p.settings.clock_12_hour, tr }) } : null}
       paused={p.network.paused} pausedAt={p.pausedSince.time} resumeHeld={p.resumeHeld} onResume={p.resumeNetwork}
       place={place} exitLines={statusExitLines(p.status, p.privacyMask, tr)}
       timezone={p.settings.timezone} timezoneAuto={Boolean(p.settings.auto_timezone)}
@@ -4124,7 +4163,7 @@ function StatusBar(p) {
     {items.speed && <span className="status-slot" data-fold="1" data-fold-key="speed">{React.cloneElement(speed, { watch: !folded.includes("speed") })}</span>}
     {/* Messages grow toward the start from here. */}
     <span className="status-spacer">
-      <StatusActivity job={p.endedJob} toast={p.toast} toastCount={p.toastCount}
+      <StatusActivity job={p.endedJob} quiet={quiet} toast={p.toast} toastCount={p.toastCount}
         running={p.running} ready={p.status.ready} remote={isRemoteClient()} page={p.pageSays} />
     </span>
     <span className="status-dynamic">

@@ -10,11 +10,12 @@ internal enum TrayUpdate { Check, Show, ReleasePage }
 
 // What the page says about the environment (trayState, ui/src/tray-state.mjs).
 // Workbench: the page takes 启动/停止环境, 关于 and 检查更新.
-internal sealed record TrayReport(TrayEnvironment Environment, string Status, string Network, bool Workbench)
+// Outage: the environment runs, but its network closed by itself.
+internal sealed record TrayReport(TrayEnvironment Environment, string Status, string Network, bool Workbench, bool Outage = false)
 {
     internal static readonly TrayReport None = new(TrayEnvironment.Unknown, "", "", false);
 
-    internal static TrayReport Parse(string environment, string status, string network, bool workbench)
+    internal static TrayReport Parse(string environment, string status, string network, bool workbench, bool outage = false)
     {
         static string Short(string value) => value.Length > 80 ? value[..80] : value;
         return new(environment switch {
@@ -25,7 +26,7 @@ internal sealed record TrayReport(TrayEnvironment Environment, string Status, st
             "busy" => TrayEnvironment.Busy,
             "error" => TrayEnvironment.Error,
             _ => TrayEnvironment.Unknown,
-        }, Short(status), Short(network), workbench);
+        }, Short(status), Short(network), workbench, outage);
     }
 }
 
@@ -47,6 +48,7 @@ internal sealed class TrayState
 
     internal TrayEnvironment Environment => Current.Environment;
     internal bool Workbench => Current.Workbench;
+    internal bool Outage => Current.Outage && Environment == TrayEnvironment.Running;
 
     // The state in words; without a page, the window's word for that. Empty
     // when the page has nothing to say.
@@ -75,8 +77,10 @@ internal sealed class TrayState
     // into the browser when it went.
     internal TrayUpdate? StillOffered(TrayUpdate update) => update == TrayUpdate.ReleasePage || Workbench ? update : null;
 
-    // The tray icon (Resources/tray-*.ico, design T3).
+    // The tray icon (Resources/tray-*.ico, design T3). An outage has the
+    // error's red dot; the environment still runs, so its command stays.
     internal string Icon(bool newerRelease) => failed || Environment == TrayEnvironment.Error ? "error"
+        : Outage ? "error"
         : Environment is TrayEnvironment.Starting or TrayEnvironment.Stopping or TrayEnvironment.Busy ? "busy"
         : newerRelease ? "update"
         : Environment == TrayEnvironment.Stopped ? "stopped"

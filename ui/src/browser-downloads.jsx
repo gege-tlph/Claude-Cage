@@ -179,7 +179,7 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
         // Closing Desktop invalidates its outstanding file choosers.
         if (!disposed) {
           setFiles((previous) => (previous.uploads.length ? { ...previous, uploads: [] } : previous));
-          if (failures === 0 && error.status !== 409)
+          if (failures === 0 && error.status !== 409 && !error.lost)
             status.current?.(error.message);
           failures++;
         }
