@@ -433,3 +433,51 @@ func TestProxyStoppedReportsLastCoreStartFailure(t *testing.T) {
 	}
 	check("")
 }
+
+// Applying a route restarts a running environment only when the proxy's
+// address changes: the interface asks by this, not by whether a route is
+// applied.
+func TestProxyStatusTellsWhetherApplyingRestarts(t *testing.T) {
+	s := testServer(t)
+	restarts := func() bool {
+		t.Helper()
+		var view struct {
+			Restart *bool `json:"restart_to_apply"`
+		}
+		w := request(s, "GET", "/api/proxy", s.origin, "", true)
+		if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil || view.Restart == nil {
+			t.Fatal("restart_to_apply missing", err, w.Body.String())
+		}
+		return *view.Restart
+	}
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ProxyURL, cfg.ProxyRevision = p.Endpoint(), p.Revision
+	if err := writePrivate(s.configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if restarts() {
+		t.Fatal("the same address restarts")
+	}
+	// The applied node went with its source: nothing is applied, the address stays.
+	p.Selected, p.Chain, p.RouteHops = "", nil, nil
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	if restarts() {
+		t.Fatal("a route behind the same address restarts")
+	}
+	p.Port++
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	if !restarts() {
+		t.Fatal("another port does not restart")
+	}
+}

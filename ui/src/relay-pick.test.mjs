@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { exitRegion, pickRelay, regionDistance } from "./relay-pick.mjs";
+import { changesRegion, exitRegion, pickRelay, regionDistance } from "./relay-pick.mjs";
 
 const candidates = [
   { id: "hk", name: "🇭🇰 香港 01" },
@@ -67,4 +67,17 @@ test("the exit's region comes from the panel, else from its name", () => {
   assert.equal(exitRegion({ name: "🇯🇵 东京住宅", region: "" }), "JP");
   assert.equal(exitRegion({ name: "office" }), "");
   assert.equal(exitRegion(null), "");
+});
+
+test("an exit changes the region by its name, or by where the one in use was seen", () => {
+  const la = { name: "洛杉矶 01" }, lax = { name: "洛杉矶 02" }, london = { name: "伦敦 01" }, plain = { name: "专线 7" };
+  assert.equal(changesRegion(la, london), true);
+  assert.equal(changesRegion(la, lax), false);
+  assert.equal(changesRegion(la, lax, "SG"), false, "the name says it first");
+  assert.equal(changesRegion(la, plain), false, "an exit that shows no region");
+  assert.equal(changesRegion(plain, la), true);
+  assert.equal(changesRegion(plain, la, "US"), false);
+  assert.equal(changesRegion(undefined, la, "US"), false, "the route went with its subscription");
+  assert.equal(changesRegion(la, undefined), false);
+  assert.equal(changesRegion({ name: "专线 7", region: "GB" }, london), false, "a region its panel declares");
 });

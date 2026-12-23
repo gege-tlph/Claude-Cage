@@ -45,6 +45,7 @@ import { ProductName } from "./product-name.jsx";
 import { RemoteView, TerminalView, Modal, terminalAccountRequest } from "./views";
 import { usePasswordVault } from "./password-vault";
 import { SettingsPanel } from "./settings";
+import { useUnseenFailure } from "./settings-apply.mjs";
 import { SetupProgress } from "./setup-progress";
 import { GuestSystemPicker, readGuestChoice, validGuestChoice } from "./guest-system-picker";
 import { restartDialog } from "./restart-pending.mjs";
@@ -418,8 +419,12 @@ function App() {
   // numbered Desktop's and an account browser's, on theirs. An install or
   // update also has 失败 in the status bar and the red dot on 操作日志; a
   // window that did not open has its mark on its row (openingJob).
-  const desktopJobFailed = Boolean(status?.job?.error && !status.job.running && !status.job.canceled && pageJob(status.job));
-  const failureCard = !storageRecovery && !setupProgress && Boolean(status?.job?.error) && !desktopJobFailed;
+  // A step of an apply that failed after settings was left shows as a failed
+  // job does, until a later job (settings-apply.mjs).
+  const unseenFailure = useUnseenFailure(status);
+  const endedJob = unseenFailure && !busy ? unseenFailure : status?.job;
+  const desktopJobFailed = Boolean(endedJob?.error && !endedJob.running && !endedJob.canceled && pageJob(endedJob));
+  const failureCard = !storageRecovery && !setupProgress && Boolean(endedJob?.error) && !desktopJobFailed;
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
     if (storageRecovery) {
@@ -817,6 +822,9 @@ function App() {
   // connecting, awake when ready.
   const homeEnvironment = !status ? "" : environmentBusy ? "busy" : !running ? "stopped" : status.ready ? "ready" : "connecting";
   const [homeVisit, setHomeVisit] = useState(0);
+  // Elsewhere the status bar names the step only, and the operation log has
+  // no job to say why.
+  useEffect(() => { if (unseenFailure && !homeVisible) notify(unseenFailure.error, "error"); }, [unseenFailure]);
   const homeWasVisible = useRef(homeVisible);
   useEffect(() => {
     if (homeVisible && !homeWasVisible.current) setHomeVisit(visit => visit + 1);
@@ -3638,15 +3646,15 @@ function App() {
                       )}
                     </div>
                   )}
-                  {failureCard && status.job.failure && <FailureCard failure={status.job.failure} onTool={failureTool} busy={Boolean(connectionError)} />}
+                  {failureCard && endedJob.failure && <FailureCard failure={endedJob.failure} onTool={failureTool} busy={Boolean(connectionError)} />}
                   {homeNotice && <FailureCard failure={homeNotice} onTool={failureTool} busy={Boolean(connectionError)} />}
-                  {failureCard && !status.job.failure && (() => {
-                    const heading = status.job.message ? localizeBackendMessage(status.job.message, tr) : tr("本次操作未完成");
+                  {failureCard && !endedJob.failure && (() => {
+                    const heading = endedJob.message ? localizeBackendMessage(endedJob.message, tr) : tr("本次操作未完成");
                     return <div className="start-error" role="alert">
                       <strong>{heading}</strong>
-                      <FoldedText className="start-error-detail" text={withoutRepeatedLead(localizeBackendMessage(status.job.error, tr), heading)} />
+                      <FoldedText className="start-error-detail" text={withoutRepeatedLead(localizeBackendMessage(endedJob.error, tr), heading)} />
                       <div className="start-error-actions">
-                        <SafetyChecklistButton message={status.job.error} />
+                        <SafetyChecklistButton message={endedJob.error} />
                         {status.can_restore && <button className="text-button" onClick={() => openSettings("project:restore")}>{tr("查看恢复选项")}</button>}
                       </div>
                     </div>;
@@ -3656,7 +3664,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -3978,7 +3986,7 @@ function StatusBar(p) {
     {items.speed && <span className="status-slot" data-fold="1" data-fold-key="speed">{React.cloneElement(speed, { watch: !folded.includes("speed") })}</span>}
     {/* Messages grow toward the start from here. */}
     <span className="status-spacer">
-      <StatusActivity job={p.status.job} toast={p.toast} toastCount={p.toastCount}
+      <StatusActivity job={p.endedJob} toast={p.toast} toastCount={p.toastCount}
         running={p.running} ready={p.status.ready} remote={isRemoteClient()} />
     </span>
     <span className="status-dynamic">
