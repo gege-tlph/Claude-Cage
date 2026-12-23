@@ -82,6 +82,7 @@ internal static class UpdateInstaller
         var succeeded = false;
         Process? launched = null;
         IUpdateProgressView? progress = null;
+        StayAwake? awake = null;
         var previousVersion = "";
         // A failure shown in the window stays until it is closed.
         var keepWindow = false;
@@ -163,6 +164,7 @@ internal static class UpdateInstaller
             Console.WriteLine("READY"); await Console.Out.FlushAsync();
             if (await Console.In.ReadLineAsync(inputTimeout.Token) != "COMMIT") return 1;
             committed = true;
+            awake = new StayAwake();
             progress?.Step(UpdateSteps.Install, 0);
             await parent.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));
             progress?.Raise();
@@ -183,18 +185,13 @@ internal static class UpdateInstaller
             }) ?? throw new IOException("无法启动 Windows 安装器"))
             {
                 installerStarted = true;
-                var installDeadline = DateTime.UtcNow.AddMinutes(10);
                 var exited = installer.WaitForExitAsync();
-                while (!exited.IsCompleted)
+                if (!await UpdateTiming.WaitForInstaller(() => exited.IsCompleted, () => InstallerPhase(diagnostics),
+                    phase => progress?.Step(UpdateSteps.Install, InstallPercent(phase)), UpdateTiming.Awake, () => Task.WhenAny(exited, Task.Delay(500))))
                 {
-                    if (DateTime.UtcNow >= installDeadline)
-                    {
-                        if (!installer.HasExited) installer.Kill(true);
-                        await installer.WaitForExitAsync();
-                        throw new TimeoutException("Windows 安装程序 10 分钟内没有装完");
-                    }
-                    progress?.Step(UpdateSteps.Install, InstallPercent(InstallerPhase(diagnostics)));
-                    await Task.WhenAny(exited, Task.Delay(500));
+                    if (!installer.HasExited) installer.Kill(true);
+                    await installer.WaitForExitAsync();
+                    throw new TimeoutException("Windows 安装程序 10 分钟内没有装完");
                 }
                 if (installer.ExitCode != 0 && plan.Stage != null && PatchRefused(diagnostics, installerLaunched)) AppUpdater.SkipPatch(plan.Version);
                 if (installer.ExitCode != 0)
@@ -212,23 +209,17 @@ internal static class UpdateInstaller
             var launch = new ProcessStartInfo(original) { UseShellExecute = false, WorkingDirectory = plan.Target };
             launch.Environment["CAGE_UPDATE_CONFIRMATION"] = plan.Confirmation;
             launched = Process.Start(launch) ?? throw new IOException("新版 Cage lite 无法启动");
-            var deadline = DateTime.UtcNow.AddSeconds(120);
-            var ready = false;
-            while (DateTime.UtcNow < deadline && !launched.HasExited)
+            async Task<bool> Confirmed()
             {
-                if (File.Exists(marker) && new FileInfo(marker).Length < 16384)
+                try
                 {
-                    try
-                    {
-                        var confirmation = JsonDocument.Parse(await File.ReadAllTextAsync(marker)).RootElement;
-                        ready = confirmation.Text("version") == plan.Version;
-                    }
-                    catch (IOException) { }
-                    catch (JsonException) { }
-                    if (ready) break;
+                    if (!File.Exists(marker) || new FileInfo(marker).Length >= 16384) return false;
+                    using var confirmation = JsonDocument.Parse(await File.ReadAllTextAsync(marker));
+                    return confirmation.RootElement.Text("version") == plan.Version;
                 }
-                await Task.Delay(500);
+                catch (Exception error) when (error is IOException or JsonException) { return false; }
             }
+            var ready = await UpdateTiming.WaitForConfirmation(Confirmed, () => launched.HasExited, UpdateTiming.Awake, () => Task.Delay(500));
             if (!ready) throw new IOException($"{plan.Version} 启动后 2 分钟内没有完成启动确认");
             succeeded = true;
             Result(true, "Cage lite 已更新至 " + plan.Version);
@@ -354,6 +345,7 @@ internal static class UpdateInstaller
         }
         finally
         {
+            awake?.Dispose();
             launched?.Dispose();
             if (succeeded && plan != null && backup != null)
                 UpdateRecovery.CleanupAfterSuccess(backup, Path.GetDirectoryName(plan.Archive)!, Path.Combine(AppUpdater.Root, "launch-" + plan.Confirmation + ".json"));
