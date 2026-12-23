@@ -17,6 +17,7 @@ import {
   terminalWorktreeRequest,
 } from "./terminal-menu-state.mjs";
 import { composingKey } from "./ime-key.mjs";
+import { isInert } from "./inert.mjs";
 
 // projects/onProject: only where the button does not belong to a project
 // (the start card). The menu then lists the projects, the current one marked,
@@ -63,7 +64,7 @@ export function TerminalMenu({ choice, busy, installRunning = false, atLimit = f
       if (!node.contains(event.target) && !anchor.contains(event.target)) dismiss();
     };
     const keydown = (event) => {
-      if (event.defaultPrevented || composingKey(event)) return;
+      if (event.defaultPrevented || composingKey(event) || isInert(node)) return;
       if (event.key === "Escape" || !configuring && event.key === "Tab") {
         if (event.key === "Escape") event.preventDefault();
         event.stopPropagation();

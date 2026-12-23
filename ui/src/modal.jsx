@@ -3,15 +3,16 @@ import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "./interface-language.mjs";
 import { closeMenus } from "./menu-placement.mjs";
+import { usableDialogs } from "./inert.mjs";
 
 // Whether a dialog is open: another one must not replace or cover it.
 export const modalOpen = () => Boolean(document.querySelector('[aria-modal="true"]'));
 
 // The dialogs whose turn for the focus came, not one that is just opening,
-// and the one on top: the last of them in the document. The question before
-// quitting is always that one.
+// and the one on top (inert.mjs). The question before quitting is always that
+// one.
 const shown = new Set();
-const topModal = () => [...document.querySelectorAll('[aria-modal="true"]')].filter((node) => shown.has(node)).at(-1);
+const topModal = () => usableDialogs('[aria-modal="true"]').filter((node) => shown.has(node)).at(-1);
 
 function focusModal(node) {
   const target =
@@ -117,11 +118,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
     // answer a dialog nobody sees.
     if (topModal() === current) focusModal(current);
     const key = (e) => {
-      if (
-        [...document.querySelectorAll('[role="dialog"]')].at(-1) !==
-        panel.current
-      )
-        return;
+      if (usableDialogs().at(-1) !== panel.current) return;
       if (e.key === "Escape") {
         // An open list, or a field that undoes its own step on Escape
         // (data-modal-escape="field"), keeps the dialog open.
@@ -151,11 +148,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
       }
     };
     const closeEvent = () => {
-      if (
-        [...document.querySelectorAll('[role="dialog"]')].at(-1) ===
-        panel.current
-      )
-        closeRef.current?.();
+      if (usableDialogs().at(-1) === panel.current) closeRef.current?.();
     };
     document.addEventListener("cage-close-modal", closeEvent);
     document.addEventListener("keydown", key, true);
@@ -163,6 +156,8 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
       document.removeEventListener("keydown", key, true);
       document.removeEventListener("cage-close-modal", closeEvent);
       shown.delete(current);
+      // The lock came over the page and has the focus for its password.
+      if (document.activeElement?.closest?.(".account-veil")) return;
       const next = topModal();
       // One that closes under another leaves the focus there too.
       if (next?.contains(document.activeElement)) return;

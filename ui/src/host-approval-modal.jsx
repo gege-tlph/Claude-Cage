@@ -1,9 +1,11 @@
-import React, { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, FolderOpen, Globe2, Keyboard, Monitor, Puzzle, Server, SquareTerminal } from "lucide-react";
 import { api, native, nativeAvailable, writeClipboard } from "./api.js";
 import { getClientContext, runtimeURL } from "./client-context.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { Modal } from "./modal";
+import { useAccountLocked, useAfterUnlock } from "./account-lock.js";
+import { PageLayer, overPage } from "./page-layer.js";
 import {
   approvalAllowDelayMs, approvalChannelsForContext, approvalRemainingSeconds, approvalScroll, approvalTimed, approvalWaiting,
   durationParts, fileTexts, isFileRequest, lineCount, payloadText, removeApprovalFromQueue, upsertApprovalQueue,
@@ -178,7 +180,14 @@ export function HostApprovalModal({ item, waiting = 0, submitting = false, error
 // brought to the front for each new one. A host also says there when an
 // answer could not be kept as given ("notice"): onNotice shows it.
 // onAnswered hears each answer the host took, with its scope.
+// Under the lock no question shows; one still open shows after unlocking.
 export function HostApprovalOverlay({ connectionKey, onNotice, onAnswered }) {
+  const { place } = useContext(PageLayer);
+  const locked = useAccountLocked();
+  // The lock ends the controller's stream for good: a refused EventSource
+  // does not try again.
+  const [unlocks, setUnlocks] = useState(0);
+  useAfterUnlock(() => setUnlocks((n) => n + 1));
   const [queue, setQueue] = useState([]);
   const [submitting, setSubmitting] = useState("");
   const [error, setError] = useState("");
@@ -220,9 +229,9 @@ export function HostApprovalOverlay({ connectionKey, onNotice, onAnswered }) {
       return stream;
     });
     return () => { for (const stream of streams) stream.close(); setQueue([]); setSubmitting(""); setError(""); };
-  }, [connectionKey]);
+  }, [connectionKey, unlocks]);
   const active = queue[0];
-  if (!active) return null;
+  if (!active || locked) return null;
   const respond = async (scope) => {
     if (submitting === active.id) return;
     setSubmitting(active.id);
@@ -236,5 +245,5 @@ export function HostApprovalOverlay({ connectionKey, onNotice, onAnswered }) {
       else setError(e?.message || "");
     } finally { setSubmitting(""); }
   };
-  return <HostApprovalModal key={active.id} item={active} waiting={approvalWaiting(queue)} submitting={submitting === active.id} error={error} onRespond={respond} />;
+  return overPage(<HostApprovalModal key={active.id} item={active} waiting={approvalWaiting(queue)} submitting={submitting === active.id} error={error} onRespond={respond} />, place);
 }

@@ -9,6 +9,7 @@ import { modalOpen } from "./modal";
 import { Fold } from "./fold";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { placeUnder } from "./place-under.mjs";
+import { isInert } from "./inert.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 
 function dayBucket(timestamp) {
@@ -99,7 +100,7 @@ export function BrowserHistory({ ready, onOpen, shortcuts = true, menu = false, 
     const focusButton = () => (returnFocusRef?.current || triggerRef.current)?.focus();
     let focusGiven = false;
     const onKey = (event) => {
-      if (event.key === "Escape" && !event.defaultPrevented && !stateRef.current.saving) {
+      if (event.key === "Escape" && !event.defaultPrevented && !stateRef.current.saving && !isInert(panelRef.current)) {
         event.preventDefault();
         event.stopPropagation();
         setOpen(false);

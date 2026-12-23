@@ -30,6 +30,7 @@ import { FailureTools } from "./failure-card";
 import { onCloseMenus } from "./menu-placement.mjs";
 import { PopupMenu } from "./popup-menu";
 import { composingKey } from "./ime-key.mjs";
+import { isInert } from "./inert.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { tabActions } from "./action-availability.mjs";
 import { SidebarMark, markText } from "./sidebar-mark";
@@ -320,7 +321,7 @@ export function WorkspaceTabs({
   useEffect(() => {
     if (!menu) return;
     const dismiss = (event) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !isInert(trigger.current)) {
         event.stopPropagation();
         setMenu(null);
         trigger.current?.focus();

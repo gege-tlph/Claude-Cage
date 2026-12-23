@@ -41,6 +41,7 @@ import { AccountMenu } from "./account";
 import { networkDot, networkHealthy } from "./safety-state.mjs";
 import { useListMotion } from "./list-motion.mjs";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
+import { isInert } from "./inert.mjs";
 import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
 import { ProductName } from "./product-name.jsx";
@@ -134,7 +135,7 @@ function ProjectActionMenu({
       if (!element.contains(event.target) && !anchor.contains(event.target)) dismiss();
     };
     const keydown = (event) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || isInert(element)) return;
       if (event.key === "Escape" || event.key === "Tab") {
         if (event.key === "Escape") event.preventDefault();
         event.stopPropagation();

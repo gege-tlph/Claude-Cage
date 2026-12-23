@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
 import { InlineSelect } from "./inline-select";
 import { onCloseMenus } from "./menu-placement.mjs";
+import { isInert } from "./inert.mjs";
 import "./session-account.css";
 import { useTranslation } from "./interface-language.mjs";
 import { labelName, usePrivacyMask } from "./privacy-mask.mjs";
@@ -71,7 +72,7 @@ export function SessionAccount({ id, request, onChanged, onConfirm, compact = fa
   useEffect(() => {
     if(!header || !open)return;
     const outside=(event)=>{ if(anchor.current && !anchor.current.contains(event.target) && !event.target.closest?.('[role="dialog"]')) setOpen(false); };
-    const keydown=(event)=>{ if(event.key==="Escape" && !event.defaultPrevented){ event.preventDefault(); setOpen(false); anchor.current?.querySelector("button")?.focus(); } };
+    const keydown=(event)=>{ if(event.key==="Escape" && !event.defaultPrevented && !isInert(anchor.current)){ event.preventDefault(); setOpen(false); anchor.current?.querySelector("button")?.focus(); } };
     const closeCommand=()=>setOpen(false);
     document.addEventListener("click",outside,true); document.addEventListener("keydown",keydown); document.addEventListener("cage-close-modal",closeCommand);
     // Its own confirmation opens over it and needs it; settings would be under it.

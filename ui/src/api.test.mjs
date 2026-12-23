@@ -51,6 +51,24 @@ test("aborted session opens preserve their cancellation reason and do not replay
   await assert.rejects(pending, error => error === reason);
   assert.equal(calls,1);
 });
+test("a host refused for the lock brings the lock up; another environment's lock does not", async t => {
+  const events = [], sent = [];
+  nativeRuntime(t, async (path) => {
+    sent.push(path);
+    return new Response("请先解锁 Cage lite", { status: 423, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  }, () => { throw new Error("unexpected renewal"); });
+  globalThis.window.dispatchEvent = (event) => events.push(event.type);
+  const refused = (path, body, method) => assert.rejects(api(path, body, method), (error) => error.status === 423 && error.message === "请先解锁 Cage lite");
+  await refused("/client/hosts", { name: "typed" });
+  await refused("/client/hosts/one", undefined, "DELETE");
+  await refused("/client/ssh-config", { aliases: [] });
+  assert.deepEqual(events, ["cage-account-locked", "cage-account-locked", "cage-account-locked"]);
+  // The one behind the window: this computer's, while a remote one is shown.
+  await refused("/client/local-stop", {});
+  await refused("/client/commit", {});
+  assert.equal(events.length, 3);
+  assert.equal(sent.length, 5, "a refused change was sent again");
+});
 test("cancelling while reading a session catalog preserves the reason and sends no diagnostic", async t => {
   const controller = new AbortController();
   const paths = [];

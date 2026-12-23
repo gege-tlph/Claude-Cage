@@ -7,6 +7,7 @@ import { Modal } from "./modal";
 import { PopupMenu } from "./popup-menu";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { placeUnder } from "./place-under.mjs";
+import { isInert } from "./inert.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { cookieEditable, cookieForm, cookieFormReady, cookieFromForm, newCookieForm, siteHostname } from "./browser-cookie-form.mjs";
 
@@ -32,7 +33,7 @@ export function BrowserCookiesPanel({ tab, anchorRef, onClose }) {
     // A menu and a dialog of its own take Escape first (popup-menu.jsx,
     // modal.jsx) and stop it there.
     const key = event => {
-      if (event.key !== "Escape" || event.defaultPrevented || layerRef.current) return;
+      if (event.key !== "Escape" || event.defaultPrevented || layerRef.current || isInert(panel.current)) return;
       event.preventDefault();
       event.stopPropagation();
       closeRef.current();

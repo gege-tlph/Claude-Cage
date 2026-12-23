@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { onCloseCommand, onCloseMenus, useAnchoredPlacement } from "./menu-placement.mjs";
 import { StatusIcon } from "./status-icon";
 import { composingKey } from "./ime-key.mjs";
+import { isInert } from "./inert.mjs";
 import "./popup-menu.css";
 
 // A menu under the button that opened it, drawn like the project menu: right
@@ -35,14 +36,14 @@ export function PopupMenu({ anchor, label, onClose, className = "", role = "menu
     // on document, whichever of them was registered first.
     const escape = (event) => {
       // Escape may end a composition in a field of the popup.
-      if (event.key !== "Escape" || event.defaultPrevented || composingKey(event)) return;
+      if (event.key !== "Escape" || event.defaultPrevented || composingKey(event) || isInert(element)) return;
       event.preventDefault();
       event.stopPropagation();
       dismiss(true);
     };
     const keydown = (event) => {
       // Enter may end a composition in a field of the popup.
-      if (event.defaultPrevented || composingKey(event)) return;
+      if (event.defaultPrevented || composingKey(event) || isInert(element)) return;
       if (event.key === "Tab" && element.contains(document.activeElement)) {
         // Focus goes back to the button first, so Tab continues from there.
         dismiss(true);

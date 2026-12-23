@@ -27,6 +27,7 @@ import { translate, useTranslation } from "./interface-language.mjs";
 import { desktopFilesPollDelay } from "./desktop-files-poll.mjs";
 import { sameState } from "./workspace-state.mjs";
 import { useListMotion } from "./list-motion.mjs";
+import { isInert } from "./inert.mjs";
 import {
   downloadPromptDecision,
   readDownloadPrompt,
@@ -399,7 +400,7 @@ export function BrowserDownloads({
         setOpen(false);
     };
     const key = (event) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || isInert(content)) return;
       event.preventDefault();
       event.stopPropagation();
       restoreFocus();

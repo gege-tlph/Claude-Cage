@@ -16,6 +16,9 @@
 .client-workbench .app { width:auto; }
 .client-workbench .app, .client-workbench .account-gate { height:100%; min-height:0; }
 .client-workbench .boot-screen { height:100%; }
+/* The SSH dialogs, and what lies over the whole page (page-layer.js): all of
+   it fixed, so neither takes room. */
+.client-dialogs, .page-layer { display:contents; }
 .client-loading { flex:1; display:flex; align-items:center; justify-content:center; gap:12px; color:var(--muted); }
 .client-error { display:flex; align-items:center; gap:12px; justify-content:space-between; margin:12px; }
 .client-stage > .ssh-sidebar { flex:0 0 var(--sidebar-width); min-width:0; }

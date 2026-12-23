@@ -52,6 +52,7 @@ import { AboutSettings } from "./about-settings";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { usePrivacyMask } from "./privacy-mask.mjs";
 import { StatusIcon } from "./status-icon";
+import { isInert } from "./inert.mjs";
 import { languageExitList } from "./language-exit.mjs";
 const sectionGroups = [
   [
@@ -533,6 +534,7 @@ export function SettingsPanel({
     const previous = document.activeElement;
     document.getElementById("settings-back")?.focus();
     const dismiss = (event) => {
+      if (isInert(sidebar.current)) return;
       // Escape closes one layer: whatever was above settings took it already.
       if (event.defaultPrevented || document.querySelector('[role="dialog"]')) return;
       if (event.type === "cage-close-modal" || event.key === "Escape") {
