@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/guestos"
 	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
@@ -154,7 +155,11 @@ func removeKeptState(dir string) error {
 	}
 	var r oldStateRemoval
 	r.state(dir, fs.FileInfoToDirEntry(info))
-	return errors.Join(r.failures...)
+	err = errors.Join(r.failures...)
+	if err != nil {
+		diagnostics.Log("error", "storage", "deleting an old copy of the environment storage: "+diagnostics.Redact(err.Error()))
+	}
+	return err
 }
 
 // setAsideAbandonedEnvironment moves every file of an environment created
