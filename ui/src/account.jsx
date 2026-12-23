@@ -57,6 +57,8 @@ import { FerryCard, FerrySetup, SetupBack, SetupChooser } from "./ferry-setup.js
 import { chooseFerryManual } from "./ferry-chain.mjs";
 import { StatusIcon } from "./status-icon";
 import { onCloseMenus } from "./menu-placement.mjs";
+import { isInert } from "./inert.mjs";
+import { PageLayer, overPage, useCoversPage } from "./page-layer.js";
 import { useTrayState } from "./tray-page";
 import { gateState } from "./tray-state.mjs";
 import { AccountLockContext } from "./account-lock.js";
@@ -338,6 +340,10 @@ export function AccountGate({ children }) {
   // every account read, so a hold from a stale refusal ends with it.
   useEffect(() => { holdWorkbenchRequests({ kept: unlocked || covering, locked: covering }); }, [unlocked, covering, account]);
   useEffect(() => () => holdWorkbenchRequests({ kept: false, locked: false }), []);
+  // The veil and a new recovery key are drawn over the whole page, SSH
+  // dialogs included (page-layer.js).
+  const { place } = useContext(PageLayer);
+  useCoversPage(setupMode !== "ferry" && (covering || (unlocked && Boolean(recovery))));
   // The veil fades out over the workbench after unlocking.
   const [lifting, setLifting] = useState(false);
   const wasCovering = useRef(false);
@@ -429,12 +435,12 @@ export function AccountGate({ children }) {
     </div>
   );
   const lockFrame = (content) => covering
-    ? <>{workbench}<main key="veil" className="account-gate account-veil">{content}{quitButton}</main></>
+    ? <>{workbench}{overPage(<main key="veil" className="account-gate account-veil">{content}{quitButton}</main>, place, "veil")}</>
     : <main className="account-gate"><StartupBrand label="" />{content}{quitButton}</main>;
   // A new recovery key over the workbench, which keeps its place (设置 →
   // 账户 stays open under it); with no workbench, on its own.
-  if (recovery) return workbench ? <>{workbench}<RecoveryKeyScreen key="veil" veil /></> : <RecoveryKeyScreen />;
-  if (unlocked) return <>{workbench}{lifting && <div key="veil" className="account-gate account-veil lifting" aria-hidden="true" />}</>;
+  if (recovery) return workbench ? <>{workbench}{overPage(<RecoveryKeyScreen key="veil" veil />, place, "veil")}</> : <RecoveryKeyScreen />;
+  if (unlocked) return <>{workbench}{lifting && overPage(<div key="veil" className="account-gate account-veil lifting" aria-hidden="true" />, place, "veil")}</>;
   if (recovering) return lockFrame(<AccountRecovery onBack={() => setRecovering(false)} onReset={() => { setRecovering(false); setPassword(""); setConfirmation(""); setRememberLogin(false); setError(""); }} />);
   const creating = account && !account.exists;
   if (creating && !account.trusted_local && setupMode === null) return (
@@ -1175,6 +1181,7 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
     if (!open) return;
     root.current.querySelector('[role="menuitem"]').focus();
     const dismiss = (event) => {
+      if (isInert(root.current)) return;
       if (
         event.key === "Escape" ||
         (event.type === "click" && !root.current?.contains(event.target))

@@ -20,7 +20,7 @@ import { HomeGreeting, HomeProgress, RecentSessions, recentLift, recentRows, use
 import { StepCount, StepEdge, openJobDetails } from "./job-steps.jsx";
 import { aboutJob } from "./job-steps.mjs";
 import { installingDisplay } from "./home-progress.mjs";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   FolderOpen,
@@ -89,6 +89,7 @@ import { ClaudeAccountsPanel, accountRouteDialog, useClaudeAccounts } from "./cl
 import { startLoginOnRoute } from "./account-exit.mjs";
 import { AccountProvider, AccountGate, useAccount } from "./account";
 import { useAccountLocked } from "./account-lock.js";
+import { PageLayer } from "./page-layer.js";
 import { BrowserHeader, BrowserTabRail, TerminalHeader, ExpandSidebar, ExpandPane, LeavePane } from "./pane-headers";
 import { SidebarMark, markText } from "./sidebar-mark";
 import { LoginReturn } from "./login-return";
@@ -377,6 +378,9 @@ function App() {
   // Locked, the workbench stays beneath the lock's veil (account.jsx): it
   // reads nothing and holds no connection until unlocked.
   const locked = useAccountLocked();
+  // A new recovery key covers the page as the lock does, over a workbench
+  // that goes on.
+  const { covered } = useContext(PageLayer);
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
   const liveReady = Boolean(status?.ready) && !locked;
@@ -2393,6 +2397,7 @@ function App() {
     // (desktop-entry.jsx quits at once, as before the workbench opened).
     if (locked) return;
     const key = (event) => {
+      if (covered) return;
       // Workbench shortcuts can stop the event before remote input sees it.
       window.dispatchEvent(new Event("cage-input-interrupted"));
       const targetEl = event.target instanceof Element ? event.target : null;
@@ -2489,6 +2494,7 @@ function App() {
     window.addEventListener("keydown", key, true);
     window.cageEditAction = (command) => {
       const blocked = Boolean(
+        covered ||
         settingsOpen ||
         transfer ||
         dialog ||
@@ -2517,6 +2523,7 @@ function App() {
     };
     window.cageWorkbenchAction = async (command) => {
       window.dispatchEvent(new Event("cage-input-interrupted"));
+      if (covered && command !== "quit") return;
       // Quitting still asks: such a dialog may not close.
       if (command !== "quit" && document.querySelector("[data-environment-dialog]")) {
         if (command === "closeTab") document.dispatchEvent(new Event("cage-close-modal"));
@@ -2657,6 +2664,7 @@ function App() {
     startRequest,
     workbenchUp,
     locked,
+    covered,
   ]);
   const project = tr(projectName(contentWorkspace, groups, tr("新项目")));
   const tabLayoutKey = status?.environment_identity_directory || status?.environment_directory || status?.workspace;

@@ -69,6 +69,10 @@ export function holdWorkbenchRequests({ kept, locked }) {
   if (locked && !lockHold) lockHold = new Promise((resolve) => { releaseLockHold = resolve; });
   else if (!locked && lockHold) { releaseLockHold(); lockHold = releaseLockHold = null; }
 }
+// This computer's settings, refused while its own workbench is locked
+// (remote_gateway.go clientWrite). Another 423 of a client request is about
+// the environment of this computer that is not on screen.
+const refusedByLock = (path) => !path.startsWith("/client/") || /^\/client\/(hosts|ssh-config|plugins\/grants)(\/|$)/.test(path);
 const waitsWhileLocked = (path) => !/^\/(account(\/|$)|client\/|session$|launch$|handoff$|remote\/manifest$|appearance|diagnostics)/.test(path);
 const untilUnlocked = (signal) => new Promise((resolve, reject) => {
   if (signal?.aborted) { reject(signal.reason); return; }
@@ -103,7 +107,7 @@ export async function api(path, body, method, headers = {}, { signal } = {}) {
     await renewSession();
     response = await send();
   }
-  if (response.status === 423 && !path.startsWith("/client/")) {
+  if (response.status === 423 && refusedByLock(path)) {
     window.dispatchEvent(new Event("cage-account-locked"));
     // Refused as the lock came in, before a handler ran: sent again, once,
     // after unlocking. The gate lets go at its next account read if the

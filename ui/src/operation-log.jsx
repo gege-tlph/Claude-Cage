@@ -7,6 +7,7 @@ import { exportDiagnostics } from "./diagnostics.jsx";
 import { ActionButton, usePhase } from "./action-button";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { useTranslation } from "./interface-language.mjs";
+import { isInert } from "./inert.mjs";
 import { HOLD_MS } from "./status-phase.mjs";
 import { eventLog, jobNames, logGroups, logTime, rawLog, simpleLog } from "./status-message.mjs";
 import { useLogLevel } from "./log-level";
@@ -81,7 +82,7 @@ export function OperationLog({ job, exportAlways = false, anchor, onClose }) {
   useEffect(() => {
     box.current?.focus({ preventScroll: true });
     const close = (event) => {
-      if (event.type === "keydown" && event.key !== "Escape") return;
+      if (event.type === "keydown" && event.key !== "Escape" || isInert(box.current)) return;
       // A dialog opened over the log closes first.
       if (document.querySelector(".modal-scrim")) return;
       event.preventDefault();

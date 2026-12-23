@@ -17,6 +17,7 @@ import { modalOpen } from "./modal";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { placeUnder } from "./place-under.mjs";
+import { isInert } from "./inert.mjs";
 import { withHttps } from "./web-address.mjs";
 import { useListMotion } from "./list-motion.mjs";
 
@@ -107,7 +108,8 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
         event.key === "Escape" &&
         !event.defaultPrevented &&
         !state.current.editor &&
-        !savingRef.current
+        !savingRef.current &&
+        !isInert(panelNode.current)
       ) {
         event.preventDefault();
         event.stopPropagation();
