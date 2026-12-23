@@ -43,13 +43,13 @@ func openEnvironmentServer(t *testing.T) (*Server, *cage.EgressGate) {
 	if gate.Status().Mode != cage.GateOpen {
 		t.Fatal("fixture gate is not open")
 	}
-	stopStartedChecks(t, s, gate)
+	stopStartedChecks(t, s)
 	return s, gate
 }
 
 // stopStartedChecks ends each full check once it has begun: the fixture's exit
 // never answers, and these tests only ask whether the check begins.
-func stopStartedChecks(t *testing.T, s *Server, gate *cage.EgressGate) {
+func stopStartedChecks(t *testing.T, s *Server) {
 	t.Helper()
 	done, ended := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(done); <-ended })
@@ -63,13 +63,13 @@ func stopStartedChecks(t *testing.T, s *Server, gate *cage.EgressGate) {
 				return
 			case <-tick.C:
 			}
-			if gate.Status().Mode == cage.GateChecking {
-				s.mu.Lock()
-				if s.checkCancel != nil {
-					s.checkCancel()
-				}
-				s.mu.Unlock()
+			s.mu.Lock()
+			// Published once the gate has answered: ended before that, the
+			// request is lost and the gate stays in the check it began.
+			if s.safety.Gate != nil && s.safety.Gate.Mode == cage.GateChecking && s.checkCancel != nil {
+				s.checkCancel()
 			}
+			s.mu.Unlock()
 		}
 	}()
 }
