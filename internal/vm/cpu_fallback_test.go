@@ -13,8 +13,11 @@ import (
 	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
+	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 )
 
 func TestHostCPUBootFailure(t *testing.T) {
@@ -85,9 +88,11 @@ func TestEndOfStart(t *testing.T) {
 		{"kernel, a wait ran out", "Linux version 6.12\n", `{"msg":"Waiting for the essential requirement"}` + "\n", startEnd{kernel: true}},
 		{"kernel, QEMU ended", "Linux version 6.12\n", `{"msg":"Driver stopped due to error: \"exit status 0xc0000005\""}` + "\n", startEnd{kernel: true, qemuEnded: true}},
 		{"QEMU ended before the kernel", "", `{"msg":"Driver stopped due to error: \"exit status 1\""}` + "\n", startEnd{qemuEnded: true}},
-		{"WHPX named", "Linux version 6.12\n", `{"msg":"qemu[stderr]: WHPX: Unexpected VP exit code 4"}` + "\n" + `{"msg":"Driver stopped due to error: \"exit status 1\""}` + "\n", startEnd{kernel: true}},
+		{"WHPX named", "Linux version 6.12\n", `{"msg":"qemu[stderr]: WHPX: Unexpected VP exit code 4"}` + "\n" + `{"msg":"Driver stopped due to error: \"exit status 1\""}` + "\n", startEnd{kernel: true, named: true}},
 		{"WHPX warning only", "Linux version 6.12\n", `{"msg":"qemu[stderr]: warning: WHPX: no XSAVE"}` + "\n" + `{"msg":"Driver stopped due to error: \"exit status 1\""}` + "\n", startEnd{kernel: true, qemuEnded: true}},
-		{"guest memory", "", `{"msg":"qemu[stderr]: cannot set up guest memory 'pc.ram'"}` + "\n" + `{"msg":"Driver stopped due to error"}` + "\n", startEnd{}},
+		{"guest memory", "", `{"msg":"qemu[stderr]: cannot set up guest memory 'pc.ram'"}` + "\n" + `{"msg":"Driver stopped due to error"}` + "\n", startEnd{named: true, memory: true}},
+		{"guest memory after WHPX", "", `{"msg":"qemu[stderr]: WHPX: no large pages"}` + "\n" + `{"msg":"qemu[stderr]: cannot set up guest memory 'pc.ram'"}` + "\n", startEnd{named: true, memory: true}},
+		{"memory not resident", "", cage.MemoryReserveRecord(errors.New(cage.StartupMemoryNotPinned)), startEnd{named: true, memory: true}},
 	} {
 		dir := t.TempDir()
 		serial := filepath.Join(dir, filenames.SerialLog)
@@ -102,8 +107,22 @@ func TestEndOfStart(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, filenames.HostAgentStderrLog), []byte(c.agent), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if got := endOfStart(dir, start, since); got != c.want {
-			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		// A crash of an earlier start is none of this one's; one of this
+		// start's is.
+		request := gpuchoice.Request{Heads: 1, Width: 800, Height: 600, Renderer: gpuchoice.RendererZink, Blob: true}
+		for _, crashed := range []bool{false, true} {
+			at := since.Add(-time.Minute)
+			if crashed {
+				at = time.Now()
+			}
+			if err := gpuchoice.RecordCrash(dir, request, 0xc0000005, at); err != nil {
+				t.Fatal(err)
+			}
+			want := c.want
+			want.blobCrash = crashed
+			if got := endOfStart(dir, start, since); got != want {
+				t.Errorf("%s: %+v, want %+v", c.name, got, want)
+			}
 		}
 	}
 }
@@ -115,19 +134,21 @@ func TestHostCPURetry(t *testing.T) {
 	for _, c := range []struct {
 		name        string
 		err         error
-		kernel      bool
+		end         startEnd
 		retry, keep bool
 	}{
-		{"the watch's verdict", errors.Join(errHostCPUBoot, other), false, true, true},
-		{"the watch's verdict after the kernel", errors.Join(errHostCPUBoot, other), true, true, true},
-		{"the firmware did not run without a direct display either", errors.Join(errNoFirmware, other), false, true, true},
-		{"ended before the kernel", other, false, true, false},
-		{"failed after the kernel", other, true, false, false},
-		{"a cache divide error, then no boot progress", fmt.Errorf("%w for 10m0s", instance.ErrBootProgressTimeout), true, true, true},
-		{"a cache divide error, then another failure", other, true, false, false},
-		{"no boot progress without that error", fmt.Errorf("%w for 10m0s", instance.ErrBootProgressTimeout), true, false, false},
+		{"the watch's verdict", errors.Join(errHostCPUBoot, other), startEnd{}, true, true},
+		{"the watch's verdict after the kernel", errors.Join(errHostCPUBoot, other), startEnd{kernel: true}, true, true},
+		{"the firmware did not run without a direct display either", errors.Join(errNoFirmware, other), startEnd{}, true, true},
+		{"ended before the kernel", other, startEnd{}, true, false},
+		{"WHPX named before the kernel", other, startEnd{named: true}, true, false},
+		{"no memory for the guest", other, startEnd{named: true, memory: true}, false, false},
+		{"failed after the kernel", other, startEnd{kernel: true}, false, false},
+		{"a cache divide error, then no boot progress", fmt.Errorf("%w for 10m0s", instance.ErrBootProgressTimeout), startEnd{kernel: true}, true, true},
+		{"a cache divide error, then another failure", other, startEnd{kernel: true}, false, false},
+		{"no boot progress without that error", fmt.Errorf("%w for 10m0s", instance.ErrBootProgressTimeout), startEnd{kernel: true}, false, false},
 	} {
-		retry, keep := hostCPURetry(c.err, c.kernel, strings.HasPrefix(c.name, "a cache divide error"))
+		retry, keep := hostCPURetry(c.err, c.end, strings.HasPrefix(c.name, "a cache divide error"))
 		if retry != c.retry || keep != c.keep {
 			t.Errorf("%s: retry %v keep %v, want %v %v", c.name, retry, keep, c.retry, c.keep)
 		}
