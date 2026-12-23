@@ -305,7 +305,12 @@ export const RemoteView = forwardRef(function RemoteView(
   );
 });
 
-export function TerminalView({ session, visible, focused = true, onStatus, onControls, onLoginTab, onLoginFailure, onOpenPage, onContinued }) {
+const signIn = (session) => (session.terminalKind || session.kind) === "claude-login";
+
+// stopping: the environment is stopping, which ends this terminal: nothing to
+// reconnect to. onEnded: its stream ended, for the environment to be read
+// now.
+export function TerminalView({ session, visible, focused = true, stopping = false, onEnded, onStatus, onControls, onLoginTab, onLoginFailure, onOpenPage, onContinued }) {
   const tr = useTranslation();
   const { appearance, theme, variant } = useAppearance();
   const box = useRef(),
@@ -314,7 +319,15 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
     restoreRenderer = useRef(),
     socket = useRef();
   const [connected, setConnected] = useState(false),
-    [preparing, setPreparing] = useState(Boolean(session.cli_session_id && !session.closed));
+    [preparing, setPreparing] = useState(Boolean(session.cli_session_id && !session.closed)),
+    // Its stream said that the program ended. Why comes with the next reading
+    // (onEnded): the program left (session.closed), or the environment is on
+    // its way down (stopping); nothing is said until then. A sign-in's may be
+    // followed by the terminal it was for, under the same id.
+    [ended, setEnded] = useState(false);
+  const endedRef = useRef(onEnded);
+  endedRef.current = onEnded;
+  useEffect(() => { if (ended) endedRef.current?.(); }, [ended]);
   const revealStartup = useRef();
   const reconnectNow = useRef();
   useAfterUnlock(() => reconnectNow.current?.());
@@ -429,6 +442,7 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
     let startupPending = Boolean(session.cli_session_id && !session.closed);
     let startupVisible = !startupPending;
     setPreparing(startupPending);
+    setEnded(false);
     const reveal = () => {
       if (disposed || startupVisible) return;
       startupVisible = true;
@@ -515,7 +529,7 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
           startupPending = state.pending;
           terminal.refresh(0, terminal.rows - 1);
         }
-        if (state.type === "exit") exited = true;
+        if (state.type === "exit") { exited = true; setEnded(true); }
         if (state.type === "history") {
           // Live output still waiting belongs before the new replay.
           for (const bytes of liveQueue || []) terminal.write(bytes);
@@ -846,19 +860,15 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
           <button onClick={() => revealStartup.current?.()}>{tr("显示启动过程")}</button>
         </div>
       )}
-      {!connected && (
-        <div className="terminal-note">
-          {session.closed
-            ? session.login_notice ? localizeBackendMessage(session.login_notice, tr) : tr("终端会话已结束。可点击项目右侧的终端图标新建终端。")
-            : tr("正在连接终端…")}
-          {!session.closed && (
+      {!connected && (stopping ? <div className="terminal-note" role="status">{tr("正在停止环境")}</div>
+        : session.closed ? <div className="terminal-note">{session.login_notice ? localizeBackendMessage(session.login_notice, tr) : tr("终端会话已结束。可点击项目右侧的终端图标新建终端。")}</div>
+          : (!ended || signIn(session)) && <div className="terminal-note">
+            {tr("正在连接终端…")}
             <button onClick={() => reconnectNow.current?.()}>
               <RefreshCw size={13} />
               {tr("重新连接")}
             </button>
-          )}
-        </div>
-      )}
+          </div>)}
     </div>
   );
 }
