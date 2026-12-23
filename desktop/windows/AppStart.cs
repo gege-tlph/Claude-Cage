@@ -23,7 +23,7 @@ internal enum StartStep
 // What a start sees of other programs and of its installation folder; tests
 // put their own here.
 internal sealed record StartProbes(Func<bool> BringForward, Func<bool> Locked, Func<string?> Helper, Func<string, bool> Legacy,
-    Func<bool> RollingBack, Func<bool> Pending, Func<bool> Damaged, Func<bool> Abandoned)
+    Func<bool> RollingBack, Func<bool> Pending, Func<bool> Damaged, Func<TimeSpan> Clock, Action Pause)
 {
     public static StartProbes Real(string target, string instanceKey) => new(
         () => UpdateProgress.BringForward(instanceKey, target),
@@ -32,7 +32,7 @@ internal sealed record StartProbes(Func<bool> BringForward, Func<bool> Locked, F
         () => UpdateWait.RollingBack(target),
         () => UpdateRecovery.Pending(target),
         () => UpdateRecovery.Missing(target) != null,
-        () => InstallationRecovery.Abandoned(target, TimeSpan.FromSeconds(3)));
+        UpdateTiming.Awake, () => Thread.Sleep(100));
 }
 
 // The first decision of a start, before anything of its folder is used: the
@@ -40,24 +40,44 @@ internal sealed record StartProbes(Func<bool> BringForward, Func<bool> Locked, F
 // that an installer or a rollback is about to move.
 internal static class AppStart
 {
+    // A program that exchanges the files holds the installation lock, apart
+    // from moments in between. One that has not held it for this long has
+    // given up, even while the window with its result is still open.
+    internal static readonly TimeSpan Quiet = TimeSpan.FromSeconds(3);
+    // The window of a repair opens just after it takes the lock.
+    internal static readonly TimeSpan WindowOpens = TimeSpan.FromSeconds(1.5);
+
     public static StartStep Next(StartedBy by, StartProbes see)
     {
-        // The update helper's own start carries its token. Any other start
-        // during its rollback must not run from the folder that it moves. The
-        // copy that made a repair may still be ending.
+        if (by == StartedBy.SmokeTest) return see.Locked() ? StartStep.Refused : StartStep.Open;
+        // The update helper's own start carries its token; its installation
+        // was checked just before.
+        if (by == StartedBy.Update)
+        {
+            if (!see.Locked()) return StartStep.Open;
+            see.BringForward();
+            return StartStep.Done;
+        }
+        // The copy that made a repair may still be ending: the App it opens
+        // looks neither for it nor for its window.
         var helper = by == StartedBy.User ? see.Helper() : null;
         // Also one without a helper: a repair that could not make its copy
         // asks in a window of the App itself.
         if (by == StartedBy.User && see.BringForward()) return StartStep.Done;
-        if (helper != null && see.RollingBack() && !see.Abandoned()) return StartStep.Done;
-        // An installer (NSIS, or the update helper restoring) holds it.
-        if (see.Locked())
+        var began = see.Clock();
+        var lastLocked = began;
+        while (true)
         {
-            if (by == StartedBy.SmokeTest) return StartStep.Refused;
-            see.BringForward();
-            return StartStep.Done;
+            var now = see.Clock();
+            var locked = see.Locked();
+            if (locked) lastLocked = now;
+            // Nobody works on the installation.
+            else if (helper == null || !(see.RollingBack() || see.Pending()) || now - lastLocked >= Quiet) break;
+            if (see.BringForward() || locked && now - began >= WindowOpens) return StartStep.Done;
+            see.Pause();
         }
-        if (by is StartedBy.User or StartedBy.Repair && (see.Pending() || see.Damaged())) return StartStep.Repair;
-        return helper != null && see.Legacy(helper) ? StartStep.OpenAfterUpdate : StartStep.Open;
+        if (see.Pending() || see.Damaged()) return StartStep.Repair;
+        // UpdateWait.Wait ends at a rollback; this one has been given up.
+        return helper != null && see.Legacy(helper) && !see.RollingBack() ? StartStep.OpenAfterUpdate : StartStep.Open;
     }
 }
