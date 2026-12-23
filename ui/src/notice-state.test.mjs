@@ -1,9 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { noticeParts, noticeState, noticeTime } from "./notice-state.mjs";
+import { nextNotice, noticeParts, noticeState, noticeTime } from "./notice-state.mjs";
 
 test("a failure stays longest, and a success is gone soonest", () => {
-  assert.deepEqual(["fail", "done", "busy", "info"].map(noticeTime), [10_000, 2500, 4500, 4500]);
+  assert.deepEqual(["fail", "done", "busy", "info"].map((state) => noticeTime(state)), [10_000, 2500, 4500, 4500]);
+  assert.equal(noticeTime("info", { label: "恢复" }), 10_000, "a step back needs time to be taken");
+});
+
+test("a failure gives way to another failure only", () => {
+  const card = (state, more) => ({ state, ...more });
+  const failed = card("fail");
+  for (const state of ["done", "info", "busy"]) {
+    assert.equal(nextNotice(failed, card(state)), failed, state);
+    assert.deepEqual(nextNotice(card(state), failed), failed);
+    assert.deepEqual(nextNotice(card("busy"), card(state)), card(state));
+  }
+  const again = card("fail", { text: "again" });
+  assert.equal(nextNotice(failed, again), again);
+  // On its way out it is over.
+  assert.deepEqual(nextNotice(card("fail", { leaving: true }), card("done")), card("done"));
+});
+
+test("what is only heard changes no card", () => {
+  const busy = { state: "busy" };
+  assert.equal(nextNotice(busy, { state: "quiet" }), busy);
+  assert.equal(nextNotice(null, { state: "quiet" }), null);
 });
 
 test("the sender's tone decides, and otherwise the text does", () => {

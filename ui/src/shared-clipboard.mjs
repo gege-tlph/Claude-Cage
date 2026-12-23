@@ -532,7 +532,12 @@ export function shareClipboard({ connect, native, onStatus, setActive, memory = 
           if (result.superseded) continue;
           // Also when a newer guest copy follows: this is what the host holds.
           revision = result.revision; hostContent = copy.encoded;
-          if (copy === guestCopy) onStatus(copy.content.files ? "文件已复制到本机，可在本机粘贴" : "已复制到本机", "success");
+          // Text and pictures are heard only: what copied them shows it. Files take
+          // a while to come over: they are told once they can be pasted.
+          if (copy === guestCopy) {
+            if (copy.content.files) onStatus("文件已复制到本机，可在本机粘贴", "success");
+            else onStatus("已复制到本机", "quiet");
+          }
         }
         if (copy !== guestCopy) return;
         if (copy.attempts) log("guest to host", describe(copy.content), `shared after ${copy.attempts} failures`);

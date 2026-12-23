@@ -40,7 +40,7 @@ test("web copy stops before key injection after its target changes", async () =>
   assert.equal(sent, false);
 });
 function fixture({ available = true, deferFiles = false, initial = { text: "host initial" }, readError = "", delayAcks = false } = {}) {
-  const sent = [], writes = [], active = [], notices = [], released = [], reads = [], reports = [];
+  const sent = [], writes = [], active = [], notices = [], tones = [], released = [], reads = [], reports = [];
   let revision = 1, content = initial, pauseRead, pauseWrite, pauseResult, writeError = "", nativeGeneration = 0, closes = 0, time = 0;
   const pendingAcks = [];
   const socket = { readyState: 1, send: text => {
@@ -50,7 +50,7 @@ function fixture({ available = true, deferFiles = false, initial = { text: "host
     else queueMicrotask(() => socket.onmessage({ data: JSON.stringify({ ack: value.serial }) }));
   }, close() { closes++; this.readyState = 3; this.onclose?.(); } };
   const controller = shareClipboard({
-    connect: () => socket, interval: 60000, onStatus: text => notices.push(text), setActive: value => active.push(value),
+    connect: () => socket, interval: 60000, onStatus: (text, tone) => { notices.push(text); tones.push(tone); }, setActive: value => active.push(value),
     now: () => time, report: text => reports.push(text),
     native: async (action, value) => {
       if (action === "clipboardRevision") return revision;
@@ -79,7 +79,7 @@ function fixture({ available = true, deferFiles = false, initial = { text: "host
   });
   socket.onopen();
   socket.onmessage({ data: JSON.stringify({ hello: { version: 1, os: "windows", session: "fixture-session", formats: ["text", "png", "files"], available } }) });
-  return { socket, controller, sent, writes, active, notices, released, reads, reports, cancels: () => nativeGeneration,
+  return { socket, controller, sent, writes, active, notices, tones, released, reads, reports, cancels: () => nativeGeneration,
     closes: () => closes, failRead: text => { readError = text; }, failWrite: text => { writeError = text; },
     lock: text => { readError = text; writeError = text; }, wait: ms => { time += ms; },
     host: value => { content = value; revision++; }, held: () => content,
@@ -191,6 +191,19 @@ test("explicit sync rejects an unavailable guest", async () => {
   const f = fixture({ available: false });
   try { await assert.rejects(f.controller.sync()); }
   finally { f.controller.dispose(); }
+});
+
+test("copied text and pictures are only heard here, files are told once they can be pasted", async () => {
+  const f = fixture();
+  try {
+    await settle();
+    for (const content of [{ text: "guest text" }, { png: "guest image" }, { files: "guest files" }]) {
+      f.guest(content);
+      await settle();
+    }
+    assert.deepEqual(f.notices.map((text, at) => [text, f.tones[at]]),
+      [["已复制到本机", "quiet"], ["已复制到本机", "quiet"], ["文件已复制到本机，可在本机粘贴", "success"]]);
+  } finally { f.controller.dispose(); }
 });
 
 test("a guest write error rejects its pending sync", async () => {

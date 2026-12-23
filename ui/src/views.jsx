@@ -22,6 +22,7 @@ import { Veil } from "./environment-veil.jsx";
 import { runtimeSocketURL } from "./client-context.mjs";
 import { readClipboardContent, transferFiles, hasFiles, imagePayload, prepareClipboardPaste, sendImage } from "./image-transfer";
 import { terminalClipboardText } from "./terminal-clipboard.mjs";
+import { pasteNotice } from "./paste-notice.mjs";
 import { nextLiveControl, pendingControl } from "./terminal-replay.mjs";
 import {
   terminalConnectTimeoutMs, terminalHistoryPlan, terminalLiveness, terminalNoticeDelayMs,
@@ -207,7 +208,7 @@ export const RemoteView = forwardRef(function RemoteView(
               catch {
                 if (valid()) {
                   input.current?.cancelCopy();
-                  current.current.onStatus("复制按钮同步暂未就绪，可使用复制快捷键或文本传递");
+                  current.current.onStatus("复制按钮同步暂未就绪，可使用复制快捷键或文本传递", "error");
                 }
                 // A metadata failure must not cancel the user's queued click.
               }
@@ -253,7 +254,7 @@ export const RemoteView = forwardRef(function RemoteView(
             },
             mode: () => current.current.keyboard,
             isActive: () => current.current.visible,
-            onStatus: (text, tone) => current.current.onStatus(text, tone),
+            onStatus: (...said) => current.current.onStatus(...said),
             onFallback: (...args) => current.current.onFallback(...args),
           });
           if (current.current.visible && link.focusNow()) client.focus();
@@ -470,14 +471,20 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       } catch {}
     };
     replaying.current = false;
+    let copyHint = 0;
     const clipboardHandler = terminal.parser.registerOscHandler(52, async (data) => {
       if (disposed || replaying.current || !visibleRef.current || !focusedRef.current || !box.current?.contains(document.activeElement)) return true;
       const text = terminalClipboardText(data);
       if (text === undefined) return true;
       try {
         await writeClipboard(text);
-        if (!disposed) onStatus("已复制终端选中文本");
-      } catch { if (!disposed) onStatus("无法写入本机剪贴板"); }
+        // The copy the keys asked the program for is on screen; one it made by
+        // itself is told.
+        const asked = copyHint !== 0;
+        clearTimeout(copyHint);
+        copyHint = 0;
+        if (!disposed) onStatus("已复制终端选中文本", asked ? "quiet" : "success");
+      } catch { if (!disposed) onStatus("无法写入本机剪贴板", "error"); }
       return true;
     });
     // drainLive writes the waiting live output. It runs from a write
@@ -650,7 +657,7 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       if (hostInput.current || paused.current) return;
       // Attach rejection immediately, even while another image is in flight.
       const ready = Promise.resolve(content).then(value => ({ value }), error => ({ error }));
-      onStatus("正在传递剪贴板内容…");
+      const done = pasteNotice((...said) => disposed ? undefined : onStatus(...said));
       void enqueue(async () => {
         const { value, error } = await ready;
         if (error) throw error;
@@ -670,8 +677,9 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
         // Honor xterm's bracketed-paste mode without enqueuing behind this job.
         emittingPaste = true;
         try { terminal.paste(text); } finally { emittingPaste = false; }
-        onStatus(value.png || value.files || value.fileSelection ? "附件已保存到 Cage lite，路径已插入终端" : "已粘贴");
-      }).catch((error) => { if (!disposed) onStatus(error.message, "error"); });
+        if (value.png || value.files || value.fileSelection) done("附件已保存到 Cage lite，路径已插入终端", "success");
+        else done("已粘贴");
+      }).catch((error) => done(error.message, "error"));
     };
     const host = box.current;
     const onPaste = (event) => {
@@ -700,16 +708,22 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       if (!text) {
         // Claude owns its TUI selection while mouse reporting is enabled. CSI-u
         // preserves Ctrl+Shift+C, which cannot be represented as plain Ctrl+C.
-        if (terminal.modes.mouseTrackingMode !== "none")
-          void enqueue(() => send("\x1b[99;6u")).catch(() => {});
-        onStatus(terminal.modes.mouseTrackingMode === "none"
-          ? translate("请先拖选要复制的终端文字")
-          : translate("当前程序接管了鼠标。请按住 {0} 拖选文字，再复制。", isMac ? "Option" : "Shift"));
+        if (terminal.modes.mouseTrackingMode === "none") {
+          onStatus(translate("请先拖选要复制的终端文字"), "info");
+          return;
+        }
+        void enqueue(() => send("\x1b[99;6u")).catch(() => {});
+        // Without a copy from it in a moment, the user has to select here.
+        clearTimeout(copyHint);
+        copyHint = setTimeout(() => {
+          copyHint = 0;
+          if (!disposed) onStatus(translate("当前程序接管了鼠标。请按住 {0} 拖选文字，再复制。", isMac ? "Option" : "Shift"), "info");
+        }, 600);
         return;
       }
       void writeClipboard(text)
-        .then(() => onStatus("已复制终端选中文本"))
-        .catch(() => onStatus("无法写入本机剪贴板"));
+        .then(() => onStatus("已复制终端选中文本", "quiet"))
+        .catch(() => onStatus("无法写入本机剪贴板", "error"));
     };
     const onCopy = (event) => {
       if (!visibleRef.current || !focusedRef.current) return;

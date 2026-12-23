@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
 // The block above the status bar, with the clipboard's own notices: a
-// stand-in guest reports a failure and then a copy. Nothing here reaches a
-// running Cage. With CAGE_SHOTS set to a folder, each state is saved there.
+// stand-in guest reports a failure, then copied files, which are told, and
+// copied text, which is only read out. Nothing here reaches a running Cage.
+// With CAGE_SHOTS set to a folder, each state is saved there.
 const shots = process.env.CAGE_SHOTS || "";
 
-for (const [width, height, theme] of [[1280, 760, "light"], [900, 620, "dark"]]) {
+for (const [width, height, theme, reducedMotion] of [[1280, 760, "light", "no-preference"], [820, 620, "dark", "reduce"]]) {
   let revision = 1, guest, copy = 0;
   const { browser, page, errors } = await createWorkbench({
     viewport: { width, height },
@@ -18,7 +19,7 @@ for (const [width, height, theme] of [[1280, 760, "light"], [900, 620, "dark"]])
       return null;
     },
     beforeNavigate: async (page, state) => {
-      await page.emulateMedia({ colorScheme: theme });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion });
       Object.assign(state.status, { ready: true, vm_running: true, network_open: true });
       await page.routeWebSocket("**/api/**", (socket) => {
         const path = new URL(socket.url()).pathname;
@@ -41,7 +42,11 @@ for (const [width, height, theme] of [[1280, 760, "light"], [900, 620, "dark"]])
   });
   const notice = page.locator(".notice");
   const fail = () => guest.send(JSON.stringify({ error: "剪贴板文件无法共享，请检查文件是否仍存在及读取权限。", copy: ++copy }));
-  const succeed = () => guest.send(JSON.stringify({ text: "copy " + copy, copy: ++copy }));
+  const succeed = () => guest.send(JSON.stringify({ files: "selection-" + copy, copy: ++copy }));
+  const quiet = () => guest.send(JSON.stringify({ text: "copy " + copy, copy: ++copy }));
+  const done = "文件已复制到本机，可在本机粘贴";
+  const heard = (text) => page.waitForFunction((text) => document.querySelector(".status-announcer")?.textContent === text, text);
+  const shown = (visible) => page.evaluate((visible) => { window.cageWindowVisible = visible; window.dispatchEvent(new Event("cage-window-visibility")); }, visible);
   const gone = async () => {
     const started = Date.now();
     await notice.waitFor({ state: "detached", timeout: 15000 });
@@ -67,17 +72,55 @@ for (const [width, height, theme] of [[1280, 760, "light"], [900, 620, "dark"]])
       return { inside: box.left >= 0 && box.right <= innerWidth, above: box.bottom <= bar.top, cut };
     });
     assert.deepEqual(place, { inside: true, above: true, cut: false });
+    const at = Date.now();
     await page.waitForTimeout(500);
     await shot("failure");
-    const failure = await gone();
-    assert.ok(failure > 8000 && failure < 11000, `a failure stayed ${failure + 500} ms`);
+    // Nothing that worked takes its place; it is read out all the same.
+    succeed();
+    await heard(done);
+    assert.equal(await notice.locator("p").first().innerText(), "复制到本机失败");
+    // Its time does not run while the window is not to be seen.
+    await shown(false);
+    await page.waitForTimeout(3000);
+    await shown(true);
+    // How it goes: faded within 130 ms, or at once without motion.
+    await page.evaluate(() => {
+      window.__leaving = [];
+      const look = () => {
+        const card = document.querySelector(".notice");
+        if (card?.matches(".leaving")) window.__leaving.push([performance.now(), Number(getComputedStyle(card).opacity)]);
+        if (card || !window.__leaving.length) requestAnimationFrame(look);
+        else window.__leaving.push([performance.now(), 0]);
+      };
+      look();
+    });
+    await gone();
+    const failure = Date.now() - at;
+    assert.ok(failure > 12800 && failure < 14000, `a failure stayed ${failure} ms, 3000 of them out of sight`);
+    const leaving = await page.evaluate(() => window.__leaving);
+    // Without motion it can be gone before the next frame.
+    const took = leaving.length ? leaving.at(-1)[0] - leaving[0][0] : 0;
+    if (reducedMotion === "reduce") assert.ok(took < 60 && leaving.slice(0, -1).every(([, opacity]) => opacity === 1), `it faded: ${JSON.stringify(leaving)}`);
+    else assert.ok(took > 90 && took < 260 && leaving.some(([, opacity]) => opacity > 0.1 && opacity < 0.9), `it did not fade: ${JSON.stringify(leaving)}`);
+
+    // Copied text can be seen where it was copied: it is only read out.
+    quiet();
+    await heard("已复制到本机");
+    await page.waitForTimeout(300);
+    assert.equal(await notice.count(), 0, "a copy that worked shows a card");
 
     // A success: 2.5 seconds.
     succeed();
-    await notice.getByText("已复制到本机", { exact: true }).waitFor();
+    await notice.getByText(done, { exact: true }).waitFor();
     assert.equal(await notice.getAttribute("data-state"), "done");
     await page.waitForTimeout(400);
     await shot("success");
+    // On one line it is lower than the points that look for layers over the
+    // environment's picture are apart: it is looked for by name.
+    assert.equal(await notice.evaluate(async (element) => {
+      const { BY_NAME, STEP } = await import("/src/gpu-head.mjs");
+      return element.offsetHeight > STEP || element.matches(BY_NAME);
+    }), true, "the picture may not open for the card");
     const success = await gone();
     assert.ok(success > 1200 && success < 3500, `a success stayed ${success + 400} ms`);
 
@@ -91,16 +134,16 @@ for (const [width, height, theme] of [[1280, 760, "light"], [900, 620, "dark"]])
     const left = await gone();
     assert.ok(left > 1500 && left < 3500, `it stayed ${left} ms after the pointer left`);
 
-    // A newer one replaces it, and the cross closes it.
+    // A failure takes a success's place, and the cross closes it at once.
+    succeed();
+    await notice.getByText(done, { exact: true }).waitFor();
     fail();
     await notice.getByText("复制到本机失败", { exact: true }).waitFor();
-    succeed();
-    await notice.getByText("已复制到本机", { exact: true }).waitFor();
     assert.equal(await notice.count(), 1);
-    await gone();
-    fail();
-    await notice.getByRole("button", { name: "关闭", exact: true }).click();
-    assert.ok(await gone() < 500);
+    assert.equal(await notice.evaluate((element) => {
+      [...element.querySelectorAll("button")].at(-1).click();
+      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(document.querySelectorAll(".notice").length))));
+    }), 0, "its X does not take it away at once");
     assert.deepEqual(errors, []);
     console.log(`PASS: ${width} px, ${theme}`);
   } finally { await browser.close(); }
