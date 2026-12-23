@@ -1,5 +1,5 @@
 .token-usage { width: 100%; max-width: 1120px; margin: 0 auto; padding: 0; color: var(--ink); }
-.token-loading { text-align: center; color: var(--muted); font-size: .929rem; margin: 16px 0; }
+.token-usage > .page-wait { justify-content: center; text-align: center; margin: 16px 0; }
 .token-page-heading, .token-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .token-chart-caption { color: var(--muted); font-size: .857rem; line-height: 1.6; }
 .token-totals {
@@ -212,9 +212,6 @@
 .token-curve-dot { fill: var(--success); outline: none; }
 .token-curve-dot:focus { stroke: var(--strong); stroke-width: 2; }
 .token-chart-caption { margin: 6px 0 0; min-height: 20px; }
-.token-error { margin: 0; line-height: 1.65; padding: 10px 14px; background: var(--chrome); border-radius: 9px; font-size: .857rem; }
-.token-error { color: var(--danger); }
-.token-error button { margin-left: 14px; }
 .token-spinning { animation: token-spin 1s linear infinite; }
 @keyframes token-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .token-spinning { animation: none; } .token-cell { transition: none; } }
@@ -229,4 +226,4 @@
 /* While loading, hold roughly the height of the loaded totals, calendar and
    trend (about 950px), so the account sections below do not jump down when
    the data arrives. Not while an error is shown. */
-.token-usage:has(> .token-loading):not(:has(> .token-error)) { min-height: 940px; }
+.token-usage[data-waiting] { min-height: 940px; }

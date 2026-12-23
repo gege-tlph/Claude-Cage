@@ -42,10 +42,10 @@ try {
   assert.ok(position.y > browserPosition.y, "Tailscale's row below the browser's");
   await open.focus(); await page.keyboard.press("Enter"); await panel.getByText("尚未安装", { exact: true }).waitFor();
   await panel.getByRole("button", { name: "安装 Tailscale", exact: true }).waitFor();
-  assert.equal(await panel.getByText("正在读取当前环境的 Tailscale 状态。", { exact: true }).count(), 0, "尚未安装 says it is reading");
+  assert.equal(await panel.getByText(/正在读取/).count(), 0, "尚未安装 says it is reading");
   await refresh();
   await page.waitForTimeout(300);
-  assert.equal(await panel.getByText("正在读取当前环境的 Tailscale 状态。", { exact: true }).count(), 0, "尚未安装 says it is reading after 刷新");
+  assert.equal(await panel.getByText(/正在读取/).count(), 0, "尚未安装 says it is reading after 刷新");
   assert.equal(await panel.locator(".tailscale-overview > p").count(), 0);
   await page.screenshot({ animations: "disabled", path: fileURLToPath(new URL("not-installed.png", output)) });
   tail = stopped;

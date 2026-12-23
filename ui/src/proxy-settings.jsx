@@ -45,6 +45,8 @@ import { failureOf } from "./failure-text.mjs";
 import { confirmRouteRemoved, autoInterface, enableClientHelloSplit, openSettingsSection, patient, repairAfterRouteDropped, restartEnvironment, restoreFerry, waitForJob } from "./failure-flows.mjs";
 import { stepFailure } from "./settings-apply.mjs";
 import { StatusIcon } from "./status-icon";
+import { PageWait } from "./page-wait.jsx";
+import { useWait } from "./page-wait.mjs";
 import { Fold } from "./fold";
 import { useHeightMotion, useListMotion } from "./list-motion.mjs";
 import { ProxyRouteEditor } from "./proxy-route-editor";
@@ -122,6 +124,8 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   const windowVisible = useWindowVisibility();
   const masked = usePrivacyMask();
   const [proxy, setProxy] = useState(null),
+    // Why the proxy settings could not be read, until they are.
+    [readError, setReadError] = useState(null),
     [tab, setTab] = useState("nodes"),
     [search, setSearch] = useState(""),
     [source, setSource] = useState(""),
@@ -142,6 +146,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     [logs, setLogs] = useState([]),
     [port, setPort] = useState("17896"),
     [rates, setRates] = useState({ up: 0, down: 0 });
+  const wait = useWait(!proxy && !readError);
   const [manual, setManual] = useState(emptyManual);
   const [routeDraft, setRouteDraft] = useState(applying);
   // The hop of a chain being chosen (proxy-route.mjs), -1 for none.
@@ -200,6 +205,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     const value = await api("/proxy");
     if (alive.current) {
       setProxy(value);
+      setReadError(null);
       if (!portDirty.current) setPort(String(value.port));
       if (failure && appliedFailure.current === failure && value.network_open) {
         setError((current) => current === failure.message ? "" : current);
@@ -222,7 +228,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       try {
         await reload();
       } catch (e) {
-        if (alive.current) setError(e.message);
+        if (alive.current) setReadError(e);
       } finally {
         loading.current = false;
       }
@@ -594,7 +600,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     const observer = new ResizeObserver(measureOverflow);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [tab, proxy, search, source]);
+  }, [tab, proxy, wait, search, source]);
   // A new exit in another country with 跟随出口时区: the zone follows after a
   // restart, so the button reads 应用并重启 and the bar says so.
   const exitCountry = status.location?.country_code;
@@ -661,8 +667,11 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       setFerryResume(true);
     }, () => {});
   }, [proxy]);
-  if (!proxy)
-    return <div className="proxy-loading" role={error ? "alert" : "status"}>{error || tr("正在读取代理配置…")}</div>;
+  if (!proxy || wait)
+    return <div className="proxy-loading" data-waiting={wait ? "" : undefined}>
+      <PageWait wait={wait} error={readError} path="/proxy" failed="读取代理配置失败，原因是{0}"
+        onRetry={() => reload().then(() => true, (e) => { if (alive.current) setReadError(e); return false; })} />
+    </div>;
   const allNodes = proxy.sources.flatMap((s) =>
     s.nodes.map((n) => ({ ...n, source: s.name, sourceID: s.id })),
   );
@@ -814,9 +823,12 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       </button>
     </div>
   );
-  const failureBlock = (className) => error && (failure
+  // A later read that fails keeps what is shown, and says why until one
+  // succeeds; a backend out of reach the workbench says itself.
+  const unread = readError && !readError.unreachable ? readError.message : "";
+  const failureBlock = (className) => (error || unread) && (error && failure
     ? <FailureCard compact failure={failure} hide={["settings:network"]} onTool={proxyTool} />
-    : <div role="alert" className={className}><SafetyMessage message={error} /></div>);
+    : <div role="alert" className={className}><SafetyMessage message={error || unread} /></div>);
   const importActions = form && <>
     <button type="button" disabled={busy} onClick={() => { setForm(null); setManual(emptyManual); }}>
       {tr("取消")}

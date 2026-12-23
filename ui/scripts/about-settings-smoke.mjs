@@ -116,8 +116,9 @@ const versionLine = region => region.locator(".about-identity-copy > span").firs
 let answer;
 const answered = new Promise(resolve => { answer = resolve; });
 await about(current, async route => { await answered; return route.fulfill({ json: { version: "0.2.5" } }); }, async (page, region) => {
-  await page.waitForTimeout(300);
-  assert.equal(await versionLine(region).innerText(), "正在读取…");
+  // The words come once the version takes longer than a moment, and once.
+  await region.getByText("正在读取…", { exact: true }).waitFor();
+  assert.equal(await region.getByText("正在读取…", { exact: true }).count(), 1);
   answer();
   await region.getByText("0.2.5 · 正式版", { exact: true }).waitFor();
 });
