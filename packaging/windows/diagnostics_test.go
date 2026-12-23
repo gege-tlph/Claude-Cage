@@ -515,7 +515,10 @@ func TestInterruptedInstallationIsRepairedFirst(t *testing.T) {
 
 	uninstall := sectionBody(t, text, `Section "Uninstall"`)
 	orderOf(t, uninstall, "uninstalling", "!insertmacro CageTransactionPending $2", `StrCpy $SettleDirection "-Salvage"`, "Call un.SettleInstallation", "${If} $SettleExit != 0",
-		`Abort "$(CageSetupDetail14)"`, "!insertmacro CheckUninstallTarget", "-Operation uninstall ")
+		`Abort "$(CageSetupDetail14)"`, "!insertmacro CheckUninstallTarget", "-Operation uninstall ", `${If} ${FileExists} "$INSTDIR.cage-stage.txt"`, "-Operation discard-stage ", `RMDir "$INSTDIR"`)
+	if strings.Contains(uninstall, `Delete "$INSTDIR.cage-stage.txt"`) {
+		t.Fatal("the uninstaller deletes the note of an unpacked folder without the folder")
+	}
 	orderOf(t, functionBody(t, text, "un.onInit"), "starting the uninstaller", "!insertmacro CageTransactionPending $2", "${If} $2 != 1", "!insertmacro CheckUninstallTarget")
 
 	languages, err := os.ReadFile("CageInstallerLanguages.nsh")

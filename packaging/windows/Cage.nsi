@@ -1328,7 +1328,15 @@ Section "Uninstall"
     RMDir "$SMPROGRAMS\Cage"
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
   ${EndIf}
-  Delete "$INSTDIR.cage-stage.txt"
+  ${If} ${FileExists} "$INSTDIR.cage-stage.txt"
+    ; An interrupted installation left the folder that this note names. Both
+    ; stay while a program holds that folder, for a later installation.
+    !insertmacro UninstallPhase "removing_unpacked_files"
+    nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation discard-stage -Target "$INSTDIR" -Source "$INSTDIR.cage-stage.txt"'
+    Pop $0
+    Pop $1
+    DetailPrint "$1"
+  ${EndIf}
   !insertmacro UninstallPhase "removing_install_directory"
   RMDir "$INSTDIR"
 SectionEnd
