@@ -26,7 +26,7 @@ internal sealed record StartProbes(Func<bool> BringForward, Func<bool> Locked, F
     Func<bool> RollingBack, Func<bool> Pending, Func<bool> Damaged, Func<bool> Abandoned)
 {
     public static StartProbes Real(string target, string instanceKey) => new(
-        () => UpdateProgress.BringForward(instanceKey),
+        () => UpdateProgress.BringForward(instanceKey, target),
         () => UpdateInstaller.InstallationInProgress(),
         UpdateWait.RunningHelper, UpdateWait.Legacy,
         () => UpdateWait.RollingBack(target),

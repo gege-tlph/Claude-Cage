@@ -19,13 +19,20 @@ internal static class InstallationRecoveryTests
         if (!value) throw new Exception(message);
     }
 
-    private sealed class View(Func<string, bool, bool, bool> answer) : IRecoveryView
+    // Stands in for the window. With a folder it can also be brought forward,
+    // as the real one (ShowRequests).
+    private sealed class View(Func<string, bool, bool, bool> answer, string? target = null) : IRecoveryView
     {
         public readonly List<string> Asked = [];
         public bool Closed;
+        public int Shown;
+        private ShowRequests? requests;
+        public View Opened() { if (target != null) requests ??= new ShowRequests(Key, target, () => Interlocked.Increment(ref Shown)); return this; }
+        public bool Working { set { if (requests != null) requests.Working = value; } }
         public Task<bool> Ask(string reason, bool retry, bool releases) { Asked.Add(reason); return Task.FromResult(answer(reason, retry, releases)); }
-        public void Dispose() => Closed = true;
+        public void Dispose() { Closed = true; requests?.Dispose(); requests = null; }
     }
+    private static readonly string Key = "test-" + Environment.ProcessId;
 
     private sealed class Registration(string? location) : IAppRegistration
     {
@@ -34,8 +41,8 @@ internal static class InstallationRecoveryTests
         public void SetVersion(string version) => Version = version;
     }
 
-    private static RecoveryHost Host(IRecoveryView? view, Action<string> start, IAppRegistration? registration = null, string? installationLock = null) =>
-        new(() => view, () => throw new InvalidOperationException("nothing to bring forward"), start, registration ?? new Registration(null), installationLock ?? Lock);
+    private static RecoveryHost Host(View? view, Action<string> start, IAppRegistration? registration = null, string? installationLock = null) =>
+        new(() => view?.Opened(), () => throw new InvalidOperationException("nothing to bring forward"), start, registration ?? new Registration(null), installationLock ?? Lock);
 
     // The new version's Cage.exe is this program, which has a version.
     private static string NewLauncher => Environment.ProcessPath!;
@@ -154,6 +161,7 @@ internal static class InstallationRecoveryTests
         {
             await EveryState(Path.Combine(root, "states"));
             await Obstacles(Path.Combine(root, "obstacles"));
+            await WayOut(Path.Combine(root, "way-out"));
             await AfterTheInstallerStopped(Path.Combine(root, "helper"));
             await HandOver(Path.Combine(root, "handover"));
             await CopyRun(Path.Combine(root, "copy"));
@@ -280,6 +288,69 @@ internal static class InstallationRecoveryTests
         }
     }
 
+    // The window sends the user to the installer: while it is open the
+    // installer can take the lock and the App opens from another folder, but
+    // a start from this folder still leads to the window.
+    private static async Task WayOut(string root)
+    {
+        await MakeStates(root, "attached", "moved", "detached", "half-attached");
+        string Folder(string state) => Path.Combine(root, state, "Cage");
+        File.Delete(Path.Combine(Folder("attached"), "resources", "cage.exe"));
+        File.Delete(Path.Combine(root, "attached", "nsaBEEF.tmp", "Cage.install-id"));
+        File.WriteAllText(UpdateRecovery.Record(Folder("moved")), "");
+        var record = UpdateRecovery.Record(Folder("detached"));
+        File.WriteAllText(record, File.ReadAllText(record).Replace("nsaBEEF.tmp", @"..\\nsaBEEF.tmp"));
+        using var held = new FileStream(Path.Combine(root, "half-attached", "nsaBEEF.tmp", "resources", "cage.exe"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        var other = Path.Combine(root, "elsewhere", "Cage");
+        foreach (var state in new[] { "attached", "moved", "detached", "half-attached" })
+        {
+            var target = Folder(state);
+            var asked = 0;
+            View? view = null;
+            view = new View((_, retry, _) =>
+            {
+                asked++;
+                using (var installer = new Mutex(false, Lock, out var taken)) Check(taken, state + ": the window blocks the installer that it asks for");
+                Check(!ShowRequests.BringForward(Key) && !ShowRequests.BringForward(Key, other), state + ": the App in another folder does not open");
+                var before = Volatile.Read(ref view!.Shown);
+                Check(ShowRequests.BringForward(Key, target.ToUpperInvariant() + @"\"), state + ": a start from this folder does not lead to the window");
+                Check(SpinWait.SpinUntil(() => Volatile.Read(ref view!.Shown) > before, 5000), state + ": the window did not come forward");
+                return retry && asked == 1;
+            }, target);
+            var host = Host(view, _ => throw new Exception(state + ": a damaged App was opened"));
+            host = host with { Open = () =>
+            {
+                var opened = view.Opened();
+                Check(ShowRequests.BringForward(Key), state + ": a start from any folder does not lead to the repair while it works");
+                Check(Mutex.TryOpenExisting(Lock, out var working), state + ": the repair works without the lock");
+                working!.Dispose();
+                return opened;
+            } };
+            Check(await InstallationRecovery.Repair(target, host) == 1 && asked == (state == "half-attached" ? 2 : 1), $"{state}: asked {asked} times: {string.Join(" ", view.Asked)}");
+            Check(!ShowRequests.BringForward(Key, target) && !Mutex.TryOpenExisting(Lock, out _), state + ": something of the closed window stayed");
+        }
+        held.Dispose();
+
+        // Trying again while an installer runs changes nothing and says so;
+        // after it ended the repair goes on.
+        {
+            var target = Folder("half-attached");
+            using var blocked = new FileStream(Path.Combine(root, "half-attached", "nsaBEEF.tmp", "resources", "cage.exe"), FileMode.Open, FileAccess.Read, FileShare.Read);
+            Mutex? installer = null;
+            var opened = 0;
+            var view = new View((reason, retry, releases) =>
+            {
+                if (installer == null) { installer = new Mutex(false, Lock); blocked.Dispose(); return true; }
+                Check((reason, retry, releases) == InstallationRecovery.Explain(new Settled("installing")), "a running installer is not named: " + reason);
+                Check(UpdateRecovery.Pending(target), "the repair went on beside an installer");
+                installer.Dispose();
+                return true;
+            }, target);
+            Check(await InstallationRecovery.Repair(target, Host(view, _ => opened++)) == 0 && opened == 1 && view.Asked.Count == 2, "the repair did not go on after the installer: " + string.Join(" ", view.Asked));
+            CheckWhole(target, "old", "after an installer that ran meanwhile");
+        }
+    }
+
     // The update helper itself, when its installer was ended or failed.
     private static async Task AfterTheInstallerStopped(string root)
     {
@@ -361,10 +432,10 @@ internal static class InstallationRecoveryTests
                 InterfaceLanguage.UseBuiltIn();
                 Check(InterfaceLanguage.Text("恢复未完成") == title, language + " is not built in");
                 Check(InterfaceLanguage.Text("正在恢复上次中断的更新").Any(char.IsAsciiLetter) == (language == "en"), "the repair's window is not in " + language);
-                foreach (var cause in new[] { "in_use", "disk_full", "damaged", "unreadable", "unclear", "failed" })
+                foreach (var cause in new[] { "installing", "in_use", "disk_full", "damaged", "unreadable", "unclear", "failed" })
                 {
                     var (reason, retry, releases) = InstallationRecovery.Explain(new Settled(cause, @"D:\Cage\resources", 5));
-                    Check(reason.Contains(@"D:\Cage\resources", StringComparison.Ordinal) && (retry || releases), cause + " leaves the user without the place or a way on");
+                    Check((cause == "installing" || reason.Contains(@"D:\Cage\resources", StringComparison.Ordinal)) && (retry || releases), cause + " leaves the user without the place or a way on");
                     Check(reason.Any(character => character is >= '\u4e00' and <= '\u9fff') == (language == "zh-CN"), $"{cause} in {language}: {reason}");
                     foreach (var word in new[] { ".json", "回执", "事务", "transaction" }) Check(!reason.Contains(word, StringComparison.OrdinalIgnoreCase), $"{cause} speaks of the record: {reason}");
                 }

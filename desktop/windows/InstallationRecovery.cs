@@ -8,6 +8,8 @@ namespace Cage.Windows;
 // and asks when something is in its way. True: try again; false: closed.
 internal interface IRecoveryView : IDisposable
 {
+    // False while it waits for an answer (ShowRequests).
+    bool Working { set; }
     Task<bool> Ask(string reason, bool retry, bool releases);
 }
 
@@ -16,10 +18,10 @@ internal interface IRecoveryView : IDisposable
 internal sealed record RecoveryHost(Func<IRecoveryView?> Open, Func<bool> BringForward, Action<string> Start, IAppRegistration Registration,
     string InstallationLock = UpdateInstaller.InstallationMutex)
 {
-    public static RecoveryHost Real()
+    public static RecoveryHost Real(string target)
     {
         var key = UpdateWait.InstanceKey();
-        return new(() => UpdateProgress.OpenRecovery(key), () => UpdateProgress.BringForward(key), InstallationRecovery.StartApp, new AppRegistration());
+        return new(() => UpdateProgress.OpenRecovery(key, target), () => UpdateProgress.BringForward(key, target), InstallationRecovery.StartApp, new AppRegistration());
     }
 }
 
@@ -123,34 +125,51 @@ internal static class InstallationRecovery
         return exit ?? 0;
     }
 
+    // Null when an installer, or another repair, holds the installation. Both
+    // hold it by the existence of a named object (Cage.nsi).
+    private static Mutex? Hold(string installationLock)
+    {
+        try
+        {
+            var installation = new Mutex(false, installationLock, out var created);
+            if (created) return installation;
+            installation.Dispose();
+        }
+        // Held by a program that runs as administrator.
+        catch (UnauthorizedAccessException) { }
+        return null;
+    }
+
     // Null when another program works on the installation.
     internal static async Task<int?> Repair(string target, RecoveryHost host)
     {
         IRecoveryView? view = null;
+        var held = Hold(host.InstallationLock);
+        if (held == null) return null;
         try
         {
-            using (var installation = new Mutex(false, host.InstallationLock, out var owned))
+            view = host.Open();
+            while (true)
             {
-                if (!owned) return null;
-                view = host.Open();
-                while (true)
+                var settled = held == null ? new Settled("installing") : await UpdateInstaller.SettleInterrupted(target);
+                // The App would not open, or come straight back here.
+                if (settled.Repaired && UpdateRecovery.Missing(target) is { } missing) settled = new Settled("damaged", missing);
+                else if (settled.Repaired && UpdateRecovery.Pending(target)) settled = new Settled("failed", UpdateRecovery.Record(target));
+                if (settled.Repaired)
                 {
-                    var settled = await UpdateInstaller.SettleInterrupted(target);
-                    // The App would not open, or come straight back here.
-                    if (settled.Repaired && UpdateRecovery.Missing(target) is { } missing) settled = new Settled("damaged", missing);
-                    else if (settled.Repaired && UpdateRecovery.Pending(target)) settled = new Settled("failed", UpdateRecovery.Record(target));
-                    if (settled.Repaired)
-                    {
-                        // The installed version, as the App shows it at its start.
-                        var version = FileVersionInfo.GetVersionInfo(Path.Combine(target, "Cage.exe")).ProductVersion ?? "";
-                        if (settled.NewVersion) UpdateInstaller.Result(true, "Cage lite 已更新至 " + version);
-                        else if (settled != Settled.None) UpdateInstaller.Result(false, UpdateInstaller.UpdateFailure("更新过程被中断", version.Length > 0 ? "仍在用 " + version : ""));
-                        UpdateRecovery.RegisterVersion(target, host.Registration);
-                        break;
-                    }
-                    if (!await Ask(view, settled)) return 1;
+                    // The installed version, as the App shows it at its start.
+                    var version = FileVersionInfo.GetVersionInfo(Path.Combine(target, "Cage.exe")).ProductVersion ?? "";
+                    if (settled.NewVersion) UpdateInstaller.Result(true, "Cage lite 已更新至 " + version);
+                    else if (settled != Settled.None) UpdateInstaller.Result(false, UpdateInstaller.UpdateFailure("更新过程被中断", version.Length > 0 ? "仍在用 " + version : ""));
+                    UpdateRecovery.RegisterVersion(target, host.Registration);
+                    break;
                 }
+                // The way out can be the installer, which needs the lock.
+                held?.Dispose(); held = null;
+                if (!await Ask(view, settled)) return 1;
+                held = Hold(host.InstallationLock);
             }
+            held?.Dispose(); held = null;
             // The App does not start while the lock exists, and brings the
             // window forward instead while there is one.
             while (true)
@@ -164,13 +183,20 @@ internal static class InstallationRecovery
                 }
             }
         }
-        finally { view?.Dispose(); }
+        finally { held?.Dispose(); view?.Dispose(); }
     }
 
     private static async Task<bool> Ask(IRecoveryView? view, Settled problem)
     {
         var (reason, retry, releases) = Explain(problem);
-        if (view != null) return await view.Ask(reason, retry, releases);
+        if (view != null)
+        {
+            // An App that was installed into another folder opens meanwhile.
+            view.Working = false;
+            if (!await view.Ask(reason, retry, releases)) return false;
+            view.Working = true;
+            return true;
+        }
         const uint retryCancel = 0x5, error = 0x10, foreground = 0x10000;
         return MessageBoxW(IntPtr.Zero, InterfaceLanguage.Text("恢复未完成") + "\n\n" + reason + (releases ? "\n" + ReleasesPage : ""), "Cage lite",
             error | foreground | (retry ? retryCancel : 0)) == 4 && retry;
@@ -181,6 +207,7 @@ internal static class InstallationRecovery
     internal static (string Reason, bool Retry, bool Releases) Explain(Settled problem) => problem.Outcome switch
     {
         "in_use" => (InterfaceLanguage.Format("{0} 正在被其他程序使用，或没有权限移动。请关闭正在使用它的程序，或重启电脑，然后重试。文件都已保留。", problem.Path), true, false),
+        "installing" => (InterfaceLanguage.Text("Cage lite 正在安装、更新或卸载。请等它完成，或关闭安装程序，然后重试。"), true, false),
         "disk_full" => (InterfaceLanguage.Format("{0} 所在的磁盘已满。请清理空间后重试。文件都已保留。", problem.Path), true, false),
         "damaged" => (InterfaceLanguage.Format("程序文件 {0} 缺失或损坏。请从发布页下载安装包，安装到原来的文件夹。配置、项目和环境磁盘都会保留。", problem.Path), false, true),
         "unreadable" => (InterfaceLanguage.Format("记录安装进度的文件 {0} 已损坏。请从发布页下载安装包，安装到另一个文件夹。配置、项目和环境磁盘都会保留。", problem.Path), false, true),

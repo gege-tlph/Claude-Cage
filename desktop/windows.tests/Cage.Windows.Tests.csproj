@@ -42,6 +42,7 @@
     <Compile Include="../windows/UpdateWindow.cs" Link="UpdateWindow.cs" />
     <Compile Include="../windows/UpdateWait.cs" Link="UpdateWait.cs" />
     <Compile Include="../windows/UpdateProgress.cs" Link="UpdateProgress.cs" />
+    <Compile Include="../windows/ShowRequests.cs" Link="ShowRequests.cs" />
     <Compile Include="../windows/InstallationRecovery.cs" Link="InstallationRecovery.cs" />
     <Compile Include="../windows/AppStart.cs" Link="AppStart.cs" />
     <Compile Include="../windows/SingleInstance.cs" Link="SingleInstance.cs" />

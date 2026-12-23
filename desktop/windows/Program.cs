@@ -29,7 +29,7 @@ internal static class Program
         {
             ApplicationConfiguration.Initialize();
             InterfaceLanguage.UseBuiltIn();
-            return InstallationRecovery.Run(interrupted, starter, started, RecoveryHost.Real()).GetAwaiter().GetResult();
+            return InstallationRecovery.Run(interrupted, starter, started, RecoveryHost.Real(interrupted)).GetAwaiter().GetResult();
         }
         if (args is ["--smoke-test", var output] && Path.IsPathFullyQualified(output))
         {
@@ -47,7 +47,7 @@ internal static class Program
         {
             ApplicationConfiguration.Initialize();
             InterfaceLanguage.UseBuiltIn();
-            return InstallationRecovery.Begin(UpdateWait.InstallPath, Environment.ProcessPath!, RecoveryHost.Real()).GetAwaiter().GetResult();
+            return InstallationRecovery.Begin(UpdateWait.InstallPath, Environment.ProcessPath!, RecoveryHost.Real(UpdateWait.InstallPath)).GetAwaiter().GetResult();
         }
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Backend.Report(e.ExceptionObject is Exception error ? error.ToString() : "Unhandled native exception").GetAwaiter().GetResult();
         Application.ThreadException += (_, e) => {
