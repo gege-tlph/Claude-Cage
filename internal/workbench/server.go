@@ -104,7 +104,12 @@ type Server struct {
 	systemProofs systemProofs
 	// accountWipeGuest replaces the environment's part of a keyless reset
 	// or a deletion in tests.
-	accountWipeGuest                                 func(context.Context) error
+	accountWipeGuest func(context.Context) error
+	// attachGuest replaces attach in tests.
+	attachGuest func() error
+	// accountWiping: a reset or a deletion is clearing sign-ins now and
+	// closes the network itself if some are left (monitorSafety).
+	accountWiping                                    atomic.Bool
 	identity                                         ControllerIdentity
 	guestManifest                                    *cage.GuestManifest
 	guestUpdateRequired                              bool

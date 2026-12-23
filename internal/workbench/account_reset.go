@@ -40,7 +40,8 @@ import (
 // once, or at the next start of the backend if that was cut short. What the
 // environment keeps needs it running: while it is stopped the clearing waits
 // for its next start, before the network opens and anything there can use
-// those sign-ins.
+// those sign-ins. Until then the network does not open (runSafetyCheck), and
+// an open one closes (holdNetworkForGuestWipe, monitorSafety).
 
 //go:embed account_wipe.py
 var accountWipeScript string
@@ -222,16 +223,26 @@ func (a *localAccount) regenerateRecovery() (string, error) {
 func (s *Server) accountWipePath() string { return filepath.Join(s.profile, accountWipeFile) }
 
 func (s *Server) loadAccountWipe() *accountWipe {
+	wipe, _ := s.readAccountWipe()
+	return wipe
+}
+
+// readAccountWipe is loadAccountWipe that tells a record that cannot be read
+// from none at all.
+func (s *Server) readAccountWipe() (*accountWipe, error) {
 	data, err := os.ReadFile(s.accountWipePath())
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var wipe accountWipe
 	if json.Unmarshal(data, &wipe) != nil {
 		// Unreadable: clear everything again rather than nothing.
-		return &accountWipe{Scope: accountWipeReset, Guest: true}
+		return &accountWipe{Scope: accountWipeReset, Guest: true}, nil
 	}
-	return &wipe
+	return &wipe, nil
 }
 
 func (s *Server) saveAccountWipe(wipe *accountWipe) error {
@@ -367,20 +378,24 @@ func (s *Server) wipeGuestSignIns(ctx context.Context) error {
 	defer func() { _ = s.ensureHostTools() }()
 	wipeCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	if _, err = s.guest(wipeCtx, accountWipeCommand(p.WorkHomePath(), p.BrowserHomePath())); err != nil {
-		return err
-	}
-	// The browser was stopped to clear its sign-ins; it starts again without them.
-	_ = s.restartGuestBrowser(ctx)
-	return nil
+	_, err = s.guest(wipeCtx, accountWipeCommand(p.WorkHomePath(), p.BrowserHomePath()))
+	// The browser was stopped to clear its sign-ins and starts again. Also
+	// when the clearing failed or the window that asked is gone: without the
+	// browser the environment never counts as ready, and no recheck would
+	// come to try again.
+	_ = s.restartGuestBrowser(s.operationContext())
+	return err
 }
 
 func accountWipeCommand(workHome, browserHome string) string {
 	return "exec " + shellescape.QuoteCommand([]string{"sudo", "-n", "/usr/bin/python3", "-I", "-c", accountWipeProgram(), workHome, browserHome})
 }
 
-// finishAccountWipe clears what it can now and records what is left.
+// finishAccountWipe clears what it can now and records what is left. With
+// sign-ins left in a running environment its network closes.
 func (s *Server) finishAccountWipe(ctx context.Context, wipe *accountWipe) error {
+	s.accountWiping.Store(true)
+	defer s.accountWiping.Store(false)
 	var failure error
 	if !wipe.HostDone {
 		if failure = s.clearAccountHost(wipe); failure == nil {
@@ -394,12 +409,145 @@ func (s *Server) finishAccountWipe(ctx context.Context, wipe *accountWipe) error
 			diagnostics.Log("error", "account", "clearing sign-ins in the environment: "+diagnostics.Redact(err.Error()))
 		}
 	}
-	return errors.Join(failure, s.saveAccountWipe(wipe))
+	failure = errors.Join(failure, s.saveAccountWipe(wipe))
+	if wipe.Guest {
+		// Scope all: the environment stops and goes next.
+		failure = errors.Join(failure, s.holdNetworkForGuestWipe(wipe.Scope != accountWipeAll))
+	}
+	return failure
+}
+
+// guestWipePendingReason is why the network is closed while sign-ins in the
+// environment are still to be cleared.
+const guestWipePendingReason = "重置密码或删除账户后，环境内的登录尚未清除，外网保持关闭"
+
+// pendingGuestWipe is the recorded clearing the environment still owes, or nil.
+func (s *Server) pendingGuestWipe() (*accountWipe, error) {
+	wipe, err := s.readAccountWipe()
+	if wipe == nil || !wipe.Guest {
+		return nil, err
+	}
+	if !s.accountWipeCurrent(wipe) {
+		return nil, nil
+	}
+	return wipe, nil
+}
+
+// closeForGuestWipe closes an open network and reports whether it did. A
+// closed one is left as it is: closing it again would end the recheck
+// scheduled for that closure.
+func (s *Server) closeForGuestWipe() (bool, error) {
+	if !s.vmRunning() {
+		return false, nil
+	}
+	client, err := s.gateClient()
+	if err == nil {
+		ctx, cancel := s.controlContext()
+		state, e := client.Status(ctx)
+		cancel()
+		if e == nil && state.Mode == cage.GateClosed {
+			return false, nil
+		}
+	}
+	if err := s.closeProxyGate(guestWipePendingReason); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// holdNetworkForGuestWipe closes the network after a reset or a deletion that
+// left sign-ins in the running environment. With recheck, the full check runs
+// again by itself and clears them first. The caller holds s.op. When closing
+// fails, the monitor closes the network instead of renewing its lease.
+func (s *Server) holdNetworkForGuestWipe(recheck bool) error {
+	closed, err := s.closeForGuestWipe()
+	if err != nil || !closed {
+		return err
+	}
+	s.mu.Lock()
+	s.safety.monitorError = guestWipePendingReason
+	gate := s.safety.Gate
+	s.mu.Unlock()
+	if recheck && gate != nil {
+		s.scheduleRecheck(*gate)
+	}
+	return nil
+}
+
+// guestWipeError is a pending clearing that did not finish; the caller names
+// the operation it stopped.
+type guestWipeError struct {
+	reason string
+	// record: the clearing's record could not be read or written, which
+	// clearing again does not mend.
+	record bool
+	err    error
+}
+
+func (e *guestWipeError) Error() string { return e.reason }
+func (e *guestWipeError) Unwrap() error { return e.err }
+
+// clearPendingGuestWipe clears the sign-ins a reset or a deletion left in the
+// environment, once the guest answers and with the network closed. The
+// clearing restarts the browser, so it then waits until attach finds it
+// answering. It returns a *guestWipeError when the sign-ins or their record
+// remain, or else what attach last returned.
+func (s *Server) clearPendingGuestWipe(attach func() error) error {
+	wipe, err := s.pendingGuestWipe()
+	if wipe == nil && err == nil {
+		return nil
+	}
+	if _, e := s.closeForGuestWipe(); e != nil {
+		diagnostics.Log("warn", "account", "closing the network before clearing sign-ins: "+diagnostics.Redact(e.Error()))
+	}
+	if err != nil {
+		return &guestWipeError{reason: "原因是无法读取待清除登录的记录（" + diagnostics.Redact(err.Error()) + "），外网保持关闭", record: true, err: err}
+	}
+	s.setMessage("正在清除环境内的登录…")
+	ctx := s.operationContext()
+	if err := s.wipeGuestSignIns(ctx); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &guestWipeError{reason: "原因是重置密码或删除账户后，环境内的登录尚未清除（" + diagnostics.Redact(err.Error()) + "），外网保持关闭", err: err}
+	}
+	wipe.Guest = false
+	if err := s.saveAccountWipe(wipe); err != nil {
+		return &guestWipeError{reason: "原因是环境内的登录已清除，但记录未能更新（" + diagnostics.Redact(err.Error()) + "），外网保持关闭", record: true, err: err}
+	}
+	s.mu.Lock()
+	for _, message := range []*string{&s.safety.Error, &s.safety.monitorError} {
+		if *message == guestWipePendingReason {
+			*message = ""
+		}
+	}
+	s.mu.Unlock()
+	return waitBrowserControl(ctx, attach, browserControlRestartWait)
+}
+
+// clearGuestWipeBeforeCheck is clearPendingGuestWipe for the full network
+// check, whoever asked for it: until it succeeds the check does not begin.
+func (s *Server) clearGuestWipeBeforeCheck() error {
+	err := s.clearPendingGuestWipe(s.attach)
+	pending, ok := errors.AsType[*guestWipeError](err)
+	if !ok {
+		return err
+	}
+	f := usererror.Because(pending.reason, "重新检测，仍失败时重启环境", err, usererror.ToolRecheck, usererror.ToolRestart)
+	if pending.record {
+		f.Next, f.Tools = "确认 Cage lite 配置目录可以读写，再重新检测", []string{usererror.ToolRecheck}
+	}
+	f.Lead = "联网检查未通过"
+	s.mu.Lock()
+	s.safety.Error = f.Error()
+	s.mu.Unlock()
+	return f
 }
 
 // runPendingGuestWipe runs at an environment start once the guest answers,
 // before the network check opens the gate: sign-ins a reset or a deletion
-// cleared do not reach the network again.
+// cleared do not reach the network again. A start clears them also while the
+// network is paused and no check follows.
 //
 // The clearing restarts the browser. The network check that follows used to
 // meet it still starting: the start ended 「联网检查未通过」 and nothing
@@ -408,25 +556,15 @@ func (s *Server) finishAccountWipe(ctx context.Context, wipe *accountWipe) error
 // answering; one still starting after that wait, or attach failing for
 // another reason, is the network check's to report.
 func (s *Server) runPendingGuestWipe(attach func() error) error {
-	wipe := s.loadAccountWipe()
-	if wipe == nil || !wipe.Guest {
-		return nil
+	err := s.clearPendingGuestWipe(attach)
+	if pending, ok := errors.AsType[*guestWipeError](err); ok {
+		f := usererror.Fail("启动环境", pending.reason, "重新启动环境", err, usererror.ToolRestart)
+		if pending.record {
+			f.Next = "确认 Cage lite 配置目录可以读写，再重新启动环境"
+		}
+		return f
 	}
-	if !s.accountWipeCurrent(wipe) {
-		_ = os.Remove(s.accountWipePath())
-		return nil
-	}
-	s.setMessage("正在清除环境内的登录…")
-	ctx := s.operationContext()
-	if err := s.wipeGuestSignIns(ctx); err != nil {
-		return usererror.Fail("启动环境", "原因是重置密码或删除账户后，环境内的登录尚未清除（"+diagnostics.Redact(err.Error())+"）", "重新启动环境", err, usererror.ToolRestart)
-	}
-	wipe.Guest = false
-	if err := s.saveAccountWipe(wipe); err != nil {
-		return err
-	}
-	_ = waitBrowserControl(ctx, attach, browserControlRestartWait)
-	return ctx.Err()
+	return s.operationContext().Err()
 }
 
 // resetWithoutKey is forgot-reset, confirmed already.

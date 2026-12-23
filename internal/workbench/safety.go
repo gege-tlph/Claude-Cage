@@ -1105,6 +1105,11 @@ func (s *Server) runSafetyCheck() (returned error) {
 	if err := s.attach(); err != nil {
 		return err
 	}
+	// Every way the network opens comes through here: the sign-ins a reset or
+	// a deletion left in the environment go first.
+	if err := s.clearGuestWipeBeforeCheck(); err != nil {
+		return err
+	}
 	cfg, err := loadConfig(s.configPath)
 	if err != nil {
 		return err
@@ -1592,11 +1597,24 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 		}
 		return
 	}
+	if s.accountWiping.Load() {
+		// Neither renewed nor closed: the clearing decides when it ends, and
+		// the lease runs out if it takes longer.
+		timing.result = "sign_ins_being_cleared"
+		return
+	}
 	var issue string
 	var recoverable bool
 	cfg, err := loadConfig(s.configPath)
 	if err != nil || cfg.Fingerprint() != state.Configuration {
 		issue = "配置与运行环境不一致，请应用设置并重新检测"
+	}
+	if issue == "" {
+		// Also a gate found open that was granted before this backend started,
+		// or one the reset could not close. The recheck clears them first.
+		if wipe, err := s.pendingGuestWipe(); wipe != nil || err != nil {
+			issue, recoverable = guestWipePendingReason, true
+		}
 	}
 	if issue == "" {
 		if err = state.Report.Authorizes(state.RunID, state.Configuration, time.Now()); err != nil {
