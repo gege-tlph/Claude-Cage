@@ -243,6 +243,7 @@ internal static class UpdateInstaller
         catch (Exception error)
         {
             if (succeeded) return 0;
+            if (plan != null) AppUpdater.StopAutoInstall(plan.Version);
             // Also when the update installer's own check of the patched folder
             // fails: it then exits with an error.
             if (plan?.Stage != null) AppUpdater.SkipPatch(plan.Version);

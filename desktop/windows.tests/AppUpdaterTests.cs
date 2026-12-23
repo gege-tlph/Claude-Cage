@@ -148,14 +148,19 @@ internal static class AppUpdaterTests
             // else; a plan that does not hold goes, and the state stays idle.
             var startPlan = AppUpdater.StartPlanPath;
             Check(!File.Exists(startPlan), "a refused download was kept for the next start");
-            async Task<bool> AtStart(string? plan, Func<string>? publisher = null)
+            // A version is installed by itself once: each case starts anew.
+            var tried = Path.Combine(AppUpdater.Root, "auto-install.txt");
+            Dictionary<string, object?> started = [];
+            async Task<bool> AtStart(string? plan, Func<string>? publisher = null, bool refused = false)
             {
-                phases.Clear();
+                phases.Clear(); File.Delete(tried);
                 if (plan != null) File.WriteAllText(startPlan, plan);
                 using var updater = new AppUpdater(s => phases.Enqueue(s.GetValueOrDefault("phase") as string ?? ""),
                     () => throw new Exception("unexpected installation"), () => throw new Exception("unexpected restart"), publisher ?? (() => "fixture-publisher"), null, () => false);
                 var installed = await updater.InstallAtStart();
-                Check(!phases.Contains("failed") && updater.Handle("status")["phase"] as string != "failed", "an update at start showed a failure");
+                started = updater.Handle("status");
+                Check(phases.Contains("failed") == refused && started["phase"] as string == (refused ? "failed" : "idle"), "an update at start ended as " + started["phase"]);
+                Check(File.Exists(tried) == refused && (!refused || File.ReadAllText(tried) == "99.0.0"), "auto-install.txt after a start that ended as " + started["phase"]);
                 return installed;
             }
             string Plan(string version, string publisher = "fixture-publisher")
@@ -174,7 +179,8 @@ internal static class AppUpdaterTests
             Check(!await AtStart(JsonSerializer.Serialize(new { Archive = Path.Combine(startJob, "Cage-setup.exe"), Digest = "00", Version = "99.0.0", Publisher = "fixture-publisher", UnsignedSource = false, Stage = (string?)null })) &&
                 !File.Exists(startPlan) && phases.IsEmpty, "a plan whose download is gone was kept");
             Check(!await AtStart(Plan("99.0.0", "another-publisher")) && !File.Exists(startPlan) && !Directory.Exists(startJob), "a download for another publisher was kept");
-            Check(!await AtStart(Plan("99.0.0")) && phases.Contains("verifying") && !File.Exists(startPlan) && !Directory.Exists(startJob), "a kept installer that is not signed was not refused at start");
+            Check(!await AtStart(Plan("99.0.0"), refused: true) && phases.Contains("verifying") && !File.Exists(startPlan) && !Directory.Exists(startJob), "a kept installer that is not signed was not refused at start");
+            Check((started["message"] as string)?.StartsWith("更新失败，原因是更新安装包没有通过校验，仍在用 ") == true && started["latestVersion"] as string == "99.0.0", "the page cannot say why the update was not installed at start: " + started["message"]);
             Check(!await AtStart(JsonSerializer.Serialize(new { Archive = Path.Combine(AppUpdater.Root, "elsewhere", "Cage-setup.exe"), Digest = "00", Version = "99.0.0", Publisher = "fixture-publisher", UnsignedSource = false, Stage = (string?)null })) &&
                 !File.Exists(startPlan), "a plan outside the download folders was kept");
             // A start made by the update helper leaves it; after a failed
@@ -186,6 +192,59 @@ internal static class AppUpdaterTests
             phases.Clear();
             using (var afterFailure = new AppUpdater(s => phases.Enqueue(s.GetValueOrDefault("phase") as string ?? ""), () => throw new Exception("unexpected installation"), () => throw new Exception("unexpected restart"), () => "fixture-publisher"))
                 Check(!await afterFailure.InstallAtStart() && !File.Exists(startPlan) && !phases.Contains("verifying") && Directory.Exists(startJob), "a download was installed again by itself after a failed update");
+            Directory.Delete(startJob, true);
+            // Every start whose page downloads the update again ends with the
+            // plan for the next one (Run). A version that failed once, at any
+            // step, waits for a click from then on; a newer one does not.
+            InstallPlan Prepared(string version) => new(Path.Combine(startJob, "Cage-setup.exe"), "00", version, "fixture-publisher", root, 1, 2, Guid.NewGuid().ToString());
+            async Task<string> Starts(string version, int count)
+            {
+                var attempts = "";
+                for (var start = 0; start < count; start++)
+                {
+                    AppUpdater.KeepForStart(Prepared(version));
+                    Directory.CreateDirectory(startJob); File.WriteAllText(Path.Combine(startJob, "Cage-setup.exe"), "installer fixture");
+                    phases.Clear();
+                    using var updater = new AppUpdater(s => phases.Enqueue(s.GetValueOrDefault("phase") as string ?? ""), () => throw new Exception("unexpected installation"), () => throw new Exception("unexpected restart"), () => "fixture-publisher");
+                    Check(!await updater.InstallAtStart(), "a refused installer was installed");
+                    attempts += phases.Contains("verifying") ? "x" : "-";
+                }
+                return attempts;
+            }
+            File.Delete(tried);
+            var attempted = string.Join(" ", await Starts("99.0.0", 4), await Starts("99.0.1", 3), await Starts("99.0.0", 2));
+            Check(attempted == "x--- x-- --", "starts that installed a failing version, a newer one, then the first: " + attempted);
+            // The helper writes a failure down as well, whoever started it.
+            File.Delete(tried);
+            using (var helper = new System.Diagnostics.Process { StartInfo = Backend.StartInfo(Environment.ProcessPath!, "--install-update") })
+            {
+                helper.StartInfo.RedirectStandardInput = true;
+                helper.Start();
+                await helper.StandardInput.WriteLineAsync(JsonSerializer.Serialize(Prepared("99.0.0") with { ReportPreparationFailure = true }));
+                helper.StandardInput.Close();
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await helper.WaitForExitAsync(limit.Token);
+                Check(helper.ExitCode == 1 && File.Exists(tried) && File.ReadAllText(tried) == "99.0.0", "the update helper did not record its failure");
+            }
+            Check(await Starts("99.0.0", 1) == "-", "a version that failed after a click was installed by itself");
+            // A preparation that fails says why, and the download stays for a
+            // click. This plan's publisher cannot be the one it names.
+            if (OperatingSystem.IsWindows())
+                foreach (var atStart in new[] { true, false })
+                {
+                    File.Delete(tried); phases.Clear();
+                    var reconnected = 0;
+                    using var updater = new AppUpdater(s => phases.Enqueue(s.GetValueOrDefault("phase") as string ?? ""), () => throw new Exception("unexpected installation"), () => reconnected++, () => "fixture-publisher");
+                    typeof(AppUpdater).GetField("prepared", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(updater, Prepared("99.0.0") with { UnsignedSource = true });
+                    var installing = (Task<bool>)typeof(AppUpdater).GetMethod("Install", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(updater, [atStart])!;
+                    Check(!await installing, "a preparation that failed installed something");
+                    var state = updater.Handle("status");
+                    Check(state["phase"] as string == "failed" && state["message"] as string == "安装计划发布者不匹配", $"a failed preparation ended as {state["phase"]}: {state["message"]}");
+                    Check(reconnected == (atStart ? 0 : 1), "the workbench was reconnected at the wrong time");
+                    Check(File.Exists(tried) || atStart, "a failed installation can be repeated by the next start");
+                    Check(updater.Handle("install")["phase"] as string == "ready", "the download is no longer offered");
+                }
+            File.Delete(tried);
             Directory.Delete(startJob, true);
             var failed = await Exercise("check", "failed", unsigned, "check");
             Check(failed["phase"] as string == "failed", "network failure was hidden as manual update");
