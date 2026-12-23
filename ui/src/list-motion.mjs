@@ -42,7 +42,9 @@ function placesOf(node, rows, names) {
 function playHeight(node, from) {
   const to = node.offsetHeight;
   if (Math.abs(from - to) < 1 || typeof node.animate !== "function") return null;
-  const step = (height) => ({ height: `${height}px`, maxHeight: "none", overflow: "clip" });
+  // While the box is taller than its rows, a grid would stretch them.
+  const rows = /grid|flex/.test(getComputedStyle(node).display) ? { alignContent: "start" } : {};
+  const step = (height) => ({ height: `${height}px`, maxHeight: "none", overflow: "clip", ...rows });
   return node.animate([step(from), step(to)], TIMING);
 }
 

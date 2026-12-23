@@ -32,10 +32,19 @@ const places = (page, watch, click, times = 1) => page.evaluate(async ({ watch, 
   return seen;
 }, { watch, click, times });
 
+const grants = ["first", "second", "third"].map((name) => ({ key: name, kind: "plugin", name, permissions: [] }));
+const hostTools = { directory: "/tmp/plugins", enabled: true, running: true, available: true, folders: [], plugins: [], catalog: [], entries: [], drafts: [] };
+
 const checks = [];
 for (const reduced of [false, true]) {
   const { page, browser, errors } = await createWorkbench({
-    beforeNavigate: async (page) => {
+    beforeNavigate: async (page, state) => {
+      state.status.local_vm_storage = true;
+      let kept = grants;
+      await page.route("**/api/host-tools**", (route) => {
+        if (route.request().method() === "POST") kept = kept.filter((grant) => grant.key !== route.request().postDataJSON().revoke_grant);
+        return route.fulfill({ json: { ...hostTools, grants: kept } });
+      });
       await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
       await page.route("**/api/proxy", (route) => route.fulfill({ json: proxy }));
       await page.route("**/api/proxy/logs", (route) => route.fulfill({ json: { lines: [] } }));
@@ -84,6 +93,16 @@ for (const reduced of [false, true]) {
     await popup.waitFor({ state: "detached" });
     assert.ok(await help.evaluate((node) => node === document.activeElement), "Escape did not return to the button");
     checks.push(`help popup${reduced ? " (reduced)" : ""}`);
+
+    // The rows below a removed one move up and keep their height.
+    await page.reload();
+    await page.getByRole("button", { name: "插件", exact: true }).click();
+    await page.locator(".plugin-market-entry", { hasText: "插件设置" }).click();
+    await page.locator(".plugin-grant-row").nth(2).waitFor();
+    await page.waitForTimeout(400);
+    const rows = await moves("a grant taken back", ".plugin-grant-row", [".plugin-grant-row button"]);
+    const heights = new Set(rows.flatMap((row) => row.split(" ").map((place) => place.split("+")[1])));
+    assert.equal(heights.size, 1, `rows changed their height on the way: ${rows.join(" | ")}`);
     assert.deepEqual(crashes, []);
     assert.deepEqual(errors || [], []);
   } finally {
