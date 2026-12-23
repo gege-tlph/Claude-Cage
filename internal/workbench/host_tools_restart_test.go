@@ -28,6 +28,10 @@ func TestMain(m *testing.M) {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		return
 	}
+	if mode := os.Getenv("TEST_ACCOUNT_LINK"); mode != "" {
+		runTestAccountLink(mode)
+		return
+	}
 	if out := os.Getenv("TEST_CODEX_ENV_OUT"); out != "" {
 		runTestCodexEnvHelper(out)
 		return

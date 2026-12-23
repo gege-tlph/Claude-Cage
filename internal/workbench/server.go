@@ -118,6 +118,7 @@ type Server struct {
 	claudeAccounts                                   claudeAccountManager
 	tokenUsage                                       tokenUsageService
 	accountNetworks                                  accountNetworks
+	accountMoves                                     accountMoves
 	favoriteStore                                    favoriteStore
 	diagnosticMu                                     sync.Mutex
 	diagnosticReports                                eventBudget

@@ -255,7 +255,8 @@ func ferryNearestExit(old managedproxy.Node, nodes []managedproxy.Node, blocked 
 // source dropped to Ferry's nearest new exit, as ferryFollowExit moves the
 // environment's route. before is the source's nodes
 // before the update; the store on disk has them after it, so an update put
-// off or not applied changes no account.
+// off or not applied changes no account. Sessions that run follow with their
+// link (accountMoves).
 func (s *Server) ferryFollowAccounts(sourceID string, before []managedproxy.Node) {
 	p, err := managedproxy.Load(s.profile)
 	if err != nil {
@@ -291,19 +292,20 @@ func (s *Server) ferryFollowAccounts(sourceID string, before []managedproxy.Node
 	if err != nil {
 		return
 	}
-	moved := 0
+	var moved []string
 	for i := range list.Accounts {
 		if next, ok := replace(list.Accounts[i].ProxyNodeID); ok {
 			list.Accounts[i].ProxyNodeID, list.Accounts[i].ProxyViaID = next, ""
-			moved++
+			moved = append(moved, list.Accounts[i].ID)
 		}
 	}
 	if next, ok := replace(list.PendingProxyNode); ok {
 		list.PendingProxyNode, list.PendingProxyVia = next, ""
-		moved++
+		moved = append(moved, list.PendingLogin)
 	}
-	if moved > 0 && s.saveClaudeAccounts(list) == nil {
-		diagnostics.Log("info", "ferry", fmt.Sprintf("Ferry 的出口已变更，%d 个账号改用新出口", moved))
+	if len(moved) > 0 && s.saveClaudeAccounts(list) == nil {
+		s.accountMoves.add(moved...)
+		diagnostics.Log("info", "ferry", fmt.Sprintf("Ferry 的出口已变更，%d 个账号改用新出口", len(moved)))
 	}
 }
 
@@ -429,21 +431,23 @@ func (s *Server) ferryResumeStoppedExits(sourceID string) {
 	list, err := s.loadClaudeAccounts()
 	inUse := map[string]bool{}
 	if err == nil {
-		moved := 0
+		var moved []string
 		for i := range list.Accounts {
 			if next, ok := replace(list.Accounts[i].ProxyNodeID); ok {
 				list.Accounts[i].ProxyNodeID, list.Accounts[i].ProxyViaID = next, ""
-				moved++
+				moved = append(moved, list.Accounts[i].ID)
 			}
 			inUse[list.Accounts[i].ProxyNodeID] = true
 		}
 		if next, ok := replace(list.PendingProxyNode); ok {
 			list.PendingProxyNode, list.PendingProxyVia = next, ""
-			moved++
+			moved = append(moved, list.PendingLogin)
 		}
 		inUse[list.PendingProxyNode] = true
-		if moved > 0 {
-			err = s.saveClaudeAccounts(list)
+		if len(moved) > 0 {
+			if err = s.saveClaudeAccounts(list); err == nil {
+				s.accountMoves.add(moved...)
+			}
 		}
 	}
 	m.mu.Unlock()

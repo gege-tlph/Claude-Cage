@@ -839,8 +839,10 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		// Accounts on a Ferry exit this update drops move with it.
 		sourceID, before := p.Sources[index].ID, slices.Clone(p.Sources[index].Nodes)
 		defer func() {
+			// The update can be applied although the network check after it
+			// failed. ferryFollowAccounts goes by the store on disk.
+			s.ferryFollowAccounts(sourceID, before)
 			if result == nil {
-				s.ferryFollowAccounts(sourceID, before)
 				s.ferryServedAgain()
 			}
 		}()
