@@ -121,6 +121,7 @@ catch (Backend.DesktopFailure error) when (error.Message.StartsWith("launch=") &
 Console.WriteLine("Desktop startup: process exits, malformed output, launch failures, structured errors and ready entry passed.");
 await AppUpdaterTests.Run();
 InstallerDiagnosticTests.Run();
+await UpdateTimingTests.Run();
 if (args is ["--app-updater-only"]) return;
 TrayStateTests.Run();
 

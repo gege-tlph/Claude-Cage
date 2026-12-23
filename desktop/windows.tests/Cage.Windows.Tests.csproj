@@ -24,6 +24,7 @@
     <Compile Include="../windows/UpdateRecovery.cs" Link="UpdateRecovery.cs" />
     <Compile Include="../windows/AppUpdater.cs" Link="AppUpdater.cs" />
     <Compile Include="../windows/UpdateInstaller.cs" Link="UpdateInstaller.cs" />
+    <Compile Include="../windows/UpdateTiming.cs" Link="UpdateTiming.cs" />
     <Compile Include="../windows/Authenticode.cs" Link="Authenticode.cs" />
     <Compile Include="../windows/WindowLayout.cs" Link="WindowLayout.cs" />
     <Compile Include="../windows/InstanceMessage.cs" Link="InstanceMessage.cs" />
