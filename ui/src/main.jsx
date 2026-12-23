@@ -165,6 +165,7 @@ import { useSidebarPeek } from "./sidebar-peek.mjs";
 import { SidebarToggle } from "./sidebar-toggle";
 import { keepAttention, markAttention, strongestAttention } from "./session-attention.mjs";
 import { stopAndExit } from "./quit";
+import { oneRead } from "./one-read.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
@@ -1980,14 +1981,12 @@ function App() {
   };
   useEffect(() => {
     let live = true,
-      timer,
-      polling = false;
-    const poll = async () => {
-      if (!live || polling) return;
+      timer;
+    const poll = oneRead(async () => {
+      if (!live) return;
       clearTimeout(timer);
       // Every read is refused while locked; unlocking polls at once.
       if (lockedRef.current) return;
-      polling = true;
       let jobRunning = false, refreshTerminals = false;
       try {
         const next = await api("/status");
@@ -2155,14 +2154,13 @@ function App() {
       } catch (e) {
         if (live) setConnectionError(e.message);
       } finally {
-        polling = false;
         if (live)
           timer = setTimeout(
             poll,
             refreshTerminals ? 0 : jobRunning ? 1200 : windowVisibleRef.current ? 3000 : 15000,
           );
       }
-    };
+    });
     (async () => {
       try {
         const token = location.hash.slice(1);
