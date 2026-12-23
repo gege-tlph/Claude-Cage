@@ -25,6 +25,12 @@ internal static class Program
                 return UpdateProgress.Open(versions, updateKey);
             }).GetAwaiter().GetResult();
         }
+        if (args is [InstallationRecovery.Argument, var interrupted, var starter, var started])
+        {
+            ApplicationConfiguration.Initialize();
+            InterfaceLanguage.UseBuiltIn();
+            return InstallationRecovery.Run(interrupted, starter, started, UpdateWait.InstanceKey()).GetAwaiter().GetResult();
+        }
         if (args is ["--smoke-test", var output] && Path.IsPathFullyQualified(output))
         {
             SmokeOutput = output;
@@ -34,12 +40,27 @@ internal static class Program
         // The update helper's own start carries its token. Any other start
         // during its rollback must not run from the folder that it moves.
         var confirmation = AppUpdater.PendingConfirmation();
-        var helper = confirmation == null && SmokeOutput == null ? UpdateWait.RunningHelper() : null;
-        if (helper != null && (UpdateProgress.BringForward(UpdateWait.InstanceKey()) || UpdateWait.RollingBack(UpdateWait.InstallPath))) return 0;
+        var recovered = InstallationRecovery.TakeRecovered();
+        var helper = confirmation == null && !recovered && SmokeOutput == null ? UpdateWait.RunningHelper() : null;
+        if (helper != null && (UpdateProgress.BringForward(UpdateWait.InstanceKey()) ||
+            UpdateWait.RollingBack(UpdateWait.InstallPath) && !InstallationRecovery.Abandoned(UpdateWait.InstallPath, TimeSpan.FromSeconds(3)))) return 0;
         // Exit before starting anything from this folder, including the backend
         // that supplies translations: a dialog would also keep this image busy.
         // An installer (NSIS, or the update helper restoring) holds it.
-        if (UpdateInstaller.InstallationInProgress()) return SmokeOutput == null ? 0 : 3;
+        if (UpdateInstaller.InstallationInProgress())
+        {
+            if (SmokeOutput != null) return 3;
+            UpdateProgress.BringForward(UpdateWait.InstanceKey());
+            return 0;
+        }
+        // An installation or update stopped halfway: it is repaired before
+        // anything of this folder is used, and the App opens after that.
+        if (confirmation == null && SmokeOutput == null && UpdateRecovery.Pending(UpdateWait.InstallPath))
+        {
+            ApplicationConfiguration.Initialize();
+            InterfaceLanguage.UseBuiltIn();
+            return InstallationRecovery.Begin(UpdateWait.InstallPath, UpdateWait.InstanceKey(), Environment.ProcessPath!).GetAwaiter().GetResult();
+        }
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Backend.Report(e.ExceptionObject is Exception error ? error.ToString() : "Unhandled native exception").GetAwaiter().GetResult();
         Application.ThreadException += (_, e) => {
             Backend.Report(e.Exception.ToString()).GetAwaiter().GetResult();

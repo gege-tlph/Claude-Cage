@@ -43,7 +43,8 @@ test("installer causes split into a card that reads in English", (t) => {
       "the Windows installer can't write a program file in the installation folder (error 5), restored 0.3.3"],
     ["更新失败，原因是 Windows 安装程序以低完整性级别运行（4096），仍在用 0.3.3。解决建议：从发布页下载完整安装包，复制到桌面，在资源管理器里双击复制出来的那份。",
       "the Windows installer runs at a low integrity level (4096), still using 0.3.3"],
-    // An installation that was interrupted (UpdateRecovery).
+    // An installation that was interrupted (InstallationRecovery, UpdateRecovery).
+    ["更新失败，原因是更新过程被中断，仍在用 0.3.4。解决建议：重试更新。", "the update was interrupted, still using 0.3.4"],
     ["更新失败，原因是上次中断的安装还没有恢复完。解决建议：退出 Cage lite，重启电脑后再打开，会自动恢复。", "the installation that was interrupted earlier isn't fully repaired yet"],
     ["更新失败，原因是 Windows 安装程序没有装完就退出了（退出码 2），安装目录还没有恢复完。解决建议：重启电脑后打开 Cage lite，会自动恢复。",
       "the Windows installer quit before finishing (exit code 2); the install folder isn't fully restored yet"],

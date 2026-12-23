@@ -1,0 +1,327 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Cage.Windows;
+
+// Opening the shortcut after an installation or update was interrupted:
+// every state the installer can leave is repaired with its own script and
+// the App opens. Temporary folders, no window and no registry; the start of
+// the App, the lock and its entry in Windows' list of apps are stand-ins.
+internal static class InstallationRecoveryTests
+{
+    private const string OpenedFile = "opened.txt";
+    private static readonly string Lock = @"Local\Cage-recovery-test-" + Environment.ProcessId;
+    private static int assertions;
+
+    private static void Check(bool value, string message)
+    {
+        assertions++;
+        if (!value) throw new Exception(message);
+    }
+
+    private sealed class View(Func<string, bool, bool, bool> answer) : IRecoveryView
+    {
+        public readonly List<string> Asked = [];
+        public bool Closed;
+        public Task<bool> Ask(string reason, bool retry, bool releases) { Asked.Add(reason); return Task.FromResult(answer(reason, retry, releases)); }
+        public void Dispose() => Closed = true;
+    }
+
+    private sealed class Registration(string? location) : IAppRegistration
+    {
+        public string? Location => location;
+        public string? Version;
+        public void SetVersion(string version) => Version = version;
+    }
+
+    // The new version's Cage.exe is this program, which has a version.
+    private static string NewLauncher => Environment.ProcessPath!;
+    private static string NewVersion => FileVersionInfo.GetVersionInfo(NewLauncher).ProductVersion!;
+
+    private static void App(string path, bool newer)
+    {
+        var version = newer ? "new" : "old";
+        Directory.CreateDirectory(Path.Combine(path, "resources"));
+        if (newer) File.Copy(NewLauncher, Path.Combine(path, "Cage.exe")); else File.WriteAllText(Path.Combine(path, "Cage.exe"), "launcher old");
+        File.WriteAllText(Path.Combine(path, "Cage.install-id"), "io.github.lee-xeo.claude-cage");
+        File.WriteAllText(Path.Combine(path, "program.txt"), version);
+        File.WriteAllText(Path.Combine(path, "resources", "cage.exe"), "backend " + version);
+        File.WriteAllText(Path.Combine(path, "Uninstall.exe"), "uninstaller " + version);
+        var files = Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories).Select(file => new {
+            path = Path.GetRelativePath(path, file).Replace('\\', '/'),
+            sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))).ToLowerInvariant(),
+        }).ToArray();
+        File.WriteAllText(Path.Combine(path, "Cage.install-files.json"), JsonSerializer.Serialize(new { version = 1, files }));
+    }
+
+    private static string Launcher(string target)
+    {
+        var path = Path.Combine(target, "Cage.exe");
+        if (!File.Exists(path)) return "missing";
+        var bytes = File.ReadAllBytes(path);
+        return bytes.AsSpan().SequenceEqual(File.ReadAllBytes(NewLauncher)) ? "new" : bytes.AsSpan().SequenceEqual("launcher old"u8) ? "old" : "incomplete";
+    }
+
+    private static void CheckWhole(string target, string version, string state)
+    {
+        Check(Launcher(target) == version, $"{state}: Cage.exe is {Launcher(target)}, not {version}");
+        foreach (var (file, content) in new[] { ("program.txt", version), (@"resources\cage.exe", "backend " + version), ("Uninstall.exe", "uninstaller " + version), (@"my project\work.txt", "project"), (@"CageData\disk", "vm disk") })
+            Check(File.Exists(Path.Combine(target, file)) && File.ReadAllText(Path.Combine(target, file)) == content, $"{state}: {file} is missing or from another version");
+        Check(!UpdateRecovery.Pending(target), state + ": the record stayed");
+        var left = Directory.GetFileSystemEntries(Path.GetDirectoryName(target)!).Select(Path.GetFileName).Where(name => name != "Cage").ToArray();
+        Check(left.Length == 0, $"{state}: left behind {string.Join(", ", left)}");
+    }
+
+    // The installer's transaction up to the named point, by its own script.
+    private const string Interrupt = """
+        param([string]$Helper, [string]$Root, [string]$States, [string]$Restore)
+        $ErrorActionPreference = 'Stop'
+        Add-Type -Path (Join-Path (Split-Path $Helper -Parent) 'verified-file-deletion.cs')
+        foreach ($state in $States -split ',') {
+            $target = "$Root\$state\Cage"; $stage = "$Root\$state\nsaC0DE.tmp"; $backup = "$Root\$state\nsaBEEF.tmp"; $record = "$target.cage-installation.json"
+            if ($state -eq 'rollback') { $stage = "$target.restore-$Restore"; $backup = "$target.failed-$Restore" }
+            $receipt = @{Receipt = $record}
+            & $Helper @receipt -Operation prepare -Target $stage -Source $target -Backup $backup -KeepInPlace CageData -Deferred -LegacyTarget:($state -eq 'rollback')
+            if ($state -eq 'prepared') { continue }
+            if ($state -eq 'exchanged') {
+                [IO.Directory]::CreateDirectory($backup) | Out-Null
+                [CageVerifiedFile]::Link("$backup\Cage.exe", "$target\Cage.exe"); [CageVerifiedFile]::Replace("$stage\Cage.exe", "$target\Cage.exe")
+                continue
+            }
+            & $Helper @receipt -Operation detach -Target $backup -Source $target
+            if ($state -eq 'half-detached') { [IO.Directory]::Move("$backup\resources", "$target\resources") }
+            if ($state -in @('detached', 'half-detached', 'rollback')) { continue }
+            & $Helper @receipt -Operation move -Target $stage -Source $backup
+            if ($state -eq 'half-attached') { [IO.Directory]::Move("$stage\resources", "$target\resources") }
+            if ($state -in @('moved', 'half-attached')) { continue }
+            & $Helper @receipt -Operation attach -Target $target -Source $stage
+            if ($state -eq 'half-cleaned') {
+                $text = [IO.File]::ReadAllText($record)
+                [IO.File]::WriteAllText($record, $text.Substring(0, $text.LastIndexOf('}')) + ',"phase":"cleaning"}')
+                [IO.File]::Delete("$backup\program.txt"); [IO.File]::Delete("$backup\Cage.exe")
+            }
+        }
+        """;
+
+    private static readonly (string State, string Version)[] States =
+        [("prepared", "old"), ("exchanged", "old"), ("half-detached", "old"), ("detached", "old"), ("moved", "old"), ("half-attached", "old"),
+            ("attached", "new"), ("half-cleaned", "new"), ("rollback", "new")];
+
+    private static async Task MakeStates(string root, params string[] states)
+    {
+        foreach (var state in states)
+        {
+            var folder = Path.Combine(root, state);
+            // A rollback replaces a version that did not start with the one
+            // before it; here that one is the program with a version.
+            App(Path.Combine(folder, "Cage"), false);
+            Directory.CreateDirectory(Path.Combine(folder, "Cage", "my project"));
+            File.WriteAllText(Path.Combine(folder, "Cage", "my project", "work.txt"), "project");
+            Directory.CreateDirectory(Path.Combine(folder, "Cage", "CageData"));
+            File.WriteAllText(Path.Combine(folder, "Cage", "CageData", "disk"), "vm disk");
+            App(Path.Combine(folder, state == "rollback" ? "Cage.restore-" + Restore : "nsaC0DE.tmp"), true);
+        }
+        var scripts = Directory.CreateDirectory(Path.Combine(root, "scripts")).FullName;
+        foreach (var (resource, name) in new[] { ("Cage.InstallationFiles.ps1", "installation-files.ps1"), ("Cage.VerifiedFileDeletion.cs", "verified-file-deletion.cs") })
+        {
+            await using var from = typeof(UpdateInstaller).Assembly.GetManifestResourceStream(resource)!;
+            await using var to = File.Create(Path.Combine(scripts, name));
+            await from.CopyToAsync(to);
+        }
+        var interrupt = Path.Combine(scripts, "interrupt.ps1");
+        File.WriteAllText(interrupt, Interrupt);
+        var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        using var process = Process.Start(Backend.StartInfo(shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", interrupt,
+            "-Helper", Path.Combine(scripts, "installation-files.ps1"), "-Root", root, "-States", string.Join(',', states), "-Restore", Restore))!;
+        var output = process.StandardOutput.ReadToEndAsync(); var errors = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60));
+        if (process.ExitCode != 0) throw new Exception("the interrupted installations could not be made: " + await output + await errors);
+        Directory.Delete(scripts, true);
+    }
+    private static readonly string Restore = Guid.NewGuid().ToString();
+
+    public static async Task Run()
+    {
+        // Never the real profile: AppUpdater.Root follows CLAUDE_CAGE_CONFIG.
+        var root = Path.Combine(Path.GetTempPath(), "cage-start-recovery-" + Guid.NewGuid().ToString("N"));
+        var saved = Environment.GetEnvironmentVariable("CLAUDE_CAGE_CONFIG");
+        Directory.CreateDirectory(Path.Combine(root, "profile"));
+        Environment.SetEnvironmentVariable("CLAUDE_CAGE_CONFIG", Path.Combine(root, "profile", "config.json"));
+        try
+        {
+            await EveryState(Path.Combine(root, "states"));
+            await Obstacles(Path.Combine(root, "obstacles"));
+            await AfterTheInstallerStopped(Path.Combine(root, "helper"));
+            await HandOver(Path.Combine(root, "handover"));
+            Texts();
+            await UpdateWaitTests.RunRecovery();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CLAUDE_CAGE_CONFIG", saved);
+            Directory.Delete(root, true);
+        }
+        Console.WriteLine($"Interrupted installation at the App's start: {assertions} assertions passed.");
+    }
+
+    private static async Task EveryState(string root)
+    {
+        await MakeStates(root, States.Select(item => item.State).ToArray());
+        foreach (var (state, version) in States)
+        {
+            var target = Path.Combine(root, state, "Cage");
+            // What the shortcut opens, before anything is repaired.
+            var launcher = Launcher(target);
+            Check(launcher == (state == "prepared" ? "old" : "new"), $"{state}: the shortcut opens a Cage.exe that is {launcher}");
+            Check(launcher == "new" || !File.Exists(UpdateRecovery.Record(target)), state + ": the previous version meets a record it cannot repair");
+            Check(UpdateRecovery.Pending(target), state + ": the interruption goes unnoticed at the start");
+            var opened = new List<string>();
+            var registration = new Registration(target + Path.DirectorySeparatorChar);
+            var view = new View((_, _, _) => false);
+            var exit = await InstallationRecovery.Repair(target, () => view, folder =>
+            {
+                Check(view.Closed, state + ": the window was open while the App started");
+                Check(!Mutex.TryOpenExisting(Lock, out _), state + ": the App started while the installation was locked");
+                opened.Add(folder);
+            }, registration, Lock);
+            Check(exit == 0 && view.Asked.Count == 0 && opened.SequenceEqual([target]), $"{state}: the App did not open: {string.Join(" ", view.Asked)}");
+            CheckWhole(target, version, state);
+            Check(registration.Version == (version == "new" ? NewVersion : null), $"{state}: registered version {registration.Version}");
+            // The App shows it; and it keeps a downloaded update from being
+            // installed again without a click.
+            using var result = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppUpdater.Root, "last-result.json")));
+            var message = result.RootElement.Text("message");
+            Check(result.RootElement.GetProperty("success").GetBoolean() == (state is "attached" or "half-cleaned"), state + ": the result says " + message);
+            if (state is "attached" or "half-cleaned") Check(message == "Cage lite 已更新至 " + NewVersion, message);
+            else Check(message == $"更新失败，原因是更新过程被中断{(version == "new" ? "，仍在用 " + NewVersion : "")}。解决建议：重试更新。", message);
+            File.Delete(Path.Combine(AppUpdater.Root, "last-result.json"));
+        }
+        // Another installation's entry in Windows' list is not this one's.
+        var other = new Registration(@"D:\Another Cage");
+        UpdateRecovery.RegisterVersion(Path.Combine(root, "attached", "Cage"), other);
+        UpdateRecovery.RegisterVersion(Path.Combine(root, "attached", "Cage"), new Registration(null));
+        Check(other.Version == null, "the version of another installation was changed");
+    }
+
+    private static async Task Obstacles(string root)
+    {
+        await MakeStates(root, "moved", "detached", "attached");
+        // A file held by another program: its folder and what to do are
+        // shown, and trying again after it was closed opens the App.
+        var target = Path.Combine(root, "moved", "Cage");
+        var blocked = Path.Combine(root, "moved", "nsaBEEF.tmp", "resources");
+        var opened = 0;
+        var held = new FileStream(Path.Combine(blocked, "cage.exe"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        var view = new View((_, retry, _) => { held.Dispose(); return retry; });
+        try
+        {
+            Check(await InstallationRecovery.Repair(target, () => view, _ => opened++, new Registration(null), Lock) == 0 && opened == 1, "trying again did not open the App");
+            Check(view.Asked.Count == 1 && view.Asked[0].Contains(blocked, StringComparison.OrdinalIgnoreCase), "the folder in use was not named: " + string.Join(" ", view.Asked));
+            CheckWhole(target, "old", "a file held at first");
+        }
+        finally { held.Dispose(); }
+
+        // Closing the window changes nothing for the next start.
+        target = Path.Combine(root, "detached", "Cage");
+        using (new FileStream(Path.Combine(root, "detached", "nsaBEEF.tmp", "resources", "cage.exe"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            view = new View((_, _, _) => false);
+            Check(await InstallationRecovery.Repair(target, () => view, _ => opened++, new Registration(null), Lock) == 1 && opened == 1 && view.Closed, "a closed window opened the App");
+        }
+        Check(Launcher(target) == "new" && UpdateRecovery.Pending(target), "the next start would not repair the installation");
+
+        // A second double click while one start repairs: it does not.
+        using (new Mutex(false, Lock))
+        {
+            view = new View((_, _, _) => false);
+            Check(await InstallationRecovery.Repair(target, () => view, _ => opened++, new Registration(null), Lock) == null && !view.Closed && opened == 1, "two starts repaired the installation");
+        }
+        Check(!InstallationRecovery.Abandoned(target, TimeSpan.FromSeconds(5), () => true), "an update that works counts as abandoned");
+        Check(InstallationRecovery.Abandoned(target, TimeSpan.FromMilliseconds(200), () => false), "an interrupted installation nobody works on was left alone");
+        Check(await InstallationRecovery.Repair(target, () => null, _ => opened++, new Registration(null), Lock) == 0 && opened == 2, "the repair needs its window");
+        CheckWhole(target, "old", "after a closed window");
+        Check(!InstallationRecovery.Abandoned(target, TimeSpan.FromSeconds(5), () => false), "a whole installation counts as interrupted");
+
+        // Files are missing and the previous version is gone: only a new
+        // installation helps, and nothing blocks it.
+        target = Path.Combine(root, "attached", "Cage");
+        File.Delete(Path.Combine(target, "resources", "cage.exe"));
+        File.Delete(Path.Combine(root, "attached", "nsaBEEF.tmp", "Cage.install-id"));
+        var offered = (Retry: true, Releases: false);
+        view = new View((_, retry, releases) => { offered = (retry, releases); return false; });
+        Check(await InstallationRecovery.Repair(target, () => view, _ => opened++, new Registration(null), Lock) == 1 && opened == 2, "a damaged App was opened");
+        Check(offered == (false, true) && view.Asked[0].Contains(@"resources", StringComparison.Ordinal), "a damaged App does not lead to a new installation: " + string.Join(" ", view.Asked));
+        Check(!UpdateRecovery.Pending(target) && File.Exists(Path.Combine(target, "my project", "work.txt")), "a damaged App blocks its new installation or cost a project");
+    }
+
+    // The update helper itself, when its installer was ended or failed.
+    private static async Task AfterTheInstallerStopped(string root)
+    {
+        await MakeStates(root, "attached", "moved");
+        InstallPlan Plan(string state, string version) => new("unused", "unused", version, "unused", Path.Combine(root, state, "Cage"), 1, 2, Guid.NewGuid().ToString());
+        Check(await UpdateInstaller.CompletedAfterStop(Plan("attached", NewVersion), Lock), "a new version that was all in place was not taken");
+        CheckWhole(Path.Combine(root, "attached", "Cage"), "new", "the installer ended while it cleaned up");
+        Check(!await UpdateInstaller.CompletedAfterStop(Plan("attached", NewVersion), Lock), "a failed installer that left nothing counts as done");
+        Check(!await UpdateInstaller.CompletedAfterStop(Plan("moved", NewVersion), Lock), "the previous version counts as the new one");
+        CheckWhole(Path.Combine(root, "moved", "Cage"), "old", "the installer ended while it moved files");
+    }
+
+    // Two double clicks on an interrupted installation, with the real copy
+    // in the updates folder: Copy below is what runs there.
+    private static async Task HandOver(string root)
+    {
+        await MakeStates(root, "detached");
+        var target = Path.Combine(root, "detached", "Cage");
+        // The test program needs its libraries beside the copy; the released
+        // single-file App does not.
+        Directory.CreateDirectory(AppUpdater.Root);
+        foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory))
+            if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) File.Copy(file, Path.Combine(AppUpdater.Root, Path.GetFileName(file)));
+        var starts = new[] { "begin-recovery", "begin-recovery" }.Select(command => Process.Start(Backend.StartInfo(NewLauncher, command, target))!).ToArray();
+        foreach (var start in starts)
+            using (start)
+            {
+                await start.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                Check(start.ExitCode == 0, "the start did not hand over: " + await start.StandardError.ReadToEndAsync());
+            }
+        var opened = Path.Combine(AppUpdater.Root, OpenedFile);
+        var clock = Stopwatch.StartNew();
+        while ((!File.Exists(opened) || UpdateWait.RunningHelper() != null) && clock.Elapsed < TimeSpan.FromSeconds(60)) await Task.Delay(100);
+        Check(File.Exists(opened) && File.ReadAllText(opened) == target, "the copy did not repair the installation and open the App");
+        Check(UpdateWait.RunningHelper() == null, "a copy keeps running after the repair");
+        CheckWhole(target, "old", "repaired by the copy");
+    }
+
+    public static async Task<int> Copy(string target, string starter)
+    {
+        try { using var process = Process.GetProcessById(int.Parse(starter)); await process.WaitForExitAsync(); }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { }
+        return await InstallationRecovery.Repair(target, () => null, folder => File.WriteAllText(Path.Combine(AppUpdater.Root, OpenedFile), folder), new Registration(null), @"Local\Cage-recovery-test-copy") ?? 0;
+    }
+
+    // Every text in both languages, without a backend to ask.
+    private static void Texts()
+    {
+        var preference = Path.Combine(Backend.Root, "interface-language.json");
+        try
+        {
+            foreach (var (language, title) in new[] { ("zh-CN", "恢复未完成"), ("en", "Recovery Incomplete") })
+            {
+                File.WriteAllText(preference, JsonSerializer.Serialize(new { language }));
+                InterfaceLanguage.UseBuiltIn();
+                Check(InterfaceLanguage.Text("恢复未完成") == title, language + " is not built in");
+                Check(InterfaceLanguage.Text("正在恢复上次中断的更新").Any(char.IsAsciiLetter) == (language == "en"), "the repair's window is not in " + language);
+                foreach (var cause in new[] { "in_use", "disk_full", "damaged", "unreadable", "unclear", "failed" })
+                {
+                    var (reason, retry, releases) = InstallationRecovery.Explain(new Settled(cause, @"D:\Cage\resources", 5));
+                    Check(reason.Contains(@"D:\Cage\resources", StringComparison.Ordinal) && (retry || releases), cause + " leaves the user without the place or a way on");
+                    Check(reason.Any(character => character is >= '\u4e00' and <= '\u9fff') == (language == "zh-CN"), $"{cause} in {language}: {reason}");
+                    foreach (var word in new[] { ".json", "回执", "事务", "transaction" }) Check(!reason.Contains(word, StringComparison.OrdinalIgnoreCase), $"{cause} speaks of the record: {reason}");
+                }
+            }
+            File.WriteAllText(preference, "{");
+            InterfaceLanguage.UseBuiltIn();
+        }
+        finally { File.Delete(preference); }
+    }
+}

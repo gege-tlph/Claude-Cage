@@ -89,6 +89,22 @@ if (args is ["render-tray-menu", var trayDirectory, ..var trayOptions])
     TrayMenuTests.Render(trayDirectory);
     return;
 }
+// Only what works in folders of its own and opens no window.
+if (args is ["--recovery-only"])
+{
+    await InstallationRecoveryTests.Run();
+    return;
+}
+if (args is ["begin-recovery", var interruptedTarget])
+{
+    Environment.ExitCode = await InstallationRecovery.Begin(interruptedTarget, "unused", Environment.ProcessPath!, () => throw new InvalidOperationException("the hand-over asked"));
+    return;
+}
+if (args is [InstallationRecovery.Argument, var recoveredTarget, var recoveryStarter, _])
+{
+    Environment.ExitCode = await InstallationRecoveryTests.Copy(recoveredTarget, recoveryStarter);
+    return;
+}
 // Manual check: the update window through a whole update, as the helper
 // drives it, for the App installed in target (CLAUDE_CAGE_CONFIG selects the
 // profile whose starts it brings forward).
@@ -132,6 +148,7 @@ HostRefreshTests.Run();
 TrayMenuTests.Run();
 await SingleInstanceTests.Run();
 await UpdateWaitTests.Run();
+await InstallationRecoveryTests.Run();
 // Use an in-memory data object to leave the developer's clipboard intact.
 using (var preview = new System.Drawing.Bitmap(2, 2))
 {

@@ -36,10 +36,14 @@ Projects and links inside the installation folder are retained. Modified files
 that conflict with the new program, and unrecognized libraries in program load
 directories, are kept in Cage-preserved-files inside that folder. Changes made
 during installation can also be retained in its late-* subdirectories.
-If recovery is interrupted, a .cage-installation.json record beside the
-application folder identifies the retained installation, staged and backup
-folders. Keep the record and those folders until recovery is complete.
-Automatic updates stop application launch while recovery remains incomplete.
+If an installation or update is interrupted, for example by a power cut, open
+Cage as usual: it completes or undoes the interrupted installation first and
+then starts. Running the installer or the uninstaller does the same. A
+.cage-installation.json record and the nsa*.tmp folders beside the application
+folder belong to this repair; do not delete them before it has finished. If a
+file is in use, Cage names it and tries again after you have closed the other
+program. An interrupted first installation has no shortcut yet: run the
+installer again.
 Stop the environment and quit Cage before running an installer manually.
 In-app updates stop the environment after your confirmation, verify the new
 installer and publisher, and restart the application after installation.
@@ -56,8 +60,7 @@ install the full fixed package manually once. Save work, stop the environment,
 and quit Cage, then run the installer under the same Windows user and keep the
 existing installation folder. Accounts, configuration, credentials, projects
 and environment disks are preserved. After checking the reopened application,
-use in-app updates for subsequent versions. Resolve any pending recovery record
-before attempting another installation.
+use in-app updates for subsequent versions.
 
 Uninstall using Windows Settings > Apps > Installed apps (Windows 11) or
 Apps & features (Windows 10). Uninstall removes application files and shortcuts.
