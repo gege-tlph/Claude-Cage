@@ -3,6 +3,7 @@ import { Check, Copy, FolderOpen, Globe2, Keyboard, Monitor, Puzzle, Server, Squ
 import { api, native, nativeAvailable, writeClipboard } from "./api.js";
 import { getClientContext, runtimeURL } from "./client-context.mjs";
 import { useTranslation } from "./interface-language.mjs";
+import { isWindows } from "./platform.mjs";
 import { Modal } from "./modal";
 import { useAccountLocked, useAfterUnlock } from "./account-lock.js";
 import { PageLayer, overPage } from "./page-layer.js";
@@ -176,10 +177,18 @@ export function HostApprovalModal({ item, waiting = 0, submitting = false, error
   </div>;
 }
 
+// The Windows window stays where it is for a question: it is told which ones
+// wait, and marks its taskbar button or the tray icon while the user is
+// elsewhere (WaitingQuestions.cs). still: no light either, only the mark.
+function tellWaiting(ids) {
+  if (!isWindows || !nativeAvailable()) return;
+  void native("approvalWaiting", { ids, still: matchMedia("(prefers-reduced-motion: reduce)").matches }).catch(() => {});
+}
+
 // The questions come over event streams from this computer and, for a desktop
-// window on this computer's environment, from its controller. The window is
-// brought to the front for each new one. A host also says there when an
-// answer could not be kept as given ("notice"): onNotice shows it.
+// window on this computer's environment, from its controller. On macOS and
+// Linux the window is brought to the front for each new one. A host also says
+// there when an answer could not be kept as given ("notice"): onNotice shows it.
 // onAnswered hears each answer the host took, with its scope.
 // Under the lock no question shows; one still open shows after unlocking.
 export function HostApprovalOverlay({ connectionKey, onNotice, onAnswered }) {
@@ -210,7 +219,7 @@ export function HostApprovalOverlay({ connectionKey, onNotice, onAnswered }) {
         if (!focused.current.has(payload.id)) {
           focused.current.add(payload.id);
           if (focused.current.size > 64) focused.current.delete(focused.current.values().next().value);
-          void native("focusWindow").catch(() => {});
+          if (!isWindows) void native("focusWindow").catch(() => {});
         }
       });
       stream.addEventListener("resolved", (event) => {
@@ -231,6 +240,20 @@ export function HostApprovalOverlay({ connectionKey, onNotice, onAnswered }) {
     });
     return () => { for (const stream of streams) stream.close(); setQueue([]); setSubmitting(""); setError(""); };
   }, [connectionKey, unlocks]);
+  const waiting = locked ? "" : queue.map((entry) => entry.id).join("\n");
+  const told = useRef("");
+  useEffect(() => {
+    if (waiting === told.current) return;
+    told.current = waiting;
+    tellWaiting(waiting ? waiting.split("\n") : []);
+  }, [waiting]);
+  useEffect(() => {
+    // The window forgets what a page said when it navigates, and asks one that
+    // stayed in place to say it again (tray-page.js).
+    const again = () => { if (told.current) tellWaiting(told.current.split("\n")); };
+    window.addEventListener("cage-tray-state", again);
+    return () => { window.removeEventListener("cage-tray-state", again); if (told.current) tellWaiting([]); };
+  }, []);
   const active = queue[0];
   if (!active || locked) return null;
   const respond = async (scope) => {
