@@ -29,12 +29,12 @@ var (
 	errCallerGone    = errors.New("the caller's connection ended")
 )
 
-const (
-	sessionHeader = "Mcp-Session-Id"
-	// callsEndWait bounds how long Close waits for ended calls to be
-	// answered. What does not end in time is left to end by itself.
-	callsEndWait = 3 * time.Second
-)
+const sessionHeader = "Mcp-Session-Id"
+
+// callsEndWait bounds how long Close waits for ended calls to be answered.
+// What does not end in time is left to end by itself, and its caller reads
+// that the connection ended. A variable, for tests.
+var callsEndWait = 3 * time.Second
 
 // callKeepAlive is how often a waiting call's connection carries something.
 // Clients and what lies between give up on a silent connection after a
