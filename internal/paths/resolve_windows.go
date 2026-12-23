@@ -36,17 +36,30 @@ func Resolve(path string) (string, error) {
 		return "", &os.PathError{Op: "resolve", Path: path, Err: err}
 	}
 	defer windows.CloseHandle(h)
+	real, named, err := HandlePath(h)
+	if err != nil {
+		return "", &os.PathError{Op: "resolve", Path: path, Err: err}
+	}
+	if !named {
+		// Fall back to resolving it component by component.
+		return filepath.EvalSymlinks(abs)
+	}
+	return real, nil
+}
+
+// HandlePath is the physical path, as Resolve spells it, of the file or folder
+// h is open on, whatever path it was opened by. named is false when the file
+// system cannot tell: some third-party drivers (SFTP or cloud drives such as
+// RaiDrive, RAM disks) open files but never implement the name query.
+func HandlePath(h windows.Handle) (path string, named bool, err error) {
 	buf := make([]uint16, 512)
 	for {
 		n, err := finalPathName(h, &buf[0], uint32(len(buf)), 0)
 		if err != nil {
-			if !nameQueryUnsupported(err) {
-				return "", &os.PathError{Op: "resolve", Path: path, Err: err}
+			if nameQueryUnsupported(err) {
+				return "", false, nil
 			}
-			// Some third-party file system drivers (SFTP or cloud drives such as
-			// RaiDrive, RAM disks) open the directory but never implement the
-			// name query. Fall back to resolving it component by component.
-			return filepath.EvalSymlinks(abs)
+			return "", false, err
 		}
 		if n >= uint32(len(buf)) {
 			buf = make([]uint16, n+1)
@@ -54,12 +67,12 @@ func Resolve(path string) (string, error) {
 		}
 		result := windows.UTF16ToString(buf[:n])
 		if strings.HasPrefix(result, `\\?\UNC\`) {
-			return `\\` + result[8:], nil
+			return `\\` + result[8:], true, nil
 		}
 		if strings.HasPrefix(result, `\\?\`) && len(result) >= 7 && result[5] == ':' {
-			return result[4:], nil
+			return result[4:], true, nil
 		}
-		return result, nil
+		return result, true, nil
 	}
 }
 
