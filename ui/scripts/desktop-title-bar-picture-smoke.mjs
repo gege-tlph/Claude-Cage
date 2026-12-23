@@ -5,7 +5,7 @@
 // browser and a plugin's application; a plugin's window folded to its head,
 // wherever it stands. The bar and its tabs stay for as long as the picture
 // does and must not keep the shell copying it; a menu over the picture does,
-// for its shadow.
+// for its shadow. With a pinned bar a failure above the picture is read whole.
 // The shell and the backend are stand-ins; nothing here reaches a running
 // Cage. CAGE_SHOTS: a folder for screenshots.
 import assert from "node:assert/strict";
@@ -27,11 +27,12 @@ const plugins = [
   { name: "notes", display_name: "笔记", kind: "guest", supported: true, enabled: true, version: "0.1.0", permissions: [], tools: [],
     contributes: { views: [{ id: "pad", title: "便签", presentation: "floating", url: "about:blank", width: 320, height: 260 }], desktop_apps: [] } },
 ];
+const failed = (lead, tool) => ({ level: "error", lead, reason: "原因是下载安装包时连接中断，已下载 131 MB（32 秒）", next: "换一个节点后重试", tools: [tool] });
 
 const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5198", { frameInterval: 1000, accountScreens: true, name: "gpu-head-0" });
 const reports = [];
-let pictures = 0;
-const { browser, page, errors } = await createWorkbench({
+let pictures = 0, job = null;
+const { browser, page, state, errors } = await createWorkbench({
   url: display.url, mockWebSockets: false, viewport: { width: 1280, height: 860 },
   clientContext: { mode: "local", connection_id: "local", client_platform: "windows", server_platform: "windows", connection: { state: "disconnected" } },
   nativeRequest: async (body) => {
@@ -57,11 +58,15 @@ const { browser, page, errors } = await createWorkbench({
     await page.route("**/api/browser/resize", sized);
     await page.route("**/api/audio", (route) => route.fulfill({ status: 503, body: "" }));
     await page.route("**/api/claude-accounts*", (route) => route.fulfill({ json: { accounts, detection_status: "ready", scheduling: { mode: "balanced", switch_policy: "ask" } } }));
+    await page.route("**/api/agent/jobs/*", (route) => route.fulfill({ json: job }));
     await page.route("**/api/claude-desktop**", (route) => screenOf(route) || route.fulfill({ json: { installed: true, running: true, version: "1.0", managed: true, failed: false } }));
     await page.route("**/api/desktop-instances**", (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path === "/api/desktop-instances") return route.fulfill({ json: { supported: true, accounts, instances, redirects: {} } });
-      return screenOf(route) || route.fallback();
+      if (route.request().method() !== "POST" || path.endsWith("/resize")) return screenOf(route) || route.fallback();
+      job = { id: "job-ip", kind: "desktop-instance-" + path.split("/").at(-1), target: browserID, running: true, stage: "", message: "" };
+      state.status = { ...state.status, job };
+      return route.fulfill({ json: job });
     });
     await page.route("**/api/host-tools**", (route) => route.fulfill({ json: { directory: "/tmp/plugins", enabled: true, running: true, available: true, folders: [], plugins, catalog: [], entries: [], drafts: [], problems: [], grants: [] } }));
     await page.route("**/api/desktop-apps/**", (route) => new URL(route.request().url()).pathname.endsWith("/running")
@@ -111,6 +116,13 @@ const asked = async () => {
 };
 const away = async () => { await page.mouse.move(760, 560); };
 const pin = (pane) => pane.locator(".desktop-toolbar-pin").click();
+// No text of the failure lies under the title bar.
+const readable = (pane) => pane.evaluate((pane) => {
+  const bar = pane.querySelector(".desktop-title-bar").getBoundingClientRect();
+  return [...pane.querySelectorAll(".desktop-failure :is(.failure-card-lead, .failure-card-next, button)")].map((text) => text.getBoundingClientRect())
+    .every((r) => r.top >= bar.bottom || r.bottom <= bar.top || r.left >= bar.right || r.right <= bar.left);
+});
+
 try {
   const main = page.locator("#desktop-pane-default"), other = page.locator("#desktop-pane-" + browserID);
   const openMain = () => page.locator(".account-desktop-row", { hasText: "默认 Desktop" }).getByRole("button").first().click();
@@ -144,6 +156,14 @@ try {
   await away();
   assert.equal(await asked(), 0, "the picture is still copied after the menu closed");
 
+  // A failure above the picture, under the pinned bar.
+  state.status = { ...state.status, job: { id: "u1", kind: "claude-desktop-update", target: "default", running: false, error: "joined", failure: failed("更新 Claude Desktop 失败", "update-desktop") } };
+  await main.locator(".desktop-failure .failure-card").waitFor();
+  await page.waitForTimeout(400);
+  assert.ok(await readable(main), "the default Desktop's bar lies over its failure");
+  await shot("title-bar-pinned-over-failure");
+  await main.locator(".desktop-failure").getByRole("button", { name: "关闭", exact: true }).click();
+  await main.locator(".desktop-failure").waitFor({ state: "detached" });
   await pin(main);
   await away();
   await page.waitForFunction(() => !document.querySelector(".desktop-title-float[data-shown]"));
@@ -159,7 +179,20 @@ try {
   await revealDesktopTitleBar(page, other);
   await shows("the account browser's bar", ".desktop-title-bar", "#desktop-pane-" + browserID);
   await pin(other);
-  // A plugin's application: its bar.
+  // The account browser's failure while it runs on.
+  await other.locator(".account-browser-actions > button").first().click();
+  await page.locator(".account-browser-menu").getByRole("menuitem", { name: "查询出口 IP", exact: true }).click();
+  await page.waitForTimeout(600);
+  assert.ok(job, "the exit's page was not asked for");
+  job = { ...job, running: false, stage: "失败", error: "joined", failure: { ...failed("打开账号浏览器失败", "log"), target: browserID } };
+  state.status = { ...state.status, job };
+  await other.locator(".desktop-failure .failure-card").waitFor();
+  await page.waitForTimeout(400);
+  assert.ok(await readable(other), "the account browser's bar lies over its failure");
+  await shot("title-bar-account-browser-failure");
+
+  // A plugin's application: its bar, and its failure above the picture.
+  state.status = { ...state.status, job: { running: false } };
   await page.locator(".workspace-sidebar .sidebar-link", { hasText: "Codex" }).first().click();
   const app = page.locator(".plugin-desktop-app");
   const appPane = app.locator(".account-desktop-pane");
@@ -169,8 +202,17 @@ try {
   await pin(appPane);
   await away();
   await shows("the application's pinned bar", ".desktop-title-bar", ".plugin-desktop-app");
+  state.status = { ...state.status, job: { id: "u2", kind: "desktop-app-update", target: "codex-app/codex", running: true, message: "" } };
+  await page.waitForTimeout(1500);
+  state.status = { ...state.status, job: { id: "u2", kind: "desktop-app-update", target: "codex-app/codex", running: false, error: "joined", failure: failed("更新 Codex 失败", "update-app") } };
+  await app.locator(".desktop-failure .failure-card").waitFor();
+  await page.waitForTimeout(400);
+  assert.ok(await readable(app), "the application's bar lies over its failure");
+  await shot("title-bar-application-failure");
+
   // Without motion the bar is there at once, with no transition to tell of it.
   await page.emulateMedia({ reducedMotion: "reduce" });
+  state.status = { ...state.status, job: { running: false } };
   await openMain();
   await main.locator(".remote-canvas canvas").waitFor();
   await away();

@@ -164,6 +164,10 @@
 .desktop-title-tag.desktop-title-handle {width:44px;height:9px;padding:0;}
 .desktop-title-handle::after {content:"";position:absolute;left:12px;right:12px;top:3px;height:2px;border-radius:999px;background:var(--muted);opacity:.6;}
 .desktop-title-float[data-shown] > .desktop-title-tag {opacity:0;pointer-events:none;}
+/* A pinned bar never goes up: what stands above the screen (a failure card, a
+   step under way) starts below it. */
+.desktop-title-float[data-pinned] ~ .desktop-failure,
+.desktop-title-float[data-pinned] ~ .claude-desktop-view:has(> :is(.desktop-failure, .desktop-progress, .connection-banner)) {padding-top:44px;}
 @media (prefers-reduced-motion: reduce) {
   .desktop-title-float > header, .desktop-title-tag {transition:none;}
 }
