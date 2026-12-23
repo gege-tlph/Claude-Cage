@@ -132,7 +132,7 @@ import { STARTING_JOBS, environmentVeil, VEIL_TITLES, veilDetail, vmEndReason } 
 import { useEnvironmentTrouble } from "./environment-trouble.mjs";
 import { desktopPageJob, pageJob, sharedLockJob } from "./desktop-install-job.mjs";
 import {
-  canCheckNetwork, canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
+  canCheckNetwork, canNewTerminal, canOpenProject, canOpenSession, canRecoverBrowser, canRestartNow, canSaveName, canStart,
   canStop, canSwitchSessionAccount, canTestLatency, canUseBrowser, homeAction, startRoute, tabActions,
 } from "./action-availability.mjs";
 import { EnvironmentVeil, Veil } from "./environment-veil.jsx";
@@ -430,6 +430,10 @@ function App() {
   const browserPage = Boolean(browserVeil) && !storageRecovery && !home && !desktopOpen &&
     browserPageRef.current && current?.kind !== "terminal";
   const showHome = storageRecovery || !desktopOpen && !browserPage && (home || !status?.vm_running || !current);
+  // An environment that went away leaves home in front for good, not over the
+  // terminal that ended with it: the start that brings it back ends there.
+  const leftForHome = Boolean(status && !status.vm_running && showHome && !home);
+  useEffect(() => { if (leftForHome) setHome(true); }, [leftForHome]);
   const setupProgress = status?.job?.setup_progress && !pageJob(status.job) && (busy || status.job.error);
   // A failed Claude Desktop install, update or opening is the Desktop page's
   // own: it shows there (claude-desktop.jsx), and home stays quiet. So is a
@@ -1426,12 +1430,15 @@ function App() {
     if (tab) showBrowserResult(tab);
     return result.id;
   };
-  const showTerminal = (result, split) => {
+  // shown: false adds it to the sidebar only, for a user who went elsewhere.
+  const showTerminal = (result, split, shown = true) => {
     // A creation/open response belonging to a previous environment must not
     // replace the current environment's terminal catalog or layout.
     if (layoutScopeRef.current !== layoutScope) return;
-    setTailnetLogin(null);
-    setManagementPage("");
+    if (shown) {
+      setTailnetLogin(null);
+      setManagementPage("");
+    }
     const tab = {
       ...result, id: "terminal:" + result.id, sessionId: result.id,
       terminalKind: result.kind, kind: "terminal",
@@ -1444,19 +1451,22 @@ function App() {
     }
     setTabs((list) => [...list.filter((t) => (!replacingScope || t.kind !== "terminal") &&
       t.id !== tab.id && (!tab.cli_session_id || t.cli_session_id !== tab.cli_session_id)), tab]);
+    if (!shown) return;
     setSelectedProject(result.workspace);
     setDesktopOpen(false);
     setHome(false);
     if (!split || replacingScope || !placeTerminal(split.target, tab.id, split.side, tab.id)) setActive(tab.id);
   };
-  const openSessionTerminal = async session => {
+  // here: asked for under the session's ended terminal (reopenEnded), which
+  // shows the wait and throws why it failed; the sidebar's row does neither.
+  const openSessionTerminal = async (session, here = null) => {
     if (session.running && !session.paused) return;
     if (sessionOpenRequest.current?.id === session.id) return;
     sessionOpenRequest.current?.controller.abort();
     const controller = new AbortController();
     const request = { id: session.id, controller };
     sessionOpenRequest.current = request;
-    setOpeningSession(session.id);
+    setOpeningSession(here ? "" : session.id);
     setSessionOpenError(null);
     const timer = setTimeout(() => controller.abort(new Error("打开会话超时，历史已保留。请重新打开；若仍失败，请在设置中导出诊断包。")), 60000);
     try {
@@ -1465,10 +1475,11 @@ function App() {
       if (sessionOpenRequest.current !== request) return;
       const terminal = terminals.find(item => item.id === view.desktop_terminal_id && item.cli_session_id === session.id);
       if (!terminal) throw new Error("终端状态已变化，请重新打开会话");
-      showTerminal(terminal);
+      showTerminal(terminal, undefined, !here || here());
       sessionsChanged();
     } catch (error) {
       if (sessionOpenRequest.current === request && error.code !== "connection_changed") {
+        if (here) throw controller.signal.aborted ? controller.signal.reason : error;
         const message = (controller.signal.aborted ? controller.signal.reason : error).message;
         // The failure's tools (更新环境工具 when Claude Code is missing) go
         // under the text; after one of them the session opens again.
@@ -1482,6 +1493,17 @@ function App() {
         setOpeningSession("");
       }
     }
+  };
+  // 继续会话 or 新建终端 under a terminal that ended (views.jsx EndedNote): the
+  // session's terminal takes its place, or a plain one opens in its project.
+  // Why it failed is thrown, to be said there. The answer comes to the front
+  // only while the user still waits for it.
+  const reopenEnded = async (tab) => {
+    const here = standing();
+    if (tab.cli_session_id) return openSessionTerminal({ id: tab.cli_session_id }, here);
+    const result = await api("/terminals", { workspace: tab.workspace, kind: "shell" });
+    showTerminal(result, undefined, here());
+    sessionsChanged();
   };
   // The home page's recent sessions: one still open in a terminal is shown
   // there, as its sidebar row does; openSessionTerminal ignores a running
@@ -3547,6 +3569,8 @@ function App() {
                           session={{ ...tab, id: tab.sessionId, paused: !tab.closed && cliSessions.sessions.some(s => s.id === tab.cli_session_id && s.paused) }}
                           onContinued={cliSessions.continued}
                           stopping={environmentStopping} onEnded={() => refreshStatus.current?.()}
+                          onReopen={() => reopenEnded(tab)} onTool={failureTool}
+                          held={(tab.cli_session_id ? canOpenSession : canNewTerminal)(availability) ? "" : "另一个操作仍在进行"}
                           onLoginTab={showLoginTab}
                           onLoginFailure={showBrowserFailure}
                           onOpenPage={url => openBrowserPage(url, false)}
