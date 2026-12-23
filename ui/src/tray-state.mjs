@@ -97,6 +97,15 @@ export function trayNetwork(runtime, network, ready) {
   return runtime.environment === "running" && ready && network.label !== runtime.status ? network.label : "";
 }
 
+// barNetwork is the state the status bar's network item names. Without a
+// running environment there is no network to name: that is the state then,
+// except on the way to one, when the item keeps its name.
+export function barNetwork(status, network, runtime) {
+  if (status.vm_running || network.mode === "unknown") return { label: network.label, stopped: false };
+  if (runtime.environment === "starting") return { label: "网络检查", stopped: false };
+  return { label: status.vm_orphaned ? "未完全停止" : "环境已停止", stopped: true };
+}
+
 // setupState is what first run says once there is an account.
 export function setupState({ disconnected = false, busy = false } = {}) {
   if (disconnected) return { environment: "error", status: "连接中断" };

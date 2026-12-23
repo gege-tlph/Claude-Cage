@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { createTray, environmentState, gateState, setupState, trayNetwork } from "./tray-state.mjs";
+import { barNetwork, createTray, environmentState, gateState, setupState, trayNetwork } from "./tray-state.mjs";
 
 const nothing = { environment: "unknown", status: "", network: "", outage: false, workbench: false };
 function fixture() {
@@ -125,6 +125,22 @@ test("an outage of the network is the state of a running environment, also while
   // Without the browser, or the connection, that is said first.
   assert.deepEqual(state({ vm_running: true }, { networkMode: "closed", outage: true }), { environment: "running", status: "浏览器待恢复" });
   assert.deepEqual(state({ vm_running: true, ready: true }, { disconnected: true, outage: true }), { environment: "error", status: "连接中断" });
+});
+
+test("the status bar names the network, or the environment that does not run", () => {
+  const network = { mode: "stopped", label: "环境已停止" };
+  const named = (status, net = network) => barNetwork(status, net, state(status));
+  assert.deepEqual(named({ vm_running: true }, { mode: "open", label: "外网已放行" }), { label: "外网已放行", stopped: false });
+  assert.deepEqual(named({ vm_running: false }), { label: "环境已停止", stopped: true });
+  assert.deepEqual(named({ vm_running: false, job: { kind: "start", running: false, error: "失败" } }), { label: "环境已停止", stopped: true });
+  // On the way to a running one, as before; any other job leaves it stopped.
+  for (const kind of ["start", "restart", "guest-install", "restore"])
+    assert.deepEqual(named({ vm_running: false, job: running(kind) }), { label: "网络检查", stopped: false }, kind);
+  for (const kind of ["stop", "proxy", "proxy-update"])
+    assert.deepEqual(named({ vm_running: false, job: running(kind) }), { label: "环境已停止", stopped: true }, kind);
+  assert.deepEqual(named({ vm_running: false, vm_orphaned: true }), { label: "未完全停止", stopped: true });
+  // Out of reach nothing is known of either.
+  assert.deepEqual(named({ vm_running: false }, { mode: "unknown", label: "外网状态待确认" }), { label: "外网状态待确认", stopped: false });
 });
 
 test("the lock screen and first run name themselves", () => {
