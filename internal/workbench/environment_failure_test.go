@@ -37,7 +37,7 @@ func TestEnvironmentFailureNamesWhereStartingGotStuck(t *testing.T) {
 		{"stop state", "stop", "Error: hostagent is gone, but the VM is still running, or lima cannot say",
 			"原因是无法确认虚拟机已停止", []string{"stop", "diagnostics"}},
 		{"packaged firmware", "up", `level=fatal msg="packaged firmware \"C:\Program Files\Cage lite\qemu\share\edk2-x86_64-code.fd\" must be a readable, non-empty regular file"`,
-			"原因是随包的 UEFI 固件文件损坏或无法读取", []string{"diagnostics"}},
+			"原因是随包的 UEFI 固件文件损坏或无法读取", []string{"release-page", "diagnostics"}},
 		{"base missing", "up", "Error: base vm not found",
 			"原因是环境安装未完成（基础模板缺失）", []string{"continue-install"}},
 		{"container ssh", "up", "Error: 容器 SSH 服务 30 秒内未就绪，请稍后重试启动；原容器文件已保留",
@@ -124,8 +124,8 @@ func TestEnvironmentFailureNamesHostPrerequisites(t *testing.T) {
 		{"linux", linuxQEMU, "原因是找不到 QEMU", []string{"log", "start"}},
 		{"linux", "Error: " + host.KVMMissing + " (KVM unavailable).\n  This looks like WSL2 without nested virtualization", "原因是 /dev/kvm 不存在（KVM 不可用）", []string{"log", "start"}},
 		{"linux", "Error: " + host.KVMAccessDenied + ".\n  Fix: sudo usermod -aG kvm \"$USER\"", "原因是当前用户没有 /dev/kvm 的读写权限", []string{"log", "start"}},
-		{"windows", "Error: Lima needs 'qemu-system-x86_64' on PATH (not found).\n  Install QEMU with: winget install -e --id SoftwareFreedomConservancy.QEMU", "原因是找不到随附的 QEMU", []string{"diagnostics"}},
-		{"windows", `level=fatal msg="exec: \"qemu-img\": executable file not found in %PATH%"`, "原因是找不到随附的 QEMU", []string{"diagnostics"}},
+		{"windows", "Error: Lima needs 'qemu-system-x86_64' on PATH (not found).\n  Install QEMU with: winget install -e --id SoftwareFreedomConservancy.QEMU", "原因是找不到随附的 QEMU", []string{"release-page", "diagnostics"}},
+		{"windows", `level=fatal msg="exec: \"qemu-img\": executable file not found in %PATH%"`, "原因是找不到随附的 QEMU", []string{"release-page", "diagnostics"}},
 	} {
 		hostGOOS = tc.goos
 		f := environmentFailure("up", "启动环境", cause, tc.output, failureFacts{})

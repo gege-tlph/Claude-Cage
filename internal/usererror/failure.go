@@ -68,6 +68,10 @@ const (
 	ToolRepairApp  = "repair-app"
 	// ToolUpdateTools runs 更新环境工具 (设置 › 关于) after its confirmation.
 	ToolUpdateTools = "update-tools"
+	// ToolReleasePage opens the page the installers are downloaded from: a
+	// file that came with the App is missing or damaged, and the user has no
+	// installer.
+	ToolReleasePage = "release-page"
 	// ToolAccountExit opens Claude 账号管理 with the settings of the account
 	// in Target, where its 账号出口 is.
 	ToolAccountExit = "account-exit"

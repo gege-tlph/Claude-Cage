@@ -76,5 +76,5 @@ func offlineDataFailure(stage string, cause error, output string) *usererror.Fai
 	case code == "corrupt" && kind == "image":
 		reason = "原因是" + stage + "时完整包里的 Debian 镜像校验不符"
 	}
-	return usererror.Because(reason, "重新运行完整包的安装程序后继续安装", cause, usererror.ToolStart, usererror.ToolLog)
+	return usererror.Because(reason, "从发布页下载完整安装包，退出 Cage lite 后安装到原位置，再继续安装", cause, usererror.ToolReleasePage, usererror.ToolStart, usererror.ToolLog)
 }

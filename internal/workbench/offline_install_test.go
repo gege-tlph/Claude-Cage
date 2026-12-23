@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,10 +33,10 @@ func TestOfflineSetupProgressNamesItsSteps(t *testing.T) {
 func TestOfflineDataFailureAsksForTheInstaller(t *testing.T) {
 	output := "Checking the installation files...\nError: CAGE_OFFLINE_FAILED corrupt apt\noffline data file does not match its manifest: [path]\n"
 	f := installFailure(installStage("正在校验安装文件"), errors.New("exit status 1"), output, failureFacts{})
-	if f.Reason != "原因是校验安装文件时完整包里的软件包与清单不符" || f.Next != "重新运行完整包的安装程序后继续安装" {
+	if f.Reason != "原因是校验安装文件时完整包里的软件包与清单不符" || f.Next != "从发布页下载完整安装包，退出 Cage lite 后安装到原位置，再继续安装" {
 		t.Fatalf("failure: %+v", f)
 	}
-	if strings.Join(f.Tools, ",") != usererror.ToolStart+","+usererror.ToolLog {
+	if !slices.Equal(f.Tools, []string{usererror.ToolReleasePage, usererror.ToolStart, usererror.ToolLog}) {
 		t.Fatalf("tools: %v", f.Tools)
 	}
 	if f := offlineDataFailure("安装", nil, "Error: CAGE_OFFLINE_FAILED image\n"); f == nil || !strings.Contains(f.Reason, "不是这个版本使用的镜像") {
