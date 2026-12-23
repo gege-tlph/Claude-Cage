@@ -37,7 +37,7 @@ func CloneWithIdentity(ctx context.Context, oldInst *limatype.Instance, newInstN
 	return cloneOrRename(ctx, oldInst, newInstName, false, identity)
 }
 
-func cloneOrRename(ctx context.Context, oldInst *limatype.Instance, newInstName string, rename bool, identity *guestidentity.Identity) (*limatype.Instance, error) {
+func cloneOrRename(ctx context.Context, oldInst *limatype.Instance, newInstName string, rename bool, identity *guestidentity.Identity) (_ *limatype.Instance, retErr error) {
 	verb := "clone"
 	if rename {
 		verb = "rename"
@@ -91,6 +91,18 @@ func cloneOrRename(ctx context.Context, oldInst *limatype.Instance, newInstName 
 	}
 	if err = os.Mkdir(newInstDir, 0o700); err != nil {
 		return nil, err
+	}
+	if !rename {
+		// A failed clone would keep gigabytes of a disk that is often full by
+		// then. A failed rename has moved the only copy of some files here.
+		defer func() {
+			if retErr == nil {
+				return
+			}
+			if err := os.RemoveAll(newInstDir); err != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("failed to remove the incomplete clone: %w", err))
+			}
+		}()
 	}
 
 	walkDirFn := func(path string, d fs.DirEntry, err error) error {
