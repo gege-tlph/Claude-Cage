@@ -93,4 +93,18 @@ run("a user who goes to another terminal meanwhile stays there", { running: true
   assert.deepEqual(await panes(page), ["t2 100*"]);
 });
 
+run("新建终端 under an ended shell: nothing answers for 60 s, it is said there and the button is given back", { running: true, terminals: [claude, shell],
+  prepare: (page) => page.clock.install(), creates: () => new Promise(() => {}) }, async ({ page, env, shows, openTab }) => {
+  await openTab("t2");
+  env.leave("t2");
+  const button = note(page).getByRole("button", { name: "新建终端", exact: true });
+  await button.click();
+  await page.clock.fastForward(55_000);
+  assert.equal(await note(page).getByRole("alert").count(), 0, "said before the 60 s were over");
+  await page.clock.fastForward(6000);
+  await shows(note(page).getByRole("alert").getByText("新建终端：后台 60 秒没有回答，操作可能仍在进行"), "why nothing came");
+  await button.click({ trial: true });
+  assert.equal(await button.getAttribute("aria-busy"), null, "the button still waits");
+});
+
 await runCases("reopen in place");
