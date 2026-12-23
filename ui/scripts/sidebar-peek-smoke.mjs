@@ -59,8 +59,29 @@ try {
   assert.deepEqual([disc.width, disc.height], [24, 24]);
 
   await page.locator(".sidebar-scroll").evaluate((node) => { node.scrollTop = 120; });
-  await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
+  const collapse = page.getByRole("button", { name: "收起侧栏", exact: true });
+  const place = async (button) => { const { x, y, width, height } = await button.first().boundingBox(); return [x, y, width, height]; };
+  const bar = () => page.locator(".sidebar-toggle-icon").first().evaluate((node) => [node.dataset.state, parseFloat(getComputedStyle(node.lastElementChild).width)]);
+  const spot = await place(collapse);
+  assert.deepEqual(await bar(), ["docked", 5.2]);
+  await collapse.click();
   await showing(false, 50, "the sidebar did not go at once when collapsed");
+  // The same icon in the same place: another click brings the sidebar back.
+  // The pointer that hid it still rests there and does not float it out.
+  assert.deepEqual(await place(expand), spot, "the button moved when the sidebar was hidden");
+  await page.waitForTimeout(600);
+  assert.equal(await sidebar.isVisible(), false, "the sidebar just hidden floated out again");
+  assert.deepEqual(await bar(), ["collapsed", 1.7]);
+  await page.mouse.down(); await page.mouse.up();
+  await collapse.waitFor();
+  await page.mouse.down(); await page.mouse.up();
+  await expand.waitFor();
+  // By key: the focus stays on the button that takes the other's place.
+  await expand.focus(); await page.keyboard.press("Enter"); await collapse.waitFor();
+  assert.equal(await collapse.evaluate((node) => node === document.activeElement), true, "Enter lost the button's focus");
+  await page.keyboard.press("Enter"); await expand.waitFor();
+  assert.equal(await expand.evaluate((node) => node === document.activeElement), true, "Enter lost the button's focus");
+  await page.evaluate(() => document.activeElement.blur());
   await page.mouse.move(700, 300);
   await expand.waitFor();
   assert.equal(await free(), "", "the collapsed sidebar takes the pointer");
@@ -79,12 +100,18 @@ try {
   await page.mouse.move(...at);
   await showing(true, 900, "the sidebar did not float out");
   await page.waitForTimeout(300);
+  assert.deepEqual(await bar(), ["floating", 5.2]);
   assert.deepEqual(await main.boundingBox(), alone, "the page changed its size");
   const panel = await page.locator(".sidebar-peek").boundingBox();
   assert.ok(panel.x === 0 && panel.y >= button.y + button.height && panel.y + panel.height < 760, "it is not between the header and the status bar");
   assert.equal(await page.locator(".icon-hint:visible").count(), 0, "a hint covers the sidebar");
   assert.equal(await page.locator(".sidebar-scroll").evaluate((node) => node.scrollTop), 120, "the list lost its place");
   await shot("floating");
+  // The mark is not shown twice: the panel starts with 首页, under the button.
+  const home = page.locator(".sidebar-peek .sidebar-link", { hasText: "首页" });
+  assert.equal(await page.locator(".sidebar-peek .sidebar-brand").count(), 0, "the floating sidebar shows the mark again");
+  assert.equal(await home.getAttribute("aria-current"), "page");
+  assert.ok((await home.boundingBox()).y - panel.y < 16, "a gap over the floating sidebar's first row");
 
   // On into it, and into a menu it opened: it stays. Out: it goes.
   await page.mouse.move(120, 300, { steps: 4 }); await page.waitForTimeout(400);
@@ -113,6 +140,21 @@ try {
   await page.locator(".sidebar-tab", { hasText: "检查更新" }).click();
   await page.locator(".sidebar-mark.approval").first().waitFor({ state: "detached" });
   assert.equal(await page.locator(".sidebar-tab .sidebar-mark.done").count(), 1, "the other session lost its mark");
+
+  // 首页 leads back from another page without pinning the sidebar.
+  await page.mouse.move(900, 300); await showing(false, 900, "it stayed after opening a session");
+  assert.equal(await home.getAttribute("aria-current"), null);
+  assert.deepEqual(await place(expand), spot, "the button is elsewhere in a terminal's header");
+  await page.mouse.move(...at); await showing(true, 900, "it did not open on a terminal's page");
+  await home.click();
+  await page.locator(".home-floating-chrome").waitFor();
+  assert.equal(await page.locator(".sidebar-peek.open").count(), 1, "首页 pinned or closed the sidebar");
+  for (const name of ["浏览器", "Claude 账号管理"]) {
+    if (!await sidebar.isVisible()) { await page.mouse.move(700, 300); await page.mouse.move(...at); await showing(true, 900, `it did not open before ${name}`); }
+    await page.locator(".sidebar-peek .sidebar-navigation button", { hasText: name }).first().click();
+    await page.mouse.move(900, 300); await showing(false, 900, `it stayed after opening ${name}`);
+    assert.deepEqual(await place(expand), spot, `the button is elsewhere on ${name}`);
+  }
 
   // Pinned by a click.
   await page.mouse.move(900, 300); await showing(false, 900, "it stayed");
