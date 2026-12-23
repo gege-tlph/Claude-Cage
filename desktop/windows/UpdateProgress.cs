@@ -12,36 +12,20 @@ internal sealed class UpdateProgress : IUpdateProgressView, IRecoveryView
 {
     private static readonly string[] Steps = ["备份", "停止环境", "安装", "启动新版"];
 
-    public static string ShowEvent(string instanceKey) => @"Local\Cage-update-" + instanceKey;
-
-    [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int processId);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
 
     // A start of the App asks the update window to come forward. False when
-    // no update runs with a window (also once its result shows).
-    public static bool BringForward(string instanceKey)
-    {
-        try
-        {
-            if (!EventWaitHandle.TryOpenExisting(ShowEvent(instanceKey), out var show)) return false;
-            using (show)
-            {
-                AllowSetForegroundWindow(-1);
-                show.Set();
-            }
-            return true;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException) { return false; }
-    }
+    // no update runs with a window (also once its result shows). target: the
+    // folder that start is in, for a repair of it that waits for its user.
+    public static bool BringForward(string instanceKey, string? target = null) => ShowRequests.BringForward(instanceKey, target);
 
     private readonly UpdateWindow window;
     private readonly Thread thread;
-    private EventWaitHandle? show;
-    private RegisteredWaitHandle? showWait;
+    private ShowRequests? requests;
     private readonly TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int current = -1;
 
-    private UpdateProgress(string versions, string instanceKey, IReadOnlyList<string> steps)
+    private UpdateProgress(string versions, string instanceKey, IReadOnlyList<string> steps, string? target)
     {
         UpdateWindow? created = null;
         Exception? failure = null;
@@ -64,19 +48,18 @@ internal sealed class UpdateProgress : IUpdateProgressView, IRecoveryView
         if (!ready.Wait(TimeSpan.FromSeconds(10)) || failure != null || created == null)
             throw new InvalidOperationException("更新窗口无法打开", failure);
         window = created;
-        show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEvent(instanceKey));
-        showWait = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => Post(Restore), null, Timeout.Infinite, false);
+        requests = new ShowRequests(instanceKey, target, () => Post(Restore));
     }
 
     // Null when no window can be shown: the update then runs without one.
     public static UpdateProgress? Open(string versions, string instanceKey) => Open(versions, instanceKey, Steps);
 
     // The repair of an interrupted installation: only that it runs.
-    public static UpdateProgress? OpenRecovery(string instanceKey) => Open(InterfaceLanguage.Text("正在恢复上次中断的更新"), instanceKey, []);
+    public static UpdateProgress? OpenRecovery(string instanceKey, string target) => Open(InterfaceLanguage.Text("正在恢复上次中断的更新"), instanceKey, [], target);
 
-    private static UpdateProgress? Open(string versions, string instanceKey, IReadOnlyList<string> steps)
+    private static UpdateProgress? Open(string versions, string instanceKey, IReadOnlyList<string> steps, string? target = null)
     {
-        try { return new UpdateProgress(versions, instanceKey, steps); }
+        try { return new UpdateProgress(versions, instanceKey, steps, target); }
         catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException) { return null; }
     }
 
@@ -110,8 +93,10 @@ internal sealed class UpdateProgress : IUpdateProgressView, IRecoveryView
 
     public void Raise() => Post(Restore);
 
-    // Unlike Fail, a start of the App keeps bringing this window forward: it
-    // would only meet the same obstacle.
+    public bool Working { set { if (requests != null) requests.Working = value; } }
+
+    // Unlike Fail, a start from the same folder keeps bringing this window
+    // forward: it would only meet the same obstacle.
     public async Task<bool> Ask(string reason, bool retry, bool releases)
     {
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -183,8 +168,7 @@ internal sealed class UpdateProgress : IUpdateProgressView, IRecoveryView
 
     private void StopShowing()
     {
-        showWait?.Unregister(null); showWait = null;
-        show?.Dispose(); show = null;
+        requests?.Dispose(); requests = null;
     }
 
     public void Dispose()
