@@ -43,6 +43,9 @@ const {page,browser,errors} = fixture;
 const projectHeader = name => page.locator(".project-disclosure").filter({ hasText: name });
 const projectOrder = () => page.locator(".project-disclosure").allTextContents();
 const startDrag = async (source, target, position = 0.25) => {
+  // Once the list has come to rest from the move before.
+  await page.waitForFunction(() => !document.querySelector(".workspace-sidebar").getAnimations({ subtree: true })
+    .some(animation => animation.effect.getKeyframes().some(frame => "transform" in frame) && animation.effect.getComputedTiming().iterations !== Infinity));
   const from = await source.boundingBox(), to = await target.boundingBox();
   await page.mouse.move(from.x + 30, from.y + from.height / 2);
   await page.mouse.down();

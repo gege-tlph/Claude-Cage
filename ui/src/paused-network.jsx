@@ -7,6 +7,7 @@ import { Modal } from "./modal";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { promptState, promptTools, workingLabel } from "./network-pause.mjs";
+import { usableDialogs } from "./inert.mjs";
 import "./paused-network.css";
 
 // ResumeButton is 恢复外网 where it stays on screen for the check: 检查中, then
@@ -80,7 +81,7 @@ export function PausedPrompt({ anchor, url, status, network, checking, repairing
   // has it, or that is above this one.
   useLayoutEffect(() => {
     const dialog = body.current.closest(".modal"), focused = document.activeElement;
-    const top = focused?.closest('[aria-modal="true"]') || [...document.querySelectorAll('[aria-modal="true"]')].at(-1);
+    const top = focused?.closest('[aria-modal="true"]') || usableDialogs('[aria-modal="true"]').at(-1);
     if (top !== dialog || (dialog.contains(focused) && !focused.disabled)) return;
     [".failure-card button", ".modal-footer .primary", ".modal-footer button", ".close-modal"]
       .map((button) => dialog.querySelector(`${button}:not([disabled])`)).find(Boolean)?.focus();
