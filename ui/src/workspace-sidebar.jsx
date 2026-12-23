@@ -42,6 +42,7 @@ import { networkDot, networkHealthy } from "./safety-state.mjs";
 import { useListMotion } from "./list-motion.mjs";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { isInert } from "./inert.mjs";
+import { useTypingBack } from "./typing-focus.js";
 import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
 import { ProductName } from "./product-name.jsx";
@@ -97,6 +98,7 @@ function ProjectActionMenu({
   const node = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  useTypingBack(true, node, menu.anchor);
   const [position, setPosition] = useState(() => ({
     left: menu.point?.x ?? 8,
     top: menu.point?.y ?? 8,
@@ -126,7 +128,7 @@ function ProjectActionMenu({
         ? box.bottom + 4
         : Math.max(8, box.top - height - 4);
     }
-    setPosition({ left, top, ready: true });
+    setPosition({ left, top, ready: true, above: !menu.point && top < anchor.getBoundingClientRect().top });
     const dismiss = (restoreFocus = false) => {
       if (restoreFocus && anchor.isConnected) anchor.focus();
       closeRef.current();
@@ -193,6 +195,7 @@ function ProjectActionMenu({
         left: position.left,
         top: position.top,
         visibility: position.ready ? "visible" : "hidden",
+        "--popover-from": position.above ? "4px" : undefined,
       }}
     >
       <button

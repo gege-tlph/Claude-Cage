@@ -60,6 +60,7 @@ import { chooseFerryManual } from "./ferry-chain.mjs";
 import { StatusIcon } from "./status-icon";
 import { onCloseMenus } from "./menu-placement.mjs";
 import { isInert } from "./inert.mjs";
+import { useTypingBack } from "./typing-focus.js";
 import { PageLayer, overPage, useCoversPage } from "./page-layer.js";
 import { useTrayState } from "./tray-page";
 import { gateState } from "./tray-state.mjs";
@@ -1194,6 +1195,8 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
   const language = useLanguageChoice();
   useEffect(() => { if (language.error) onStatus(language.error, "error"); }, [language.error]);
   const go = (section) => { setOpen(false); onSettings(section); };
+  // Before the effect below that takes the focus.
+  useTypingBack(open, root);
   // 本地账户 said nothing most of the time: the words after the name are
   // only a state to mind.
   const subtitle = account.trusted_local ? tr("受信任的本机") : isRemoteClient() ? tr("云端账户") : "";
