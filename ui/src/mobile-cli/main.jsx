@@ -5,7 +5,7 @@ import { RemoteDisplay } from "./remote-browser";
 import { CodeNavigation, ProjectTree, WorkspaceDrawer, workspaceTools } from "./workspace-drawer";
 import { deviceCommand } from "./device-navigation.mjs";
 import { CageLogo } from "../cage-logo.jsx";
-import { accessDenied, request, sessionPath } from "./transport.mjs";
+import { accessDenied, accessLost, request, sessionPath } from "./transport.mjs";
 import { recoverPendingMessage, retryableSessionError, sessionFailureMessage, sessionRetryDelay, sessionRetryLimit } from "./session-recovery.mjs";
 import { activeTurn as active, activeTurnIdForQueue, canDrainQueue, canEditDraft, canSendImmediately, dequeueMessage, enqueueMessage, reconcileDispatchError, reconcileQueueWithSnapshot, removeQueuedMessage, shouldRetryOnQueueAction } from "./message-queue.mjs";
 import { SessionActionDialog, sortSessions } from "./session-row";
@@ -61,7 +61,10 @@ function App() {
   const [current, setCurrent] = useState(route);
   const [addressSlot, setAddressSlot] = useState(null);
   const [drawer, setDrawer] = useState(() => phoneWorkspace && !history.state?.cageCLI && route().tool === "code");
+  // What was not sent, by session: the draft, the queue, a message whose
+  // arrival is not confirmed. account is the computer's account it is for.
   const drafts = useRef(new Map());
+  const account = useRef("");
   const [expanded, setExpanded] = useState(() => new Map());
   const [catalog, setCatalog] = useState(null);
   const [error, setError] = useState("");
@@ -96,7 +99,8 @@ function App() {
   const restricted = useCallback((error) => {
     pageGeneration.current++;
     accessGeneration.current++;
-    drafts.current.clear();
+    // Kept, not shown, while the computer is locked.
+    if (accessLost(error)) drafts.current.clear();
     setSessionAction(null);
     if (route().displayID) {
       const next = {...route(), tool: "code", displayID: ""};
@@ -135,6 +139,10 @@ function App() {
       try {
         const [info, list] = await Promise.all([request("/projects", options), request("/sessions", options)]);
         if (controller.signal.aborted || expectedAccess !== accessGeneration.current || expectedCatalog !== catalogGeneration.current) return;
+        // Another account on the computer does not get what this one had not
+        // sent. An older computer does not say which it is.
+        if (account.current && info.account && info.account !== account.current) drafts.current.clear();
+        account.current = info.account || account.current;
         for (const session of list.sessions || []) archivedSessions.current.delete(session.id);
         setCatalog({ ...info, sessions: (list.sessions || []).map(session => list.notice ? {...session, active:false} : session) }); setGate(""); setError(list.notice || "");
       } catch (error) {
@@ -285,7 +293,7 @@ function App() {
           start={openBrowserRequest.current?.id === current.displayID} initialURL={openBrowserRequest.current?.url || ""} visible={visible}
           onBack={leaveDisplay} onReopen={() => selectTool(current.tool, false, openBrowserRequest.current?.url)} />
       : session
-        ? <Chat key={session} id={session} drafts={drafts.current} ready={catalog.ready} visible={visible} refresh={refresh}
+        ? <Chat key={`${catalog.account || ""}/${session}`} id={session} drafts={drafts.current} ready={catalog.ready} visible={visible} refresh={refresh}
           onOpenWeb={url => selectTool("browser", true, url)} onDenied={restricted} onMissing={missingSession} onSnapshot={updateSession} onBack={phoneWorkspace ? undefined : () => open(current.project)} />
       : phoneWorkspace
         ? <div className="workspace-placeholder"><Terminal size={28} /><p>{project ? "在侧栏选择或新建会话" : "请选择远程工具"}</p></div>
