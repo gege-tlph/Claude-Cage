@@ -55,6 +55,7 @@ import { AppearanceProvider } from "./appearance";
 import { EnvironmentShield } from "./environment-shield";
 import { closeMenus } from "./menu-placement.mjs";
 import { modalOpen } from "./modal";
+import { typingIn } from "./typing-focus.js";
 import { barNetwork, environmentState, trayNetwork } from "./tray-state.mjs";
 import { useTrayState } from "./tray-page";
 import { TailscalePanel } from "./tailscale";
@@ -193,6 +194,10 @@ function dialogTicks(dialog) {
   for (const item of dialog.checks || []) if (item.requires && !ticks[item.requires]) ticks[item.key] = false;
   return ticks;
 }
+
+// For a field shown with an old name: selected as it comes up. Not select(),
+// which takes the focus before the dialog has noted where it came from.
+const selectOldName = (node) => node?.setSelectionRange(0, node.value.length);
 
 function App() {
   const tr = useTranslation();
@@ -624,7 +629,8 @@ function App() {
   const leavePlugins = () => {
     openPluginPage(null);
     setPluginSidebar(false);
-    requestAnimationFrame(() => document.querySelector(".host-plugins-entry")?.focus());
+    // Not from the terminal it went back to (useTypingBack).
+    requestAnimationFrame(() => { if (!typingIn()) document.querySelector(".host-plugins-entry")?.focus(); });
   };
   const mixedBrowserId = split && !dualBrowser ? webPanes[0]?.id : null;
   useEffect(() => {
@@ -4008,8 +4014,9 @@ function App() {
               // Modal focuses this first field after recording the trigger
               // (pencil, menu item or F2 row) so closing can restore focus.
               disabled={rename.saving}
-              // The old name is replaced by typing a new one.
-              onFocus={(event) => event.currentTarget.select()}
+              // The old name is replaced by typing a new one. Once, as the
+              // dialog opens: the window coming back focuses the field again.
+              ref={selectOldName}
               maxLength={100}
               value={rename.title}
               onChange={(event) =>
