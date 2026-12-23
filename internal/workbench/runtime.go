@@ -349,6 +349,9 @@ func (s *Server) runEnvironmentMonitorTick(skipped, healthFailures *int) {
 	s.restartAfterGuestReboot()
 }
 
+// runCageLimit bounds the commands that download nothing. Tests shorten it.
+var runCageLimit = 30 * time.Minute
+
 func (s *Server) runCage(args ...string) error {
 	return s.runCageContext(s.operationContext(), args...)
 }
@@ -362,11 +365,13 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 			return err
 		}
 	}
-	// Setup and startup can both install dependencies. Downloads own their
-	// inactivity timeouts; the operation context still permits an explicit stop.
-	if !boot && (len(args) != 1 || args[0] != "setup") {
+	// Setup and startup can both install dependencies, and a tools update
+	// downloads them anew. Downloads own their inactivity timeouts; the
+	// operation context still permits an explicit stop.
+	tools := len(args) == 1 && args[0] == "update-tools"
+	if !boot && !tools && (len(args) != 1 || args[0] != "setup") {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 30*time.Minute)
+		ctx, cancel = context.WithTimeout(ctx, runCageLimit)
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, s.exe, args...)
@@ -415,9 +420,13 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 	cmd.Stdout, cmd.Stderr = execution, execution
 	if err := cmd.Run(); err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
+			if tools {
+				// The command was killed and stopped nothing in the guest.
+				stopMaintenanceUnit(s.profile)
+			}
 			return context.Canceled
 		}
-		action := map[string]string{"setup": "准备 Linux 环境", "vm-start": "启动环境", "container-runtime": "启动环境", "down": "停止环境", "stop": "停止环境"}[args[0]]
+		action := map[string]string{"update-tools": "更新环境工具", "setup": "准备 Linux 环境", "vm-start": "启动环境", "container-runtime": "启动环境", "down": "停止环境", "stop": "停止环境"}[args[0]]
 		if action == "" {
 			action = "执行环境操作"
 		}

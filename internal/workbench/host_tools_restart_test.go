@@ -23,6 +23,10 @@ func TestMain(m *testing.M) {
 	if calls := os.Getenv("CAGE_TEST_STOP_CALLS"); calls != "" && len(os.Args) > 1 && os.Args[1] == "stop" {
 		os.Exit(simulateInstanceStop(calls, os.Args[1:]))
 	}
+	if mode := os.Getenv("TEST_MAINTENANCE_COMMAND"); mode != "" {
+		runTestMaintenanceCommand(mode)
+		return
+	}
 	if os.Getenv("TEST_GUEST_SESSION_HANG") != "" {
 		// A guest control session that never starts its server.
 		_, _ = io.Copy(io.Discard, os.Stdin)

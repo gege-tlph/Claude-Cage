@@ -1040,6 +1040,8 @@
   "更新环境": "Update environment",
   "更新环境工具": "Update environment tools",
   "更新环境工具？": "Update environment tools?",
+  "连续 15 分钟没有新的输出和下载数据，已停止更新": "There was no new output or download data for 15 minutes, so the update was stopped",
+  "请换一个代理节点后重试，已完整下载的部分会继续使用。": "Switch to another proxy node and retry. Parts that finished downloading are kept and used again.",
   "更新环境组件": "Update environment components",
   "更新环境组件？": "Update environment components?",
   "更新组件": "Update components",
