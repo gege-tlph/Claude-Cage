@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -753,6 +754,41 @@ func TestPassingFailureKeepsThePatchOnce(t *testing.T) {
 	if skip, _ := os.ReadFile(p.job(patchSkip)); string(skip) != p.Version {
 		t.Fatalf("patch-skip.txt = %q after the second failure", skip)
 	}
+}
+
+// The full installer needs more room than the patch: a full disk never turns
+// to it, however often the update is tried and also after another failure of
+// this computer. The patch goes on from what it downloaded once there is room.
+func TestFullDiskKeepsThePatch(t *testing.T) {
+	p := newPatchRelease(t)
+	t.Cleanup(func() { applyPatch = patch.Apply })
+	for attempt, failure := range []struct {
+		code syscall.Errno
+		text string
+	}{{diskFull, "磁盘剩余空间不足"}, {syscall.EACCES, "读写更新文件失败"}, {diskFull, "磁盘剩余空间不足"}, {diskFull, "磁盘剩余空间不足"}} {
+		applyPatch = func(_ context.Context, _, _, stage, _, _ string, _ func(int, int)) error {
+			return &os.PathError{Op: "write", Path: filepath.Join(stage, "Cage.exe"), Err: failure.code}
+		}
+		_, err := p.update(context.Background())
+		if err == nil || !strings.HasPrefix(err.Error(), "生成更新文件失败，原因是"+failure.text) {
+			t.Fatalf("attempt %d: %v", attempt+1, err)
+		}
+	}
+	for _, name := range []string{p.Archive.Name, p.Patch.Name, p.Updater.Name} {
+		want := 1
+		if name == p.Archive.Name {
+			want = 0
+		}
+		if got := len(p.requests[name]); got != want {
+			t.Errorf("%s: %d requests, want %d", name, got, want)
+		}
+	}
+	applyPatch = patch.Apply
+	state, err := p.update(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.patched(t, state)
 }
 
 func TestFullDiskSaysHowMuchTheUpdateNeeds(t *testing.T) {

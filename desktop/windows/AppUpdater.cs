@@ -186,6 +186,13 @@ internal sealed class AppUpdater : IDisposable
     public bool ConfirmationSettling =>
         PendingConfirmation() != null || DateTime.UtcNow - confirmedAt < TimeSpan.FromSeconds(2);
 
+    // Whether closing the window only hides it to the tray, as it does with
+    // the workbench shown. A pending update being completed keeps running
+    // there: closing would end the backend in the middle of it. So does the
+    // first start of a new version, which its update waits for.
+    public bool ClosesToTray(bool quitting, bool completingUpdate, bool starting, bool pageShown, bool forced) =>
+        !quitting && !forced && (completingUpdate || starting && ConfirmationSettling || pageShown);
+
     // A quit asked for meanwhile waits here instead, unless the new version
     // did not start (failed): quitting then lets the helper restore the
     // previous one at once.

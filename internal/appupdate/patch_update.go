@@ -71,6 +71,9 @@ var installedFolder = func() (string, error) {
 	return folder, nil
 }
 
+// applyPatch is patch.Apply; tests give it failures of this computer.
+var applyPatch = patch.Apply
+
 // fetchPatch downloads the patch from this version and the release's update
 // installer, and builds the new program folder from the installed one. The
 // state it returns names the update installer as the archive and the folder
@@ -130,7 +133,7 @@ func fetchPatch(ctx context.Context, client *http.Client, configPath string, c c
 	}
 	state.Phase, state.Message = "verifying", "正在生成更新文件"
 	report(state)
-	if err := patch.Apply(ctx, archive, folder, stage, version.Version, c.Version, nil); err != nil {
+	if err := applyPatch(ctx, archive, folder, stage, version.Version, c.Version, nil); err != nil {
 		if ctx.Err() != nil {
 			return state, errors.New("更新下载已取消")
 		}
