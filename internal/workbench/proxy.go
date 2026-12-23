@@ -1269,6 +1269,12 @@ func (s *Server) applyAutomatically(p managedproxy.Store, cfg cage.Config) error
 	s.mu.Lock()
 	recheck := s.recovery.RunID != "" || s.safety.Gate != nil && s.safety.Gate.Mode == cage.GateOpen
 	s.mu.Unlock()
+	return s.applyAndRecheck(p, cfg, recheck)
+}
+
+// applyAndRecheck is applyProxy, then with recheck a check of the network by
+// itself when the one after the apply fails for a reason that can pass.
+func (s *Server) applyAndRecheck(p managedproxy.Store, cfg cage.Config, recheck bool) error {
 	err := s.applyProxy(p, cfg, proxyApplyOptions{})
 	if err == nil || !recheck || errors.Is(err, context.Canceled) || !s.vmRunning() {
 		return err
