@@ -14,6 +14,26 @@ export const modalOpen = () => Boolean(document.querySelector('[aria-modal="true
 const shown = new Set();
 const topModal = () => usableDialogs('[aria-modal="true"]').filter((node) => shown.has(node)).at(-1);
 
+// afterDialogs runs run once no dialog is open: at once, or when the last one
+// has closed and given back the focus. For what takes the keyboard on its own,
+// as the environment's screen when it shows: keys typed in a dialog must not
+// go to the page behind it. Returns what calls it off.
+const waiting = new Set();
+export function afterDialogs(run) {
+  if (!modalOpen()) {
+    run();
+    return () => {};
+  }
+  waiting.add(run);
+  return () => waiting.delete(run);
+}
+function dialogsClosed() {
+  if (modalOpen()) return;
+  const runs = [...waiting];
+  waiting.clear();
+  for (const run of runs) run();
+}
+
 function focusModal(node) {
   const target =
     (node.contains(document.activeElement) ? document.activeElement : null) ||
@@ -168,6 +188,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
       previous?.focus?.();
       // One that opened under this one has its turn now.
       if (next && !next.contains(document.activeElement)) focusModal(next);
+      dialogsClosed();
     };
   }, []);
   return (

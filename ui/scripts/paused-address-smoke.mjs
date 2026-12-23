@@ -1,6 +1,6 @@
 // An address opened while external networking is paused, on its way to the
-// page: through a repair from the failure card (src/paused-network.jsx
-// PausedPrompt).
+// page: through a repair from the failure card and under another dialog
+// (src/paused-network.jsx PausedPrompt).
 // CAGE_SHOTS, ONLY: network-paused-fixture.mjs.
 import assert from "node:assert/strict";
 import { fails, focusedText, later, passes, PROXY_FAILURE, run, runCases, says, STEP, TARGET, works } from "./network-paused-fixture.mjs";
@@ -128,6 +128,33 @@ run("browser: a job started elsewhere shows its step, and a button that waits le
   state.status.job = { ...state.status.job, running: false, message: "已完成" };
   await prompt.getByRole("button", { name: "重新检测", exact: true }).waitFor();
   assert.equal(await focusedText(page), "重新检测");
+});
+
+run("browser: a check passed under another dialog leaves the keyboard there, then the page gets it", { screen: true, scheme: "dark" }, async (it) => {
+  const { page, state, opened, prompt, shot } = it;
+  await page.route("**/api/vnc-credentials", (route) => route.fulfill({ json: { password: "fixture", display_scale: 1 } }));
+  await failedPrompt(it, PROXY_FAILURE);
+  await prompt.getByRole("button", { name: "查看检查清单", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "网络与隔离检查" });
+  const inPanel = () => page.evaluate(() => Boolean(document.activeElement?.closest('[aria-label="网络与隔离检查"]')));
+  await panel.locator("footer .primary").click();
+  await panel.locator(".safety-summary h3", { hasText: "正在检查" }).waitFor();
+  assert.equal(await inPanel(), true);
+  await page.evaluate(() => {
+    window.__left = [];
+    document.addEventListener("focusin", (event) => { if (!event.target.closest('[aria-label="网络与隔离检查"]')) window.__left.push(event.target.className); });
+  });
+  passes(state.status);
+  await opened("page-1");
+  // The picture is there, ready for the keyboard.
+  await page.locator(".browser-lane .remote-canvas canvas").waitFor();
+  await page.waitForTimeout(1200);
+  assert.equal(await inPanel(), true, "the page took the keyboard from the dialog above it");
+  assert.deepEqual(await page.evaluate(() => window.__left), []);
+  await shot("under-dialog");
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.closest(".browser-lane .pane-body"), null, { timeout: 2000 });
 });
 
 await runCases("paused address");
