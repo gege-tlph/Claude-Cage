@@ -580,6 +580,11 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		choices := in.exports()
 		prelude := cageInstallEnv()
 		if prelude != "" {
+			if resume && offline == nil {
+				// Its earlier part may have been installed from the full
+				// package. First: the preparation in the prelude uses APT.
+				prelude = offlinepack.LeaveScript + prelude
+			}
 			prelude += "\nsetup_revision=" + setupRevision(choices, offline != nil) + "\n"
 		}
 		code, err := b.Shell(ctx, building, vm.ShellOpts{Args: []string{"bash", "-l"},

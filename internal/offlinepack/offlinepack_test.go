@@ -242,3 +242,12 @@ func TestGuestScriptsUseOneRoot(t *testing.T) {
 		}
 	}
 }
+
+// LeaveScript undoes what BootScript and guest-prepare.sh set up for APT.
+func TestLeaveScriptRemovesTheOfflineSources(t *testing.T) {
+	for _, want := range []string{"sudo rm -f " + AptConfig + "\n", "sudo rm -rf " + GuestRoot + "\n", "'" + strings.ReplaceAll(GuestRoot, "/", "_") + "_*'"} {
+		if !strings.Contains(LeaveScript, want) {
+			t.Errorf("LeaveScript lacks %q", want)
+		}
+	}
+}
