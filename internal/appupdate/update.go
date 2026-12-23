@@ -518,6 +518,9 @@ func download(ctx context.Context, client *http.Client, a asset, digest, path st
 		_ = os.Remove(partial)
 		var err error
 		if f, err = os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600); err != nil {
+			if usererror.DiskFull(err) {
+				return writeFailure(err, a.Size)
+			}
 			err = errors.New("无法创建私有更新文件")
 			// A file there is the unfinished download, held for now: a later
 			// attempt continues it.
@@ -606,7 +609,7 @@ func download(ctx context.Context, client *http.Client, a asset, digest, path st
 				discard = true
 				return err
 			}
-			w := &progressWriter{writer: io.MultiWriter(f, hash), total: offset, notify: func(n int64) {
+			w := &progressWriter{file: f, hash: hash, total: offset, notify: func(n int64) {
 				watchdog.Reset(downloadStall)
 				progress(n)
 			}}
@@ -614,6 +617,12 @@ func download(ctx context.Context, client *http.Client, a asset, digest, path st
 			n, err = io.Copy(w, io.LimitReader(resp.Body, a.Size-offset+1))
 			resp.Body.Close()
 			offset += n
+			if w.failed != nil && ctx.Err() == nil {
+				// Not the connection: asking again would fail the same way.
+				watchdog.Stop()
+				cancel()
+				return writeFailure(w.failed, a.Size-offset)
+			}
 			if err != nil || offset < a.Size {
 				err = &transientError{downloadFailure("原因是下载中断或大小不符", "重试更新")}
 			}
@@ -642,10 +651,10 @@ func download(ctx context.Context, client *http.Client, a asset, digest, path st
 		return &mismatchError{error: downloadFailure("原因是安装包 SHA-256 校验不符（已丢弃）", "重试更新"), whole: true}
 	}
 	if err := f.Sync(); err != nil {
-		return errors.New("无法保存更新文件")
+		return writeFailure(err, a.Size)
 	}
 	if err := f.Close(); err != nil {
-		return errors.New("无法保存更新文件")
+		return writeFailure(err, a.Size)
 	}
 	if err := os.Rename(partial, path); err != nil {
 		return errors.New("无法保存更新文件")
@@ -676,20 +685,39 @@ func verifiedArchive(path string, size int64, digest string) bool {
 }
 
 type progressWriter struct {
-	writer io.Writer
+	file, hash io.Writer
+	// failed is why the file could not be written, apart from the errors of
+	// the connection that io.Copy returns too.
+	failed error
 	notify func(int64)
 	total  int64
 	last   time.Time
 }
 
 func (w *progressWriter) Write(p []byte) (int, error) {
-	n, err := w.writer.Write(p)
+	n, err := w.file.Write(p)
+	w.hash.Write(p[:n])
+	w.failed = err
 	w.total += int64(n)
 	if n > 0 && time.Since(w.last) >= 250*time.Millisecond {
 		w.last = time.Now()
 		w.notify(w.total)
 	}
 	return n, err
+}
+
+// writeFailure is a download that could not be stored on this computer;
+// missing is how much of it is not there yet. What was stored stays, and the
+// next attempt continues it.
+func writeFailure(err error, missing int64) error {
+	reason, next := "原因是无法写入更新文件（已下载的部分保留）", "检查安全软件的拦截记录和配置目录的权限后重试更新"
+	var code syscall.Errno
+	if usererror.DiskFull(err) {
+		reason, next = fmt.Sprintf("原因是磁盘剩余空间不足（还需要 %d MiB，已下载的部分保留）", ceilMiB(missing)), "清理磁盘空间后重试更新"
+	} else if errors.As(err, &code) {
+		reason = fmt.Sprintf("原因是无法写入更新文件（错误码 %d，已下载的部分保留）", uintptr(code))
+	}
+	return usererror.Fail("下载更新", reason, next, err).WithLevel(usererror.LevelWarn)
 }
 
 // downloadFailure is a failed update download in three parts

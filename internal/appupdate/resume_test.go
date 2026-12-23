@@ -269,3 +269,23 @@ func TestSourceIgnoringRangeRestartsFromTheBeginning(t *testing.T) {
 		t.Fatal("restarted archive differs")
 	}
 }
+
+func TestWriteFailureNamesTheDiskNotTheConnection(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&os.PathError{Op: "write", Path: "Cage-setup.exe.part", Err: diskFull}, "下载更新失败，原因是磁盘剩余空间不足（还需要 3 MiB，已下载的部分保留）。解决建议：清理磁盘空间后重试更新。"},
+		{errors.New("unknown"), "下载更新失败，原因是无法写入更新文件（已下载的部分保留）。解决建议：检查安全软件的拦截记录和配置目录的权限后重试更新。"},
+	} {
+		err := writeFailure(tc.err, 2<<20+1)
+		if err.Error() != tc.want || !errors.Is(err, tc.err) {
+			t.Errorf("%v", err)
+		}
+		// Nor is the patch given up for it.
+		var unusable *unusablePatchError
+		if errors.As(unusableDownload(err), &unusable) {
+			t.Errorf("%v gave up the patch", tc.err)
+		}
+	}
+}
