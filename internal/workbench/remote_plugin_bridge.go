@@ -470,8 +470,6 @@ type clientPluginBridgeManager struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	closing sync.Once
-	// applying serializes applySettings.
-	applying sync.Mutex
 
 	mu       sync.Mutex
 	shared   map[string]bool
@@ -497,6 +495,11 @@ type sharedPlugin struct {
 	*hostbridge.External
 	// settings identifies the settings the program last started with.
 	settings atomic.Value
+	// applying serializes applySettings for this plugin.
+	applying sync.Mutex
+	// ctx ends when the plugin is no longer shared, and its calls with it.
+	ctx context.Context
+	end context.CancelFunc
 }
 
 // clientBridgeLoop is the goroutine that keeps the channel connected.
@@ -569,7 +572,7 @@ func (m *clientPluginBridgeManager) closeAll() {
 			<-done
 		}
 		for _, plugin := range plugins {
-			plugin.Close()
+			plugin.stop()
 		}
 	})
 }
@@ -627,12 +630,19 @@ func bridgePluginProblem(err error) error {
 
 func (m *clientPluginBridgeManager) newSharedPlugin(manifest hostbridge.Manifest, dir string) *sharedPlugin {
 	plugin := &sharedPlugin{External: &hostbridge.External{Manifest: manifest, Dir: dir, Approve: m.localApprove(manifest)}}
+	plugin.ctx, plugin.end = context.WithCancel(m.ctx)
 	plugin.Env = func(context.Context) ([]string, error) {
 		env, err := m.pluginEnv(manifest)
 		plugin.settings.Store(bridgeSettingsState(env, err))
 		return env, err
 	}
 	return plugin
+}
+
+// stop ends the plugin's calls and its program.
+func (p *sharedPlugin) stop() {
+	p.end()
+	p.Close()
 }
 
 // sharedPlugins are the plugins running for the remote host, by name.
@@ -653,41 +663,49 @@ func (m *clientPluginBridgeManager) sharedPlugins() []*sharedPlugin {
 // It reports whether a program was started again, and so what is registered
 // may have changed.
 func (m *clientPluginBridgeManager) applySettings(ctx context.Context, plugins []*sharedPlugin) bool {
-	m.applying.Lock()
-	defer m.applying.Unlock()
 	restarted := false
 	for _, plugin := range plugins {
-		name := plugin.Manifest.Name
-		env, err := m.pluginEnv(plugin.Manifest)
 		if ctx.Err() != nil {
-			return restarted
+			break
 		}
-		if errors.Is(err, errBridgeSettingsRead) || len(pluginSettingsOf(plugin.Manifest)) == 0 || plugin.settings.Load() == bridgeSettingsState(env, err) {
-			continue
-		}
-		startCtx, cancel := context.WithTimeout(ctx, remotePluginBridgeStartWait)
-		err = plugin.Restart(startCtx, nil)
-		cancel()
-		restarted = true
-		if err != nil && ctx.Err() != nil {
-			// Cut short, not failed: the next comparison starts it.
-			plugin.settings.Store("")
-		}
-		m.mu.Lock()
-		current := m.running[name] == plugin
-		if current {
-			delete(m.problems, name)
-			if err != nil && ctx.Err() == nil {
-				m.problems[name] = bridgePluginProblem(err).Error()
-			}
-		}
-		m.mu.Unlock()
-		if !current {
-			// No longer shared since it was stopped for the restart.
-			plugin.Close()
+		if m.applyPluginSettings(ctx, plugin) {
+			restarted = true
 		}
 	}
 	return restarted
+}
+
+// applyPluginSettings is applySettings for one plugin. Starting it again waits
+// for its calls, but not those of the others.
+func (m *clientPluginBridgeManager) applyPluginSettings(ctx context.Context, plugin *sharedPlugin) bool {
+	plugin.applying.Lock()
+	defer plugin.applying.Unlock()
+	name := plugin.Manifest.Name
+	env, err := m.pluginEnv(plugin.Manifest)
+	if ctx.Err() != nil || errors.Is(err, errBridgeSettingsRead) || len(pluginSettingsOf(plugin.Manifest)) == 0 || plugin.settings.Load() == bridgeSettingsState(env, err) {
+		return false
+	}
+	startCtx, cancel := context.WithTimeout(ctx, remotePluginBridgeStartWait)
+	err = plugin.Restart(startCtx, nil)
+	cancel()
+	if err != nil && ctx.Err() != nil {
+		// Cut short, not failed: the next comparison starts it.
+		plugin.settings.Store("")
+	}
+	m.mu.Lock()
+	current := m.running[name] == plugin
+	if current {
+		delete(m.problems, name)
+		if err != nil && ctx.Err() == nil {
+			m.problems[name] = bridgePluginProblem(err).Error()
+		}
+	}
+	m.mu.Unlock()
+	if !current {
+		// No longer shared since it was stopped for the restart.
+		plugin.stop()
+	}
+	return true
 }
 
 func (m *clientPluginBridgeManager) localApprove(manifest hostbridge.Manifest) func(context.Context, hostbridge.ToolRequest) error {
@@ -735,7 +753,7 @@ func (m *clientPluginBridgeManager) setShared(ctx context.Context, name string, 
 		}
 		m.mu.Unlock()
 		if plugin != nil {
-			plugin.Close()
+			plugin.stop()
 		}
 		if done != nil {
 			<-done
@@ -777,7 +795,7 @@ func (m *clientPluginBridgeManager) setShared(ctx context.Context, name string, 
 		err := plugin.Start(startCtx)
 		cancel()
 		if err != nil {
-			plugin.Close()
+			plugin.stop()
 			err = bridgePluginProblem(err)
 			m.mu.Lock()
 			// Another request may have started it meanwhile.
@@ -791,7 +809,7 @@ func (m *clientPluginBridgeManager) setShared(ctx context.Context, name string, 
 		m.mu.Lock()
 		if m.ctx.Err() != nil || !m.shared[name] {
 			m.mu.Unlock()
-			plugin.Close()
+			plugin.stop()
 			return m.snapshot(), errors.New("远程连接已变化")
 		}
 		if m.running[name] == nil {
@@ -800,7 +818,7 @@ func (m *clientPluginBridgeManager) setShared(ctx context.Context, name string, 
 		}
 		m.mu.Unlock()
 		if plugin != nil {
-			plugin.Close()
+			plugin.stop()
 		}
 	}
 
@@ -1200,6 +1218,9 @@ func (m *clientPluginBridgeManager) invokeLocalTool(ctx context.Context, toolNam
 		if !slices.Contains(plugin.Tools(), toolName) {
 			continue
 		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(plugin.ctx, cancel)()
 		// What the user just saved holds for this call already.
 		if m.applySettings(ctx, []*sharedPlugin{plugin}) {
 			_ = m.registerCurrent()
