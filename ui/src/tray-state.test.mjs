@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { createTray, environmentState, gateState, setupState } from "./tray-state.mjs";
+import { createTray, environmentState, gateState, setupState, trayNetwork } from "./tray-state.mjs";
 
 const nothing = { environment: "unknown", status: "", network: "", workbench: false };
 function fixture() {
@@ -92,9 +92,28 @@ test("a running environment is named as the sidebar names it", () => {
   const up = { vm_running: true, ready: true };
   assert.deepEqual(state(up, { networkMode: "open" }), { environment: "running", status: "运行中" });
   assert.deepEqual(state(up, { networkMode: "closed" }), { environment: "running", status: "离线可用" });
+  assert.deepEqual(state(up, { networkMode: "paused" }), { environment: "running", status: "外网已暂停" });
+  // Resumed: 检查中 before its job shows, as while the job runs.
+  assert.deepEqual(state(up, { networkMode: "checking" }), { environment: "busy", status: "检查中" });
+  assert.deepEqual(state({ ...up, job: running("safety") }, { networkMode: "checking" }), { environment: "busy", status: "检查中" });
+  // Another operation while the network is paused has its own name.
+  assert.deepEqual(state({ ...up, job: running("proxy-update") }, { networkMode: "paused" }), { environment: "busy", status: "应用中" });
+  assert.deepEqual(state({ ...up, job: running("stop") }, { networkMode: "paused" }), { environment: "stopping", status: "停止中" });
+  assert.deepEqual(state({ vm_running: true }, { networkMode: "paused" }), { environment: "running", status: "浏览器待恢复" });
   assert.deepEqual(state({ vm_running: true }), { environment: "running", status: "浏览器待恢复" });
   assert.deepEqual(state({ vm_running: true, environment_update_required: true }), { environment: "running", status: "环境待更新" });
   assert.deepEqual(state({ vm_running: false, vm_orphaned: true }), { environment: "running", status: "未完全停止" });
+});
+
+test("the tray says the network after the environment, and one name once", () => {
+  const network = (label) => ({ label });
+  const running = { environment: "running", status: "运行中" };
+  assert.equal(trayNetwork(running, network("外网已放行"), true), "外网已放行");
+  assert.equal(trayNetwork({ environment: "running", status: "离线可用" }, network("外网已关闭"), true), "外网已关闭");
+  assert.equal(trayNetwork({ environment: "running", status: "外网已暂停" }, network("外网已暂停"), true), "");
+  assert.equal(trayNetwork(running, network("外网已暂停"), false), "");
+  assert.equal(trayNetwork({ environment: "stopped", status: "已停止" }, network("环境已停止"), false), "");
+  assert.equal(trayNetwork({ environment: "unknown", status: "" }, network("环境已停止"), undefined), "");
 });
 
 test("the lock screen and first run name themselves", () => {

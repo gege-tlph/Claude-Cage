@@ -76,11 +76,21 @@ export function environmentState(value, { disconnected = false, networkMode } = 
       status: networkMode === "checking" || job.kind === "safety" ? "检查中" : starting ? "启动中" : "应用中",
     };
   }
-  if (value.ready) return { environment: "running", status: networkMode === "open" ? "运行中" : "离线可用" };
+  if (value.ready) {
+    // Resumed, before the status shows the check's job (network-pause.mjs).
+    if (networkMode === "checking") return { environment: "busy", status: "检查中" };
+    return { environment: "running", status: networkMode === "open" ? "运行中" : networkMode === "paused" ? "外网已暂停" : "离线可用" };
+  }
   if (running) return { environment: "running", status: value.environment_update_required ? "环境待更新" : "浏览器待恢复" };
   // Not running, but only a stop ends it (#508).
   if (value.vm_orphaned) return { environment: "running", status: "未完全停止" };
   return { environment: "stopped", status: "已停止" };
+}
+
+// trayNetwork is the network's name after the environment's, "" while the
+// environment is not up or the two are one name (外网已暂停).
+export function trayNetwork(runtime, network, ready) {
+  return runtime.environment === "running" && ready && network.label !== runtime.status ? network.label : "";
 }
 
 // setupState is what first run says once there is an account.

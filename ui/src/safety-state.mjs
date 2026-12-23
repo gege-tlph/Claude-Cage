@@ -69,10 +69,21 @@ export function welcomeNotice(status, busy, network, tr) {
   };
 }
 
+// The user's pause, which only the user ends (恢复外网), as opposed to a
+// closure of its own (外网已关闭). pausedAt is "" for one whose time is not
+// known. Stopping the environment records a pause too, without a time: while
+// the stop runs that one is no state to name.
+function networkPause(status) {
+  if (!status.network_paused) return null;
+  const pausedAt = status.network_paused_at || "";
+  if (!pausedAt && status.job?.running && status.job.kind === "stop") return null;
+  return { mode: "paused", label: "外网已暂停", paused: true, pausedAt };
+}
+
 export function networkState(status, now = Date.now()) {
   if (!status?.vm_running) return { mode: "stopped", label: "环境已停止" };
-  const gate = status.safety?.gate;
-  if (!gate) return { mode: "unknown", label: "外网状态待确认" };
+  const gate = status.safety?.gate, pause = networkPause(status);
+  if (!gate) return pause || { mode: "unknown", label: "外网状态待确认" };
   const until = Date.parse(gate.until);
   // Guest DNS failing leaves the exit open, with a warning. The gate keeps
   // the outcome of the newest query that reached an endpoint (internal/cage
@@ -81,13 +92,14 @@ export function networkState(status, now = Date.now()) {
     return gate.dns_unavailable ? { mode: "open", label: "加密 DNS 不可用", warning: true } : { mode: "open", label: "外网已放行" };
   if (gate.mode === "checking" && Number.isFinite(until) && until > now)
     return { mode: "checking", label: "正在检查" };
+  if (pause) return pause;
   if (gate.mode === "closed" || (Number.isFinite(until) && until <= now))
     return { mode: "closed", label: "外网已关闭" };
   return { mode: "unknown", label: "外网状态待确认" };
 }
 
 // The status dot's class (style.css .status-dot) for a network state.
-export const networkDot = (network) => (network.warning ? "warning" : network.mode);
+export const networkDot = (network) => (network.warning || network.paused ? "warning" : network.mode);
 
 // The shield's check: the environment is ready and the network open and well.
 export const networkHealthy = (network, ready) => Boolean(ready && network.mode === "open" && !network.warning);

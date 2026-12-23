@@ -10,6 +10,7 @@ import { addressRestore } from "./browser-address-restore.mjs";
 import { useTranslation } from "./interface-language.mjs";
 
 // trailing: a control at the end of the bar, before 打开地址 (the passwords key).
+// onNavigate(address, bar): bar is this bar, for what floats under it.
 export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trailing = null }) {
   const tr = useTranslation();
   const url = tab.url === "about:blank" ? "" : tab.url || "";
@@ -27,6 +28,7 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trai
   const [restoreWaiting, setRestoreWaiting] = useState(false);
   const inputRef = useRef(null);
   const wrapRef = useRef(null);
+  const barRef = useRef(null);
   const pendingSelection = useRef(null);
   const historySeq = useRef(0);
   const lastFavoritesFetch = useRef(0);
@@ -143,7 +145,7 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trai
       return;
     }
     setAddress(item.url);
-    onNavigate(item.url);
+    onNavigate(item.url, barRef.current);
     inputRef.current?.blur();
   };
 
@@ -185,7 +187,7 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trai
         event.preventDefault();
         opened();
         setAddress(completed);
-        onNavigate(completed);
+        onNavigate(completed, barRef.current);
         inputRef.current?.blur();
         return;
       }
@@ -238,7 +240,7 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trai
       return;
     }
     opened();
-    onNavigate(address);
+    onNavigate(address, barRef.current);
     inputRef.current?.blur();
   };
 
@@ -262,7 +264,7 @@ export function BrowserAddressBar({ tab, tabs, ready, onNavigate, onSelect, trai
 
   return (
     <div className="address-bar-wrap" ref={wrapRef}>
-      <form className="address-bar" onSubmit={handleSubmit}>
+      <form className="address-bar" ref={barRef} onSubmit={handleSubmit}>
         {tab.incognito ? (
           <span
             className="browser-private-badge"

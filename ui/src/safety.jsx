@@ -12,10 +12,14 @@ import {
   Settings,
   SlidersHorizontal,
   ChevronDown,
+  Play,
 } from "lucide-react";
 import { api, writeClipboard } from "./api";
 import { Modal } from "./views";
 import { DeviceChecks } from "./device-checks";
+import { EnvironmentShield } from "./environment-shield";
+import { ActionButton } from "./action-button";
+import { checkedNetwork } from "./network-pause.mjs";
 import { dnsFailure, interruptionReason, networkDot, networkState, reportForSharing, stateCheck } from "./safety-state.mjs";
 import { openSettingsSection } from "./failure-flows.mjs";
 import { udpStateLabel, udpStateReason } from "./udp-state.mjs";
@@ -65,22 +69,27 @@ function InterruptionDetails({ interruption, status, tr }) {
   </>;
 }
 
+// onCheck checks the network, or starts the environment for it
+// (network-resume.js run); resumePhase: that check's, while it resumes a
+// paused network; pausedNote: when the pause began.
 export function SafetyPanel({
   status,
+  resumePhase,
+  pausedNote,
   onClose,
   onSettings,
   onOpenPage,
-  onConfirm,
+  onCheck,
 }) {
   const tr = useTranslation();
   const [error, setError] = useState(""),
     [notice, setNotice] = useState("");
-  const network = networkState(status),
+  const network = checkedNetwork(networkState(status), resumePhase === "busy"),
     safety = status.safety || {},
     report = safety.report,
     udpLabel = udpStateLabel(safety.udp, tr),
     anthropic = anthropicLabel(safety.anthropic, tr);
-  const busy = Boolean(status.job?.running),
+  const busy = Boolean(status.job?.running) || resumePhase === "busy",
     online = network.mode === "open";
   // 加密 DNS 不可用: under its name the failed endpoints with their reasons
   // and the suggestion; the button opens 加密 DNS in 网络与代理 and checks it.
@@ -96,18 +105,8 @@ export function SafetyPanel({
   const canRecheck = Boolean(status.ready && safety.gate);
   const run = async () => {
     setError("");
-    if (
-      status.vm_running &&
-      !canRecheck &&
-      !(await onConfirm({
-        title: safety.gate ? "重启并检查" : "重启环境并加载检测组件？",
-        body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
-        confirm: "重启并检查",
-      }))
-    )
-      return;
     try {
-      await api(canRecheck ? "/safety/check" : "/start", {});
+      await onCheck();
     } catch (e) {
       setError(e.message);
     }
@@ -131,8 +130,9 @@ export function SafetyPanel({
   const open = async (url) => {
     if (await onOpenPage(url)) onClose();
   };
+  const step = status.job?.running ? localizeBackendMessage(status.job.message, tr) : tr("正在检查…");
   const summaryMessage = busy
-    ? localizeBackendMessage(status.job.message, tr)
+    ? step
     : status.network_error
       ? localizeBackendMessage(status.network_error, tr)
       : online
@@ -149,20 +149,19 @@ export function SafetyPanel({
       onClose={onClose}
       footer={
         <>
-          {busy && <span className="save-note">{localizeBackendMessage(status.job.message, tr)}</span>}
+          {busy && <span className="save-note">{step}</span>}
           {(online || network.mode === "checking") && (
             <button onClick={pause}>
               {network.mode === "checking" ? tr("取消检测并关闭外网") : tr("暂停外网")}
             </button>
           )}
-          <button className="primary" disabled={busy} onClick={run}>
-            {busy ? (
-              <LoaderCircle size={15} className="spin" />
-            ) : (
-              <ShieldCheck size={15} />
-            )}
-            {busy
-              ? tr("检查进行中")
+          {/* While the network is paused another operation is no check of it:
+              the button waits for that one. */}
+          <ActionButton className="primary" phase={busy && !network.paused ? "busy" : resumePhase === "done" ? "done" : "idle"}
+            icon={network.paused || resumePhase !== "idle" ? <Play size={15} /> : <ShieldCheck size={15} />} busyLabel={tr("检查进行中")}
+            disabled={busy && network.paused} title={busy && network.paused ? tr("另一个操作仍在进行") : undefined} onClick={run}>
+            {network.paused
+              ? tr("恢复外网")
               : online
                 ? tr("暂停外网并重检")
                 : canRecheck
@@ -170,7 +169,7 @@ export function SafetyPanel({
                   : status.vm_running
                     ? tr("重启并检查")
                     : tr("启动并检查")}
-          </button>
+          </ActionButton>
         </>
       }
     >
@@ -180,6 +179,8 @@ export function SafetyPanel({
             <ShieldCheck size={27} />
           ) : network.mode === "checking" ? (
             <LoaderCircle size={27} className="spin" />
+          ) : network.paused ? (
+            <EnvironmentShield paused size={27} />
           ) : (
             <ShieldAlert size={27} />
           )}
@@ -192,7 +193,11 @@ export function SafetyPanel({
                 {dns.reason && <p>{dns.reason.charAt(0).toUpperCase() + dns.reason.slice(1)}</p>}
                 <p className="safety-next"><span>{tr("解决建议")}{tr("：")}</span>{dns.next}</p>
               </>
-                : summaryMessage && <p>{summaryMessage}</p>}
+                : network.paused && !busy ? <>
+                  {pausedNote && <p>{pausedNote}</p>}
+                  {status.network_error && <p>{localizeBackendMessage(status.network_error, tr)}</p>}
+                </>
+                  : summaryMessage && <p>{summaryMessage}</p>}
           </div>
           {dns ? <button className="text-button" onClick={checkDNS}>
             <SlidersHorizontal size={15} />

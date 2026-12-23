@@ -136,6 +136,32 @@ test("only a live gate lease displays networking as allowed", () => {
   assert.equal(networkState(status, now).mode, "stopped");
 });
 
+test("a pause by hand has its own name, whatever the gate says it was closed for", () => {
+  const now = Date.now();
+  const gate = (mode, until = now + 1000) => ({ mode, reason: "等待关键检查", until: new Date(until).toISOString() });
+  const at = "2026-12-23T07:20:00Z";
+  const status = { vm_running: true, ready: true, network_paused: true, network_paused_at: at, safety: { gate: gate("closed") } };
+  const paused = { mode: "paused", label: "外网已暂停", paused: true, pausedAt: at };
+  assert.deepEqual(networkState(status, now), paused);
+  assert.equal(networkDot(paused), "warning");
+  assert.equal(networkHealthy(paused, true), false);
+  // An ended lease, no gate yet, a stopping environment the user had paused.
+  assert.deepEqual(networkState({ ...status, safety: { gate: gate("open", now - 1000) } }, now), paused);
+  assert.deepEqual(networkState({ ...status, safety: {} }, now), paused);
+  assert.deepEqual(networkState({ ...status, job: { kind: "stop", running: true } }, now), paused);
+  // A record without a time: the name alone.
+  assert.equal(networkState({ ...status, network_paused_at: undefined }, now).pausedAt, "");
+  // Still open, or being checked: that is the state.
+  assert.equal(networkState({ ...status, safety: { gate: gate("open") } }, now).mode, "open");
+  assert.equal(networkState({ ...status, safety: { gate: gate("checking") } }, now).mode, "checking");
+  // A stop records a pause of its own: not while it runs, nor once stopped.
+  const stopping = { ...status, network_paused_at: undefined, job: { kind: "stop", running: true } };
+  assert.equal(networkState(stopping, now).mode, "closed");
+  assert.equal(networkState({ ...stopping, job: { kind: "stop", running: false, error: "失败" } }, now).mode, "paused");
+  assert.equal(networkState({ ...status, vm_running: false }, now).mode, "stopped");
+  assert.equal(networkState({ ...status, network_paused: false }, now).mode, "closed");
+});
+
 test("shared reports omit identifiers and secret-derived configuration hashes", () => {
   const report = {
     policy: "v1",

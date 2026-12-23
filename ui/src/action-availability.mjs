@@ -121,6 +121,13 @@ export function canRestartNow(s) {
   return Boolean(s.running) && !jobRunning(s) && reachable(s);
 }
 
+// 恢复外网 (home, the status bar's popup, an address opened in the browser,
+// 网络与隔离检查): the check is a job of its own, refused during any other
+// (safety.go safetyCheck).
+export function canCheckNetwork(s) {
+  return Boolean(s.running) && !jobRunning(s) && reachable(s);
+}
+
 // ---- The browser
 
 // A browser request (新建网页, claude.ai, a favorite or a history entry,
