@@ -85,10 +85,11 @@
   .job-steps-edge > span, .job-steps-edge > i, .job-desktop-bar > span { transition: none; }
 }
 
-/* 已 1:32 and 操作日志 after a step that takes long (StepTook), in the step's
+/* 已 1:32 and 操作日志 under a step that takes long (StepTook), in the step's
    own type; the digits keep their width as they change. It comes in once, and
-   nothing makes room for it: on home it follows the line out of the flow, so
-   the centred text stays where it is. */
+   nothing makes room for it: on home it has the space between the step and
+   the card, out of the flow, so the text stays where it is. Beside the step
+   there is no room for it in a narrow window. */
 .step-took {
   display: inline-flex;
   align-items: baseline;
@@ -101,8 +102,8 @@
 @keyframes step-took-in { from { opacity: 0; } }
 .environment-veil .step-took { font-size: 0.9286rem; }
 .home-greeting-state, .welcome-subtitle { position: relative; }
-:is(.home-greeting-state, .welcome-subtitle) .step-took { position: absolute; margin-inline-start: 8px; }
-/* The English line has no room beside it: under it then. */
-:root:lang(en) :is(.home-greeting-state, .welcome-subtitle) .step-took { inset: 100% 0 auto; justify-content: center; margin: 0; }
+:is(.home-greeting-state, .welcome-subtitle) .step-took { position: absolute; inset: 100% 0 auto; justify-content: center; }
+/* Under the plain title the card is nearer. */
+.welcome-status .step-took { line-height: 1.3; }
 @media (prefers-reduced-motion: reduce) { .step-took { animation: none; } }
 :root[data-reduced-motion="true"] .step-took { animation: none; }
