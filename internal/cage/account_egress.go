@@ -38,7 +38,7 @@ type nodeListeners struct {
 	gate            *EgressGate
 	routes          map[string]*nodeListener
 	closed          bool
-	verify          func(context.Context, *Egress, Config, string, exitpolicy.LookupOptions) error
+	verify          func(context.Context, *Egress, Config, string, exitpolicy.LookupOptions, *verifiedExit) error
 }
 type nodeListener struct {
 	server   *http.Server
@@ -101,8 +101,9 @@ func (m *nodeListeners) prepare(id string) error {
 		return err
 	}
 	life, stop := context.WithCancel(context.Background())
+	last := &verifiedExit{}
 	route := &nodeHandler{parent: m.gate, raw: raw, fingerprint: fingerprint, life: life, verify: func(ctx context.Context) error {
-		return m.verify(ctx, raw, cfg, filepath.Join(managedproxy.Dir(profile), "account-policy", id+".json"), LocationLookupOptions(m.configPath))
+		return m.verify(ctx, raw, cfg, filepath.Join(managedproxy.Dir(profile), "account-policy", id+".json"), LocationLookupOptions(m.configPath), last)
 	}}
 	route.setUpUDP(profile, id, m.configPath, store)
 	route.setUpEcho()
@@ -239,22 +240,103 @@ type exitRefusal string
 func (e exitRefusal) Error() string { return string(e) }
 func (e exitRefusal) Unwrap() error { return ErrGateClosed }
 
-func verifyNodeExit(ctx context.Context, raw *Egress, cfg Config, file string, options exitpolicy.LookupOptions) error {
+// nodeLocationReuse is how long the location of an exit that passed is used
+// again while the exit keeps its address.
+const nodeLocationReuse = time.Hour
+
+// verifiedExit is the exit an account's route last passed its check with.
+// Checks of one route can overlap when the gate closes and opens again.
+type verifiedExit struct {
+	mu     sync.Mutex
+	ip     string // empty: none passed yet, or the last one was refused since
+	loc    exitpolicy.Location
+	ipinfo bool // the lookup could ask the opt-in provider
+}
+
+// at returns the location ip passed with: known says ip is the address that
+// last passed, fresh that its location still answers a lookup with options.
+func (v *verifiedExit) at(ip string, options exitpolicy.LookupOptions) (loc exitpolicy.Location, known, fresh bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.ip == "" || v.ip != ip {
+		return exitpolicy.Location{}, false, false
+	}
+	until := v.loc.CheckedAt.Add(nodeLocationReuse)
+	return v.loc, true, v.ipinfo == options.IPInfoFallback && leaseActive(time.Now(), until, until.Round(0))
+}
+
+func (v *verifiedExit) passed(ip string, loc exitpolicy.Location, options exitpolicy.LookupOptions) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.ip, v.loc, v.ipinfo = ip, loc, options.IPInfoFallback
+}
+
+// refused has the next check look the location up again.
+func (v *verifiedExit) refused() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.ip = ""
+}
+
+// exitUnlocated is a check that measured the address that last passed, while
+// no provider said where it is now. It says nothing against the exit, so a
+// permit goes on until its own end.
+type exitUnlocated struct{ cause error }
+
+func (e *exitUnlocated) Error() string { return e.cause.Error() }
+func (e *exitUnlocated) Unwrap() error { return e.cause }
+
+// keepsNodePermit reports whether a check that failed with err leaves the
+// permit of an earlier one as it is, without making it longer.
+func keepsNodePermit(err error) bool {
+	_, unlocated := errors.AsType[*exitUnlocated](err)
+	return unlocated || ExitProbeTransient(err)
+}
+
+func verifyNodeExit(ctx context.Context, raw *Egress, cfg Config, file string, options exitpolicy.LookupOptions, last *verifiedExit) error {
 	ip, err := probeExitIP(ctx, raw, exitProbeReachabilityURL)
 	if err != nil {
 		return err
 	}
-	transport := &http.Transport{DialContext: raw.DialContext, DisableKeepAlives: true}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") }}
-	loc, err := exitpolicy.LookupWithOptions(ctx, client, net.ParseIP(ip), options)
-	if err != nil {
+	return verifyExitAddress(ctx, ip, cfg.ExitPolicy, file, options, last, func() (exitpolicy.Location, error) {
+		transport := &http.Transport{DialContext: raw.DialContext, DisableKeepAlives: true}
+		defer transport.CloseIdleConnections()
+		client := &http.Client{Transport: transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") }}
+		return exitpolicy.LookupWithOptions(ctx, client, net.ParseIP(ip), options)
+	})
+}
+
+// verifyExitAddress checks the measured address against the policy. The
+// address that last passed keeps its location for nodeLocationReuse; the
+// policy is evaluated every time.
+func verifyExitAddress(ctx context.Context, ip string, policy exitpolicy.Policy, file string, options exitpolicy.LookupOptions, last *verifiedExit, lookup func() (exitpolicy.Location, error)) error {
+	loc, known, fresh := last.at(ip, options)
+	if !fresh {
+		var err error
+		if loc, err = lookup(); err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			if known && !errors.Is(err, context.Canceled) {
+				return &exitUnlocated{err}
+			}
+			return err
+		}
+	}
+	if err := checkExitLocation(ip, loc, policy.Normalized(), file); err != nil {
+		if _, refused := errors.AsType[exitRefusal](err); refused {
+			last.refused()
+		}
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	policy := cfg.ExitPolicy.Normalized()
+	saveNodeLocation(file, loc)
+	last.passed(ip, loc, options)
+	return nil
+}
+
+// checkExitLocation evaluates policy for the exit, binding an empty one to
+// loc at its first use.
+func checkExitLocation(ip string, loc exitpolicy.Location, policy exitpolicy.Policy, file string) error {
 	if policy.NeedsBinding() {
 		var saved struct{ Requested, Bound exitpolicy.Policy }
 		data, err := os.ReadFile(file)
@@ -284,7 +366,6 @@ func verifyNodeExit(ctx context.Context, raw *Egress, cfg Config, file string, o
 	if result, message := policy.Evaluate(ip, &loc); result != exitpolicy.Passed {
 		return exitRefusal(message)
 	}
-	saveNodeLocation(file, loc)
 	return nil
 }
 
@@ -544,7 +625,7 @@ func (n *nodeHandler) refresh(epoch uint64, previous context.Context, done chan 
 		return nil, ErrGateClosed
 	}
 	if err != nil {
-		if previous != nil && ExitProbeTransient(err) {
+		if previous != nil && keepsNodePermit(err) {
 			n.retryAt = now.Add(nodeMonitorInterval)
 			return previous, nil
 		}
