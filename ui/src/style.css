@@ -807,6 +807,7 @@ button.large {
   max-width: min(380px, calc(100vw - 36px)); padding: 12px 16px;
   border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); color: var(--ink);
   box-shadow: var(--shadow-md); font-size: 13px; line-height: 1.6;
+  --popover-from: 4px;
   animation: popover-in 150ms var(--ease-out);
 }
 @keyframes app-update-turn { to { transform: rotate(270deg); } }
@@ -1706,10 +1707,12 @@ button.large {
     transform: translateY(0) scale(1);
   }
 }
+/* It comes from its button: down from one above it, up from one below it
+   (--popover-from: 4px). */
 @keyframes popover-in {
   from {
     opacity: 0;
-    transform: translateY(-4px) scale(0.985);
+    transform: translateY(var(--popover-from, -4px)) scale(0.985);
   }
   to {
     opacity: 1;
@@ -2885,7 +2888,6 @@ svg {
   transition: margin-top 420ms cubic-bezier(0.4, 0, 0.2, 1);
   text-align: center;
   padding-bottom: 40px;
-  animation: surface-enter 220ms var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) { .welcome-content { transition: none; } }
 .welcome-logo {
@@ -3274,7 +3276,6 @@ svg {
   z-index: 20;
   display: flex;
   background: var(--paper);
-  animation: surface-enter 160ms ease-out;
 }
 .settings-sidebar {
   width: var(--sidebar-width);

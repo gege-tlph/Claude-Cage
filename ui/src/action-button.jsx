@@ -74,6 +74,9 @@ export function ActionButton({
     : textPhase === "done" ? doneLabel || tr("完成")
       : textPhase === "fail" ? failLabel || tr("失败")
         : children;
+  // A new text fades in; the one the button came with is there from the start.
+  const shown = useRef({ text, changed: false });
+  if (shown.current.text !== text) shown.current = { text, changed: true };
   const withIcon = Boolean(icon) || phase !== "idle";
   const state = phase === "idle" ? "idle" : phase;
   const width = useRef(0), hadIcon = useRef(withIcon);
@@ -119,7 +122,7 @@ export function ActionButton({
         {icon && <span className={`action-button-icon${phase === "idle" ? "" : " is-hidden"}`} aria-hidden="true">{icon}</span>}
         <StatusIcon state={state} className={icon && phase === "idle" ? "is-hidden" : ""} />
       </span>
-      <span className="action-button-label" key={text}>{text}</span>
+      <span className="action-button-label" key={text} data-changed={shown.current.changed || undefined}>{text}</span>
     </button>
   );
 }
