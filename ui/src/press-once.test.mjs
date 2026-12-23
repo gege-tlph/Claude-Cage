@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { atMost, createPress } from "./press-once.mjs";
+import { atMost, createPress, SILENCE_MS } from "./press-once.mjs";
 
 // A clock that runs when told to.
 function clock() {
@@ -27,7 +27,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 function pressed() {
   const time = clock(), seen = [], open = [];
   const press = createPress((state) => seen.push(`${state.phase}${state.key && ":" + state.key} ${time.now()}`), time);
-  const send = (key) => press.run(() => new Promise((resolve, reject) => open.push({ resolve, reject })), key);
+  const send = (key, onSilence) => press.run((answered) => new Promise((resolve, reject) => open.push({ answered, resolve, reject })), key, onSilence);
   return { time, seen, open, press, send };
 }
 
@@ -79,6 +79,47 @@ test("a failure is the caller's, and the button takes a press again", async () =
   const second = send();
   open[1].resolve(2);
   assert.equal(await second, 2);
+});
+
+test("a request that nothing answers gives the button back, and a late answer still counts", async () => {
+  const { time, seen, open, press, send } = pressed();
+  const said = [];
+  const silent = (name) => () => { said.push(name); return () => said.push(`${name} answered`); };
+  const first = send("", silent("first"));
+  time.pass(SILENCE_MS - 1);
+  assert.deepEqual([said, press.phase], [[], "busy"]);
+  time.pass(1);
+  time.pass(0);
+  assert.deepEqual([said, press.phase], [["first"], "idle"]);
+  // The first one's end leaves the second at work.
+  const second = send("", silent("second"));
+  time.pass(1000);
+  assert.equal(press.phase, "busy");
+  open[0].resolve("late");
+  assert.equal(await first, "late");
+  assert.deepEqual([said, press.phase], [["first", "first answered"], "busy"]);
+  // Its own silence is still counted.
+  time.pass(SILENCE_MS - 1000);
+  time.pass(0);
+  assert.deepEqual([said.at(-1), press.phase], ["second", "idle"]);
+  open[1].reject(new Error("late"));
+  await assert.rejects(second, /late/);
+  assert.equal(said.at(-1), "second answered");
+  assert.equal(seen.at(-1), `idle ${2 * SILENCE_MS}`);
+});
+
+test("once it is answered, what is read after it is no silence", async () => {
+  const { time, open, press, send } = pressed();
+  const said = [];
+  const sent = send("", () => said.push("silence"));
+  time.pass(SILENCE_MS - 1000);
+  open[0].answered();
+  time.pass(5000);
+  assert.deepEqual([said, press.phase], [[], "busy"]);
+  open[0].resolve();
+  await sent;
+  time.pass(0);
+  assert.equal(press.phase, "idle");
 });
 
 test("what never answers is waited for no longer than said", async () => {
