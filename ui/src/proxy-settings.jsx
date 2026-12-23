@@ -297,8 +297,12 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         throw Object.assign(new Error(tr("操作已被其他任务替代，请查看当前状态")), { canceled: Boolean(current) });
       // A port typed in 诊断 and not applied stays typed there.
       if (input.port === Number(port)) portDirty.current = false;
-      const updated = await reload();
-      await onApplied();
+      // The job has ended as it did: what is read after it changes nothing of
+      // that. A backend out of reach is waited for, as during the job; a read
+      // it refuses says so on the page.
+      const read = (ask) => patient(ask)().catch((e) => { if (alive.current) setError(e.message); return null; });
+      const updated = await read(reload);
+      await read(onApplied);
       if (current.error) {
         if (current.settings_saved) {
           appliedFailure.current = { message: current.error };
@@ -312,14 +316,14 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         if (action === "route" || action === "select") setRouteDraft(null);
         const importedSource =
           action === "import"
-            ? updated.sources.at(-1)
+            ? updated?.sources.at(-1)
             : action === "refresh"
-              ? updated.sources.find((source) => source.id === input.id)
+              ? updated?.sources.find((source) => source.id === input.id)
               : null;
         // Imports report their counts; other actions show their result in
         // the summary and lists, so no "done" line lingers below (S4). A
         // confirmed update says the network is off only once it is.
-        const dropped = input.confirm_refresh && !updated.selected && !updated.network_open;
+        const dropped = input.confirm_refresh && updated && !updated.selected && !updated.network_open;
         setNotice(
           importedSource && !input.confirm_refresh
             ? { source: importedSource, refreshed: action === "refresh" }
