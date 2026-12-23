@@ -3,6 +3,8 @@ package workbench
 import (
 	"path/filepath"
 	"reflect"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 // updatePreferences is the only way workbench.json changes while the
@@ -24,7 +26,9 @@ func (s *Server) updatePreferences(change func(*Preferences) (bool, error)) (Pre
 
 // settlePreferences is updatePreferences for what Cage itself sets, and for
 // the current project: with a workbench.json this run may not write, the
-// change holds until Cage closes instead of being refused.
+// change holds until Cage closes instead of being refused. So it does when
+// the save fails, as while another program has the file open: a start of the
+// environment does not end over it, and the next save writes the change too.
 func (s *Server) settlePreferences(change func(*Preferences) (bool, error)) (Preferences, error) {
 	return s.changePreferences(change, true)
 }
@@ -46,7 +50,10 @@ func (s *Server) changePreferences(change func(*Preferences) (bool, error), this
 	}
 	if held == nil {
 		if err = writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
-			return current, err
+			if !thisRun {
+				return current, err
+			}
+			diagnostics.Log("warn", "settings", "workbench.json was not saved; what changed holds until Cage closes: "+err.Error())
 		}
 	}
 	s.mu.Lock()

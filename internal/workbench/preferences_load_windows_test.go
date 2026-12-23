@@ -55,6 +55,35 @@ func TestStartWithHeldPreferences(t *testing.T) {
 	}
 }
 
+// Another program opens the file while the workbench runs: what Cage sets
+// itself holds without it, and is in the file with the next save.
+func TestSettledPreferencesOutliveAFailedSave(t *testing.T) {
+	s := testServer(t)
+	path := filepath.Join(s.profile, "workbench.json")
+	if err := os.WriteFile(path, []byte(savedSettings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.loadPreferences()
+	release := holdFile(t, path)
+	if err := s.prepareEnvironment(); err != nil {
+		t.Errorf("the start failed over a file in use: %v", err)
+	}
+	next, err := s.settlePreferences(func(p *Preferences) (bool, error) { p.Workspace = "project"; return true, nil })
+	if err != nil || next.Workspace != "project" || s.workspace() != "project" {
+		t.Errorf("current project of this run: %+v, %v", next, err)
+	}
+	if _, err := s.updatePreferences(func(p *Preferences) (bool, error) { p.Clock12Hour = true; return true, nil }); err == nil {
+		t.Error("a user's change that was not saved was reported as saved")
+	}
+	release()
+	if _, err := s.updatePreferences(func(p *Preferences) (bool, error) { p.Clock12Hour = true; return true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if saved := storedPreferences(t, s); saved.Workspace != "project" || !saved.Clock12Hour {
+		t.Errorf("saved: %+v", saved)
+	}
+}
+
 // Serve itself, in a process of its own (TestServeKeepsHeldPreferences).
 func TestServeWithHeldPreferencesChild(t *testing.T) {
 	config := os.Getenv("SERVE_HELD_PREFERENCES")
