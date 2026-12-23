@@ -11,6 +11,7 @@ import { BrowserAddressBar } from "./browser-address-bar";
 import { tabName } from "./workspace-state.mjs";
 import { isMac, shortcut } from "./platform.mjs";
 import { SidebarToggle } from "./sidebar-toggle";
+import { NewTerminalIcon } from "./press-icon.jsx";
 import { SidebarMark, markText } from "./sidebar-mark";
 import { useTranslation } from "./interface-language.mjs";
 import { canNewTerminal, canOpenEditor, canUseBrowser, tabActions } from "./action-availability.mjs";
@@ -50,7 +51,7 @@ export function TerminalHeader({ tab, contentWorkspace, project, metadata, termi
           data-terminal-location={location}
           ref={triggerRef}
         >
-          <FolderOpen size={15} />
+          <NewTerminalIcon location={location} size={15}><FolderOpen size={15} /></NewTerminalIcon>
           <span>{project}</span>
         </button>
         {tab && (
@@ -71,10 +72,10 @@ export function TerminalHeader({ tab, contentWorkspace, project, metadata, termi
         {canSplit && <>
           <button type="button" className="icon-button" title={tr("向右拆分")} aria-label={tr("向右拆分")}
             aria-haspopup="menu" data-terminal-location={location + "-right"} disabled={!splittable}
-            onClick={event => onSplit("right", event.currentTarget)}><Columns2 size={15} /></button>
+            onClick={event => onSplit("right", event.currentTarget)}><NewTerminalIcon location={location + "-right"} size={15}><Columns2 size={15} /></NewTerminalIcon></button>
           <button type="button" className="icon-button" title={tr("向下拆分")} aria-label={tr("向下拆分")}
             aria-haspopup="menu" data-terminal-location={location + "-bottom"} disabled={!splittable}
-            onClick={event => onSplit("bottom", event.currentTarget)}><Rows2 size={15} /></button>
+            onClick={event => onSplit("bottom", event.currentTarget)}><NewTerminalIcon location={location + "-bottom"} size={15}><Rows2 size={15} /></NewTerminalIcon></button>
         </>}
         {exitButton}
       </div>
@@ -183,7 +184,7 @@ export function BrowserHeader({ loginReturn, vault, onManageVault, tab, tabs, me
             disabled={!usable}
             onClick={onNew}
           >
-            <Plus size={17} />
+            <NewTerminalIcon location={location} size={17}><Plus size={17} /></NewTerminalIcon>
           </button>
         }
       />

@@ -13,6 +13,7 @@ import { PopupMenu, MenuGroup, SwitchItem } from "./popup-menu";
 import { EnvironmentShield } from "./environment-shield";
 import { NetworkSpeed } from "./network-speed";
 import { NetworkLatency } from "./network-latency";
+import { PressIcon } from "./press-icon.jsx";
 import { anthropicLabel, anthropicReason } from "./anthropic-state.mjs";
 import "./status-parts.css";
 
@@ -161,7 +162,7 @@ const BOLT = "M15.914 4a1.5 1.5 0 00-2.474-1.561l-9 9A1.5 1.5 0 005.5 14h4.002a.
 // GPU, the API, the outputs' refresh rate, 重启环境 during a stall
 // (onRestart, usable when canRestart) and 关闭 GPU 加速, which applies at the
 // next start (onTurnOff).
-export function GpuAccelerationButton({ info, onTurnOff, canRestart, onRestart }) {
+export function GpuAccelerationButton({ info, onTurnOff, canRestart, onRestart, restarting = false }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -177,10 +178,10 @@ export function GpuAccelerationButton({ info, onTurnOff, canRestart, onRestart }
   return <>
     <button className={`status-gpu${stalled ? " is-stalled" : ""}`} aria-label={name} title={name} aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-      <svg className="status-gpu-bolt" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+      <PressIcon busy={restarting} size={13}><svg className="status-gpu-bolt" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
         <path className="status-gpu-fill" d={BOLT} />
         <path className="status-gpu-outline" d={BOLT} />
-      </svg>
+      </svg></PressIcon>
     </button>
     {anchor && <PopupMenu anchor={anchor} role="dialog" label={name} className="status-gpu-menu" align="center" onClose={() => setAnchor(null)}>
       <MenuGroup label={name}>
@@ -277,13 +278,14 @@ export function statusMenuX(event) {
 // the environment runs with and nothing waits.
 // usable: 立即重启 and 放弃修改 can be sent (action-availability.mjs
 // canRestartNow: the environment runs, no job does, the backend is in reach).
-export function RestartButton({ pending, usable, onRestart, onDiscard }) {
+// restarting: 立即重启 was sent and has no answer yet.
+export function RestartButton({ pending, usable, onRestart, onDiscard, restarting = false }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   return <>
     <button className="status-restart-pending" disabled={!usable} aria-haspopup="menu" aria-expanded={Boolean(anchor)}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-      <RefreshCw size={12} />
+      <PressIcon busy={restarting} size={12}><RefreshCw size={12} /></PressIcon>
       <span>{tr("待重启")}</span>
     </button>
     {anchor && <PopupMenu anchor={anchor} label={tr("待重启")} className="status-restart-menu" onClose={() => setAnchor(null)}>
