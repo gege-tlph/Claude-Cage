@@ -1210,6 +1210,15 @@
 /* Actions that belong to a failure shown as a card above them. */
 .settings-failure-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .settings-failure-actions:empty { display: none; }
+/* Why the button of a card's row failed, under that row (settings.jsx
+   probeNote): the failure card without a frame of its own, as the card
+   around it has one. */
+.settings-beside { padding: 2px 18px 14px; }
+.settings-page .settings-content .settings-card > .fold + .settings-row { border-top: 1px solid var(--line-subtle); }
+.settings-beside .failure-card.compact { margin: 0; padding: 0; border: 0; background: none; animation: none; }
+.settings-beside-text { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 10px; color: var(--ink); font-size: 0.9643rem; line-height: 1.55; overflow-wrap: anywhere; }
+.settings-beside-text > .status-icon { margin-top: 2px; }
+.settings-beside .settings-failure-actions { margin-left: 28px; }
 /* 已改回：… after a failed save, before 恢复刚才的修改 (settings.jsx revert). */
 .settings-reverted { align-self: center; color: var(--muted); font-size: 0.8571rem; }
 .settings-reverted b { color: var(--strong); font-weight: 600; }
