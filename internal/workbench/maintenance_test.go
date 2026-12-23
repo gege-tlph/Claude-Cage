@@ -105,6 +105,8 @@ func TestMaintenanceClosesTLSConnectionsAndRefusesBusinessHosts(t *testing.T) {
 		go func() { defer b.Close(); _, _ = io.Copy(b, b) }()
 		return a, nil
 	}
+	var received atomic.Int32
+	proxy.received = func() { received.Add(1) }
 	server := httptest.NewServer(proxy)
 	defer server.Close()
 	defer proxy.close()
@@ -126,6 +128,9 @@ func TestMaintenanceClosesTLSConnectionsAndRefusesBusinessHosts(t *testing.T) {
 	bytes := make([]byte, 3)
 	if _, err = io.ReadFull(reader, bytes); err != nil || string(bytes) != "abc" {
 		t.Fatal("tunnel failed", err)
+	}
+	if received.Load() == 0 {
+		t.Fatal("data from the source does not count as progress")
 	}
 	proxy.close()
 	if _, err = reader.ReadByte(); err == nil {
