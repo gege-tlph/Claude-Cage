@@ -425,11 +425,12 @@ try
     catch (System.Reflection.TargetInvocationException error) when (error.InnerException is IOException) { pendingRecovery = error.InnerException.Message; }
     Check(pendingRecovery != null, "updater accepted a partially restored installation");
     Check(pendingRecovery!.Contains(candidate) && pendingRecovery.Contains(backup), "recovery error omitted the preserved directories");
+    Check(!pendingRecovery.Contains(".json"), "recovery error sends the user to the transaction record");
     Check(File.Exists(recoveryReceipt), "recovery validation removed the persistent receipt");
     string? pendingUpdate = null;
     try { UpdateRecovery.EnsureNoPendingTransaction(snapshotSource); }
     catch (IOException error) { pendingUpdate = error.Message; }
-    Check(pendingUpdate != null && pendingUpdate.Contains(recoveryReceipt), "update started an installer that a pending receipt blocks");
+    Check(pendingUpdate != null && !pendingUpdate.Contains(".json"), "update started an installer that a pending receipt blocks");
     Check(File.Exists(recoveryReceipt), "pending transaction check removed the persistent receipt");
     File.Delete(recoveryReceipt);
     UpdateRecovery.EnsureNoPendingTransaction(snapshotSource);

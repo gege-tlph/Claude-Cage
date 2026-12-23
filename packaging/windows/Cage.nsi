@@ -83,6 +83,7 @@ Var TrustPublisher
 Var PublisherChecked
 Var InstallationMutex
 Var TransactionRecord
+Var UninstallManifest
 Var InstallPhase
 Var InstallOutcome
 Var HelperExit
@@ -105,8 +106,12 @@ Var ProbeError
 ; This process's integrity level (RID, 8192 = Medium); see InstallerIntegrity.
 Var InstallerIntegrity
 
+!include "CageInstallerRecovery.nsh"
 !include "CageInstallerLanguages.nsh"
 !include "CageInstallerLanguageSelection.nsh"
+
+!insertmacro CageSettleFunctions ""
+!insertmacro CageSettleFunctions "un."
 
 Function WriteInstallDiagnostic
   Push $2
@@ -750,51 +755,24 @@ Function CheckDestination
   ClearErrors
 FunctionEnd
 
-; Only discard the staged payload once the helper confirms rollback is complete.
-; Preserve both exit codes and the first failure's diagnostic on a double failure.
+; Puts the previous installation back and discards the staged payload, however
+; far this run came (installation-files.ps1, settle). Both exit codes and the
+; first failure's diagnostic stay when that fails too; Cage.exe, which is in
+; the installation folder all the time, then tries again at its next start.
 Function FinishCancelledUpgrade
-  StrCpy $2 ""
+  StrCpy $2 $DiagnosticArguments
   ${If} $DiagnosticFile != ""
-    StrCpy $2 '-Diagnostics "$DiagnosticFile.complete.json"'
+    StrCpy $DiagnosticArguments '-Diagnostics "$DiagnosticFile.complete.json"'
   ${EndIf}
-  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation complete -Target "$INSTDIR" -Receipt "$TransactionRecord" $2'
-  Pop $0
-  Pop $1
-  ${If} $0 != 0
-  ${OrIf} ${FileExists} "$TransactionRecord"
-    DetailPrint "$1"
-    StrCpy $HelperExit "$HelperExit/complete:$0"
+  StrCpy $SettleDirection "-Direction back"
+  Call SettleInstallation
+  StrCpy $DiagnosticArguments $2
+  ${If} $SettleExit != 0
+    StrCpy $HelperExit "$HelperExit/complete:$SettleExit"
     !insertmacro InstallPhase "completing_cancelled_upgrade"
-    SetErrorLevel 2
-    Abort "$(CageSetupDetail12)"
-  ${EndIf}
-  RMDir /r "$StageDir"
-FunctionEnd
-
-Function RestorePreservedFiles
-  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation restore -Target "$BackupDir" -Source "$StageDir" -Receipt "$TransactionRecord" $DiagnosticArguments'
-  Pop $0
-  Pop $1
-  ${If} $0 != 0
-    DetailPrint "$1"
+    MessageBox MB_ICONSTOP "$(CageSetupDetail2)$\r$\n$(CageSetupDetail2Fix)" /SD IDOK
     SetErrorLevel 2
     Abort "$(CageSetupDetail2)"
-  ${EndIf}
-  ; The installation folder was kept, so the previous entries move back into it.
-  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation attach -Target "$INSTDIR" -Source "$BackupDir" $DiagnosticArguments'
-  Pop $0
-  Pop $1
-  ${If} $0 != 0
-    DetailPrint "$1"
-    SetErrorLevel 2
-    Abort "$(CageSetupDetail3)"
-  ${EndIf}
-  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation complete -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
-  Pop $0
-  Pop $1
-  ${If} $0 != 0
-    SetErrorLevel 2
-    Abort "$(CageSetupDetail4)"
   ${EndIf}
 FunctionEnd
 
@@ -804,15 +782,18 @@ Section "Cage" Main
   !insertmacro InstallPhase "checking_powershell_language"
   !insertmacro RequireFullLanguagePowerShell
   StrCpy $TransactionRecord "$INSTDIR.cage-installation.json"
-  ${If} ${FileExists} "$TransactionRecord"
-    ; An in-app update rollback that moved nothing leaves a receipt that would
-    ; stop every later installation; the helper archives only such a receipt.
-    !insertmacro InstallPhase "healing_transaction_record"
+  !insertmacro CageTransactionPending $2
+  ${If} $2 == 1
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
     File /oname=installation-files.ps1 "installation-files.ps1"
     File /oname=verified-file-deletion.cs "verified-file-deletion.cs"
     SetOutPath "$TEMP"
+  ${EndIf}
+  ${If} ${FileExists} "$TransactionRecord"
+    ; An in-app update rollback that moved nothing leaves a receipt that would
+    ; stop every later installation; the helper archives only such a receipt.
+    !insertmacro InstallPhase "healing_transaction_record"
     nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation heal -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
     Pop $0
     Pop $1
@@ -832,9 +813,19 @@ Section "Cage" Main
     Call WriteInstallDiagnostic
     DetailPrint "$1"
   ${EndIf}
-  ${If} ${FileExists} "$TransactionRecord"
-    SetErrorLevel 2
-    Abort "$(CageSetupDetail5)"
+  !insertmacro CageTransactionPending $2
+  ${If} $2 == 1
+    ; Any other interrupted installation is completed or undone here.
+    !insertmacro InstallPhase "recovering_previous_installation"
+    StrCpy $SettleDirection ""
+    Call SettleInstallation
+    StrCpy $HelperExit "$SettleExit/settle_$SettleOutcome:$SettleCode"
+    Call WriteInstallDiagnostic
+    ${If} $SettleExit != 0
+      MessageBox MB_ICONSTOP "$(CageSetupDetail5)$\r$\n$SettleAdvice" /SD IDOK
+      SetErrorLevel 2
+      Abort "$(CageSetupDetail5)"
+    ${EndIf}
   ${EndIf}
   !insertmacro InstallPhase "checking_destination"
   Call CheckDestination
@@ -975,9 +966,15 @@ Section "Cage" Main
   ${EndIf}
   DetailPrint "$(CageSetupDetail6)"
   !insertmacro InstallPhase "preparing_file_transaction"
+  ; Until something moves, the record of an update has a name that versions up
+  ; to 0.3.4 do not stop at: they cannot repair a transaction by themselves.
+  StrCpy $2 ""
+  ${If} $ExistingInstall == "1"
+    StrCpy $2 "-Deferred"
+  ${EndIf}
   ; CageData is the default storage of a packaged Windows installation. It
   ; stays in place: a VM registered on it keeps its paths and open handles.
-  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation prepare -Target "$StageDir" -Source "$INSTDIR" -Backup "$BackupDir" -Receipt "$TransactionRecord" -KeepInPlace CageData $DiagnosticArguments'
+  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation prepare -Target "$StageDir" -Source "$INSTDIR" -Backup "$BackupDir" -Receipt "$TransactionRecord" -KeepInPlace CageData $2 $DiagnosticArguments'
   Pop $0
   Pop $1
   StrCpy $HelperExit $0
@@ -1012,6 +1009,8 @@ Section "Cage" Main
     !insertmacro InstallPhase "moving_previous_application"
     ; The installation folder itself stays; only its program and personal
     ; entries move, so kept data and open handles below it are untouched.
+    ; The new Cage.exe takes the place of the old one first, in one step: a
+    ; shortcut always finds one, and the new one repairs an interruption.
     nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation detach -Target "$BackupDir" -Source "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
     Pop $0
     Pop $1
@@ -1032,8 +1031,7 @@ Section "Cage" Main
     Call WriteInstallDiagnostic
     DetailPrint "$1"
     ${If} $0 != 0
-      Call RestorePreservedFiles
-      RMDir /r "$StageDir"
+      Call FinishCancelledUpgrade
       SetErrorLevel 2
       Abort "$(CageSetupDetail9)"
     ${EndIf}
@@ -1077,10 +1075,9 @@ Section "Cage" Main
   ${EndIf}
   ${If} ${Errors}
     ${If} $BackupDir != ""
-      Call RestorePreservedFiles
-    ${EndIf}
-    RMDir /r "$StageDir"
-    ${If} $BackupDir == ""
+      Call FinishCancelledUpgrade
+    ${Else}
+      RMDir /r "$StageDir"
       ; A first installation has nothing to restore: remove its receipt so a
       ; retry is not refused. The helper keeps it if any entry was involved.
       nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation abandon -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
@@ -1101,6 +1098,7 @@ Section "Cage" Main
     DetailPrint "$1"
     ${If} $0 != 0
       DetailPrint "$(CageSetupDetail11)"
+      MessageBox MB_ICONSTOP "$(CageSetupDetail12)$\r$\n$(CageSetupDetail12Fix)" /SD IDOK
       SetErrorLevel 2
       Abort "$(CageSetupDetail12)"
     ${EndIf}
@@ -1186,20 +1184,9 @@ Section "Cage" Main
   SetErrorLevel 0
 SectionEnd
 
-Function un.onInit
-  !insertmacro CageSelectInstallerLanguage
-  !insertmacro SelectWindowsPowerShell
-  StrCpy $InstallOutcome "running"
-  StrCpy $HelperExit ""
-  StrCpy $DiagnosticArguments ""
-  ${GetParameters} $0
-  ${GetOptions} $0 "/DIAGNOSTICS=" $DiagnosticFile
-  ${If} $DiagnosticFile != ""
-    StrCpy $DiagnosticArguments '-Diagnostics "$DiagnosticFile.helper.json"'
-  ${EndIf}
+!macro CheckUninstallTarget
   !insertmacro UninstallPhase "checking_installation_identity"
-  SetShellVarContext current
-  SetRegView 64
+  StrCpy $1 ""
   FileOpen $0 "$INSTDIR\Cage.install-id" r
   FileRead $0 $1
   FileClose $0
@@ -1214,18 +1201,32 @@ Function un.onInit
   !insertmacro CheckStopped "resources\cage.exe"
   !insertmacro CheckStopped "resources\mihomo.exe"
   !insertmacro CheckStopped "resources\runtime\qemu\qemu-system-x86_64.exe"
+!macroend
+
+Function un.onInit
+  !insertmacro CageSelectInstallerLanguage
+  !insertmacro SelectWindowsPowerShell
+  StrCpy $InstallOutcome "running"
+  StrCpy $HelperExit ""
+  StrCpy $DiagnosticArguments ""
+  ${GetParameters} $0
+  ${GetOptions} $0 "/DIAGNOSTICS=" $DiagnosticFile
+  ${If} $DiagnosticFile != ""
+    StrCpy $DiagnosticArguments '-Diagnostics "$DiagnosticFile.helper.json"'
+  ${EndIf}
+  SetShellVarContext current
+  SetRegView 64
+  StrCpy $TransactionRecord "$INSTDIR.cage-installation.json"
+  ; An interrupted installation is repaired first, in the section.
+  !insertmacro CageTransactionPending $2
+  ${If} $2 != 1
+    !insertmacro CheckUninstallTarget
+  ${EndIf}
 FunctionEnd
 
 Section "Uninstall"
   !insertmacro UninstallPhase "acquiring_installation_lock"
   !insertmacro AcquireInstallationMutex
-  !insertmacro UninstallPhase "checking_pending_transaction"
-  ${If} ${FileExists} "$INSTDIR.cage-installation.json"
-    StrCpy $HelperExit "pending_install_transaction"
-    Call un.WriteInstallDiagnostic
-    SetErrorLevel 2
-    Abort "$(CageSetupDetail14)"
-  ${EndIf}
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File /oname=installation-files.ps1 "installation-files.ps1"
@@ -1236,12 +1237,29 @@ Section "Uninstall"
   SetOutPath "$TEMP"
   !insertmacro UninstallPhase "checking_powershell_language"
   !insertmacro RequireFullLanguagePowerShell
+  !insertmacro UninstallPhase "checking_pending_transaction"
+  StrCpy $UninstallManifest "$PLUGINSDIR\install-files.json"
+  !insertmacro CageTransactionPending $2
+  ${If} $2 == 1
+    StrCpy $SettleDirection ""
+    Call un.SettleInstallation
+    ${If} $SettleExit != 0
+      StrCpy $HelperExit "pending_install_transaction/settle_$SettleOutcome:$SettleCode"
+      Call un.WriteInstallDiagnostic
+      MessageBox MB_ICONSTOP "$(CageSetupDetail14)$\r$\n$SettleAdvice" /SD IDOK
+      SetErrorLevel 2
+      Abort "$(CageSetupDetail14)"
+    ${EndIf}
+    !insertmacro CheckUninstallTarget
+    ; The folder can hold the other version than this uninstaller's now.
+    StrCpy $UninstallManifest "$INSTDIR\Cage.install-files.json"
+  ${EndIf}
   ; Before its files go: cage.exe removes its own PATH entry.
   !insertmacro UninstallPhase "removing_user_path"
   nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\resources\cage.exe" user-path remove "$INSTDIR\resources"'
   Pop $0
   !insertmacro UninstallPhase "removing_owned_files"
-  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation uninstall -Target "$INSTDIR" -Manifest "$PLUGINSDIR\install-files.json" $DiagnosticArguments'
+  nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation uninstall -Target "$INSTDIR" -Manifest "$UninstallManifest" $DiagnosticArguments'
   Pop $0
   Pop $1
   StrCpy $HelperExit $0
