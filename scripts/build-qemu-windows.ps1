@@ -18,15 +18,12 @@ $patchDirectory = Join-Path $repository 'patches/qemu'
 $virglPatchDirectory = Join-Path $repository 'patches/virglrenderer'
 $inputs = @((Join-Path $PSScriptRoot 'build-qemu-windows.sh'), $PSCommandPath) + @(Get-ChildItem -LiteralPath $patchDirectory -Filter '*.patch' | Sort-Object Name | ForEach-Object FullName) +
     @(Get-ChildItem -LiteralPath $virglPatchDirectory -Filter '*.patch' | Sort-Object Name | ForEach-Object FullName)
-$fingerprintText = $dependencies.qemuSource.hash + $dependencies.qemuKeycodemap.hash + $dependencies.virglrendererSource.hash + $dependencies.virglrendererPyYAML.hash +
-    (($inputs | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join '')
-$fingerprintText += ConvertTo-Json -Compress -InputObject @($env:CC, $env:CXX)
-$fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($fingerprintText)))
+$fingerprint = Get-WindowsQemuFingerprint $dependencies $inputs
+if (-not $MsysDirectory) {
+    $MsysDirectory = @('C:\msys64', 'D:\msys64') | Where-Object { Test-Path (Join-Path $_ 'ucrt64/bin/gcc.exe') } | Select-Object -First 1
+}
 
 function Build-WindowsQemuRuntime {
-    if (-not $MsysDirectory) {
-        $MsysDirectory = @('C:\msys64', 'D:\msys64') | Where-Object { Test-Path (Join-Path $_ 'ucrt64/bin/gcc.exe') } | Select-Object -First 1
-    }
     if (-not $MsysDirectory) {
         throw 'Set CAGE_MSYS2_ROOT to an MSYS2 installation with the UCRT64 packages listed in docs/windows.md#windows-源码构建.'
     }
@@ -81,6 +78,12 @@ function Build-WindowsQemuRuntime {
         # virglrenderer is built from source below (patches/virglrenderer).
         try { Invoke-BuildTool (Join-Path $uclib 'pkg-config.exe') @('--print-errors', '--exists', 'glib-2.0', 'pixman-1', 'slirp', 'epoxy', 'sdl2') }
         catch { throw 'Missing QEMU libraries in MSYS2 UCRT64. Install glib2, pixman, libslirp, libepoxy and SDL2 from the packages listed in docs/windows.md#windows-源码构建.' }
+        # The runtime ships the installed SDL2.dll, while the fingerprint and the
+        # packaged dependencies.json name the pinned one: they must be the same.
+        $sdl = $dependencies.msys2SDL2
+        if (-not (Test-Path -LiteralPath (Join-Path $MsysDirectory "var/lib/pacman/local/$($sdl.name)-$($sdl.version)") -PathType Container)) {
+            throw "QEMU needs $($sdl.name) $($sdl.version), the package pinned as msys2SDL2 in packaging/windows/dependencies.json, but this MSYS2 has another SDL2. Download $($sdl.url) and install it with pacman -U."
+        }
         # Capture the check so a failure can be explained; PowerShell 7.0 and 7.1
         # turn redirected native stderr into terminating errors under Stop.
         $preflightLog = Join-Path $stage 'compiler-preflight.log'
@@ -164,6 +167,13 @@ try {
     if ((Test-Path -LiteralPath $OutputDirectory) -and (Test-WindowsQemuBuildManifest $OutputDirectory $fingerprint)) {
         Assert-WindowsQemuRuntime $OutputDirectory
         Write-Host "Verified Windows QEMU runtime at $OutputDirectory"
+        # MSYS2 updates its packages almost weekly. Building again for each would
+        # change the tested runtime in every release, so only report them.
+        $drift = @(Get-WindowsQemuLibraryDrift $OutputDirectory $MsysDirectory)
+        if ($drift.Count) {
+            $notice = "The cached QEMU runtime carries other MSYS2 library versions than this MSYS2 has installed: $($drift -join '; '). To ship the installed ones, raise msys2RuntimeRevision in packaging/windows/dependencies.json."
+            if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::warning title=QEMU runtime libraries::$notice" } else { Write-Warning $notice }
+        }
     } else {
         if (Test-Path -LiteralPath $OutputDirectory) { Write-Host "Rebuilding QEMU runtime at $OutputDirectory" }
         Build-WindowsQemuRuntime

@@ -55,6 +55,30 @@ try {
     } finally { $lock.Dispose() }
     (Enter-WindowsQemuOutputLock $cached).Dispose()
 
+    # A cached runtime is used only for the pins it was built with.
+    $pinText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../packaging/windows/dependencies.json'))
+    $fingerprint = { param([scriptblock]$Change) $pins = $pinText | ConvertFrom-Json; & $Change $pins; Get-WindowsQemuFingerprint $pins @($PSCommandPath) }
+    $unchanged = & $fingerprint {}
+    if ($unchanged -ne (& $fingerprint {})) { throw 'The QEMU fingerprint is not stable.' }
+    if ($unchanged -eq (& $fingerprint { $args[0].msys2SDL2.hash = '0' * 64 })) { throw 'A new SDL2 pin kept the old QEMU runtime.' }
+    if ($unchanged -eq (& $fingerprint { $args[0].msys2RuntimeRevision++ })) { throw 'A raised msys2RuntimeRevision kept the old QEMU runtime.' }
+    if ($unchanged -ne (& $fingerprint { $args[0].mesa.hash = '0' * 64 })) { throw 'A pin the QEMU runtime does not use rebuilt it.' }
+
+    # Shipped libraries that MSYS2 has updated since are named, not rebuilt.
+    $msysRoot = Join-Path $root 'msys'
+    foreach ($package in @(@('ucrt-glib2', 'glib2', '2.90.1-1'), @('ucrt-gcc-libs', 'gcc', '16.3.0-1'), @('ucrt-gcc', 'gcc', '16.3.0-1'), @('ucrt-python', 'python', '3.14-1'))) {
+        $entry = Join-Path $msysRoot "var/lib/pacman/local/$($package[0])-$($package[2])"
+        [void][IO.Directory]::CreateDirectory($entry)
+        [IO.File]::WriteAllText((Join-Path $entry 'desc'), "%NAME%`n$($package[0])`n`n%VERSION%`n$($package[2])`n`n%BASE%`n$($package[1])`n")
+    }
+    $shipped = Join-Path $root 'shipped'
+    [void][IO.Directory]::CreateDirectory($shipped)
+    [IO.File]::WriteAllText((Join-Path $shipped 'build-source-packages.txt'), "gcc 16.2.0-7`nglib2 2.90.1-1`npixman 0.46.4-3`n")
+    $drift = @(Get-WindowsQemuLibraryDrift $shipped $msysRoot)
+    if ($drift.Count -ne 1 -or $drift[0] -cne 'gcc 16.2.0-7 -> 16.3.0-1' -or @(Get-WindowsQemuLibraryDrift $shipped '').Count) {
+        throw "Unexpected MSYS2 library differences: $($drift -join '; ')"
+    }
+
     # Host archives are compressed on demand, so their bytes can change. The
     # virglrenderer pin names a commit and the digest of the tar Git makes of it.
     $pins = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../packaging/windows/dependencies.json') -Raw | ConvertFrom-Json

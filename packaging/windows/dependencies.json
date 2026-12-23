@@ -114,6 +114,7 @@
     "source": "https://repo.msys2.org/mingw/sources/mingw-w64-SDL2-2.32.10-1.src.tar.zst",
     "license": "Zlib"
   },
+  "msys2RuntimeRevision": 1,
   "qemuPythonWheels": [
     {
       "name": "pip",

@@ -111,7 +111,7 @@ curl -LO https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-SDL2-2.32.10-
 pacman -U mingw-w64-ucrt-x86_64-SDL2-2.32.10-1-any.pkg.tar.zst
 ```
 
-MSYS2 的 `mingw-w64-ucrt-x86_64-SDL2` 现在由 sdl2-compat 提供，它在运行时加载 SDL3.dll，QEMU 的运行时目录不会带上它。所以 SDL2 用 [dependencies.json](../packaging/windows/dependencies.json) 里 `msys2SDL2` 固定的 2.32.10 包，SHA-256 也记在那里；装着 sdl2-compat 时，QEMU 构建在配置前停止。
+MSYS2 的 `mingw-w64-ucrt-x86_64-SDL2` 现在由 sdl2-compat 提供，它在运行时加载 SDL3.dll，QEMU 的运行时目录不会带上它。所以 SDL2 用 [dependencies.json](../packaging/windows/dependencies.json) 里 `msys2SDL2` 固定的 2.32.10 包，SHA-256 也记在那里；装着 sdl2-compat 或其他版本的 SDL2 时，QEMU 构建在配置前停止。
 
 仓库中的 Lima 模板包含 Git 符号链接。Windows 上的 Git 未启用 `core.symlinks`，或当前账户不能创建符号链接时，这些条目会检出为只含目标路径的文本文件，例如 `third_party/lima/pkg/cidata/cloud-config.yaml` 只有一行 `cidata.TEMPLATE.d/user-data`。构建开始时会逐项核对，条目未还原时在编译 QEMU 之前停止。可以启用 Windows 开发者模式后用 `git clone -c core.symlinks=true` 重新克隆；受管电脑无法启用时，在仓库根目录运行 `.\scripts\link-windows.ps1`，脚本以普通用户权限创建文件硬链接和目录联接。exFAT、FAT32 等分区不支持硬链接，脚本会复制文件，并在构建前核对内容。目录联接仍需支持它的文件系统，构建自检也仍需把 `RUNNER_TEMP` 指向 NTFS 分区。还原后 `git status` 会把这些文件列为已修改。拉取或切换分支时若 Git 提示它们有本地修改，先运行 `.\scripts\link-windows.ps1 -Undo`，完成后再运行一次 `.\scripts\link-windows.ps1`。链接目标被 Git 替换后，旧硬链接和副本不会跟随更新，构建检查会提示重新运行脚本。还原和撤销时，若普通文件含有本地编辑或旧模板内容，脚本会先在 Git 目录的 `cage-link-backups` 下保留副本，并打印备份路径。已有符号链接或目录联接指向其他位置时，脚本会停下并显示路径；手动移开该链接后可再运行同一命令。
 回到普通用户的 PowerShell 7，从仓库根目录构建。按实际安装位置设置 `CAGE_MSYS2_ROOT`。
@@ -140,7 +140,7 @@ $frontend = & "$bin\gcc.exe" "-B$bin/" -print-prog-name=cc1
 
 `0xC0000135` 表示 Windows 加载程序时缺少 DLL，具体依赖仍需核查。若得到 `0x00000000`，该编译前端可以启动，继续检查原命令的汇编和链接步骤。[#1344](https://github.com/Lee-xeo/Claude-Cage/issues/1344)
 
-依赖默认缓存到 `_output/windows-deps`，可给构建和打包命令传入相同的 `-DependencyCache` 复用缓存。QEMU 按源码、构建脚本和 `CC`/`CXX` 分目录缓存。完整运行时通过加载及哈希校验后才写入缓存，失败后可以直接重试。云部署包的 Linux Mihomo 归档缓存在 `_output/linux-deps`，下载完成并通过 SHA-256 校验后才写入缓存。也可先运行 `.\scripts\fetch-windows-dependencies.ps1` 预取。若公司网络要求代理，在当前构建会话按需设置 `HTTPS_PROXY`、`HTTP_PROXY` 和获准使用的 `GOPROXY`，再重试 NuGet、Go 或构建依赖下载。保留原有证书与哈希校验。
+依赖默认缓存到 `_output/windows-deps`，可给构建和打包命令传入相同的 `-DependencyCache` 复用缓存。QEMU 按源码、补丁、构建脚本、固定的 SDL2 包、`msys2RuntimeRevision` 和 `CC`/`CXX` 分目录缓存。运行时带上的其他 MSYS2 库保持编译时的版本，与当前安装的版本不同时构建会给出警告；要换成当前安装的版本，把 [dependencies.json](../packaging/windows/dependencies.json) 里的 `msys2RuntimeRevision` 加一后重新构建。完整运行时通过加载及哈希校验后才写入缓存，失败后可以直接重试。云部署包的 Linux Mihomo 归档缓存在 `_output/linux-deps`，下载完成并通过 SHA-256 校验后才写入缓存。也可先运行 `.\scripts\fetch-windows-dependencies.ps1` 预取。若公司网络要求代理，在当前构建会话按需设置 `HTTPS_PROXY`、`HTTP_PROXY` 和获准使用的 `GOPROXY`，再重试 NuGet、Go 或构建依赖下载。保留原有证书与哈希校验。
 
 NuGet 报 `Central Directory corrupt` 或 `Received an unexpected EOF or 0 bytes from the transport stream` 时，检查代理是否截断了运行时包的下载。已完成的 QEMU、前端和 NuGet 全局包缓存可以保留。从官方来源下载完整的同版本 `.nupkg`，与 NuGet 官方目录记录的 `packageHash` 核对一致后放入本地目录，再保留 `--locked-mode` 重试还原。命令行同时指定官方源和本地目录时，把 HTTPS 源写在前面，例如 `dotnet restore .\desktop\windows\Cage.Windows.csproj --locked-mode -r win-x64 -p:Configuration=Release --source https://api.nuget.org/v3/index.json --source C:\CageNuGetFeed`；本地目录在前时，部分 SDK 会把后面的地址当作文件路径并报 `NU1301`。也可通过 `NuGet.Config` 配置本地包源。
 
