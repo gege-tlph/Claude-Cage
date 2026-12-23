@@ -158,6 +158,66 @@ func TestDeleteAllRemovesSessionsAndOldEnvironments(t *testing.T) {
 	}
 }
 
+// An installation that did not finish goes too, its virtual machine stopped
+// first; the finished base template and the downloads stay. Kept, a broken
+// one would be resumed by every later installation.
+func TestDeleteAllRemovesTheUnfinishedBase(t *testing.T) {
+	setup := func(t *testing.T) (*Server, string) {
+		s, _ := accountResetServer(t)
+		building := filepath.Join(s.deviceResetLimaHome(), baseBuildInstance)
+		writeFileForTest(t, filepath.Join(building, "lima.yaml"), "vmType: qemu\n")
+		writeFileForTest(t, filepath.Join(building, "disk"), "half a system")
+		writeFileForTest(t, filepath.Join(s.deviceResetLimaHome(), "base", "disk"), "a system")
+		return s, building
+	}
+	t.Run("stopped", func(t *testing.T) {
+		s, building := setup(t)
+		calls := fakeStopCage(t, s, false)
+		if err := deleteAllForTest(t, s); err != nil {
+			t.Fatal(err)
+		}
+		if pathExists(building) || readFileForTest(t, filepath.Join(filepath.Dir(building), "base", "disk")) != "a system" {
+			t.Fatal("the unfinished base stayed, or the finished one went")
+		}
+		if got := readStopCalls(t, calls); len(got) != 0 {
+			t.Fatalf("stopped what does not run: %q", got)
+		}
+	})
+	t.Run("running", func(t *testing.T) {
+		s, building := setup(t)
+		calls := fakeStopCage(t, s, false)
+		writeBaseBuildRecord(t, s, liveUntrackedRecord())
+		if err := deleteAllForTest(t, s); err != nil {
+			t.Fatal(err)
+		}
+		if got := readStopCalls(t, calls); len(got) != 1 || got[0] != "stop --keep-proxy base-building" || pathExists(building) {
+			t.Fatalf("stops %q, folder still there: %v", got, pathExists(building))
+		}
+	})
+	t.Run("does not stop", func(t *testing.T) {
+		s, building := setup(t)
+		fakeStopCage(t, s, true)
+		writeBaseBuildRecord(t, s, liveUntrackedRecord())
+		if err := deleteAllForTest(t, s); err == nil {
+			t.Fatal("deleted beside a running virtual machine")
+		}
+		if wipe := s.loadAccountWipe(); wipe == nil || wipe.DataDone || !pathExists(filepath.Join(building, "disk")) {
+			t.Fatalf("record %+v, or the disk of a running machine went", wipe)
+		}
+	})
+	t.Run("unreadable record", func(t *testing.T) {
+		s, building := setup(t)
+		calls := fakeStopCage(t, s, false)
+		writeBaseBuildRecord(t, s, map[string]any{"pid": 0})
+		if err := deleteAllForTest(t, s); err != nil {
+			t.Fatal(err)
+		}
+		if got := readStopCalls(t, calls); len(got) != 1 || pathExists(building) {
+			t.Fatalf("stops %q, folder still there: %v", got, pathExists(building))
+		}
+	})
+}
+
 // An old environment that cannot be deleted fails the job and stays owed; the
 // rest goes, and deleting again finishes.
 func TestDeleteAllGoesOnWithWhatIsLeft(t *testing.T) {

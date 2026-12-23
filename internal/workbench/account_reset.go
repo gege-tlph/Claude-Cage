@@ -792,8 +792,9 @@ func (s *Server) deleteAccount(ctx context.Context, scope string) error {
 // records (removeSessionRecords), the old environments kept aside
 // (removeDeviceArchives, removeSetAsideGuests) and the copies of the storage
 // moves and resets kept (cage.RemoveKeptStorage); the user's own project
-// folders, the downloaded setup files (the image cache and the base
-// template) and the logs stay.
+// folders, the downloaded setup files (the image cache and the finished base
+// template) and the logs stay. An unfinished base template goes: it is no
+// download, and only the next installation would use it, broken or not.
 var accountDataFiles = []string{
 	"projects.json", "claude-accounts.json", "token-usage.json", "favorites.json",
 	"host-cli-account.json", accountDisplaysFile, "codex-desktop-projects.json", "network-intent.json",
@@ -841,6 +842,9 @@ func (s *Server) removeAccountData() error {
 	// still runs, so a limited account's place is free again (audit 12-12
 	// I4). Best effort: the data goes either way.
 	s.ferrySignOutQuietly(s.operationContext())
+	if err := s.stopUnfinishedBase(); err != nil {
+		return err
+	}
 	if err := s.stopEnvironment(); err != nil {
 		return err
 	}
@@ -862,6 +866,8 @@ func (s *Server) removeAccountData() error {
 				}
 			}
 		}
+		// An installation that did not finish: the next one would resume it.
+		failures = append(failures, host.RemoveAllWritable(filepath.Join(limaHome, baseBuildInstance)))
 	}
 	failures = append(failures,
 		s.removeDeviceArchives(s.operationContext(), every),
@@ -923,6 +929,24 @@ func (s *Server) removeAccountData() error {
 		return usererror.Fail("删除全部数据", "原因是容器环境需在容器工具中删除，其余数据已经删除", "在容器工具中删除该容器", nil)
 	}
 	return storageLeft(left, true)
+}
+
+// stopUnfinishedBase stops the virtual machine of an installation that did not
+// finish, before its folder goes. A running record that cannot be read does
+// not say whether it runs, and must not keep the data from being deleted for
+// good: the stop asks Lima instead.
+func (s *Server) stopUnfinishedBase() error {
+	if containerenv.Configured(s.profile) {
+		return nil
+	}
+	err := s.stopBaseBuild(s.operationContext())
+	if !errors.Is(err, cage.ErrInstanceRecordInvalid) {
+		return err
+	}
+	if !pathExists(filepath.Join(s.deviceResetLimaHome(), baseBuildInstance, "lima.yaml")) {
+		return nil
+	}
+	return s.runCageContext(s.operationContext(), "stop", "--keep-proxy", baseBuildInstance)
 }
 
 // storageLeft names the folders with an old copy of the storage that a
