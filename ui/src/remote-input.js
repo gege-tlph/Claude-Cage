@@ -4,6 +4,7 @@ import { translate } from "./message-catalog.mjs";
 import { shortcutKey } from "./platform.mjs";
 import { caretPollDelay, caretPollFast, caretFreshFor } from "./caret-poll.mjs";
 import { pasteNotice } from "./paste-notice.mjs";
+import { handOnScreen } from "./guest-hand.mjs";
 import {
   readClipboardContent,
   transferFiles,
@@ -497,6 +498,9 @@ export function installRemoteInput(
     acted();
     setTimeout(() => void syncCaret(), 50);
   });
+  // The release of a button, also beside the screen: noVNC, which holds the
+  // mouse from the press on, passes it to its canvas.
+  on(container, "mouseup", () => handOnScreen(), true);
   // Scrolling moves the caret without moving focus.
   on(container, "wheel", event => {
     if (event.altKey) restoreKeys();
@@ -570,6 +574,7 @@ export function installRemoteInput(
   };
   const copy = (key = "c") => {
     if (disposed || !isActive()) return;
+    handOnScreen();
     flushText();
     copyRequested = true;
     clearTimeout(copyTimer);

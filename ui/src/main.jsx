@@ -42,6 +42,7 @@ import {
 import { api, followConnection, normalizeURL, native, nativeAvailable } from "./api";
 import { clientKeyboard, clientStorageKey, getClientContext, isRemoteClient, runtimeURL, runtimeSocketURL } from "./client-context.mjs";
 import { clipboardMemory, shareClipboard } from "./shared-clipboard.mjs";
+import { copiedByHand } from "./guest-hand.mjs";
 import { ProductName } from "./product-name.jsx";
 import { RemoteView, TerminalView, Modal, terminalAccountRequest } from "./views";
 import { usePasswordVault } from "./password-vault";
@@ -172,7 +173,7 @@ import { SidebarToggle } from "./sidebar-toggle";
 import { keepAttention, markAttention, strongestAttention } from "./session-attention.mjs";
 import { stopAndExit } from "./quit";
 import { oneRead } from "./one-read.mjs";
-import { atMost } from "./press-once.mjs";
+import { atMost, SILENCE_MS } from "./press-once.mjs";
 import { stepFailure } from "./error-message.mjs";
 import { usePress } from "./use-press.js";
 import { NewTerminalAt, NewTerminalIcon, PressIcon } from "./press-icon.jsx";
@@ -318,7 +319,7 @@ function App() {
   // The mask closes an open Desktop rename box (renameUnderMask).
   useEffect(() => { setRename((current) => renameUnderMask(current, privacyMask)); }, [privacyMask]);
   const shownRename = renameUnderMask(rename, privacyMask);
-  const { card: notice, spoken, notify: setToast, leave: leaveNotice, close: closeNotice } = useNotices();
+  const { card: notice, turn: noticeTurn, spoken, notify: setToast, leave: leaveNotice, close: closeNotice } = useNotices();
   const toast = spoken.text, toastCount = spoken.count;
   // The state keeps the chosen width. A narrow window only limits
   // what is shown, so the choice comes back when the window grows again.
@@ -675,6 +676,21 @@ function App() {
   const readStatus = () => atMost(refreshStatus.current?.(), 5000);
   const pausePress = usePress(), stopPress = usePress(), restartPress = usePress(),
     terminalPress = usePress(), claudeWebPress = usePress();
+  // For a request that nothing answered (press-once.mjs): it may still be
+  // carried out, and the status read now shows how far it got.
+  const silent = (name, say = (text) => notify(text, "error")) => () => {
+    void refreshStatus.current?.();
+    return say(tr("{0}：后台 {1} 秒没有回答，操作可能仍在进行", tr(name), SILENCE_MS / 1000));
+  };
+  // What 网络与隔离检查 asked for and did not get is said in the window that is
+  // open then, and as a notice when none is.
+  const [safetyError, setSafetyError] = useState("");
+  const sayOnSafety = (text) => {
+    if (!notificationViewRef.current.safetyOpen) return notify(text, "error");
+    setSafetyError(text);
+    return () => setSafetyError((current) => current === text ? "" : current);
+  };
+  useEffect(() => { if (!safetyOpen) setSafetyError(""); }, [safetyOpen]);
   // Ferry signed this computer out of an account limited to some computers
   // (internal/workbench/ferry_revoke.go): said once, wherever the user is.
   const ferryRevoked = Number(status?.ferry_revoked) || 0;
@@ -849,7 +865,7 @@ function App() {
   // 恢复外网, one action for the home card, the status bar's popup, an
   // address opened in the browser and 网络与隔离检查 (network-resume.js).
   const networkResume = useNetworkResume({ status, network: readNetwork,
-    confirm: (question) => confirm(question), refresh: readStatus });
+    confirm: (question) => confirm(question), refresh: readStatus, onSilence: (name, say) => silent(name, say)() });
   const resuming = networkResume.phase === "busy";
   const network = checkedNetwork(readNetwork, resuming);
   const pausedSince = usePausedTime(network.pausedAt, settings?.clock_12_hour);
@@ -973,9 +989,9 @@ function App() {
     if (!workbenchClipboardEnabled({ ready: liveReady, native: nativeAvailable(), viewingAccountDesktop, viewingDesktopApp: appPageOpen })) return;
     const clipboard = shareClipboard({
       connect: () => new WebSocket(runtimeSocketURL("/clipboard")), native,
-      // A copy that nobody pressed for, by a program in the terminal in use, is
-      // shown: only the card tells of it.
-      onStatus: (text, tone) => setToast(text, tone === "quiet" && document.activeElement?.closest(".terminal-view") ? "success" : tone),
+      onStatus: setToast,
+      // In a terminal in use, what copies is a program: always shown.
+      byHand: () => copiedByHand() && !document.activeElement?.closest(".terminal-view"),
       setActive: active => { window.cageSharedClipboardActive = active; },
       memory: clipboardMemory(runtimeSocketURL("/clipboard")),
       isVisible: () => windowVisibleRef.current,
@@ -1052,7 +1068,11 @@ function App() {
     if (restartPress.pressed() || !(await confirm(restartDialog(pending, tr)))) return;
     await sendRestart("pending");
   };
-  const sendRestart = (from) => restartPress.run(async () => { if (await action("/environment/restart", {}, "重启环境失败，原因是{0}")) await readStatus(); }, from);
+  const sendRestart = (from) => restartPress.run(async (answered) => {
+    const job = await action("/environment/restart", {}, "重启环境失败，原因是{0}");
+    answered();
+    if (job) await readStatus();
+  }, from, silent("重启环境"));
   // 放弃修改: the saved settings go back to what the environment runs with.
   const discardRestart = async () => {
     try {
@@ -1309,9 +1329,11 @@ function App() {
     return result;
   };
   const newPage = () => openBrowserPage();
-  const openClaudeWeb = () => claudeWebPress.run(async () => {
-    if (await openBrowserPage("https://claude.ai/", undefined, "打开 claude.ai 失败，原因是{0}")) await readStatus();
-  });
+  const openClaudeWeb = () => claudeWebPress.run(async (answered) => {
+    const tab = await openBrowserPage("https://claude.ai/", undefined, "打开 claude.ai 失败，原因是{0}");
+    answered();
+    if (tab) await readStatus();
+  }, "", silent("打开 claude.ai"));
   const showBrowserResult = result => {
     if (!result?.id) return;
     browserDismissed.current = false;
@@ -1393,7 +1415,7 @@ function App() {
       ...(accountId && { claude_account_id: accountId }),
       ...(autoHandoff !== undefined && { auto_handoff: autoHandoff }),
       ...(kind === "claude" && typeof worktree === "string" && { worktree }),
-    }), location).finally(done);
+    }), location, silent("新建终端")).finally(done);
     if (!result) return;
     const waits = here();
     showTerminal(result, split, waits);
@@ -1956,17 +1978,23 @@ function App() {
     await action("/browser/navigate", { id, url });
     remote.current?.focus();
   };
-  // A failed pause says why where it was asked for, while that is open.
-  const pauseNetwork = () => pausePress.run(async () => {
-    try {
-      await api("/safety/close", {});
-      await readStatus();
-    } catch (error) {
-      const message = stepFailure("暂停外网失败，原因是{0}", "/safety/close", error.message, tr);
-      if (notificationViewRef.current.safetyOpen) throw new Error(message, { cause: error });
-      notify(message, "error");
-    }
-  });
+  // The two buttons of 网络与隔离检查.
+  const pauseNetwork = () => {
+    setSafetyError("");
+    return pausePress.run(async (answered) => {
+      try {
+        await api("/safety/close", {});
+        answered();
+        await readStatus();
+      } catch (error) {
+        sayOnSafety(stepFailure("暂停外网失败，原因是{0}", "/safety/close", error.message, tr));
+      }
+    }, "", silent("暂停外网", sayOnSafety));
+  };
+  const checkNetwork = () => {
+    setSafetyError("");
+    return networkResume.run({ say: sayOnSafety }).catch((error) => { sayOnSafety(error.message); });
+  };
   const stop = async () => {
     if (stopPress.pressed()) return undefined;
     if (
@@ -1977,7 +2005,11 @@ function App() {
       }))
     )
       return TOOL_CANCELED;
-    await stopPress.run(async () => { if (await action("/stop", {}, "停止环境失败，原因是{0}")) await readStatus(); });
+    await stopPress.run(async (answered) => {
+      const job = await action("/stop", {}, "停止环境失败，原因是{0}");
+      answered();
+      if (job) await readStatus();
+    }, "", silent("停止环境"));
   };
   // Starting as the main button does: with the chosen system while it is not
   // yet installed.
@@ -3221,7 +3253,7 @@ function App() {
       {appDataMenu && <AppDataMenu anchor={appDataMenu.anchor} plugin={appDataMenu.page.plugin} app={appDataMenu.page.app}
         title={appDataMenu.page.title} running={Boolean(appsRunning.running[`${appDataMenu.page.plugin}/${appDataMenu.page.app.id}`])}
         onClose={() => setAppDataMenu(null)} onConfirm={confirm} onNotify={notify} />}
-      {notice && <Notice card={notice} onLeave={leaveNotice} onClose={closeNotice} />}
+      {notice && <Notice key={noticeTurn} card={notice} onLeave={leaveNotice} onClose={closeNotice} />}
       {(quitting || quitDialog) && createPortal(
         // At the end of the page: never inert with it, and the last dialog
         // there. As a browser dialog, the question takes Ctrl+W and no other
@@ -4184,10 +4216,11 @@ function App() {
           resumePhase={networkResume.phase}
           pausedNote={pausedSince.note}
           clock12Hour={settings?.clock_12_hour}
-          onCheck={networkResume.run}
+          onCheck={checkNetwork}
           checkSending={networkResume.sending}
           onPause={pauseNetwork}
           pausing={pausePress.phase === "busy"}
+          failed={safetyError}
         />
       )}
       {dialogs}

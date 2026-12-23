@@ -367,7 +367,7 @@ try {
   await back();
   revokeAtAutoLaunch = true;
   await launchClaude(undefined, false, "auto");
-  await page.getByText("没有可用 Claude 账号", { exact: true }).waitFor();
+  await page.getByText("新建终端失败，原因是没有可用 Claude 账号", { exact: true }).waitFor();
   assert.equal(await page.getByRole("tab", { name: /^终端 / }).count(), 1);
   await launchClaude("one", true, "one", "topic-a");
   await page.getByRole("tab", { name: "终端 4 · 工作", exact: true }).waitFor();

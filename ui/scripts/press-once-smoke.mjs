@@ -3,6 +3,7 @@
 // time. A second press sends nothing, the button turns after 400 ms, the
 // status is read as soon as the answer is there, a failure gives the button
 // back and says why, and a new terminal takes nobody away from another page.
+// After 60 s without an answer the button is given back as well.
 // CAGE_SHOTS=<folder> saves screenshots there (CAGE_SHOTS_THEME, _LANGUAGE,
 // _WIDTH); ONLY=<text> runs the cases whose name holds it.
 import assert from "node:assert/strict";
@@ -33,8 +34,10 @@ function backend(state) {
       gate("closed", "已手动暂停外网；离线终端和文件仍可使用");
       return { json: { paused: true } };
     },
-    async "/safety/check"(took) {
+    // Refused as jobs_http.go launchReply does, during another operation.
+    async "/safety/check"(took, fails) {
       await took;
+      if (fails) return { status: 409, contentType: "text/plain; charset=utf-8", body: fails + "\n" };
       gate("checking");
       return { json: job("safety", "正在检查代理出口和环境隔离…", "检查网络") };
     },
@@ -69,13 +72,16 @@ const failures = [];
 async function run(name, options, scenario) {
   if (process.env.ONLY && !name.includes(process.env.ONLY)) return;
   // delay[path]: how long that request takes. fails[path]: its error, once.
-  const delay = {}, fails = {}, answered = {}, reads = [];
+  // held[path]: the next one is not answered until held[path].answer().
+  const delay = {}, fails = {}, held = {}, answered = {}, reads = [];
+  const hold = (path) => { let answer; held[path] = Object.assign(new Promise((resolve) => { answer = resolve; }), { answer }); return held[path]; };
   const fixture = await createWorkbench({
     viewport: { width, height: 780 },
     clientContext: { mode: "local", connection_id: "local", client_platform: "windows", server_platform: "windows", connection: { state: "disconnected" } },
     async beforeNavigate(page, state) {
       page.setDefaultTimeout(8000);
       await page.emulateMedia({ colorScheme: theme });
+      if (options.clock) await page.clock.install();
       if (lang !== "zh-CN") state.language = { language: lang, active: lang, system: "zh-CN" };
       Object.assign(state.status, { ready: true, vm_running: true, network_open: true, safety: { exit_ip: "203.0.113.24", gate: { mode: "open", until: later() } } });
       state.terminals = [{ id: "one", title: "终端 1", workspace, kind: "shell" }];
@@ -92,11 +98,12 @@ async function run(name, options, scenario) {
         }
         if (request.method() !== "POST" || !answers[path]) return route.fallback();
         state.requests.push({ path, method: "POST", body: request.postDataJSON() });
-        const failure = fails[path];
+        const failure = fails[path], silent = held[path];
         delete fails[path];
-        const reply = await answers[path](wait(delay[path] || 0), failure, request.postDataJSON());
+        delete held[path];
+        const reply = await answers[path](silent || wait(delay[path] || 0), failure, request.postDataJSON());
         answered[path] = Date.now();
-        return route.fulfill(reply);
+        return route.fulfill(reply).catch(() => {});
       });
     },
   });
@@ -112,11 +119,23 @@ async function run(name, options, scenario) {
     const late = Date.now() - answered[path];
     assert.ok(late < ms, `${path}: on screen ${late} ms after its answer`);
   };
-  const shot = (label) => shots && page.screenshot({ path: `${shots}/acts-press-${label}-${lang === "en" ? "en" : "zh"}-${theme}-${width}.png` });
+  // Once what came has faded in.
+  const shot = async (label) => { if (!shots) return; await wait(350); await page.screenshot({ path: `${shots}/acts-press-${label}-${lang === "en" ? "en" : "zh"}-${theme}-${width}.png` }); };
   try {
     await page.locator(".status-network").waitFor();
     await page.locator(".startup-splash").waitFor({ state: "detached" });
-    await scenario({ ...fixture, delay, fails, answered, reads, sent, press, ring, soon, shot });
+    // Nothing has answered for 60 s: said, the status read at once.
+    const silence = async (says) => {
+      await wait(300);
+      const before = reads.length;
+      await page.clock.fastForward(57_000);
+      await wait(100);
+      assert.equal(await says().count(), 0, "said before the 60 s were over");
+      await page.clock.fastForward(3000);
+      await says().waitFor({ timeout: 1000 });
+      while (reads.length === before) await wait(10);
+    };
+    await scenario({ ...fixture, delay, fails, hold, silence, answered, reads, sent, press, ring, soon, shot });
     assert.deepEqual(errors, []);
     console.log("PASS: " + name);
   } catch (error) {
@@ -206,6 +225,110 @@ await run("暂停外网 that fails says why there, and can be pressed again", {}
   await dialog.waitFor({ state: "detached" });
   await page.locator('.notice[data-state="fail"]', { hasText: lang === "en" ? "Couldn't pause internet access: " : "暂停外网失败，原因是" }).waitFor();
   assert.equal(sent("/safety/close"), 2);
+});
+
+const refusal = "无法保存网络暂停状态，请解决配置写入问题后重试：Access is denied.", busy = "另一个操作仍在进行，请稍候";
+await run("closed and opened again, 网络与隔离检查 says why the pause failed", {}, async ({ page, delay, fails, press, shot }) => {
+  let dialog = await panel(page);
+  const again = async () => { await page.keyboard.press("Escape"); await dialog.waitFor({ state: "detached" }); dialog = await panel(page); };
+  const failed = lang === "en" ? /^Couldn't pause internet access: / : /^暂停外网失败，原因是无法保存网络暂停状态/;
+  delay["/safety/close"] = 1500;
+  fails["/safety/close"] = refusal;
+  await press(dialog.locator("footer button", { hasText: tr("暂停外网") }).first());
+  await again();
+  await dialog.locator(".error-message", { hasText: failed }).waitFor();
+  assert.equal(await page.locator(".notice").count(), 0, "said twice");
+  await shot("pause-failed-reopened");
+  // Read once: another window does not open with it.
+  await again();
+  await wait(200);
+  assert.equal(await dialog.locator(".error-message").count(), 0);
+});
+
+for (const [name, prepare] of [
+  ["暂停外网并重检", null],
+  ["恢复外网", (state) => Object.assign(state.status, { network_paused: true, network_paused_at: new Date().toISOString(), safety: { gate: { mode: "closed", reason: "已手动暂停外网；离线终端和文件仍可使用", until: new Date().toISOString() } } })],
+  ["重新检测", (state) => Object.assign(state.status, { network_open: false, safety: { gate: { mode: "closed", reason: "尚未完成检查", until: new Date().toISOString() } } })],
+]) await run(`${name} that is refused names the step`, { prepare }, async ({ page, delay, fails, press, shot }) => {
+  const failed = { 暂停外网并重检: "Couldn't pause internet access and recheck: ", 恢复外网: "Couldn't resume internet access: ", 重新检测: "Couldn't recheck: " }[name];
+  const reason = { hasText: lang === "en" ? failed : `${name}失败，原因是${busy}` };
+  fails["/safety/check"] = busy;
+  if (name === "恢复外网") {
+    await press(page.locator(".home-paused").getByRole("button", { name: tr(name), exact: true }));
+    await page.locator('.notice[data-state="fail"]', reason).waitFor();
+    await page.locator(".notice button").last().click();
+    fails["/safety/check"] = busy;
+  }
+  const dialog = await panel(page), main = dialog.locator("footer .primary");
+  assert.equal(await main.innerText(), tr(name));
+  await press(main);
+  await dialog.locator(".error-message", reason).waitFor();
+  assert.equal(await page.locator(".notice").count(), 0, "said twice");
+  await shot(`refused-${["暂停外网并重检", "恢复外网", "重新检测"].indexOf(name)}`);
+  // Closed before the answer, it is not lost.
+  delay["/safety/check"] = 700;
+  fails["/safety/check"] = busy;
+  await press(main);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await page.locator('.notice[data-state="fail"]', reason).waitFor();
+});
+
+const silent = (name) => lang === "en" ? `${tr(name)}: no answer from the backend for 60 seconds; it may still be in progress` : `${name}：后台 60 秒没有回答，操作可能仍在进行`;
+await run("暂停外网 without an answer: 60 s, then it can be pressed again", { clock: true }, async ({ page, hold, silence, sent, press, ring, shot }) => {
+  const dialog = await panel(page), button = dialog.locator("footer button", { hasText: tr("暂停外网") }).first();
+  const first = hold("/safety/close");
+  await press(button);
+  await ring(button).waitFor();
+  const said = () => dialog.locator(".error-message", { hasText: silent("暂停外网") });
+  await silence(said);
+  assert.equal(await page.locator(".notice").count(), 0, "said twice");
+  assert.equal(await ring(button).count(), 0, "it still turns");
+  await shot("silent-pause");
+  // A second one, and the first one's answer meanwhile: it counts.
+  hold("/safety/close");
+  await press(button);
+  await said().waitFor({ state: "detached" });
+  assert.equal(sent("/safety/close"), 2);
+  await ring(button).waitFor();
+  first.answer();
+  await dialog.getByRole("heading", { name: tr("外网已暂停") }).waitFor();
+});
+
+await run("停止环境 without an answer", { clock: true }, async ({ page, hold, silence, sent, press, ring, shot }) => {
+  const button = page.locator(".status-bar button", { hasText: tr("停止环境") }).last();
+  const ask = async () => { await press(button); await page.getByRole("dialog").getByRole("button", { name: tr("停止环境"), exact: true }).click(); };
+  const first = hold("/stop");
+  await ask();
+  await ring(button).waitFor();
+  const said = () => page.locator('.notice[data-state="fail"]', { hasText: silent("停止环境") });
+  await silence(said);
+  await shot("silent-stop");
+  assert.equal(await ring(button).count(), 0);
+  // It can be asked for again; answered late, it stops all the same.
+  await press(button);
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Escape");
+  first.answer();
+  await page.waitForFunction(() => [...document.querySelectorAll(".status-bar button")].at(-1).disabled);
+  await said().waitFor({ state: "detached", timeout: 2000 });
+  assert.equal(sent("/stop"), 1);
+});
+
+await run("立即重启 without an answer", { clock: true, prepare: (state) => { state.status.restart_pending = ["memory"]; } }, async ({ page, hold, silence, press, ring }) => {
+  const button = page.locator(".status-restart-pending");
+  const ask = async () => { await press(button); await page.locator(".status-restart-menu button").first().click(); };
+  const first = hold("/environment/restart");
+  await ask();
+  await page.getByRole("dialog").locator("footer .primary").click();
+  await ring(button).waitFor();
+  await silence(() => page.locator('.notice[data-state="fail"]', { hasText: silent("重启环境") }));
+  assert.equal(await ring(button).count(), 0);
+  await ask();
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Escape");
+  first.answer();
+  await page.waitForFunction(() => document.querySelector(".status-restart-pending")?.disabled !== false);
 });
 
 await run("停止环境: one question, one request, read at once", {}, async ({ page, state, delay, sent, press, ring, soon, shot }) => {
@@ -301,6 +424,48 @@ await run("新建终端 that fails gives the button back and says why", {}, asyn
   await plain(page).click();
   await page.locator(".terminal-lane:not([hidden]) .current-title", { hasText: "终端 2" }).waitFor();
   assert.equal(sent("/terminals"), 2);
+});
+
+await run("新建终端 without an answer: another can be made, and the late one shows", { clock: true }, async ({ page, hold, silence, sent, press, ring, shot }) => {
+  const button = page.locator('[data-terminal-location="start"]');
+  const first = hold("/terminals");
+  await press(button);
+  await plain(page).click();
+  await ring(button).waitFor();
+  const said = () => page.locator('.notice[data-state="fail"]', { hasText: silent("新建终端") });
+  await silence(said);
+  await shot("silent-terminal");
+  assert.equal(await ring(button).count(), 0);
+  await press(button);
+  await plain(page).waitFor();
+  await page.keyboard.press("Escape");
+  first.answer();
+  await page.locator(".terminal-lane:not([hidden]) .current-title", { hasText: "终端 2" }).waitFor();
+  await said().waitFor({ state: "detached", timeout: 2000 });
+  assert.equal(sent("/terminals"), 1);
+});
+
+await run("恢复外网 and claude.ai without an answer", { clock: true, prepare: (state) => Object.assign(state.status, { network_paused: true, network_paused_at: new Date().toISOString(), safety: { gate: { mode: "closed", until: new Date().toISOString() } } }) }, async ({ page, hold, silence, sent, press, ring }) => {
+  const web = page.locator(".sidebar-claude-shortcut");
+  hold("/browser/new");
+  await press(web);
+  await ring(web).waitFor();
+  await silence(() => page.locator('.notice[data-state="fail"]', { hasText: silent("打开 claude.ai") }));
+  assert.equal(await ring(web).count(), 0);
+  const row = page.locator(".home-paused"), resume = row.getByRole("button", { name: tr("恢复外网"), exact: true });
+  const first = hold("/safety/check");
+  await press(resume);
+  await row.locator("button[aria-busy]").waitFor();
+  await silence(() => page.locator('.notice[data-state="fail"]', { hasText: silent("恢复外网") }));
+  await resume.waitFor();
+  // Pressed again, and answered by both: one check, its state on the page.
+  const second = hold("/safety/check");
+  await press(resume);
+  await row.locator("button[aria-busy]").waitFor();
+  assert.equal(sent("/safety/check"), 2);
+  first.answer();
+  second.answer();
+  await page.locator(".status-network", { hasText: tr("正在检查") }).waitFor();
 });
 
 await run("claude.ai: three clicks, one page", {}, async ({ page, state, delay, sent, press, ring, shot }) => {
