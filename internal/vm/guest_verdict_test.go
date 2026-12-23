@@ -16,6 +16,23 @@ import (
 
 // An unfinished base is given up only for what the guest itself showed: not
 // for a stop, the host or the network.
+// The consoles of the Debian image with its end cut off, as QEMU recorded them:
+// with half of it there, and with all but the last twentieth.
+const (
+	cutImageConsole = "\x1b[2J\x1b[01;01H\x1b[=3hBdsDxe: loading Boot0001 \"UEFI Misc Device\" from PciRoot(0x0)/Pci(0x2,0x0)\r\n" +
+		"BdsDxe: starting Boot0001 \"UEFI Misc Device\" from PciRoot(0x0)/Pci(0x2,0x0)\r\n" +
+		"\x1b[02;25HGNU GRUB  version 2.12-9+deb13u2\n\r\n\r   Minimal BASH-like line editing is supported. For the first word, TAB   \n\r" +
+		"   lists possible command completions.\n\r\n\r\n\rgrub> "
+	cutInitrdConsole = "BdsDxe: starting Boot0001 \"UEFI Misc Device\" from PciRoot(0x0)/Pci(0x2,0x0)\r\n" +
+		"error: no suitable video mode found.\n\r\x1b[0m  Booting `Debian GNU/Linux'\n\r\n\rLoading Linux 6.12.95+deb13-cloud-amd64 ...\n\r" +
+		"Loading initial ramdisk ...\n\rEFI stub: ERROR: Failed to load initrd: 0x8000000000000001\r\nerror: image not loaded.\n\r\n\r" +
+		"  Failed to boot both default and fallback entries.\n\r\n\rPress any key to continue...\n\r"
+	// The whole image up to its kernel.
+	wholeImageConsole = "BdsDxe: starting Boot0001 \"UEFI Misc Device\" from PciRoot(0x0)/Pci(0x2,0x0)\r\n" +
+		"error: no suitable video mode found.\n\r\x1b[0m  Booting `Debian GNU/Linux'\n\r\n\rLoading Linux 6.12.95+deb13-cloud-amd64 ...\n\r" +
+		"Loading initial ramdisk ...\n\r[    0.000000] Linux version 6.12.95+deb13-cloud-amd64\r\n"
+)
+
 func TestGuestVerdict(t *testing.T) {
 	const (
 		firmware = "BdsDxe: failed to load Boot0001 \"UEFI Misc Device\" from PciRoot(0x0): Not Found\n"
@@ -46,6 +63,8 @@ func TestGuestVerdict(t *testing.T) {
 		{"the firmware finds nothing to boot", stalled, firmware + "BdsDxe: No bootable option or device was found.\n", "", "", ErrGuestNotBooted},
 		{"the firmware goes to its shell", stalled, shell, "", "", ErrGuestNotBooted},
 		{"the boot loader finds no files", stalled, firmware + "error: unknown filesystem.\nEntering rescue mode...\ngrub rescue> ", "", "", ErrGuestNotBooted},
+		{"half an image", stalled, cutImageConsole, "", "", ErrGuestNotBooted},
+		{"an image without its end", stalled, cutInitrdConsole, "", "", ErrGuestNotBooted},
 		{"the kernel finds no root", stalled, panicked, "", "", ErrGuestNotBooted},
 		{"the kernel panics and QEMU ends", exited, panicked, "", driverEnd, ErrGuestNotBooted},
 		{"the early userland finds no root", stalled, kernel + "Gave up waiting for root file system device.  Common problems:\n", "", "", ErrGuestNotBooted},

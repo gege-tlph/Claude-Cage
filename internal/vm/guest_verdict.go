@@ -102,11 +102,17 @@ func guestVerdict(err error, instanceDir string, start serialStart, since time.T
 // they found nothing to boot on any disk. The firmware goes to its own shell
 // only after every other entry failed, and names each entry in quotes. That a
 // single entry failed to load says little: the next one may be the system's.
+//
+// The Debian image cut off anywhere in its first half still holds GRUB, which
+// starts without its menu file and waits at its command line; cut off near its
+// end, it holds a kernel or initial RAM disk that does not load.
 var nothingToBoot = [][]byte{
 	[]byte("BdsDxe: No bootable option"),
 	[]byte(`"EFI Internal Shell"`),
 	[]byte("UEFI Interactive Shell"),
 	[]byte("grub rescue>"),
+	[]byte("Minimal BASH-like line editing is supported"),
+	[]byte("Failed to boot both default and fallback entries"),
 }
 
 // noRootFileSystem: the kernel or its early userland did not find the system
