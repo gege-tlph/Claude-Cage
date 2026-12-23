@@ -377,13 +377,16 @@ func forgetGPUFallback(dir string) error {
 // display whose driver holds QEMU in its set-up stops it before the guest
 // runs. When a start without a direct display stops there too, the modes
 // left out for it are cleared again (forgetGPUModes). The processor watch's
-// verdict, given once the firmware ran, never counts against the display. A start that
-// ended before its kernel does: QEMU that cannot set up OpenGL or SDL exits
-// at once. After the kernel, only QEMU ending by
-// itself does, for no cause of its own that its error output names (WHPX,
-// guest memory): a renderer that fails at the guest's first drawing, or a
-// GPU that resets, ends QEMU then. A start that failed otherwise after its
-// kernel (SSH, provisioning, a wait that ran out) was not the display's.
+// verdict, given once the firmware ran, never counts against the display.
+// Nor does a cause that the start names itself (startCause: WHPX, guest
+// memory), before its kernel or after it: no other display changes that. A
+// QEMU that crashed with blob memory is the exception, whatever it named:
+// WHPX ends it so when it cannot map the window of that memory, which no other
+// display has. Otherwise a start that ended before its kernel does: QEMU that
+// cannot set up OpenGL or SDL exits at once. After the kernel, only QEMU
+// ending by itself does: a renderer that fails at the guest's first drawing,
+// or a GPU that resets, ends QEMU then. A start that failed otherwise after
+// its kernel (SSH, provisioning, a wait that ran out) was not the display's.
 func gpuRetry(err error, used bool, end startEnd) bool {
 	if err == nil || !used {
 		return false
@@ -393,6 +396,9 @@ func gpuRetry(err error, used bool, end startEnd) bool {
 	}
 	if errors.Is(err, errHostCPUBoot) {
 		return false
+	}
+	if end.named {
+		return end.blobCrash
 	}
 	return !end.kernel || end.qemuEnded
 }

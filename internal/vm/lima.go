@@ -841,6 +841,9 @@ func pendingHostAgent(inst *limatype.Instance) error {
 	return nil
 }
 
+// startWithPaths is Lima's part of one boot, a variable for tests.
+var startWithPaths = instance.StartWithPaths
+
 func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 	share, err := l.prepare()
 	if err != nil {
@@ -934,7 +937,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			console := serialOffset(inst.Dir)
 			go watchHostCPUBoot(startCtx, cancel, inst.Dir, started, console, &kernel)
 			go watchFirmware(startCtx, cancel, inst, started, console, holdQEMU)
-			err := instance.StartWithPaths(startCtx, inst, false, progress, "", guestAgent)
+			err := startWithPaths(startCtx, inst, false, progress, "", guestAgent)
 			if err != nil {
 				switch cause := context.Cause(startCtx); {
 				case errors.Is(cause, errNoFirmware):
@@ -948,7 +951,8 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 				// The watch sees the kernel only while it watches the host's
 				// processor; the console shows it with either.
 				found := endOfStart(inst.Dir, console, started)
-				end = startEnd{kernel: end.kernel || found.kernel, qemuEnded: found.qemuEnded}
+				found.kernel = found.kernel || end.kernel
+				end = found
 			}
 			return started, end, err
 		}
@@ -1008,7 +1012,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		if err == nil || ctx.Err() != nil || !cpuchoice.HostCPUAttempted(inst.Dir, started) {
 			return failed(err, inst, started)
 		}
-		retry, keep := hostCPURetry(err, end.kernel, cacheDivideError(recentBootLog(filepath.Join(inst.Dir, filenames.SerialLog), started)))
+		retry, keep := hostCPURetry(err, end, cacheDivideError(recentBootLog(filepath.Join(inst.Dir, filenames.SerialLog), started)))
 		if !retry {
 			return failed(err, inst, started)
 		}
