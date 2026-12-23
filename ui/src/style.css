@@ -1195,6 +1195,8 @@ button.large {
 .modal.wide {
   width: min(760px, 100%);
 }
+/* The focus on the dialog itself (modal.jsx focusSelf) needs no ring. */
+.modal:focus { outline: none; }
 .modal-head {
   height: 58px;
   display: flex;

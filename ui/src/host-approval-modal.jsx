@@ -70,7 +70,7 @@ function DenyButton({ item, now, disabled, onDeny }) {
   const remaining = approvalRemainingSeconds(item, now);
   const label = timed ? tr("拒绝 · {0} 秒", remaining) : tr("拒绝");
   const widest = timed ? tr("拒绝 · {0} 秒", String(Math.max(remaining, Math.ceil(item.timeout_sec || 0))).replace(/\d/g, "0")) : label;
-  return <button type="button" className="host-approval-deny" disabled={disabled} onClick={onDeny} autoFocus>
+  return <button type="button" className="host-approval-deny" disabled={disabled} onClick={onDeny}>
     <span className="host-approval-deny-text" aria-hidden="true">{widest}</span>
     <span className="host-approval-deny-text">{label}</span>
   </button>;
@@ -154,6 +154,7 @@ export function HostApprovalModal({ item, waiting = 0, submitting = false, error
       aside={aside}
       onClose={submitting ? undefined : () => respond.current?.("deny")}
       scrimCloses={false}
+      focusSelf
       closeLabel="拒绝"
       footer={<>
         <DenyButton item={item} now={now} disabled={submitting} onDeny={() => onRespond("deny")} />
