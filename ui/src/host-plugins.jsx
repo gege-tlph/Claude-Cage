@@ -21,7 +21,7 @@ import { closedFailure, useClosedFailures } from "./closed-failures.js";
 import { DesktopRowStatus, rowState } from "./desktop-row-status";
 import { Fold } from "./fold";
 import { useListMotion } from "./list-motion.mjs";
-import { grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
+import { alwaysAsks, grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
 
 const permissions = {
   files: { title: "读写文件", text: "读取或修改这台电脑上的文件。", icon: FolderOpen },
@@ -1303,7 +1303,7 @@ function SettingsPage({ model, status, onConfirm }) {
         </div>
       </section>
       <ul className="plugin-facts">
-        <li><ShieldCheck size={18} /><div><strong>{tr("每次操作都先征求同意")}</strong></div></li>
+        {alwaysAsks(view, { remote, client: model.clientGrants }) && <li><ShieldCheck size={18} /><div><strong>{tr("每次操作都先征求同意")}</strong></div></li>}
         <li><TriangleAlert size={18} /><div><strong>{tr("不受环境隔离保护")}</strong></div></li>
         <li><CircleAlert size={18} /><div><strong>{tr("试验功能")}</strong></div></li>
       </ul>
