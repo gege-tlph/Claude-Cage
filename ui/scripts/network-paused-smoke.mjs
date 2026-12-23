@@ -1,107 +1,12 @@
 // External networking paused by hand: its own name on every page, and
 // 恢复外网 from the home card, the status bar's popup, an address opened in
-// the browser and 网络与隔离检查 (src/network-resume.js, one action).
-// CAGE_SHOTS=<folder> saves screenshots there; ONLY=<text> runs the cases
-// whose name holds it.
+// the browser and 网络与隔离检查 (src/network-resume.js, one action). What
+// becomes of such an address: paused-address-smoke.mjs.
+// CAGE_SHOTS, ONLY: network-paused-fixture.mjs.
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import { accountMenuTrigger, createWorkbench } from "./workbench-fixture.mjs";
+import { chip, checking, clock, fails, passes, paused, restart, run, runCases, STEP, TARGET, today } from "./network-paused-fixture.mjs";
+import { accountMenuTrigger } from "./workbench-fixture.mjs";
 
-const shots = process.env.CAGE_SHOTS;
-if (shots) await fs.mkdir(shots, { recursive: true });
-const workspace = "/Users/shihao/.claude-cage-workspace";
-const later = () => new Date(Date.now() + 3600000).toISOString();
-const STEP = "正在检查代理出口和环境隔离…";
-const TARGET = "https://www.example.org/news";
-// 15:20 today, or a minute ago when that is still to come.
-const today = new Date();
-today.setHours(15, 20, 0, 0);
-if (today > new Date()) today.setTime(Date.now() - 60000);
-const clock = today.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-const FAILURE = { level: "error", lead: "联网检查未通过", reason: "原因是本次采样超时，未取得出口地址", next: "换一个节点", tools: ["recheck", "settings:network"] };
-
-const paused = (status, at = today.toISOString()) => {
-  Object.assign(status, { network_paused: true, job: { id: "before", kind: "start", running: false },
-    safety: { exit_ip: "203.0.113.24", gate: { mode: "closed", reason: "已手动暂停外网；离线终端和文件仍可使用", until: today.toISOString() } } });
-  if (at) status.network_paused_at = at;
-  else delete status.network_paused_at;
-};
-let jobs = 0;
-const checking = (status) => {
-  Object.assign(status, { network_paused: false, job: { id: "check-" + ++jobs, kind: "safety", running: true, message: STEP } });
-  delete status.network_paused_at;
-  status.safety = { ...status.safety, gate: { mode: "checking", until: later() } };
-};
-const passes = (status) => {
-  Object.assign(status, { job: { ...status.job, running: false, message: "已完成" } });
-  status.safety = { ...status.safety, gate: { mode: "open", until: later() } };
-};
-const fails = (status) => {
-  Object.assign(status, { job: { ...status.job, running: false, error: "本次采样超时", failure: FAILURE } });
-  status.safety = { ...status.safety, gate: { mode: "closed", reason: "本次采样超时", until: today.toISOString() } };
-};
-
-const cases = [];
-const only = process.env.ONLY;
-const run = (name, options, scenario) => { if (!only || name.includes(only)) cases.push([name, options, scenario]); };
-async function play([name, { lang = "zh-CN", scheme = "light", width = 1280, prepare, checked = checking }, scenario]) {
-  const tray = [], checks = [];
-  const fixture = await createWorkbench({
-    viewport: { width, height: 820 },
-    clientContext: { mode: "local", connection_id: "local", client_platform: "windows", server_platform: "windows", connection: { state: "disconnected" } },
-    nativeRequest: async ({ action, environment, status, network }) => { if (action === "trayState") tray.push({ environment, status, network }); return null; },
-    cliRequest: async (route, path) => route.fulfill({ json: { sessions: path === "/cli/sessions" ? [
-      { id: "12345678-1234-4321-aaaa-123456789001", workspace, title: "整理发布说明", updated_at: new Date(Date.now() - 600000).toISOString(), revision: 1 },
-    ] : [], notice: "" } }),
-    async beforeNavigate(page, state) {
-      page.setDefaultTimeout(12000);
-      await page.emulateMedia({ colorScheme: scheme });
-      await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "Win32" }));
-      state.language = { language: lang, active: lang, system: "zh-CN" };
-      Object.assign(state.status, { ready: true, vm_running: true, location: { ip: "203.0.113.24", country: lang === "en" ? "United States" : "美国", city: lang === "en" ? "Los Angeles" : "洛杉矶", checked_at: new Date().toISOString() } });
-      state.tabs = [{ id: "page-1", kind: "web", url: "https://docs.example.com/guide", title: "Guide" }, { id: "page-2", kind: "web", url: "https://docs.example.com/other", title: "Other" }];
-      state.active = "page-1";
-      paused(state.status);
-      await page.route("**/api/safety/check", async (route) => {
-        checks.push(Date.now());
-        await new Promise((resolve) => setTimeout(resolve, 150));
-        checked(state.status);
-        await route.fulfill({ json: state.status.job });
-      });
-      await prepare?.(page, state);
-    },
-  });
-  const { page, state, browser, errors } = fixture;
-  const tag = `${lang === "en" ? "en" : "zh"}-${scheme}-${width}`;
-  const requests = (path) => state.requests.filter((request) => request.path === path && request.method === "POST");
-  // The tray's last report, once it holds.
-  const traySays = async (expected) => {
-    for (let tries = 0; tries < 60 && JSON.stringify(tray.at(-1)) !== JSON.stringify(expected); tries++) await page.waitForTimeout(100);
-    assert.deepEqual(tray.at(-1), expected);
-  };
-  const openPage = async (url = TARGET) => {
-    await page.locator(".workspace-sidebar .sidebar-browser-row .sidebar-link").first().click();
-    const address = page.locator(".browser-lane:not([hidden]) .address-bar input").first();
-    await address.click();
-    await address.fill(url);
-    await page.keyboard.press("Enter");
-  };
-  const shot = (label, clip) => shots && page.screenshot({ path: `${shots}/paused-${label}-${tag}.png`, ...(clip ? { clip } : {}) });
-  try {
-    await page.locator(".status-network").waitFor();
-    await page.locator(".startup-splash").waitFor({ state: "detached" });
-    await scenario({ ...fixture, checks, requests, traySays, openPage, shot, row: page.locator(".home-paused"), prompt: page.locator(".paused-prompt .modal") });
-    assert.deepEqual(errors, []);
-    console.log("PASS: " + name);
-    return "";
-  } catch (error) {
-    console.log(`FAIL: ${name}\n  ${error.message.split("\n").slice(0, 6).join("\n  ")}`);
-    if (process.env.CAGE_FAIL_SHOTS) await page.screenshot({ path: `${process.env.CAGE_FAIL_SHOTS}/fail-${name.replace(/\W+/g, "-").slice(0, 60)}.png` }).catch(() => {});
-    return name;
-  } finally { await browser.close(); }
-}
-
-const chip = (page) => page.locator(".status-network");
 const recents = (page) => page.locator(".home-recent li");
 const greets = async (page) => {
   await page.locator(".home-greeting h1").waitFor();
@@ -383,7 +288,7 @@ run("without a time only the name is said", { prepare: (page, state) => paused(s
   await shot("browse-no-time");
 });
 
-run("an environment that cannot be checked in place asks before it restarts", { prepare: (page, state) => { state.status.ready = false; } }, async ({ page, checks, requests, row }) => {
+run("an environment that cannot be checked in place asks before it restarts", { prepare: (page, state) => { state.status.ready = false; } }, async ({ page, state, checks, requests, row }) => {
   const resume = row.getByRole("button", { name: "恢复外网", exact: true });
   await resume.click();
   const question = page.getByRole("dialog", { name: "重启并检查", exact: true });
@@ -393,6 +298,9 @@ run("an environment that cannot be checked in place asks before it restarts", { 
   assert.equal(await row.locator("button").innerText(), "恢复外网");
   await resume.click();
   await question.getByRole("button", { name: "重启并检查", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".start-project-row .primary")?.textContent === "正在处理…");
+  restart.checking(state);
+  passes(state.status);
   await chip(page).getByText("外网已放行").waitFor();
   assert.equal(requests("/start").length, 1);
   assert.equal(checks.length, 0);
@@ -411,8 +319,9 @@ run("a check started elsewhere shows on the card too, and one called off is a pa
   await row.waitFor();
   checking(state.status);
   await row.getByRole("button", { name: "检查中", exact: true }).waitFor();
+  const { id } = state.status.job;
   paused(state.status);
-  Object.assign(state.status.job, { id: "check-" + jobs, kind: "safety", canceled: true, message: "已取消" });
+  Object.assign(state.status.job, { id, kind: "safety", canceled: true, message: "已取消" });
   await row.getByRole("button", { name: "恢复外网", exact: true }).waitFor();
   assert.equal(checks.length, 0);
 });
@@ -431,24 +340,6 @@ run("the workbench loses the backend during the check, and the network is paused
   paused(state.status);
   await row.getByRole("button", { name: "恢复外网", exact: true }).waitFor();
   assert.match(await chip(page).innerText(), /^外网已暂停/);
-});
-
-run("browser: with nothing to check in place the restart is asked over the prompt", { prepare: (page, state) => { state.status.safety = {}; } }, async ({ page, requests, checks, openPage, prompt }) => {
-  await openPage();
-  await prompt.getByRole("button", { name: "恢复外网", exact: true }).click();
-  const question = page.getByRole("dialog", { name: "重启环境并加载检测组件？", exact: true });
-  await question.waitFor();
-  await page.keyboard.press("Escape");
-  await question.waitFor({ state: "detached" });
-  await prompt.waitFor();
-  assert.equal(requests("/start").length, 0);
-  assert.equal(await prompt.locator("footer .primary").innerText(), "恢复外网");
-  await prompt.getByRole("button", { name: "恢复外网", exact: true }).click();
-  await question.getByRole("button", { name: "重启并检查", exact: true }).click();
-  await prompt.waitFor({ state: "detached" });
-  await page.waitForFunction((url) => document.querySelector(".browser-lane:not([hidden]) .address-bar input")?.value === url, TARGET);
-  assert.deepEqual(requests("/browser/navigate").map((request) => request.body), [{ id: "page-1", url: TARGET }]);
-  assert.deepEqual([requests("/start").length, checks.length], [1, 0]);
 });
 
 run("another operation: the button waits and says why", { prepare: (page, state) => { state.status.job = { id: "p-1", kind: "proxy-update", running: true, message: "正在更新订阅…" }; } }, async ({ row }) => {
@@ -483,13 +374,4 @@ run("the time goes from today to yesterday at midnight", { prepare: async (page,
   await row.getByText("昨天 15:20 手动暂停", { exact: true }).waitFor();
 });
 
-const failures = [];
-let next = 0;
-await Promise.all(Array.from({ length: 2 }, async () => {
-  while (next < cases.length) {
-    const failed = await play(cases[next++]);
-    if (failed) failures.push(failed);
-  }
-}));
-if (failures.length) throw new Error(`${failures.length} of ${cases.length} failed: ${failures.join("; ")}`);
-console.log(`network paused smoke passed (${cases.length})`);
+await runCases("network paused");

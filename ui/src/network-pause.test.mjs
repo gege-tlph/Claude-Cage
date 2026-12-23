@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { formatMessage } from "./message-catalog.mjs";
-import { checkedNetwork, checkRequest, followCheck, pausedTime, promptState, untilTomorrow } from "./network-pause.mjs";
+import { checkedNetwork, checkRequest, followCheck, pausedTime, promptState, promptTools, untilTomorrow, workingLabel } from "./network-pause.mjs";
 import { networkState } from "./safety-state.mjs";
 
 const en = JSON.parse(readFileSync(new URL("./locales/en.json", import.meta.url), "utf8"));
@@ -121,4 +121,30 @@ test("an address waits for the check, the job and the reload, and opens only on 
   assert.equal(state(live("closed")), "closed");
   assert.equal(state(live("closed", { job: { id: "d", kind: "claude-desktop-start", running: false, error: "x" } })), "closed");
   assert.equal(promptState({ status: live("open"), network: { mode: "unknown" } }), "closed");
+});
+
+test("a repair is work to its end: its jobs, the time between them and its check", () => {
+  const state = (status, repairing = true) => promptState({ status, network: networkState(status), repairing });
+  const failed = live("closed", { job: safety(false, { error: "代理隧道验证失败" }) });
+  // Its button on the failure card works until the first job is in the status.
+  assert.equal(state(failed), "failed");
+  assert.equal(state(live("closed", { job: { id: "p-1", kind: "proxy", running: true } })), "working");
+  assert.equal(state(live("checking", { job: { id: "p-1", kind: "proxy", running: true } })), "checking");
+  // 设置已应用, and the check not yet there.
+  assert.equal(state(live("closed", { job: { id: "e-1", kind: "settings", running: false } })), "checking");
+  assert.equal(state(live("closed", { job: { id: "e-1", kind: "settings", running: false } }), false), "closed");
+  assert.equal(state(live("open", { job: { id: "p-1", kind: "proxy", running: false } })), "passed");
+  assert.equal(state(live("closed", { job: { id: "p-1", kind: "proxy", running: false, error: "超时" } })), "failed");
+  // A job of another window is work as well, a page's own is not.
+  assert.equal(state(live("closed", { job: { id: "u", kind: "proxy-update", running: true } }), false), "working");
+  assert.equal(state(live("closed", { job: { id: "d", kind: "claude-desktop-install", running: true } }), false), "closed");
+  for (const kind of ["proxy", "settings", "proxy-update", "proxy-network", "stop", "resources"])
+    assert.ok(Object.hasOwn(en, workingLabel({ kind })), kind);
+});
+
+test("the prompt's card keeps the suggested tool first and always offers the check", () => {
+  assert.deepEqual(promptTools(["reapply", "checklist", "diagnostics"]), ["reapply", "recheck", "checklist", "diagnostics"]);
+  assert.deepEqual(promptTools(["settings:dns", "recheck"]), ["settings:dns", "recheck"]);
+  assert.deepEqual(promptTools(["recheck", "settings:network"]), ["recheck", "settings:network"]);
+  assert.deepEqual(promptTools(), ["recheck"]);
 });
