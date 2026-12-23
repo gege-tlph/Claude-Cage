@@ -163,6 +163,7 @@ func (s *Server) ensureHostTools() error {
 func (s *Server) hostToolsApprovals(life context.Context) *hostApprovals {
 	approvals := newHostApprovals()
 	approvals.life = life
+	approvals.lock = func() (context.Context, bool) { return s.account.lockState() }
 	approvals.allowAnyDir = true
 	approvals.checkProject = s.checkCLIHostProject
 	approvals.remoteAsk = s.remoteApprovals.ask

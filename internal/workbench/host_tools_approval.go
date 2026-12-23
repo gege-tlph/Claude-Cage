@@ -77,6 +77,11 @@ type hostApprovals struct {
 	// life, when set, ends when the tools asked about are closed: a question
 	// still open then goes away, and an answer to it allows nothing.
 	life context.Context
+	// lock, when set, reports whether the account is locked and a context
+	// that ends the next time it may have been. While it is locked nobody
+	// is asked: whoever sits there may not be the user. What is always
+	// allowed was allowed by the user before, and still runs.
+	lock func() (until context.Context, locked bool)
 	// dialog holds one value while a question is on screen, to keep it to
 	// one at a time.
 	dialog chan struct{}
@@ -349,21 +354,27 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 	if useGrant && a.alwaysAllowed(key, permissions) {
 		return nil
 	}
-	if a.uiWait != nil {
-		defer a.uiWait()()
-	}
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)
+	if err := a.ended(ctx); err != nil {
+		return err
+	}
 	if a.life != nil {
 		defer context.AfterFunc(a.life, func() { end(hostbridge.ErrToolsClosed) })()
+	}
+	if a.lock != nil {
+		go a.endOnLock(ctx, end)
+	}
+	if a.uiWait != nil {
+		defer a.uiWait()()
 	}
 	select {
 	case a.dialog <- struct{}{}:
 		defer func() { <-a.dialog }()
 	case <-ctx.Done():
 	}
-	if ctx.Err() != nil {
-		return a.unanswered(ctx)
+	if err := a.ended(ctx); err != nil {
+		return err
 	}
 	// Another call may have been answered for good while this one waited.
 	if useGrant && a.alwaysAllowed(key, permissions) {
@@ -382,14 +393,15 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 	if !answered && a.uiAsk != nil && ui.Kind != "" {
 		scope, answered = a.uiAsk(ctx, ui)
 	}
-	// Once the question is over no other way of asking is tried.
-	if !answered && a.ask != nil && ctx.Err() == nil {
+	// Once the question is over no other way of asking is tried. A window
+	// that went away because the account was locked ends it too.
+	if !answered && a.ask != nil && a.ended(ctx) == nil {
 		scope, answered = a.ask(ctx, title, message, offerAlways)
 	}
 	// An answer that came after the wait ran out, or after the call was
 	// given up, allows nothing (upstream dda5db38).
-	if ctx.Err() != nil || a.life != nil && a.life.Err() != nil {
-		return a.unanswered(ctx)
+	if err := a.ended(ctx); err != nil {
+		return err
 	}
 	if scope == desktop.Always && !offerAlways {
 		scope = desktop.Once
@@ -411,12 +423,62 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 	return nil
 }
 
-// unanswered is the refusal of a call whose question ended by itself.
-func (a *hostApprovals) unanswered(ctx context.Context) error {
-	if errors.Is(context.Cause(ctx), hostbridge.ErrToolsClosed) || a.life != nil && a.life.Err() != nil {
-		return fmt.Errorf("the approval request ended without an answer, so nothing was run: %w", hostbridge.ErrToolsClosed)
+// errAccountLocked is the refusal of a request that needs an answer while the
+// account is locked.
+var errAccountLocked = errors.New("the app on the user's computer is locked, so nobody can approve this request and nothing was run; try again after the user unlocks it")
+
+// ended is the refusal of a request nobody can answer any more, or nil while
+// someone still can.
+func (a *hostApprovals) ended(ctx context.Context) error {
+	if a.lock != nil {
+		if _, locked := a.lock(); locked {
+			return errAccountLocked
+		}
 	}
-	return errors.New("the approval request ended without an answer, so nothing was run")
+	cause := context.Cause(ctx)
+	switch {
+	case errors.Is(cause, errAccountLocked):
+		return errAccountLocked
+	case errors.Is(cause, hostbridge.ErrToolsClosed) || a.life != nil && a.life.Err() != nil:
+		return fmt.Errorf("the approval request ended without an answer, so nothing was run: %w", hostbridge.ErrToolsClosed)
+	case cause != nil:
+		return errors.New("the approval request ended without an answer, so nothing was run")
+	}
+	return nil
+}
+
+// endOnLock ends a question, until ctx does, once the account is locked.
+// Signing in again while unlocked also ends the context lock gives, and the
+// question stays.
+func (a *hostApprovals) endOnLock(ctx context.Context, end context.CancelCauseFunc) {
+	for {
+		until, locked := a.lock()
+		if locked {
+			end(errAccountLocked)
+			return
+		}
+		if until == nil || until.Err() != nil {
+			// No account to lock.
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-until.Done():
+		}
+	}
+}
+
+// lockState reports whether there is an account and it is locked, and a
+// context that ends the next time it is locked or signed in to. With no
+// account there is no password that whoever answers could be missing.
+func (a *localAccount) lockState() (until context.Context, locked bool) {
+	if a == nil {
+		return nil, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.epoch, a.record != nil && len(a.key) != 32
 }
 
 func (a *hostApprovals) alwaysAllowed(key string, permissions []string) bool {
