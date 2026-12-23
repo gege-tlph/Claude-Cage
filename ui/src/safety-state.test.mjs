@@ -276,7 +276,7 @@ const rebind = {
 rebind.applied = { ...rebind.bound, job: { ...rebinding, message: "节点已应用，正在重新检查环境出口…", stage: "检查出口" }, safety: { gate: { ...gate("closed"), reason: "代理节点已变更，等待重新检查" } } };
 rebind.checking = { ...rebind.applied, safety: { gate: gate("checking") } };
 rebind.failed = { ...rebind.applied, job: { ...rebinding, running: false, message: "恢复代理连接失败", stage: "恢复代理连接失败",
-  error: "代理节点已保存，外网尚未恢复；请重新检查联网条件：恢复联网失败，原因是连接超时。解决建议：请重新检测；仍失败时导出诊断包。" },
+  error: "代理节点已保存，外网尚未恢复；请重新检查联网条件：恢复联网失败，原因是等待响应超时。解决建议：请重新检测；仍失败时导出诊断包。" },
   network_interruption: { reason: REBOUND, closed_at: at(-10), last_checked_at: at(0), last_error: "恢复联网失败", next: at(15) } };
 
 test("the node in use applied again by itself is a recheck of the outage; one the user applies is not", () => {
@@ -298,7 +298,7 @@ test("the node in use applied again by itself is a recheck of the outage; one th
   }
   // It joins the card, with the failure read from its text.
   const card = welcomeNotice(rebind.failed, false, networkState(rebind.failed, NOW), tr, { failure: recheckResult(rebind.failed.job) });
-  assert.deepEqual([card.reason, card.next, card.tools], ["原因是连接超时", "请重新检测；仍失败时导出诊断包", ["recheck"]]);
+  assert.deepEqual([card.reason, card.next, card.tools], ["原因是等待响应超时", "请重新检测；仍失败时导出诊断包", ["recheck"]]);
   assert.match(card.note, /^首次关闭原因：物理网卡已变化，正在重新绑定代理并检查出口 · 下次重检：\d\d:\d\d$/);
   // A network that was closed before for another reason is not red for it.
   const never = { ...rebind.bound, network_interruption: undefined };

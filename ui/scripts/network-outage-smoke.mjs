@@ -69,8 +69,8 @@ const backend = {
   },
   rebindFails(status, seconds = 15) {
     status.job = { ...status.job, running: false, message: "恢复代理连接失败", stage: "恢复代理连接失败",
-      error: "代理节点已保存，外网尚未恢复；请重新检查联网条件：恢复联网失败，原因是连接超时。解决建议：请重新检测；仍失败时导出诊断包。" };
-    gate(status, "closed", "连接超时");
+      error: "代理节点已保存，外网尚未恢复；请重新检查联网条件：恢复联网失败，原因是等待响应超时。解决建议：请重新检测；仍失败时导出诊断包。" };
+    gate(status, "closed", "等待响应超时");
     status.network_interruption = { ...status.network_interruption, last_checked_at: iso(0), last_error: status.job.error, next: iso(seconds) };
   },
   pauses(status) {
@@ -222,7 +222,7 @@ run("another network adapter: one look through every attempt to bind the node ag
   })) assert.deepEqual(each(during, key), values, `${key} changed during the outage`);
   assert.equal(tray.length, closed, "the tray changed during the outage: " + JSON.stringify(tray.slice(closed)));
   assert.equal(during.at(-1).note, `首次关闭原因：${REBOUND} · 下次重检：${next}|解决建议：请重新检测；仍失败时导出诊断包`);
-  assert.match(await card.locator(".failure-card-lead").innerText(), /^外网已关闭，原因是连接超时$/);
+  assert.match(await card.locator(".failure-card-lead").innerText(), /^外网已关闭，原因是等待响应超时$/);
   // The user's own node, while the network is closed: the job of the user's.
   Object.assign(state.status.job, { id: "own", kind: "proxy", running: true, message: "正在应用内置代理节点…", stage: "应用节点", error: "" });
   await read();
@@ -233,7 +233,14 @@ run("another network adapter: one look through every attempt to bind the node ag
   assert.equal(await card.count(), 0);
 });
 
-run("another network adapter, seen from a terminal", { lang: "en", scheme: "dark", width: 820 }, async ({ page, state, watch, looks, go, shot }) => {
+run("another network adapter, seen from a terminal", { lang: "en", scheme: "dark", width: 820 }, async ({ page, state, card, watch, looks, go, shot }) => {
+  // The card reads the failure from its text: all of it in English.
+  await go("rebinds");
+  await go("rebindFails", 1);
+  await card.waitFor();
+  await shot("rebind-failed");
+  assert.match(await card.innerText(), /Suggestion: /);
+  assert.doesNotMatch(await card.innerText(), /\p{Script=Han}/u);
   await page.locator(".workspace-sidebar").getByText("终端 1", { exact: true }).first().click();
   await page.locator(".xterm").first().waitFor();
   await watch();
