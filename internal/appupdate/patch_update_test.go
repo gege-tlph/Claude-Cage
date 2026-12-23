@@ -698,3 +698,71 @@ func TestOnlyADiscardedInstallerIsReportedAsDiscarded(t *testing.T) {
 		})
 	}
 }
+
+// Something that passes, here a folder where a file belongs, is told and
+// keeps the patch; only when it happens again does the full installer follow.
+func TestPassingFailureKeepsThePatchOnce(t *testing.T) {
+	p := newPatchRelease(t)
+	program := filepath.Join(p.installed, "Cage.exe")
+	content, err := os.ReadFile(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := func() {
+		t.Helper()
+		if err := errors.Join(os.Remove(program), os.Mkdir(program, 0o700)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore := func() {
+		t.Helper()
+		if err := errors.Join(os.Remove(program), os.WriteFile(program, content, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fails := func() {
+		t.Helper()
+		_, err := p.update(context.Background())
+		if err == nil || !strings.HasPrefix(err.Error(), "生成更新文件失败，原因是") || !strings.Contains(err.Error(), "Cage.exe") || strings.Contains(err.Error(), p.installed) {
+			t.Fatalf("a passing failure ended as: %v", err)
+		}
+		if n := len(p.requests[p.Archive.Name]); n != 0 {
+			t.Fatalf("%d requests for the full installer", n)
+		}
+		if _, err := os.Stat(p.job(patchSkip)); !os.IsNotExist(err) {
+			t.Fatal("the patch was given up")
+		}
+	}
+	block()
+	fails()
+	restore()
+	clear(p.requests)
+	state, err := p.update(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.patched(t, state)
+	if len(p.requests) != 0 {
+		t.Fatalf("downloaded again: %q", p.requests)
+	}
+	// A success ends the count: the next failure is a first one again.
+	block()
+	fails()
+	state, err = p.update(context.Background())
+	p.full(t, state, err)
+	if skip, _ := os.ReadFile(p.job(patchSkip)); string(skip) != p.Version {
+		t.Fatalf("patch-skip.txt = %q after the second failure", skip)
+	}
+}
+
+func TestFullDiskSaysHowMuchTheUpdateNeeds(t *testing.T) {
+	p := newPatchRelease(t)
+	if _, err := p.update(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	full := &os.PathError{Op: "write", Path: filepath.Join(p.job(patchJob), stageName, "Cage.exe"), Err: diskFull}
+	err := stageFailure(fmt.Errorf("patch data: %w", full), filepath.Join(p.job(patchJob), "Cage-patch.zip"), p.installed)
+	if want := "生成更新文件失败，原因是磁盘剩余空间不足（需要 1 MiB，已下载的部分保留）。解决建议：清理磁盘空间后重试更新。"; err.Error() != want {
+		t.Fatalf("%q, want %q", err, want)
+	}
+}

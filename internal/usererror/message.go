@@ -99,7 +99,7 @@ func Reason(err error) string {
 		return "系统拒绝访问所需文件或目录"
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, exec.ErrNotFound):
 		return "所需文件或程序不存在"
-	case errors.Is(err, syscall.ENOSPC) || runtime.GOOS == "windows" && (errors.Is(err, syscall.Errno(112)) || errors.Is(err, syscall.Errno(39))):
+	case DiskFull(err):
 		return "磁盘剩余空间不足"
 	case errors.Is(err, syscall.EROFS):
 		return "目标磁盘为只读，无法写入"
@@ -115,6 +115,12 @@ func Reason(err error) string {
 		return fmt.Sprintf("程序提前结束（退出码 %d），未返回可识别的原因", exit.ExitCode())
 	}
 	return ""
+}
+
+// DiskFull: no space left (ERROR_DISK_FULL 112 and ERROR_HANDLE_DISK_FULL 39
+// on Windows, which are not its syscall.ENOSPC).
+func DiskFull(err error) bool {
+	return errors.Is(err, syscall.ENOSPC) || runtime.GOOS == "windows" && (errors.Is(err, syscall.Errno(112)) || errors.Is(err, syscall.Errno(39)))
 }
 
 // Windows sockets report WSA codes, which the portable syscall constants

@@ -196,6 +196,7 @@ internal static class UpdateInstaller
                     progress?.Step(UpdateSteps.Install, InstallPercent(InstallerPhase(diagnostics)));
                     await Task.WhenAny(exited, Task.Delay(500));
                 }
+                if (installer.ExitCode != 0 && plan.Stage != null && PatchRefused(diagnostics, installerLaunched)) AppUpdater.SkipPatch(plan.Version);
                 if (installer.ExitCode != 0)
                     throw InstallerRecordedFailure(diagnostics, installerLaunched)
                         ?? new IOException($"Windows 安装程序没有装完就退出了（退出码 {installer.ExitCode}）");
@@ -244,9 +245,6 @@ internal static class UpdateInstaller
         {
             if (succeeded) return 0;
             if (plan != null) AppUpdater.StopAutoInstall(plan.Version);
-            // Also when the update installer's own check of the patched folder
-            // fails: it then exits with an error.
-            if (plan?.Stage != null) AppUpdater.SkipPatch(plan.Version);
             // The App shows a preparation failure at once when it asked for
             // its code; the receipt is for older Apps and for outcomes after
             // COMMIT, so the failure is not shown again at the next start.
@@ -466,6 +464,20 @@ internal static class UpdateInstaller
             return document.RootElement.Text("phase") is { Length: > 0 } phase ? phase : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    // The update installer stopped at taking in the patched folder or checking
+    // it against its own list. Any other failure, such as a new version that
+    // does not start, says nothing about the patch: it is used again.
+    internal static bool PatchRefused(string diagnostics, DateTime notBeforeUtc)
+    {
+        try
+        {
+            // As InstallerRecordedFailure: no record of an earlier run.
+            if (File.GetLastWriteTimeUtc(diagnostics) < notBeforeUtc.AddSeconds(-2)) return false;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        return InstallerPhase(diagnostics) is "copying_patched_application" or "verifying_patched_application";
     }
 
     // The installer's phases (Cage.nsi InstallPhase) in their order; unpacking
