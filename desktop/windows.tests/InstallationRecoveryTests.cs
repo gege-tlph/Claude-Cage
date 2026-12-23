@@ -168,6 +168,7 @@ internal static class InstallationRecoveryTests
             await Obstacles(Path.Combine(root, "obstacles"));
             await WayOut(Path.Combine(root, "way-out"));
             await OneWindow(Path.Combine(root, "one-window"));
+            await RollbackCannotStart(Path.Combine(root, "rollback"));
             await AfterTheInstallerStopped(Path.Combine(root, "helper"));
             await HandOver(Path.Combine(root, "handover"));
             await CopyRun(Path.Combine(root, "copy"));
@@ -268,11 +269,8 @@ internal static class InstallationRecoveryTests
             view = new View((_, _, _) => false);
             Check(await InstallationRecovery.Repair(target, Host(view, _ => opened++)) == null && !view.Closed && opened == 1, "two starts repaired the installation");
         }
-        Check(!InstallationRecovery.Abandoned(target, TimeSpan.FromSeconds(5), () => true), "an update that works counts as abandoned");
-        Check(InstallationRecovery.Abandoned(target, TimeSpan.FromMilliseconds(200), () => false), "an interrupted installation nobody works on was left alone");
         Check(await InstallationRecovery.Repair(target, Host(null, _ => opened++)) == 0 && opened == 2, "the repair needs its window");
         CheckWhole(target, "old", "after a closed window");
-        Check(!InstallationRecovery.Abandoned(target, TimeSpan.FromSeconds(5), () => false), "a whole installation counts as interrupted");
 
         // Files are missing and the previous version is gone: only a new
         // installation helps, and nothing blocks it.
@@ -362,6 +360,24 @@ internal static class InstallationRecoveryTests
             Check(await InstallationRecovery.Repair(target, Host(view, _ => opened++)) == 0 && opened == 1 && view.Asked.Count == 2, "the repair did not go on after the installer: " + string.Join(" ", view.Asked));
             CheckWhole(target, "old", "after an installer that ran meanwhile");
         }
+    }
+
+    // The update helper gave up before it moved anything: it leaves no half
+    // of a copy, which starts of the App take for a rollback that runs.
+    private static async Task RollbackCannotStart(string root)
+    {
+        var target = Path.Combine(root, "Cage"); var backup = Path.Combine(root, "previous");
+        App(target, true); App(backup, false);
+        var restored = target + ".restore-" + Restore; var failed = target + ".failed-" + Restore;
+        using (new FileStream(Path.Combine(backup, "resources", "cage.exe"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var stopped = false;
+            try { await UpdateInstaller.PrepareRestore(target, backup, restored, failed); } catch (IOException) { stopped = true; }
+            Check(stopped && !Directory.Exists(restored) && !UpdateRecovery.Pending(target) && !UpdateWait.RollingBack(target), "a copy that failed stayed beside the installation");
+            Check(Launcher(target) == "new" && UpdateRecovery.Missing(target) == null, "a copy that failed changed the installation");
+        }
+        await UpdateInstaller.PrepareRestore(target, backup, restored, failed);
+        Check(Launcher(restored) == "old" && UpdateRecovery.Pending(target) && UpdateWait.RollingBack(target), "the rollback was not prepared");
     }
 
     // A window of the App itself, which could not make its copy, is open:

@@ -56,21 +56,6 @@ internal static class InstallationRecovery
         return recovered;
     }
 
-    // An update helper that gave up shows its result until it is closed, and
-    // its interrupted installation waits meanwhile. One that works holds the
-    // installation lock, apart from moments in between.
-    public static bool Abandoned(string target, TimeSpan watch, Func<bool>? working = null)
-    {
-        var clock = Stopwatch.StartNew();
-        do
-        {
-            if (!UpdateRecovery.Pending(target) || (working ?? (() => UpdateInstaller.InstallationInProgress()))()) return false;
-            Thread.Sleep(100);
-        }
-        while (clock.Elapsed < watch);
-        return true;
-    }
-
     // Instead of the App's own start: hands over to the copy, and stays to
     // say so when that fails, since nobody else would.
     public static async Task<int> Begin(string target, string executable, RecoveryHost host)

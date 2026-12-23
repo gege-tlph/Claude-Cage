@@ -294,9 +294,8 @@ internal static class UpdateInstaller
                     await UpdateRecovery.WaitForInstalledProcesses(plan.Target, TimeSpan.FromSeconds(30));
                     var restored = plan.Target + ".restore-" + plan.Confirmation;
                     var failed = plan.Target + ".failed-" + plan.Confirmation;
-                    CopyTree(backup, restored);
-                    var receipt = plan.Target + ".cage-installation.json";
-                    await PreserveFiles("prepare", plan.Target, restored, receipt, failed);
+                    var receipt = UpdateRecovery.Record(plan.Target);
+                    await PrepareRestore(plan.Target, backup, restored, failed);
                     // The installation folder and its CageData stay in place,
                     // as in NSIS: only the other top-level entries move.
                     if (!await Detach(plan.Target, backup, failed, receipt))
@@ -341,14 +340,16 @@ internal static class UpdateInstaller
                     if (backup != null) detail += "。程序备份保留在 " + backup;
                 }
             }
-            // Cage.exe is there all the time and repairs an interrupted
-            // installation when it starts (InstallationRecovery).
+            // Nothing was moved, or everything was put back: the installation
+            // opens. Otherwise Cage.exe, which is there all the time, repairs
+            // it when it starts (InstallationRecovery).
+            var whole = plan != null && !UpdateRecovery.Pending(plan.Target) && UpdateRecovery.Missing(plan.Target) == null;
             var repairs = plan != null && UpdateRecovery.Pending(plan.Target) && File.Exists(Path.Combine(plan.Target, "Cage.exe"));
             Result(false, repairs ? UpdateFailure(error.Message, "安装目录还没有恢复完", "重启电脑后打开 Cage lite，会自动恢复")
                 : recoveryIncomplete ? "更新未完成：" + detail : UpdateFailure(detail, previousVersion.Length > 0 ? $"仍在用 {previousVersion}" : "", next));
             if (recoveryIncomplete && progress != null && plan != null)
             {
-                progress.Fail("恢复未完成", "", detail, plan.Target, repairs);
+                progress.Fail("恢复未完成", "", detail, plan.Target, repairs || whole);
                 keepWindow = true;
             }
             else if (recoveryIncomplete && OperatingSystem.IsWindows()) MessageBoxW(IntPtr.Zero, detail, "Cage lite 更新需要恢复", 0x00010010);
@@ -381,6 +382,24 @@ internal static class UpdateInstaller
         }
         Process.Start(new ProcessStartInfo(Path.Combine(target, "Cage.exe")) { UseShellExecute = false, WorkingDirectory = target });
         return false;
+    }
+
+    // The previous App beside the installation, then the record of the
+    // exchange. Until the record is there nothing needs the copy, and half of
+    // one, as on a full disk, would only look like a rollback that runs
+    // (UpdateWait.RollingBack).
+    internal static async Task PrepareRestore(string target, string backup, string restored, string failed)
+    {
+        try
+        {
+            CopyTree(backup, restored);
+            await PreserveFiles("prepare", target, restored, UpdateRecovery.Record(target), failed);
+        }
+        catch when (!UpdateRecovery.Pending(target))
+        {
+            UpdateRecovery.CleanupDirectory(restored);
+            throw;
+        }
     }
 
     // A start of the App since its processes were stopped holds the program
