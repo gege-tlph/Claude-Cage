@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { formatMessage } from "./message-catalog.mjs";
-import { checkedNetwork, checkRequest, followCheck, pausedTime, promptState, promptTools, untilTomorrow, workingLabel } from "./network-pause.mjs";
+import { checkedNetwork, checkRequest, followCheck, pausedTime, promptPage, promptState, promptTools, untilTomorrow, workingLabel } from "./network-pause.mjs";
 import { networkState } from "./safety-state.mjs";
 
 const en = JSON.parse(readFileSync(new URL("./locales/en.json", import.meta.url), "utf8"));
@@ -147,4 +147,27 @@ test("the prompt's card keeps the suggested tool first and always offers the che
   assert.deepEqual(promptTools(["settings:dns", "recheck"]), ["settings:dns", "recheck"]);
   assert.deepEqual(promptTools(["recheck", "settings:network"]), ["recheck", "settings:network"]);
   assert.deepEqual(promptTools(), ["recheck"]);
+});
+
+test("an address stays with its page, also when a restart gave that a new id", () => {
+  const prompt = { id: "a", known: ["a", "b"] };
+  const page = (change = {}) => promptPage(prompt, { here: true, tabs: ["a", "b"], shown: ["a"], read: true, status: live("closed"), ...change });
+  assert.equal(page(), "a");
+  assert.equal(page({ shown: ["b", "a"] }), "a");
+  assert.equal(page({ shown: ["b"] }), "", "another tab");
+  assert.equal(page({ here: false }), "", "another page");
+  assert.equal(page({ tabs: ["b"], shown: ["b"] }), "", "closed");
+  // Down and up again: the old list says nothing until the new one is read.
+  const starting = { vm_running: false, ready: false, job: { id: "s-1", kind: "start", running: true } };
+  assert.equal(page({ read: false, status: starting }), "a");
+  assert.equal(page({ read: false, status: live("open") }), "a");
+  assert.equal(page({ tabs: ["n1", "n2"], shown: ["n1"] }), "n1");
+  assert.equal(page({ tabs: [], shown: [] }), "a");
+  // Stopped, or not started again; between the two jobs of a restart it waits.
+  const stopped = { vm_running: false, ready: false, job: { id: "x", kind: "stop", running: false } };
+  const stopping = { ...live("closed"), job: { id: "x", kind: "stop", running: true } };
+  for (const status of [stopped, stopping, { ...stopped, job: { id: "s-1", kind: "start", running: false, error: "超时" } }]) {
+    assert.equal(page({ read: false, status }), "");
+    assert.equal(page({ read: false, status, waits: true }), "a");
+  }
 });

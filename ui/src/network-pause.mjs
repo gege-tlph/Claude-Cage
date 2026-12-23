@@ -96,3 +96,22 @@ export const workingLabel = (job) => WORKING[job?.kind] || "正在处理…";
 export function promptTools(tools = []) {
   return tools.includes("recheck") ? tools : [...tools.slice(0, 1), "recheck", ...tools.slice(1)];
 }
+
+// promptPage is the page such an address opens in: the one it was typed in
+// (id), or "" once the address is dropped, because
+//   - the user is elsewhere (here: the browser page is on screen, with its
+//     veil or without) or went to another tab,
+//   - the page was closed,
+//   - the environment was stopped, or did not start again; not between the
+//     two jobs of a restart (waits: a request that runs or is on its way).
+// A restarted browser brings its pages back under new ids, none of those it
+// had (known) among them: the address then opens in the one it shows. read:
+// the list is that of the browser now running.
+// tabs: the browser's pages, shown: those on screen.
+export function promptPage({ id, known }, { here, tabs, shown, read, status, waits = false }) {
+  const job = status?.job;
+  if (!here || (!waits && (job?.running ? job.kind === "stop" : !status?.vm_running))) return "";
+  if (!read) return id;
+  if (tabs.includes(id)) return shown.includes(id) ? id : "";
+  return tabs.some((tab) => known.includes(tab)) ? "" : shown[0] || id;
+}
