@@ -43,6 +43,12 @@ internal sealed class TrayState
     private TrayReport report = TrayReport.None;
     private bool pageShown, failed;
 
+    // The page's questions, which go with it as what it said does. Under the
+    // window's own screen nobody can answer one, so none is marked.
+    internal WaitingQuestions Questions { get; } = new();
+    internal bool Asks => pageShown && Questions.Marked;
+    internal bool Ask(IReadOnlyList<string> ids, bool inFront) => Questions.Report(ids, inFront) && pageShown;
+
     private TrayReport Current => pageShown ? report : TrayReport.None;
 
     internal TrayEnvironment Environment => Current.Environment;
@@ -75,8 +81,10 @@ internal sealed class TrayState
     // into the browser when it went.
     internal TrayUpdate? StillOffered(TrayUpdate update) => update == TrayUpdate.ReleasePage || Workbench ? update : null;
 
-    // The tray icon (Resources/tray-*.ico, design T3).
-    internal string Icon(bool newerRelease) => failed || Environment == TrayEnvironment.Error ? "error"
+    // The tray icon (Resources/tray-*.ico, design T3). windowShown: the window
+    // has a taskbar button, which then carries the questions' mark instead.
+    internal string Icon(bool newerRelease, bool windowShown = true) => failed || Environment == TrayEnvironment.Error ? "error"
+        : Asks && !windowShown ? "approval"
         : Environment is TrayEnvironment.Starting or TrayEnvironment.Stopping or TrayEnvironment.Busy ? "busy"
         : newerRelease ? "update"
         : Environment == TrayEnvironment.Stopped ? "stopped"
@@ -91,11 +99,11 @@ internal sealed class TrayState
     internal void PageSays(TrayReport value) => report = value;
 
     // The page is being replaced: what it said goes with it.
-    internal void PageLeaves() => report = TrayReport.None;
+    internal void PageLeaves() { report = TrayReport.None; Questions.Clear(); }
 
     internal void ShowPage() { pageShown = true; failed = false; }
 
-    internal void ShowConnecting() { pageShown = false; report = TrayReport.None; }
+    internal void ShowConnecting() { pageShown = false; PageLeaves(); }
 
     // The backend answered, but with something to decide first (a pending update).
     internal void ShowChoice() { ShowConnecting(); failed = false; }
