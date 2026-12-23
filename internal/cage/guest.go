@@ -427,6 +427,11 @@ const DebianMirrorEnv = "CAGE_DEBIAN_MIRROR_ORDER"
 // GuestThemeEnv carries the workbench's resolved light/dark variant into guest startup scripts.
 const GuestThemeEnv = "CAGE_GUEST_THEME"
 
+// DisplayScaleEnv carries the workbench's display density for this start to
+// the host cage CLI. It is the one in force there, which a workbench.json
+// that could not be read, or has been released since, does not tell.
+const DisplayScaleEnv = "CAGE_START_DISPLAY_SCALE"
+
 // GuestThemeVar is the name the variant goes by inside the environment.
 const GuestThemeVar = "GUEST_THEME"
 

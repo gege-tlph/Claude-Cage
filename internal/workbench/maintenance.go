@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -366,34 +365,39 @@ umask 022
 `, token, port, shellescape.Quote(allowedAPTAppID), script)
 }
 
-// guestDisplayScale is the configured density: "1.5" stands for 优先流畅,
-// which is on for a new install (no saved preferences yet), as in serve,
-// and off with GPU 加速 (settleDisplay).
-func guestDisplayScale(profile string) (string, error) {
+// guestDisplayScale is the density of a start: "1.5" stands for 优先流畅. The
+// workbench names the one it runs with. A start from the command line reads
+// the saved one: on for a new install (no saved preferences yet), as in
+// serve, and off with GPU 加速 (settleDisplay). As there, a workbench.json
+// that cannot be read stops nothing: the start takes the defaults.
+func guestDisplayScale(profile string) string {
+	if scale := os.Getenv(cage.DisplayScaleEnv); scale == "1.5" || scale == "2" {
+		return scale
+	}
 	prefs := Preferences{BalancedDisplay: true, GPUDisplay: defaultGPUDisplay()}
-	data, err := os.ReadFile(filepath.Join(profile, "workbench.json"))
+	data, err := readPreferencesFile(filepath.Join(profile, "workbench.json"))
 	if err == nil {
-		prefs.BalancedDisplay = false
-		if err = json.Unmarshal(data, &prefs); err != nil {
-			return "", fmt.Errorf("读取工作台画质设置失败: %w", err)
-		}
-	} else if !os.IsNotExist(err) {
-		return "", err
+		prefs, err = decodePreferences(data, prefs)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		diagnostics.Log("warn", "settings", "workbench.json could not be read for the start; it uses the default display density: "+err.Error())
 	}
 	prefs.settleDisplay()
-	if prefs.BalancedDisplay {
-		return "1.5", nil
+	return prefs.displayScale()
+}
+
+// displayScale is the density of settled preferences.
+func (p Preferences) displayScale() string {
+	if p.BalancedDisplay {
+		return "1.5"
 	}
-	return "2", nil
+	return "2"
 }
 
 // Read the workbench preference at service startup so CLI and desktop launches
 // use the same setting without modifying the network configuration.
 func StartGuestServices(ctx context.Context, configPath string, stdout, stderr io.Writer) error {
-	scale, err := guestDisplayScale(filepath.Dir(configPath))
-	if err != nil {
-		return err
-	}
+	scale := guestDisplayScale(filepath.Dir(configPath))
 	themePrefix := ""
 	if v := resolvedGuestTheme(filepath.Dir(configPath)); v != "" {
 		themePrefix = cage.GuestThemeVar + "=" + v + "\n"

@@ -12,8 +12,8 @@ import (
 )
 
 // maintenanceRemote is the remote command a start sends, with the
-// environment's folder as named.
-func maintenanceRemote(t *testing.T, directory string) string {
+// environment's folder as named. prepare sets up the profile first.
+func maintenanceRemote(t *testing.T, directory string, prepare func(*Server)) string {
 	t.Helper()
 	connect := maintenanceSSH
 	t.Cleanup(func() { maintenanceSSH = connect })
@@ -28,6 +28,9 @@ func maintenanceRemote(t *testing.T, directory string) string {
 	if err := writePrivate(filepath.Join(s.profile, "environment.json"), map[string]string{"directory": directory}); err != nil {
 		t.Fatal(err)
 	}
+	if prepare != nil {
+		prepare(s)
+	}
 	if err := StartGuestServices(context.Background(), s.configPath, io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +40,7 @@ func maintenanceRemote(t *testing.T, directory string) string {
 // The guest's login shell only starts Bash: it may be fish, which reads no
 // `if …; then …; fi`, and then no start would get past it.
 func TestStartCommandDoesNotDependOnTheLoginShell(t *testing.T) {
-	remote := maintenanceRemote(t, t.TempDir())
+	remote := maintenanceRemote(t, t.TempDir(), nil)
 	quoted, ok := strings.CutPrefix(remote, "exec /bin/bash --noprofile --norc -c '")
 	if !ok || !strings.HasSuffix(quoted, "'") || !strings.Contains(quoted, "systemd-run") {
 		t.Fatalf("the login shell is given more than Bash to run: %s", remote)
@@ -57,7 +60,7 @@ func TestStartCommandKeepsItsQuoting(t *testing.T) {
 	// Windows cannot name such a folder; the record is all that is read.
 	const name = "it's $HOME `x`\nnext"
 	directory := filepath.Join(t.TempDir(), name)
-	remote := maintenanceRemote(t, directory)
+	remote := maintenanceRemote(t, directory, nil)
 
 	// Stand-ins: a unit still stopping, a systemctl that would read standard
 	// input, and a systemd-run that shows its arguments and its input.

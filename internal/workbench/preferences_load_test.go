@@ -36,6 +36,62 @@ func TestPreferencesWithoutAFile(t *testing.T) {
 	}
 }
 
+// A workbench.json that cannot be read leaves the workbench on its defaults.
+// The start of the environment runs on the same ones, also once the file can
+// be read again, and does not fail over the file.
+func TestStartUsesTheWorkbenchDisplayDensity(t *testing.T) {
+	shortPreferencesRead(t)
+	setGPUDisplayHost(t, "unavailable")
+	sharp := `{"balanced_display":false,"gpu_display_restored":true}`
+	for name, tc := range map[string]struct {
+		saved, later, want string
+	}{
+		"unreadable":              {"", "", "1.5"},
+		"readable again":          {"", sharp, "1.5"},
+		"damaged beyond repair":   {`{"balanced_display":`, "", "1.5"},
+		"one field of other type": {`{"keyboard":7,"balanced_display":true}`, "", "1.5"},
+		"saved":                   {sharp, "", "2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := maintenanceCommandServer(t)
+			t.Cleanup(s.jobs.close)
+			s.preferences = Preferences{Keyboard: "mac", BalancedDisplay: true}
+			path := filepath.Join(s.profile, "workbench.json")
+			// A folder in the file's place cannot be read on any system.
+			write := func(text string) {
+				err := os.Mkdir(path, 0o700)
+				if text != "" {
+					_ = os.Remove(path)
+					err = os.WriteFile(path, []byte(text), 0o600)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(tc.saved)
+			// A start from the command line reads the file itself.
+			if got := guestDisplayScale(s.profile); got != tc.want {
+				t.Errorf("a start of its own: %s, want %s", got, tc.want)
+			}
+			s.loadPreferences()
+			if (s.preferencesUnread != nil) != (tc.saved == "") {
+				t.Fatalf("read: %v", s.preferencesUnread)
+			}
+			if tc.later != "" {
+				write(tc.later)
+			}
+			t.Setenv("TEST_MAINTENANCE_COMMAND", "display-scale")
+			t.Setenv("TEST_PROFILE", s.profile)
+			if _, err := s.submitJob("start", func() error { return s.runCage("vm-start") }); err != nil {
+				t.Fatal(err)
+			}
+			if job := awaitJobIdle(t, &s.jobs); job.Error != "" || !strings.Contains(job.Log, "density="+tc.want+"\n") {
+				t.Fatalf("the workbench's start: %q, %q; want %s", job.Log, job.Error, tc.want)
+			}
+		})
+	}
+}
+
 // A damaged workbench.json is set aside, whole, before the start saves the
 // defaults, and the home screen says where it is. What can still be read is
 // kept: one field of another type does not cost the rest.

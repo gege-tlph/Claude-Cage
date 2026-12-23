@@ -28,6 +28,8 @@ func runTestMaintenanceCommand(mode string) {
 			fmt.Println("downloading")
 			time.Sleep(400 * time.Millisecond)
 		}
+	case "display-scale":
+		fmt.Println("density=" + guestDisplayScale(os.Getenv("TEST_PROFILE")))
 	case "brief":
 		time.Sleep(time.Second)
 	}
