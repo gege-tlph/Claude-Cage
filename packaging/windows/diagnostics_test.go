@@ -477,3 +477,55 @@ func TestProbeTellsBusyFromNotWritable(t *testing.T) {
 		}
 	}
 }
+
+// orderOf fails unless every text occurs in body, each after the one before.
+func orderOf(t *testing.T, body, what string, texts ...string) {
+	t.Helper()
+	at := 0
+	for _, text := range texts {
+		next := strings.Index(body[at:], text)
+		if next < 0 {
+			t.Fatalf("%s: %q is missing or out of order", what, text)
+		}
+		at += next + len(text)
+	}
+}
+
+// An installation that was interrupted while it exchanged the program files
+// used to stop every later installation, update and uninstallation at its
+// record. Both programs repair it first and stop only when that fails, with
+// the cause in the message; the record is never something the user handles.
+func TestInterruptedInstallationIsRepairedFirst(t *testing.T) {
+	source, err := os.ReadFile("Cage.nsi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	install := sectionBody(t, text, `Section "Cage" Main`)
+	orderOf(t, install, "installing", "-Operation heal ", "-Operation recover-rollback ",
+		"!insertmacro CageTransactionPending $2", "Call SettleInstallation", "${If} $SettleExit != 0", `Abort "$(CageSetupDetail5)"`,
+		"Call CheckDestination", `File /r "${APP_DIR}\*"`, "-Operation prepare ", "-Operation detach ")
+	orderOf(t, install, "an update's record", `${If} $ExistingInstall == "1"`, `StrCpy $2 "-Deferred"`, "-KeepInPlace CageData $2 ")
+	for step, abort := range map[string]string{"-Operation detach ": "CageSetupBusyFiles", "-Operation move ": "CageSetupDetail9", "-Operation attach ": "CageSetupRestore"} {
+		orderOf(t, install, "going back after"+step, step, "Call FinishCancelledUpgrade", `Abort "$(`+abort+`)"`)
+	}
+	finish := functionBody(t, text, "FinishCancelledUpgrade")
+	orderOf(t, finish, "going back", `StrCpy $SettleDirection "-Direction back"`, "Call SettleInstallation", "${If} $SettleExit != 0", `/complete:$SettleExit"`, `Abort "$(CageSetupDetail2)"`)
+
+	uninstall := sectionBody(t, text, `Section "Uninstall"`)
+	orderOf(t, uninstall, "uninstalling", "!insertmacro CageTransactionPending $2", "Call un.SettleInstallation", "${If} $SettleExit != 0",
+		`Abort "$(CageSetupDetail14)"`, "!insertmacro CheckUninstallTarget", "-Operation uninstall ")
+	orderOf(t, functionBody(t, text, "un.onInit"), "starting the uninstaller", "!insertmacro CageTransactionPending $2", "${If} $2 != 1", "!insertmacro CheckUninstallTarget")
+
+	languages, err := os.ReadFile("CageInstallerLanguages.nsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(languages), "\n") {
+		for _, word := range []string{"$TransactionRecord", ".cage-installation.json", "回执", "事务", "transaction"} {
+			if strings.HasPrefix(line, "LangString ") && strings.Contains(line, word) {
+				t.Fatalf("an installer message sends the user to the transaction record: %s", line)
+			}
+		}
+	}
+}

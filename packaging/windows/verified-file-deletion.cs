@@ -34,6 +34,10 @@ public static class CageVerifiedFile
     private static extern int NtCreateFile(out SafeFileHandle file, uint access, ref ObjectAttributes attributes,
         out IOStatus status, IntPtr allocationSize, uint fileAttributes, uint share, uint disposition, uint options, IntPtr ea, uint eaLength);
     [DllImport("ntdll.dll")] private static extern uint RtlNtStatusToDosError(int status);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool MoveFileEx(string from, string to, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLink(string path, string existing, IntPtr security);
 
     public static FileStream Open(string root, string relative)
     {
@@ -95,6 +99,19 @@ public static class CageVerifiedFile
         FileInformation info;
         if (!GetFileInformationByHandle(file, out info)) throw new Win32Exception(Marshal.GetLastWin32Error());
         return info.Attributes;
+    }
+
+    // One rename over the file already there, written through: whenever the
+    // computer stops, the name leads to one of the two complete files.
+    public static void Replace(string from, string to)
+    {
+        if (!MoveFileEx(from, to, 9)) throw new Win32Exception(Marshal.GetLastWin32Error()); // REPLACE_EXISTING | WRITE_THROUGH
+    }
+
+    // A second name for a file on the same volume; FAT and exFAT have none.
+    public static void Link(string path, string existing)
+    {
+        if (!CreateHardLink(path, existing, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
     public static void Delete(FileStream file)

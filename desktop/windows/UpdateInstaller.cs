@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -28,7 +29,7 @@ internal static class UpdateInstaller
 {
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     private static extern int MessageBoxW(IntPtr owner, string text, string title, uint flags);
-    private const string InstallationMutex = @"Global\Cage.Installation";
+    internal const string InstallationMutex = @"Global\Cage.Installation";
 
     // NSIS only probes the installed images once before unpacking. A Cage
     // started after that keeps running from the folder detach renames
@@ -178,6 +179,7 @@ internal static class UpdateInstaller
             var stage = plan.Stage == null ? "" : $"/STAGE=\"{UpdatePolicy.StagePath(plan.Stage, plan.Archive)}\" ";
             // A record older than this launch belongs to an earlier setup run.
             var installerLaunched = DateTime.UtcNow;
+            Exception? stopped = null;
             using (var installer = Process.Start(new ProcessStartInfo(plan.Archive) {
                 UseShellExecute = false, CreateNoWindow = true,
                 Arguments = "/S /UPDATE " + stage + $"/DIAGNOSTICS=\"{diagnostics}\" " + "/D=" + plan.Target,
@@ -191,13 +193,18 @@ internal static class UpdateInstaller
                 {
                     if (!installer.HasExited) installer.Kill(true);
                     await installer.WaitForExitAsync();
-                    throw new TimeoutException("Windows 安装程序 10 分钟内没有装完");
+                    stopped = new TimeoutException("Windows 安装程序 10 分钟内没有装完");
                 }
-                if (installer.ExitCode != 0 && plan.Stage != null && PatchRefused(diagnostics, installerLaunched)) AppUpdater.SkipPatch(plan.Version);
-                if (installer.ExitCode != 0)
-                    throw InstallerRecordedFailure(diagnostics, installerLaunched)
+                else if (installer.ExitCode != 0)
+                {
+                    if (plan.Stage != null && PatchRefused(diagnostics, installerLaunched)) AppUpdater.SkipPatch(plan.Version);
+                    stopped = InstallerRecordedFailure(diagnostics, installerLaunched)
                         ?? new IOException($"Windows 安装程序没有装完就退出了（退出码 {installer.ExitCode}）");
+                }
             }
+            // One that ended while it exchanged files leaves them to be put
+            // right. With the new version complete the update simply goes on.
+            if (stopped != null && !await CompletedAfterStop(plan)) throw stopped;
             progress?.Step(UpdateSteps.Install, 100);
             EnsureInstallationComplete(plan.Target);
             Authenticode.SamePublisher(original, targetPublisher);
@@ -260,6 +267,9 @@ internal static class UpdateInstaller
                     // object and retain its handle for the entire transaction.
                     using var installationLock = new Mutex(false, InstallationMutex, out var ownsInstallation);
                     if (!ownsInstallation) throw new IOException("另一个安装或卸载正在进行，已保留更新备份，请等待完成后恢复。");
+                    // An installer that was ended while it exchanged files
+                    // leaves either version whole from here on.
+                    await SettleInterrupted(plan.Target);
                     EnsureInstallationComplete(plan.Target);
                     if (UpdateRecovery.OriginalIntact(plan.Target, backup))
                     {
@@ -311,9 +321,8 @@ internal static class UpdateInstaller
                     }
                     catch
                     {
-                        await PreserveFiles("restore", restored, failed, receipt);
-                        await PreserveFiles("attach", failed, plan.Target, receipt);
-                        await PreserveFiles("complete", "", plan.Target, receipt);
+                        // Back to the installed version, as after a detach that failed.
+                        await SettleInterrupted(plan.Target, back: true);
                         throw;
                     }
                     await UpdateRecovery.StopDetachedCandidate(backup, failed, TimeSpan.FromSeconds(30));
@@ -329,15 +338,17 @@ internal static class UpdateInstaller
                 {
                     recoveryIncomplete = true;
                     detail += "。自动恢复未完成。" + recovery.Message;
-                    if (File.Exists(plan.Target + ".cage-installation.json"))
-                        detail += "。恢复目录记录在 " + plan.Target + ".cage-installation.json";
                     if (backup != null) detail += "。程序备份保留在 " + backup;
                 }
             }
-            Result(false, recoveryIncomplete ? "更新未完成：" + detail : UpdateFailure(detail, previousVersion.Length > 0 ? $"仍在用 {previousVersion}" : "", next));
+            // Cage.exe is there all the time and repairs an interrupted
+            // installation when it starts (InstallationRecovery).
+            var repairs = plan != null && UpdateRecovery.Pending(plan.Target) && File.Exists(Path.Combine(plan.Target, "Cage.exe"));
+            Result(false, repairs ? UpdateFailure(error.Message, "安装目录还没有恢复完", "重启电脑后打开 Cage lite，会自动恢复")
+                : recoveryIncomplete ? "更新未完成：" + detail : UpdateFailure(detail, previousVersion.Length > 0 ? $"仍在用 {previousVersion}" : "", next));
             if (recoveryIncomplete && progress != null && plan != null)
             {
-                progress.Fail("恢复未完成", "", detail, plan.Target, false);
+                progress.Fail("恢复未完成", "", detail, plan.Target, repairs);
                 keepWindow = true;
             }
             else if (recoveryIncomplete && OperatingSystem.IsWindows()) MessageBoxW(IntPtr.Zero, detail, "Cage lite 更新需要恢复", 0x00010010);
@@ -420,10 +431,13 @@ internal static class UpdateInstaller
     // as the installer does, before refusing a receipt that still needs one.
     public static async Task HealPendingTransaction(string target)
     {
-        var receipt = target + ".cage-installation.json";
-        if (!File.Exists(receipt)) return;
-        try { await PreserveFiles("heal", "", target, receipt); }
-        catch (IOException) { }
+        if (!UpdateRecovery.Pending(target)) return;
+        var receipt = UpdateRecovery.Record(target);
+        if (File.Exists(receipt))
+        {
+            try { await PreserveFiles("heal", "", target, receipt); }
+            catch (IOException) { }
+        }
         // An installer rollback that finished but kept its receipt (#1208,
         // upstream 1789a9ed): the helper verifies the old program against it
         // and archives it; anything else keeps the receipt.
@@ -432,7 +446,51 @@ internal static class UpdateInstaller
             try { await PreserveFiles("recover-rollback", "", target, receipt); }
             catch (IOException) { }
         }
+        await SettleInterrupted(target);
         UpdateRecovery.EnsureNoPendingTransaction(target);
+    }
+
+    // Completes or undoes an installation that was interrupted while it
+    // exchanged files (installation-files.ps1, settle). A program that was
+    // just ended, or security software, can hold a file for some seconds.
+    // The caller holds the installation mutex.
+    internal static async Task<Settled> SettleInterrupted(string target, bool back = false, int attempts = 5)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var settled = await Settle(target, back);
+            if (settled.Outcome != "in_use" || attempt >= attempts) return settled;
+            await Task.Delay(1000);
+        }
+    }
+
+    private static async Task<Settled> Settle(string target, bool back)
+    {
+        if (!UpdateRecovery.Pending(target)) return Settled.None;
+        string[] report = [];
+        try
+        {
+            var arguments = new List<string> { "-Target", target };
+            if (back) { arguments.Add("-Direction"); arguments.Add("back"); }
+            await RunInstallationFiles("settle", UpdateRecovery.Record(target), arguments, lines => report = lines);
+            return Settled.Read(report) ?? Settled.None;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception or OperationCanceledException)
+        {
+            return Settled.Read(report) is { Repaired: false } cause ? cause : Settled.From(error, target);
+        }
+    }
+
+    // The installer ended before its last step. True when settling what it
+    // left completed the version this update installs.
+    internal static async Task<bool> CompletedAfterStop(InstallPlan plan, string installationMutex = InstallationMutex)
+    {
+        if (!UpdateRecovery.Pending(plan.Target)) return false;
+        using var installationLock = new Mutex(false, installationMutex, out var ownsInstallation);
+        if (!ownsInstallation || !(await SettleInterrupted(plan.Target)).NewVersion) return false;
+        if (FileVersionInfo.GetVersionInfo(Path.Combine(plan.Target, "Cage.exe")).ProductVersion != plan.Version) return false;
+        if (OperatingSystem.IsWindows()) UpdateRecovery.RegisterVersion(plan.Target, new AppRegistration());
+        return true;
     }
 
     // A failed update in the three-part wording the interface splits back
@@ -552,7 +610,7 @@ internal static class UpdateInstaller
     private static bool Number(string text, out uint value) =>
         uint.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
 
-    private static void Result(bool success, string message)
+    internal static void Result(bool success, string message)
     {
         try
         {
@@ -565,9 +623,9 @@ internal static class UpdateInstaller
 
     private static void EnsureInstallationComplete(string target)
     {
-        var receipt = target + ".cage-installation.json";
-        if (!File.Exists(receipt) && Directory.Exists(target)) return;
-        var message = "安装目录或个人文件仍需恢复，已停止自动启动。请保留并检查 " + receipt;
+        var receipt = UpdateRecovery.Record(target);
+        if (!UpdateRecovery.Pending(target) && Directory.Exists(target)) return;
+        var message = "安装目录或个人文件仍需恢复，已停止自动启动。再次打开 Cage lite 会继续恢复";
         if (File.Exists(receipt) && new FileInfo(receipt).Length <= 16 * 1024 * 1024)
         {
             try
@@ -581,28 +639,53 @@ internal static class UpdateInstaller
         throw new IOException(message);
     }
 
-    private static async Task PreserveFiles(string operation, string source, string target, string receipt, string? backupPath = null)
+    private static Task PreserveFiles(string operation, string source, string target, string receipt, string? backupPath = null)
     {
-        var directory = receipt + ".helper-" + Guid.NewGuid().ToString("N");
+        var arguments = new List<string> { "-Source", source, "-Target", target, "-LegacyTarget", "-KeepInPlace", "CageData" };
+        if (backupPath != null) { arguments.Add("-Backup"); arguments.Add(backupPath); }
+        // The record blocks nothing before something has moved.
+        if (operation == "prepare") arguments.Add("-Deferred");
+        return RunInstallationFiles(operation, receipt, arguments);
+    }
+
+    private static async Task ExtractInstallationFiles(string directory)
+    {
         Directory.CreateDirectory(directory);
-        var script = Path.Combine(directory, "installation-files.ps1");
+        await using (var resource = typeof(UpdateInstaller).Assembly.GetManifestResourceStream("Cage.InstallationFiles.ps1")
+            ?? throw new IOException("缺少安装文件保留组件"))
+        await using (var output = File.Create(Path.Combine(directory, "installation-files.ps1"))) { await resource.CopyToAsync(output); }
+        await using (var resource = typeof(UpdateInstaller).Assembly.GetManifestResourceStream("Cage.VerifiedFileDeletion.cs")
+            ?? throw new IOException("缺少安装文件校验组件"))
+        await using (var output = File.Create(Path.Combine(directory, "verified-file-deletion.cs"))) { await resource.CopyToAsync(output); }
+    }
+
+    // Runs one operation of the installer's own script. report gets the lines
+    // it leaves about its outcome, also when it fails.
+    private static async Task RunInstallationFiles(string operation, string receipt, IEnumerable<string> parameters, Action<string[]>? report = null)
+    {
+        var name = ".helper-" + Guid.NewGuid().ToString("N");
+        var directory = receipt + name;
         try
         {
-            await using (var resource = typeof(UpdateInstaller).Assembly.GetManifestResourceStream("Cage.InstallationFiles.ps1")
-                ?? throw new IOException("缺少安装文件保留组件"))
-            await using (var output = File.Create(script)) { await resource.CopyToAsync(output); }
-            await using (var resource = typeof(UpdateInstaller).Assembly.GetManifestResourceStream("Cage.VerifiedFileDeletion.cs")
-                ?? throw new IOException("缺少安装文件校验组件"))
-            await using (var output = File.Create(Path.Combine(directory, "verified-file-deletion.cs"))) { await resource.CopyToAsync(output); }
+            // The disk of the installation can be full; repairing it takes
+            // none of its space.
+            try { await ExtractInstallationFiles(directory); }
+            catch (IOException) when (operation == "settle")
+            {
+                UpdateRecovery.CleanupDirectory(directory);
+                directory = Path.Combine(Path.GetTempPath(), "cage" + name);
+                await ExtractInstallationFiles(directory);
+            }
+            var script = Path.Combine(directory, "installation-files.ps1");
             using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(10));
-            var executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
-            var arguments = new List<string> { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
-                "-Operation", operation, "-Source", source, "-Target", target, "-Receipt", receipt, "-LegacyTarget", "-KeepInPlace", "CageData" };
-            if (backupPath != null) { arguments.Add("-Backup"); arguments.Add(backupPath); }
+            var arguments = new List<string> { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Operation", operation, "-Receipt", receipt };
+            arguments.AddRange(parameters);
             // Which step and kind of entry stopped it, never a path or name.
             var diagnostic = Path.Combine(directory, "diagnostic.json");
             arguments.Add("-Diagnostics"); arguments.Add(diagnostic);
-            using var process = new Process { StartInfo = Backend.StartInfo(executable, arguments.ToArray()) };
+            var outcome = Path.Combine(directory, "outcome.txt");
+            if (report != null) { arguments.Add("-ReportFile"); arguments.Add(outcome); }
+            using var process = new Process { StartInfo = Backend.StartInfo(PowerShell, arguments.ToArray()) };
             if (!process.Start()) throw new IOException("无法启动安装文件保留组件");
             using var abort = deadline.Token.Register(() => { try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { } });
             var outputText = Backend.ReadLimited(process.StandardOutput, 65536, deadline.Token);
@@ -610,6 +693,7 @@ internal static class UpdateInstaller
             await process.WaitForExitAsync(deadline.Token);
             await outputText;
             var error = await errorText;
+            if (report != null && File.Exists(outcome)) report(File.ReadAllLines(outcome, System.Text.Encoding.Unicode));
             if (process.ExitCode != 0)
             {
                 var reason = "";
