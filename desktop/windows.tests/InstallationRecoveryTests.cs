@@ -34,6 +34,9 @@ internal static class InstallationRecoveryTests
         public void SetVersion(string version) => Version = version;
     }
 
+    private static RecoveryHost Host(IRecoveryView? view, Action<string> start, IAppRegistration? registration = null, string? installationLock = null) =>
+        new(() => view, () => throw new InvalidOperationException("nothing to bring forward"), start, registration ?? new Registration(null), installationLock ?? Lock);
+
     // The new version's Cage.exe is this program, which has a version.
     private static string NewLauncher => Environment.ProcessPath!;
     private static string NewVersion => FileVersionInfo.GetVersionInfo(NewLauncher).ProductVersion!;
@@ -153,6 +156,7 @@ internal static class InstallationRecoveryTests
             await Obstacles(Path.Combine(root, "obstacles"));
             await AfterTheInstallerStopped(Path.Combine(root, "helper"));
             await HandOver(Path.Combine(root, "handover"));
+            await CopyRun(Path.Combine(root, "copy"));
             Texts();
             await UpdateWaitTests.RunRecovery();
         }
@@ -178,12 +182,12 @@ internal static class InstallationRecoveryTests
             var opened = new List<string>();
             var registration = new Registration(target + Path.DirectorySeparatorChar);
             var view = new View((_, _, _) => false);
-            var exit = await InstallationRecovery.Repair(target, () => view, folder =>
+            var exit = await InstallationRecovery.Repair(target, Host(view, folder =>
             {
                 Check(view.Closed, state + ": the window was open while the App started");
                 Check(!Mutex.TryOpenExisting(Lock, out _), state + ": the App started while the installation was locked");
                 opened.Add(folder);
-            }, registration, Lock);
+            }, registration));
             Check(exit == 0 && view.Asked.Count == 0 && opened.SequenceEqual([target]), $"{state}: the App did not open: {string.Join(" ", view.Asked)}");
             CheckWhole(target, version, state);
             Check(registration.Version == (version == "new" ? NewVersion : null), $"{state}: registered version {registration.Version}");
@@ -205,7 +209,7 @@ internal static class InstallationRecoveryTests
 
     private static async Task Obstacles(string root)
     {
-        await MakeStates(root, "moved", "detached", "attached");
+        await MakeStates(root, "moved", "detached", "attached", "half-attached");
         // A file held by another program: its folder and what to do are
         // shown, and trying again after it was closed opens the App.
         var target = Path.Combine(root, "moved", "Cage");
@@ -215,18 +219,28 @@ internal static class InstallationRecoveryTests
         var view = new View((_, retry, _) => { held.Dispose(); return retry; });
         try
         {
-            Check(await InstallationRecovery.Repair(target, () => view, _ => opened++, new Registration(null), Lock) == 0 && opened == 1, "trying again did not open the App");
+            Check(await InstallationRecovery.Repair(target, Host(view, _ => opened++)) == 0 && opened == 1, "trying again did not open the App");
             Check(view.Asked.Count == 1 && view.Asked[0].Contains(blocked, StringComparison.OrdinalIgnoreCase), "the folder in use was not named: " + string.Join(" ", view.Asked));
             CheckWhole(target, "old", "a file held at first");
         }
         finally { held.Dispose(); }
+
+        // One held for a moment only, as after a program was ended: no question.
+        target = Path.Combine(root, "half-attached", "Cage");
+        held = new FileStream(Path.Combine(root, "half-attached", "nsaBEEF.tmp", "resources", "cage.exe"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        var letGo = Task.Run(async () => { await Task.Delay(4000); held.Dispose(); });
+        view = new View((_, _, _) => false);
+        try { Check(await InstallationRecovery.Repair(target, Host(view, _ => opened++)) == 0 && opened == 2 && view.Asked.Count == 0, "a file held for a moment stopped the repair: " + string.Join(" ", view.Asked)); }
+        finally { await letGo; }
+        CheckWhole(target, "old", "a file held for a moment");
+        opened = 1;
 
         // Closing the window changes nothing for the next start.
         target = Path.Combine(root, "detached", "Cage");
         using (new FileStream(Path.Combine(root, "detached", "nsaBEEF.tmp", "resources", "cage.exe"), FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             view = new View((_, _, _) => false);
-            Check(await InstallationRecovery.Repair(target, () => view, _ => opened++, new Registration(null), Lock) == 1 && opened == 1 && view.Closed, "a closed window opened the App");
+            Check(await InstallationRecovery.Repair(target, Host(view, _ => opened++)) == 1 && opened == 1 && view.Closed, "a closed window opened the App");
         }
         Check(Launcher(target) == "new" && UpdateRecovery.Pending(target), "the next start would not repair the installation");
 
@@ -234,11 +248,11 @@ internal static class InstallationRecoveryTests
         using (new Mutex(false, Lock))
         {
             view = new View((_, _, _) => false);
-            Check(await InstallationRecovery.Repair(target, () => view, _ => opened++, new Registration(null), Lock) == null && !view.Closed && opened == 1, "two starts repaired the installation");
+            Check(await InstallationRecovery.Repair(target, Host(view, _ => opened++)) == null && !view.Closed && opened == 1, "two starts repaired the installation");
         }
         Check(!InstallationRecovery.Abandoned(target, TimeSpan.FromSeconds(5), () => true), "an update that works counts as abandoned");
         Check(InstallationRecovery.Abandoned(target, TimeSpan.FromMilliseconds(200), () => false), "an interrupted installation nobody works on was left alone");
-        Check(await InstallationRecovery.Repair(target, () => null, _ => opened++, new Registration(null), Lock) == 0 && opened == 2, "the repair needs its window");
+        Check(await InstallationRecovery.Repair(target, Host(null, _ => opened++)) == 0 && opened == 2, "the repair needs its window");
         CheckWhole(target, "old", "after a closed window");
         Check(!InstallationRecovery.Abandoned(target, TimeSpan.FromSeconds(5), () => false), "a whole installation counts as interrupted");
 
@@ -249,7 +263,7 @@ internal static class InstallationRecoveryTests
         File.Delete(Path.Combine(root, "attached", "nsaBEEF.tmp", "Cage.install-id"));
         var offered = (Retry: true, Releases: false);
         view = new View((_, retry, releases) => { offered = (retry, releases); return false; });
-        Check(await InstallationRecovery.Repair(target, () => view, _ => opened++, new Registration(null), Lock) == 1 && opened == 2, "a damaged App was opened");
+        Check(await InstallationRecovery.Repair(target, Host(view, _ => opened++)) == 1 && opened == 2, "a damaged App was opened");
         Check(offered == (false, true) && view.Asked[0].Contains(@"resources", StringComparison.Ordinal), "a damaged App does not lead to a new installation: " + string.Join(" ", view.Asked));
         Check(!UpdateRecovery.Pending(target) && File.Exists(Path.Combine(target, "my project", "work.txt")), "a damaged App blocks its new installation or cost a project");
     }
@@ -266,8 +280,8 @@ internal static class InstallationRecoveryTests
         CheckWhole(Path.Combine(root, "moved", "Cage"), "old", "the installer ended while it moved files");
     }
 
-    // Two double clicks on an interrupted installation, with the real copy
-    // in the updates folder: Copy below is what runs there.
+    // Two double clicks on an interrupted installation, with the real copy in
+    // the updates folder, which runs the App's own InstallationRecovery.Run.
     private static async Task HandOver(string root)
     {
         await MakeStates(root, "detached");
@@ -292,11 +306,35 @@ internal static class InstallationRecoveryTests
         CheckWhole(target, "old", "repaired by the copy");
     }
 
-    public static async Task<int> Copy(string target, string starter)
+    // What a copy started by these tests finds in place of windows, the App
+    // and the registry.
+    public static RecoveryHost CopyHost() => new(() => null, () => true, folder => File.WriteAllText(Path.Combine(AppUpdater.Root, OpenedFile), folder),
+        new Registration(null), @"Local\Cage-recovery-test-copy");
+
+    // The copy's own run, in this process, after a start that takes a while
+    // to end: the installation is not touched before that.
+    private static async Task CopyRun(string root)
     {
-        try { using var process = Process.GetProcessById(int.Parse(starter)); await process.WaitForExitAsync(); }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { }
-        return await InstallationRecovery.Repair(target, () => null, folder => File.WriteAllText(Path.Combine(AppUpdater.Root, OpenedFile), folder), new Registration(null), @"Local\Cage-recovery-test-copy") ?? 0;
+        await MakeStates(root, "detached");
+        var target = Path.Combine(root, "detached", "Cage");
+        var release = Path.Combine(root, "release");
+        using var starter = Process.Start(Backend.StartInfo(NewLauncher, "smoke-wait", release))!;
+        var opened = 0; var forward = 0;
+        var host = Host(null, _ => opened++) with { BringForward = () => { forward++; return true; } };
+        var run = InstallationRecovery.Run(target, starter.Id.ToString(), starter.StartTime.ToUniversalTime().Ticks.ToString(), host);
+        await Task.Delay(1500);
+        Check(!run.IsCompleted && UpdateRecovery.Pending(target) && Launcher(target) == "new", "the copy repaired while its starter still ran from the installation");
+        File.WriteAllText(release, "");
+        Check(await run.WaitAsync(TimeSpan.FromSeconds(30)) == 0 && opened == 1 && forward == 0, "the copy did not repair after its starter ended");
+        CheckWhole(target, "old", "after its starter ended");
+        // Another program repairs: its window comes forward, nothing opens.
+        using (new Mutex(false, Lock)) Check(await InstallationRecovery.Run(target, "0", "0", host) == 0 && opened == 1 && forward == 1, "a second copy did not bring the first one's window forward");
+        // The App that it opens knows that it was repaired, once.
+        var start = InstallationRecovery.AppStartInfo(target);
+        Check(start.FileName == Path.Combine(target, "Cage.exe") && !InstallationRecovery.TakeRecovered(), "the repaired App is not the one that opens");
+        foreach (var (name, value) in start.Environment)
+            if (Environment.GetEnvironmentVariable(name) != value) Environment.SetEnvironmentVariable(name, value);
+        Check(InstallationRecovery.TakeRecovered() && !InstallationRecovery.TakeRecovered(), "the App that a repair opens does not know it");
     }
 
     // Every text in both languages, without a backend to ask.
