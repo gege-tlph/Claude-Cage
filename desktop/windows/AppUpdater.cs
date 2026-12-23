@@ -176,8 +176,7 @@ internal sealed class AppUpdater : IDisposable
     // then on (internal/appupdate: patch-skip.txt).
     internal static void SkipPatch(string version)
     {
-        try { File.WriteAllText(Path.Combine(Root, "patch-skip.txt"), version); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        Record(Path.Combine(Root, "patch-skip.txt"), version);
     }
 
     // The version this App installed by itself once, at whatever step that
@@ -188,9 +187,15 @@ internal sealed class AppUpdater : IDisposable
 
     // False when it could not be written down: nothing then keeps the next
     // start from the same attempt.
-    internal static bool StopAutoInstall(string version)
+    internal static bool StopAutoInstall(string version) => Record(AutoInstallPath, version);
+
+    // The version whose full installer was downloaded and did not check out:
+    // the page downloads it again only on a click (app-updates.jsx).
+    private static string RefusedPath => Path.Combine(Root, "download-refused.txt");
+
+    private static bool Record(string path, string version)
     {
-        try { File.WriteAllText(AutoInstallPath, version); return true; }
+        try { File.WriteAllText(path, version); return true; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 
@@ -232,9 +237,22 @@ internal sealed class AppUpdater : IDisposable
             // unsigned source builds installed via the Cage installer may
             // upgrade in-place to the pinned official signed release; all other
             // unsigned builds fall back to manual download without auto-replacing.
+            // So does a release build whose certificate this computer does not
+            // trust: Windows would refuse every downloaded installer too.
             string? publisher = null;
             var unsignedSource = false;
+            var manual = "无法自动更新，原因是当前程序未签名或签名无法验证。下一步：从发布页下载安装包，退出 Cage lite 后安装到原位置（配置、项目和环境磁盘会保留）。";
             try { publisher = await Task.Run(readPublisher, token); }
+            catch (PublisherNotTrustedException error)
+            {
+                report?.Invoke("Windows publisher check failed: " + error.Message, true);
+                manual = "无法自动更新，原因是这台电脑没有信任 Cage lite 的发布者证书。下一步：从发布页下载安装包，退出 Cage lite 后安装到原位置，安装时勾选“信任 Cage lite 发布者证书”（配置、项目和环境磁盘会保留）。";
+            }
+            catch (SignatureDamagedException error)
+            {
+                report?.Invoke("Windows publisher check failed: " + error.Message, true);
+                manual = "无法自动更新，原因是当前程序的签名已损坏，程序文件在签名后被改动过。下一步：从发布页下载安装包，退出 Cage lite 后安装到原位置（配置、项目和环境磁盘会保留）。";
+            }
             catch (Exception error) when (error is IOException or CryptographicException or UnauthorizedAccessException)
             {
                 report?.Invoke("Windows publisher check failed: " + error.Message, true);
@@ -268,14 +286,18 @@ internal sealed class AppUpdater : IDisposable
                         _ => property.Value.Clone(),
                     };
                 if (publisher == null && state.GetValueOrDefault("phase") as string == "available")
-                    Change("manual", "无法自动更新，原因是当前程序未签名或签名无法验证。下一步：从发布页下载安装包，退出 Cage lite 后安装到原位置（配置、项目和环境磁盘会保留）。");
+                    Change("manual", manual);
                 else
                 {
+                    if (state.GetValueOrDefault("phase") as string == "available")
+                        state["downloadRefused"] = Recorded(RefusedPath, last.Text("latestVersion"));
                     state["officialUpgrade"] = state.GetValueOrDefault("phase") as string != "current" && unsignedSource;
                     changed(new(state));
                 }
             }
             await process.WaitForExitAsync(token); await errors;
+            if (last.ValueKind == JsonValueKind.Object && last.TryGetProperty("discarded", out var discarded) && discarded.ValueKind == JsonValueKind.True)
+                Record(RefusedPath, last.Text("latestVersion"));
             if (process.ExitCode != 0) throw new IOException(last.ValueKind == JsonValueKind.Object && last.Text("message") is { Length: > 0 } error ? error : "更新请求未完成");
             if (checkOnly || publisher == null || last.Text("phase") != "downloaded") return;
             archive = UpdatePolicy.DownloadPath(last.Text("archivePath"), Root);
@@ -292,13 +314,16 @@ internal sealed class AppUpdater : IDisposable
                 if (staged.Length > 0) stage = UpdatePolicy.StagePath(staged, archive);
                 await Task.Run(() => UpdateInstaller.VerifyArchive(archive, digest, version, publisher), token);
             }
-            catch (Exception error) when (staged.Length > 0 && error is not OperationCanceledException)
+            catch (Exception error) when (error is not OperationCanceledException)
             {
-                // The download below goes: the same patch would be downloaded
-                // again only to fail here again.
-                SkipPatch(version);
+                // The download below goes: the same patch, or the same full
+                // installer at every start, would be downloaded again only to
+                // fail here again.
+                if (staged.Length > 0) SkipPatch(version);
+                else Record(RefusedPath, version);
                 throw;
             }
+            if (stage == null) Forget(RefusedPath);
             token.ThrowIfCancellationRequested();
             prepared = new InstallPlan(archive, digest, version, publisher,
                 AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar), Environment.ProcessId,
@@ -378,7 +403,7 @@ internal sealed class AppUpdater : IDisposable
             // The publisher this App pins now, read as Run reads it.
             string publisher; var unsignedSource = false;
             try { publisher = await Task.Run(readPublisher, timeout.Token); }
-            catch (Exception error) when (error is IOException or CryptographicException or UnauthorizedAccessException)
+            catch (Exception error) when (error is IOException and not (PublisherNotTrustedException or SignatureDamagedException) or CryptographicException or UnauthorizedAccessException)
             {
                 if (!await Task.Run(canUpgradeUnsigned, timeout.Token)) throw new IOException("当前程序的签名无法验证");
                 publisher = Authenticode.OfficialPublisherKey; unsignedSource = true;
@@ -405,6 +430,9 @@ internal sealed class AppUpdater : IDisposable
             // check downloads it again.
             report?.Invoke("Update " + kept.Version + " not installed at start: " + error.Message, true);
             if (archive != null) { try { Directory.Delete(Path.GetDirectoryName(archive)!, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+            // As in Run: not downloaded again by itself only to fail again.
+            if (attempted && kept.Stage is { Length: > 0 }) SkipPatch(kept.Version);
+            else if (attempted) Record(RefusedPath, kept.Version);
             // A plan that does not fit this App was no attempt.
             if (attempted) Change("failed", UpdateInstaller.UpdateFailure("更新安装包没有通过校验", $"仍在用 {Version}", "重试更新，会重新下载安装包"), true);
             else Change("idle", "");

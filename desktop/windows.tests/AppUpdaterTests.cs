@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Cage.Windows;
 
@@ -27,11 +28,53 @@ internal static class AppUpdaterTests
         }
         Console.WriteLine(JsonSerializer.Serialize(new {
             phase = operation == "download" ? "failed" : phase,
-            latestVersion = "99.0.0", message = "fixture response",
+            latestVersion = "99.0.0", message = "fixture response", discarded = phase == "discarded",
             retryAt = phase == "failed" ? DateTimeOffset.UtcNow.AddHours(1).ToString("O") : "",
         }));
-        if (phase == "failed") Environment.Exit(1);
+        if (phase is "failed" or "discarded") Environment.Exit(1);
         return true;
+    }
+
+    // What Windows says about a program signed with a certificate it does not
+    // trust. The certificate exists only in this test: its key is in memory
+    // and no certificate store is touched.
+    private static async Task OwnSignature(string root)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "signature")).FullName;
+        var signed = Path.Combine(folder, "signed.exe");
+        File.Copy(Environment.ProcessPath!, signed);
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=Cage lite, O=gege-tlph, C=CN", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.3")], false));
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        File.WriteAllBytes(signed + ".pfx", certificate.Export(X509ContentType.Pfx, "fixture"));
+        using (var sign = new System.Diagnostics.Process { StartInfo = Backend.StartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command",
+            "$c = [Security.Cryptography.X509Certificates.X509Certificate2]::new($env:SIGN_FILE + '.pfx', 'fixture', 'EphemeralKeySet'); (Set-AuthenticodeSignature -FilePath $env:SIGN_FILE -Certificate $c -HashAlgorithm SHA256).SignerCertificate.Subject") })
+        {
+            sign.StartInfo.Environment["SIGN_FILE"] = signed;
+            // Windows PowerShell started from PowerShell 7 inherits its modules.
+            sign.StartInfo.Environment.Remove("PSModulePath");
+            sign.Start();
+            var output = await sign.StandardOutput.ReadToEndAsync() + await sign.StandardError.ReadToEndAsync();
+            await sign.WaitForExitAsync();
+            if (!output.Contains("gege-tlph")) throw new Exception("the fixture was not signed: " + output);
+        }
+        uint Result(string path)
+        {
+            try { Authenticode.Publisher(path); return 0; }
+            catch (IOException error) when (error.Message.IndexOf("0x", StringComparison.Ordinal) is > 0 and var at) { return Convert.ToUInt32(error.Message.Substring(at + 2, 8), 16); }
+        }
+        var release = Convert.ToHexString(SHA256.HashData(certificate.PublicKey.ExportSubjectPublicKeyInfo()));
+        var untrusted = Result(signed);
+        if (Authenticode.OwnSignatureFailure(signed, untrusted, release) is not PublisherNotTrustedException) throw new Exception($"a release build with an untrusted certificate (0x{untrusted:X8}) was not recognized");
+        // The release's name on another key is not the release.
+        if (Authenticode.OwnSignatureFailure(signed, untrusted, Authenticode.OfficialPublisherKey) is PublisherNotTrustedException) throw new Exception("the certificate's name was taken for the release's key");
+        var bytes = File.ReadAllBytes(signed); bytes[4096] ^= 1; File.WriteAllBytes(signed, bytes);
+        var changed = Result(signed);
+        if (Authenticode.OwnSignatureFailure(signed, changed, release) is not SignatureDamagedException) throw new Exception($"a program changed after signing (0x{changed:X8}) was not recognized");
+        var unsigned = Result(Environment.ProcessPath!);
+        if (Authenticode.OwnSignatureFailure(Environment.ProcessPath!, unsigned, release) is PublisherNotTrustedException or SignatureDamagedException) throw new Exception($"an unsigned program (0x{unsigned:X8}) was taken for a release");
+        Directory.Delete(folder, true);
     }
 
     public static async Task Run()
@@ -118,6 +161,18 @@ internal static class AppUpdaterTests
             }
             var untrusted = await Exercise("install", "available", () => throw new CryptographicException("untrusted"), "check");
             Check(untrusted["phase"] as string == "manual", "unverifiable signer allowed a download");
+            // A release build whose certificate this computer does not trust
+            // refuses every downloaded installer: it is no unsigned build.
+            foreach (var (failure, reason) in new (Func<string>, string)[] {
+                (() => throw new PublisherNotTrustedException("0x800B0109"), "没有信任 Cage lite 的发布者证书"),
+                (() => throw new SignatureDamagedException("0x80096010"), "签名已损坏"),
+            })
+            {
+                var refusedOwn = await Exercise("install", "available", failure, "check", () => true);
+                Check(refusedOwn["phase"] as string == "manual" && (refusedOwn["message"] as string)?.Contains(reason) == true, "own signature refused: " + refusedOwn["phase"] + " " + refusedOwn["message"]);
+                Check(refusedOwn.GetValueOrDefault("officialUpgrade") as bool? != true, "a release build was offered the official release");
+            }
+            if (OperatingSystem.IsWindows()) await OwnSignature(root);
             var current = await Exercise("check", "current", unsigned, "check");
             Check(current["phase"] as string == "current", "current build showed a spurious manual update");
             var unsignedUpgradeCheck = await Exercise("check", "available", unsigned, "check", () => true);
@@ -142,7 +197,17 @@ internal static class AppUpdaterTests
                 Check(phases.Contains("verifying"), "the update failed before its installer was checked: " + refused["message"]);
                 Check(!Directory.Exists(Path.Combine(AppUpdater.Root, job)), "a refused download was kept");
                 Check(File.Exists(skipped) == skip && (!skip || File.ReadAllText(skipped) == "99.0.0"), "patch-skip.txt after a refused " + job);
+                // The page fetches a full installer that did not check out
+                // again only on a click; without the patch it is a new try.
+                var offered = await Exercise("check", "available", () => "fixture-publisher", "check");
+                Check(offered.GetValueOrDefault("downloadRefused") as bool? == !skip, "a refused " + job + " is offered as " + offered.GetValueOrDefault("downloadRefused"));
+                File.Delete(Path.Combine(AppUpdater.Root, "download-refused.txt"));
             }
+            // The downloader discarded an installer with another digest.
+            var discarded = await Exercise("install", "discarded", () => "fixture-publisher", "download");
+            Check(discarded["phase"] as string == "failed", "a discarded download passed");
+            Check((await Exercise("check", "available", () => "fixture-publisher", "check"))["downloadRefused"] as bool? == true, "a discarded installer is downloaded again at every start");
+            File.Delete(Path.Combine(AppUpdater.Root, "download-refused.txt"));
             // Install at start: only a download this App verified is kept for
             // the next start, which checks its archive again before anything
             // else; a plan that does not hold goes, and the state stays idle.

@@ -181,14 +181,23 @@ try {
   await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).waitFor();
   assert.equal(count("install"), installs + 2);
   // A download asked for by a click: the install prompt opens when it is ready.
+  const before = count("install");
   await publish({ phase: "ready", currentVersion: "0.2.0", latestVersion: "0.2.1", officialUpgrade: true });
   const upgradePrompt = page.getByRole("dialog", { name: "安装 0.2.1" });
   await upgradePrompt.waitFor();
   await upgradePrompt.getByText("将切换为官方签名版，本地源码改动不保留。").waitFor();
   await upgradePrompt.getByRole("button", { name: "取消", exact: true }).click();
   await upgradePrompt.waitFor({ state: "hidden" });
+  // An installer that did not check out in an earlier window (AppUpdater).
+  await publish({ phase: "available", currentVersion: "0.2.0", latestVersion: "0.2.2", downloadRefused: true });
+  await upgradeButton.waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(count("install"), before, "a refused installer is not fetched again by itself");
+  await upgradeButton.click();
+  await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).waitFor();
+  assert.equal(count("install"), before + 1, "a click fetches it again");
   assert.deepEqual(errors, []);
-  const result = { checks: ["automatic startup and periodic checks", "failed background check retry", "latest version hidden", "download by itself, install on click", "user-asked download opens the prompt", "quiet failure without popup, no second fetch of the same version", "ring and percentage", "indeterminate progress", "manual stop card, cancellation and resume without download", "stop failure blocks install; retry waits for shutdown", "visible failure and retry", "collapsed sidebar", "Linux manual update remains separate", "Linux newer package opens the release page", "unsigned Windows build opens the release page without installation", "unsigned macOS build opens the release page without installation", "eligible unsigned source build explains switch to official signed release"], calls };
+  const result = { checks: ["automatic startup and periodic checks", "failed background check retry", "latest version hidden", "download by itself, install on click", "user-asked download opens the prompt", "quiet failure without popup, no second fetch of the same version", "a refused installer waits for a click", "ring and percentage", "indeterminate progress", "manual stop card, cancellation and resume without download", "stop failure blocks install; retry waits for shutdown", "visible failure and retry", "collapsed sidebar", "Linux manual update remains separate", "Linux newer package opens the release page", "unsigned Windows build opens the release page without installation", "unsigned macOS build opens the release page without installation", "eligible unsigned source build explains switch to official signed release"], calls };
   await fs.writeFile(`${output}/checks.json`, JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
 } finally { await browser.close(); }
