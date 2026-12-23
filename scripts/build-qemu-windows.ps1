@@ -19,8 +19,9 @@ $virglPatchDirectory = Join-Path $repository 'patches/virglrenderer'
 $inputs = @((Join-Path $PSScriptRoot 'build-qemu-windows.sh'), $PSCommandPath) + @(Get-ChildItem -LiteralPath $patchDirectory -Filter '*.patch' | Sort-Object Name | ForEach-Object FullName) +
     @(Get-ChildItem -LiteralPath $virglPatchDirectory -Filter '*.patch' | Sort-Object Name | ForEach-Object FullName)
 $fingerprint = Get-WindowsQemuFingerprint $dependencies $inputs
+# Join-Path fails for a drive this computer does not have.
 if (-not $MsysDirectory) {
-    $MsysDirectory = @('C:\msys64', 'D:\msys64') | Where-Object { Test-Path (Join-Path $_ 'ucrt64/bin/gcc.exe') } | Select-Object -First 1
+    $MsysDirectory = @('C:\msys64', 'D:\msys64') | Where-Object { Test-Path -LiteralPath "$_/ucrt64/bin/gcc.exe" } | Select-Object -First 1
 }
 
 function Build-WindowsQemuRuntime {
