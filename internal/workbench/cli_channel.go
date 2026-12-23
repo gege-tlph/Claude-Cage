@@ -621,6 +621,21 @@ func (s *Server) recordTerminal(record *mobileRecord) *terminalSession {
 	return terminal
 }
 
+// keepRecordTerminal gives a conversation that did not open again its ended
+// terminal back (createTerminalLocked), so that archiving it still closes
+// that terminal. Not when anything else has taken the record over since.
+func (s *Server) keepRecordTerminal(opened *mobileRecord, terminalID string) {
+	s.mobileCLI.mu.Lock()
+	defer s.mobileCLI.mu.Unlock()
+	record, err := s.mobileCLI.record(s.profile, opened.ID)
+	if err != nil || record.TerminalID != "" || record.Connection != opened.Connection {
+		return
+	}
+	record.TerminalID = terminalID
+	// What cannot be written now is written by the next successful opening.
+	_ = writePrivate(mobileRecordPath(s.profile, record.ID), record)
+}
+
 // A hand-started CLI may reuse the transcript after the managed job exits.
 // Its old tab is now the user's shell and must not be treated as its owner.
 func (s *Server) detachManualConversation(record *mobileRecord) {

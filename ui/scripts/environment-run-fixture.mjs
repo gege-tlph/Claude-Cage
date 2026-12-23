@@ -1,7 +1,8 @@
 // The workbench through starts, stops and ends of the environment, for its
 // smokes (start-steps-smoke.mjs, environment-trouble-smoke.mjs,
-// resume-after-restart-smoke.mjs): the status, the job and the terminals as
-// the backend reports them on the way.
+// resume-after-restart-smoke.mjs, reopen-in-place-smoke.mjs,
+// reopen-split-smoke.mjs, new-terminal-in-front-smoke.mjs): the status, the
+// job and the terminals as the backend reports them on the way.
 // CAGE_SHOTS=<folder> saves screenshots there; ONLY=<text> runs the cases
 // whose name holds it.
 import assert from "node:assert/strict";
@@ -73,6 +74,10 @@ function machine(state) {
       socket?.send(JSON.stringify({ type: "exit" }));
       socket?.close();
     },
+    // An ended terminal off the list: put away in another window, closed
+    // after its program left, or by a Cage lite that takes the ended one away
+    // before it makes the next.
+    drop(id) { state.terminals = state.terminals.filter((item) => item.id !== id); },
     down() {
       env.saved = state.tabs.length ? state.tabs : env.saved;
       state.tabs = []; state.active = "";
@@ -103,7 +108,12 @@ function machine(state) {
 const cases = [];
 const only = process.env.ONLY;
 export const run = (name, options, scenario) => { if (!only || name.includes(only)) cases.push([name, options, scenario]); };
-async function play([name, { lang = "zh-CN", scheme = "light", width = 1280, height = 820, running = false, terminals = [], opens, prepare }, scenario]) {
+// opens(count, env) and creates(count, env): what happens before a session's
+// terminal or a new one is on the list; its text, if any, refuses the request.
+// The session's ended terminal leaves the list as the new one comes
+// (terminal_service.go createTerminalLocked). listed(env): what happens
+// between that and the answer.
+async function play([name, { lang = "zh-CN", scheme = "light", width = 1280, height = 820, running = false, terminals = [], opens, creates, listed, prepare }, scenario]) {
   let env;
   const fixture = await createWorkbench({
     viewport: { width, height }, mockWebSockets: false,
@@ -114,11 +124,11 @@ async function play([name, { lang = "zh-CN", scheme = "light", width = 1280, hei
       const { state } = env;
       if (path === `/cli/sessions/${SESSION}/open`) {
         env.opened = (env.opened || 0) + 1;
-        const refused = await opens?.(env.opened);
-        if (refused) return route.fulfill(text(refused, 409));
-        // The ended terminal of the session goes, a new one takes its place.
         const terminal = { id: `term-again-${env.opened}`, title: "整理发布说明", kind: "claude", workspace, cli_session_id: SESSION };
+        const refused = await opens?.(env.opened, env);
+        if (refused) return route.fulfill(text(refused, 409));
         state.terminals = [...state.terminals.filter((item) => item.cli_session_id !== SESSION), terminal];
+        await listed?.(env);
         return route.fulfill({ json: { id: SESSION, desktop_terminal_id: terminal.id } });
       }
       if (path.endsWith("/account")) return route.fulfill({ json: { session: { id: path.split("/")[3] }, supported: false, candidates: [] } });
@@ -151,10 +161,12 @@ async function play([name, { lang = "zh-CN", scheme = "light", width = 1280, hei
       });
       await page.route("**/api/stop", (route) => { env.begin("stop", "停止环境"); env.stopping(); return route.fulfill({ json: { id: state.status.job.id } }); });
       await page.route("**/api/browser/**", (route) => state.status.ready || route.request().url().endsWith("/events") ? route.fallback() : route.fulfill(text("环境尚未就绪", 409)));
-      await page.route("**/api/terminals", (route) => {
-        if (route.request().method() !== "POST") return route.fallback();
+      await page.route("**/api/terminals", async (route) => {
+        if (route.request().method() !== "POST") { env.lists = (env.lists || 0) + 1; return route.fallback(); }
         env.created = [...(env.created || []), route.request().postDataJSON()];
         const terminal = { id: `term-new-${env.created.length}`, title: "终端", kind: "shell", workspace: route.request().postDataJSON().workspace };
+        const refused = await creates?.(env.created.length, env);
+        if (refused) return route.fulfill(text(refused, 409));
         state.terminals.push(terminal);
         return route.fulfill({ json: terminal });
       });
@@ -203,6 +215,39 @@ async function play([name, { lang = "zh-CN", scheme = "light", width = 1280, hei
     await browser.close();
   }
 }
+
+export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// The terminal list asked for after this, at most 3 s later, and shown.
+export const listRead = async (env, shown = 500) => {
+  const before = env.lists || 0;
+  for (let waited = 0; env.lists === before && waited < 8000; waited += 20) await wait(20);
+  assert.notEqual(env.lists, before, "the terminal list is not read any more");
+  await wait(shown);
+};
+// opens of a backend that takes the ended terminal t1 off the list before it
+// makes the next, as a Cage lite on another host may, with a reading of the
+// list in between.
+export const early = (after = "") => async (count, env) => { env.drop("t1"); await listRead(env); return typeof after === "function" ? after(count) : after; };
+export const lane = (page) => page.locator(".terminal-lane:not([hidden])");
+export const plain = (page) => page.getByRole("menuitem", { name: "普通终端", exact: true });
+// The panes on screen, left to right: terminal, share of the width in
+// percent, * for the one with the keyboard.
+export const panes = (page) => page.evaluate(() => {
+  const shown = [...document.querySelectorAll("[data-terminal-pane]:not([hidden])")].map((pane) => ({ pane, box: pane.getBoundingClientRect() }));
+  const all = document.querySelector(".workspace").getBoundingClientRect().width;
+  return shown.sort((a, b) => a.box.left - b.box.left).map(({ pane, box }) =>
+    `${pane.dataset.terminalPane.replace("terminal:", "")} ${Math.round(100 * box.width / all)}${pane.dataset.focused === "true" ? "*" : ""}`);
+});
+// Every arrangement of them, watched all the while.
+export const watchPanes = (page) => page.evaluate(() => {
+  window.arrangements = [];
+  window.watching = setInterval(() => {
+    const at = [...document.querySelectorAll("[data-terminal-pane]:not([hidden])")].map((pane) => pane.dataset.terminalPane.replace("terminal:", "")).sort().join(" ")
+      || (document.querySelector(".welcome") ? "home" : document.querySelector(".browser-lane:not([hidden])") ? "browser" : "nothing");
+    if (window.arrangements.at(-1) !== at) window.arrangements.push(at);
+  }, 20);
+});
+export const arrangements = (page) => page.evaluate(() => { clearInterval(window.watching); return window.arrangements; });
 
 export async function runCases(title) {
   const failures = [];
