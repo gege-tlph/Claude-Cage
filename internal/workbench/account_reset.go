@@ -969,6 +969,11 @@ func (s *Server) removeOldEnvironments() error {
 			return usererror.Fail("删除旧环境", "原因是部分旧环境未能删除（"+diagnostics.Redact(err.Error())+"）", "关闭占用这些文件的程序，再重新打开 Cage lite", err)
 		}
 	}
+	// Read again: deleting takes a while, and a network check can have cleared
+	// the environment's sign-ins meanwhile.
+	if wipe = s.loadAccountWipe(); wipe == nil {
+		return nil
+	}
 	wipe.DataDone, wipe.OldEnvironments = true, nil
 	return s.saveAccountWipe(wipe)
 }

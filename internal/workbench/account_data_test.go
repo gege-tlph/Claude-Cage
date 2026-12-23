@@ -877,3 +877,29 @@ func TestResetThatDoesNotHappenKeepsAnEarlierClearing(t *testing.T) {
 		t.Errorf("a failed reset left on record: %+v", wipe)
 	}
 }
+
+// A network check that clears the environment while the old ones are deleted
+// stays done: clearing again would take the new account's sign-ins.
+func TestDeletingOldEnvironmentsKeepsAFinishedClearing(t *testing.T) {
+	s, _ := accountResetServer(t)
+	engine := &fakeArchivedContainers{present: map[string]bool{containerArchiveForTest: true}}
+	s.deviceReset.archivedContainers = func() (archivedContainers, error) {
+		wipe := s.loadAccountWipe()
+		wipe.Guest = false
+		if err := s.saveAccountWipe(wipe); err != nil {
+			t.Error(err)
+		}
+		return engine, nil
+	}
+	writeStagingArchive(t, s, deviceResetArchive{ID: containerArchiveForTest, State: archiveReady, CreatedAt: 1, RuntimeKind: "container", ContainerArchiveID: containerArchiveForTest})
+	if err := writePrivate(s.accountWipePath(), &accountWipe{Scope: accountWipeAll, HostDone: true, ArchivesDone: true, Guest: true,
+		OldEnvironments: []string{"device-reset-archives/" + containerArchiveForTest}, Created: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.removeOldEnvironments(); err != nil {
+		t.Fatal(err)
+	}
+	if wipe := s.loadAccountWipe(); wipe != nil {
+		t.Errorf("still on record: %+v", wipe)
+	}
+}
