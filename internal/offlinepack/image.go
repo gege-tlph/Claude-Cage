@@ -30,9 +30,10 @@ var ErrImageNotPinned = errors.New("the offline image is not the Debian image th
 
 // SeedImage puts the data's image in Lima's download cache as the download of
 // url, so that Lima finds it there instead of downloading it. It is checked
-// against digest, the SHA-512 pinned in the app's template, while copied: the
-// cache records only the digest, and Lima trusts that record. progress gets
-// the bytes copied.
+// against digest, the SHA-512 pinned in the app's template, while copied. An
+// image already in the cache is read and checked too: its digest record says
+// nothing about what a power loss or a bad sector did to it since. progress
+// gets the bytes checked or copied.
 func SeedImage(cacheDir, dir string, m *Manifest, url, digest string, progress func(done, total int64)) error {
 	if m.Image.URL != url || m.Image.Digest != digest {
 		return ErrImageNotPinned
@@ -42,7 +43,7 @@ func SeedImage(cacheDir, dir string, m *Manifest, url, digest string, progress f
 	data := filepath.Join(shad, "data")
 	digestFile := filepath.Join(shad, "sha512.digest")
 	if recorded, err := os.ReadFile(digestFile); err == nil && strings.TrimSpace(string(recorded)) == digest {
-		if info, err := os.Stat(data); err == nil && info.Mode().IsRegular() && info.Size() == m.Image.Size {
+		if info, err := os.Stat(data); err == nil && info.Mode().IsRegular() && info.Size() == m.Image.Size && imageIntact(data, digest, m.Image.Size, progress) {
 			return nil
 		}
 	}
@@ -60,28 +61,18 @@ func SeedImage(cacheDir, dir string, m *Manifest, url, digest string, progress f
 	}
 	defer os.Remove(tmp.Name())
 	h := sha512.New()
-	var done int64
-	buf := make([]byte, 1<<20)
-	for {
-		n, rerr := in.Read(buf)
-		if n > 0 {
-			h.Write(buf[:n])
-			if _, err := tmp.Write(buf[:n]); err != nil {
-				tmp.Close()
-				return err
-			}
-			done += int64(n)
-			if progress != nil {
-				progress(done, m.Image.Size)
-			}
-		}
-		if rerr == io.EOF {
-			break
-		}
-		if rerr != nil {
-			tmp.Close()
-			return &CorruptError{Path: m.Image.Path}
-		}
+	done, rerr, err := copyImage(io.MultiWriter(tmp, h), in, m.Image.Size, progress)
+	if rerr != nil {
+		tmp.Close()
+		return &CorruptError{Path: m.Image.Path}
+	}
+	if err == nil {
+		// On disk before the digest record says so.
+		err = tmp.Sync()
+	}
+	if err != nil {
+		tmp.Close()
+		return err
 	}
 	if err := tmp.Close(); err != nil {
 		return err
@@ -101,4 +92,39 @@ func SeedImage(cacheDir, dir string, m *Manifest, url, digest string, progress f
 		return fmt.Errorf("could not record the image digest: %w", err)
 	}
 	return nil
+}
+
+// copyImage copies in to out and reports the bytes read, out of size. It tells
+// a failed read from a failed write.
+func copyImage(out io.Writer, in io.Reader, size int64, progress func(done, total int64)) (done int64, readErr, writeErr error) {
+	buf := make([]byte, 1<<20)
+	for {
+		n, err := in.Read(buf)
+		if n > 0 {
+			if _, err := out.Write(buf[:n]); err != nil {
+				return done, nil, err
+			}
+			done += int64(n)
+			if progress != nil {
+				progress(done, size)
+			}
+		}
+		if err == io.EOF {
+			return done, nil, nil
+		}
+		if err != nil {
+			return done, err, nil
+		}
+	}
+}
+
+func imageIntact(path, digest string, size int64, progress func(done, total int64)) bool {
+	in, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer in.Close()
+	h := sha512.New()
+	_, readErr, _ := copyImage(h, in, size, progress)
+	return readErr == nil && "sha512:"+hex.EncodeToString(h.Sum(nil)) == digest
 }
