@@ -375,7 +375,8 @@ for (const nativeBridge of [true, false]) await run(`重新连接 is on the lock
   await reconnect.waitFor();
   await veil.getByRole("button", { name: "返回" }).click();
   down = false;
-  if (!nativeBridge) await reconnect.click();
+  // The account is read again by itself as well, which may come first.
+  if (!nativeBridge) await reconnect.click({ timeout: 1000 }).catch(() => {});
   await reconnect.waitFor({ state: "detached" });
   assert.equal(await veil.locator(".account-error").count(), 0, "the failure stays once the backend is back");
   await field.fill(password);
