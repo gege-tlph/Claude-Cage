@@ -310,7 +310,7 @@ function PasswordField({
 
 export function AccountGate({ children }) {
   const tr = useTranslation();
-  const { account, error: connectionError, refresh, reconnect, act, deviceSupport, deviceAction, setDeviceNotice, recovery } = useAccount();
+  const { account, error: connectionError, refresh, act, deviceSupport, deviceAction, setDeviceNotice, recovery } = useAccount();
   // The Ferry first run waits here while its new account's recovery key is
   // shown, then goes on with its steps.
   const recoveryWaiters = useRef([]);
@@ -322,7 +322,7 @@ export function AccountGate({ children }) {
   const [confirmation, setConfirmation] = useState("");
   const [rememberLogin, setRememberLogin] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { error, lost, setError, fail } = useFailure(connectionError);
   const [recovering, setRecovering] = useState(false);
   // First run: null (choose), "cage" (the form below), "ferry" (FerrySetup),
   // "done" (Ferry finished or left). Then the official first run continues:
@@ -362,7 +362,7 @@ export function AccountGate({ children }) {
   const enterTrusted = async (action) => {
     setBusy(true); setError("");
     try { await trustedLogin(action); await refresh(); }
-    catch (e) { setError(e.message); }
+    catch (e) { fail(e); }
     finally { setBusy(false); }
   };
   useEffect(() => {
@@ -385,7 +385,7 @@ export function AccountGate({ children }) {
     if ((account?.trusted_login && localDesktop()) || !id || account.unlocked || account.require_authentication || !deviceSupport?.supported || deviceSupport.device_status?.automatic !== "available" || automaticAttempt.current === id) return;
     automaticAttempt.current = id;
     setBusy(true);
-    deviceAction("unlock", "automatic").catch((e) => setError(e.message)).finally(() => setBusy(false));
+    deviceAction("unlock", "automatic").catch(fail).finally(() => setBusy(false));
   }, [account?.unlocked, account?.devices?.automatic, account?.require_authentication, deviceSupport]);
   // After creating an account: remember this computer (desktop) or enrol automatic login.
   const rememberAfterCreate = async (remember, secret) => {
@@ -476,20 +476,20 @@ export function AccountGate({ children }) {
     } catch (e) {
       // A wrong password shakes the field, cleared for the next try.
       if (!creating && wrongPassword(e)) { setPassword(""); setWrong((count) => count + 1); }
-      else setError(e.message);
+      else fail(e);
     } finally {
       setBusy(false);
     }
   };
   if (!creating) return lockFrame(<AccountLock
-    account={account} connectionError={connectionError} busy={busy} error={error}
-    password={password} setPassword={setPassword} submit={submit} reconnect={reconnect} wrong={wrong}
+    account={account} connectionError={connectionError} busy={busy} error={error} lost={lost}
+    password={password} setPassword={setPassword} submit={submit} wrong={wrong}
     remember={localDesktop() ? rememberThisDevice : null} setRemember={setRememberLogin}
     deviceSupport={deviceSupport} enterTrusted={enterTrusted}
     unlockBiometric={async () => {
       setBusy(true); setError("");
       try { await deviceAction("unlock", "biometric"); }
-      catch (e) { setError(e.message); }
+      catch (e) { fail(e); }
       finally { setBusy(false); }
     }}
     onForgot={() => { setPassword(""); setError(""); setRecovering(true); }}
@@ -555,11 +555,35 @@ export function AccountGate({ children }) {
   );
 }
 
+// useFailure holds why the last action on the lock failed. lost: the backend
+// could not be reached; that goes once it can be again (connectionError: the
+// account's own reads).
+function useFailure(connectionError) {
+  const [failure, setFailure] = useState({ error: "", lost: false });
+  const setError = (error) => setFailure({ error, lost: false });
+  const fail = (e) => setFailure({ error: e.message, lost: Boolean(e.unreachable) });
+  useEffect(() => {
+    if (!connectionError) setFailure((previous) => previous.lost ? { error: "", lost: false } : previous);
+  }, [connectionError]);
+  return { ...failure, setError, fail };
+}
+// LockFailure says why it failed, or that the backend cannot be reached. Then
+// 重新连接 goes under it: the page's own is beneath the veil.
+function LockFailure({ error, lost }) {
+  const tr = useTranslation();
+  const { error: connectionError, reconnect } = useAccount();
+  if (!error && !connectionError) return null;
+  return <>
+    <p className="account-error" role="alert">{localizeBackendMessage(error || connectionError, tr)}</p>
+    {(lost || connectionError) && <button type="button" onClick={reconnect}>{tr("重新连接")}</button>}
+  </>;
+}
+
 // AccountLock unlocks an account that exists: the page at start, and the veil
 // over the workbench once it has been open. Names and states
 // only: the account, whether its environment runs, the password.
 function AccountLock({
-  account, connectionError, busy, error, password, setPassword, submit, reconnect, wrong,
+  account, connectionError, busy, error, lost, password, setPassword, submit, wrong,
   remember, setRemember, deviceSupport, enterTrusted, unlockBiometric, onForgot,
 }) {
   const tr = useTranslation();
@@ -577,7 +601,7 @@ function AccountLock({
       {account?.trusted_local && <div className="account-trust-choice">
         <p>{!localDesktop() && tr("请回到受信任的桌面设置账户密码，再从此处登录。")}</p>
         {localDesktop() && <button className="quiet-button" disabled={busy} onClick={() => enterTrusted("resume")}>{busy ? tr("正在进入…") : tr("重新进入本机工作区")}</button>}
-        {error && <p className="account-error" role="alert">{tr(error)}</p>}
+        <LockFailure error={error} lost={lost} />
       </div>}
       {account && !account.trusted_local && (
         <form noValidate onSubmit={submit}>
@@ -594,11 +618,7 @@ function AccountLock({
             />
             {/* Said to screen readers only; the field shows it. */}
             {wrong > 0 && <p key={wrong} className="sr-only" role="alert">{tr("密码不正确")}</p>}
-            {(error || connectionError) && (
-              <p className="account-error" role="alert">
-                {localizeBackendMessage(error || connectionError, tr)}
-              </p>
-            )}
+            <LockFailure error={error} lost={lost} />
             {Object.values(status).includes("missing") && (
               <p className="field-help" role="status">{tr("当前目录的快捷登录凭据缺失或已失效。请用密码解锁，再到「设置 → 账户 → 登录与解锁」重新开启。")}</p>
             )}
@@ -623,12 +643,7 @@ function AccountLock({
           </fieldset>
         </form>
       )}
-      {!account && connectionError && (
-        <>
-          <p role="alert" className="account-error">{tr(connectionError)}</p>
-          <button onClick={() => reconnect()}>{tr("重新连接")}</button>
-        </>
-      )}
+      {!account && <LockFailure />}
       <p className="account-lock-note">
         <LockKeyhole size={13} aria-hidden="true" />
         <span>{stored}</span>
@@ -794,7 +809,7 @@ const recoveryKeyLines = (value) => recoveryKeyGroups(value)
   .reduce((text, group, i) => text + (i === 0 ? "" : i === 4 ? "\n" : "-") + group, "");
 function AccountRecovery({ onBack, onReset }) {
   const tr = useTranslation();
-  const { account, act } = useAccount();
+  const { account, act, error: connectionError } = useAccount();
   const first = account.recovery_ready ? "key" : "clear";
   const [step, setStep] = useState(first);
   const [way, setWay] = useState(first);
@@ -803,7 +818,7 @@ function AccountRecovery({ onBack, onReset }) {
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { error, lost, setError, fail } = useFailure(connectionError);
   // A wrong entry shakes its field, emptied, saying why where its name stood.
   const [wrong, setWrong] = useState({ count: 0, text: "", field: "" });
   const [keyShake, setKeyShake] = useState(false);
@@ -853,7 +868,7 @@ function AccountRecovery({ onBack, onReset }) {
       if (recoveryKeyDigits(code).length !== 64) return;
       setBusy(true); setError(""); setKeyShake(false);
       try { await act("recovery-check", { recovery_key: code }); setWay("key"); go("password"); }
-      catch (e) { if (keyWrong(e)) { setKeyShake(true); setKeyMiss((count) => count + 1); } else setError(e.message); }
+      catch (e) { if (keyWrong(e)) { setKeyShake(true); setKeyMiss((count) => count + 1); } else fail(e); }
       finally { setBusy(false); }
       return;
     }
@@ -874,13 +889,13 @@ function AccountRecovery({ onBack, onReset }) {
         // saying so; or the name, emptied, says it in its field.
         setConfirmed({}); setPassword(""); setConfirmation(""); go("clear", true);
         if (proofRefusal(e) === "expired") setInvalid((count) => count + 1); else missName();
-      } else setError(e.message);
+      } else fail(e);
     } finally { setBusy(false); }
   };
   const arrow = (ready, label) => <button className="account-lock-go" aria-label={label} title={label} disabled={busy || !ready}>
     {busy ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />}
   </button>;
-  const failure = error && <p className="account-error" role="alert">{localizeBackendMessage(error, tr)}</p>;
+  const failure = <LockFailure error={error} lost={lost} />;
   const head = (Icon, title, tone = "") => <>
     <span className={`account-step-icon ${tone}`} aria-hidden="true"><Icon size={30} strokeWidth={1.8} /></span>
     <h1>{title}</h1>
@@ -905,6 +920,7 @@ function AccountRecovery({ onBack, onReset }) {
             </span>
           </div>
           {keyShake && <p key={keyMiss} className="sr-only" role="alert">{tr("恢复密钥不正确")}</p>}
+          {failure}
           <button type="button" className="text-button account-step-link" onClick={() => go("clear")}>{tr("没有恢复密钥？")}</button>
         </form>}
         {step === "clear" && <div className="account-step-body">

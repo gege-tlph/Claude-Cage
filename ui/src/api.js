@@ -6,7 +6,7 @@ import { translate } from "./message-catalog.mjs";
 import { lockBeforeQuit, lockLimitMs } from "./quit-lock.mjs";
 
 let sessionRenewal;
-class WorkbenchUnreachable extends Error {}
+class WorkbenchUnreachable extends Error { unreachable = true; }
 async function responseError(response, path, method = "GET") {
   const body = await response.text();
   const error = new Error(
