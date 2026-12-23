@@ -27,7 +27,7 @@ test("native errors retain precise rules and explain opaque failures in context"
 test("a press that failed is told with its step, once", () => {
   const failed = "停止环境失败，原因是{0}";
   assert.equal(stepFailure(failed, "/stop", "环境存储需要恢复"), "停止环境失败，原因是环境存储需要恢复");
-  for (const [path, name] of [["/stop", "停止环境"], ["/environment/restart", "重启环境"], ["/safety/close", "暂停外网"], ["/terminals", "新建终端"]]) {
+  for (const [path, name] of [["/stop", "停止环境"], ["/environment/restart", "重启环境"], ["/safety/close", "暂停外网"], ["/terminals", "新建终端"], ["/account/lock", "锁定"]]) {
     for (const message of [connectionErrorMessage(path, "POST"), httpErrorMessage(path, 502, "", "", "POST")]) {
       assert.ok(message.startsWith(`${name}失败`), message);
       assert.equal(stepFailure(`${name}失败，原因是{0}`, path, message), message);
