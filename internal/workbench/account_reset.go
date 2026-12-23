@@ -715,6 +715,8 @@ var accountDataFiles = []string{
 	"host-cli-account.json", accountDisplaysFile, "codex-desktop-projects.json", "network-intent.json",
 	"last-safety-report.json", "ferry.json", "workbench.json", "appearance.json",
 	"guest-theme.json", "dns.json", pluginSettingsFile, "host-grants.json",
+	// The settings before the last save, which the window offers to restore.
+	"previous-profile.json", previousDNSFile,
 }
 
 // accountDataDirs go with them: the browser's download records (file names

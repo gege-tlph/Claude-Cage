@@ -113,11 +113,22 @@ func TestDeleteAllRemovesSessionsAndOldEnvironments(t *testing.T) {
 	bare := filepath.Join(s.profile, "state", removedGuestsDir, "ubuntu-24.04-20260101-000000")
 	writeFileForTest(t, filepath.Join(bare, "lima", "base", "diffdisk"), "old environment")
 
+	// The settings before the last save hold the proxies too.
+	previous := []string{filepath.Join(s.profile, "previous-profile.json"), filepath.Join(s.profile, previousDNSFile)}
+	for _, path := range previous {
+		writeFileForTest(t, path, "{}")
+	}
+
 	if err := deleteAllForTest(t, s); err != nil {
 		t.Fatal(err)
 	}
 	if s.loadAccountWipe() != nil {
 		t.Fatal("the deletion does not count as finished")
+	}
+	for _, path := range previous {
+		if pathExists(path) {
+			t.Errorf("%s still offered for restore", filepath.Base(path))
+		}
 	}
 	if list, err := s.mobileCLI.summaries(s.profile, granted, false); err != nil || len(list) != 0 {
 		t.Fatalf("sessions still listed: %+v %v", list, err)
