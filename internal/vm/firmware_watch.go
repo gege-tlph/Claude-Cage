@@ -20,8 +20,8 @@ import (
 // kernel, so a start whose console stays empty is ended early, and its
 // direct display is the first suspect (gpuRetry): a host's Vulkan or OpenGL
 // driver can hold QEMU in its display's set-up for good. When the firmware
-// does not run without a direct display either, the displays are cleared
-// again (forgetGPUModes) and the processor is the suspect (hostCPURetry).
+// does not run without a direct display either, no display is kept off this
+// host for it (displayTries) and the processor is the suspect (hostCPURetry).
 var errNoFirmware = errors.New("the guest's firmware did not run")
 
 // firmwareWait bounds the time from QEMU's start (its PID file) to the
@@ -50,11 +50,11 @@ func (e *noFirmwareError) Error() string { return e.err.Error() }
 func (e *noFirmwareError) Unwrap() error { return e.err }
 
 // watchFirmware ends a start (cancel with errNoFirmware) whose QEMU, under
-// WHPX (cpuchoice), wrote nothing to the serial console within firmwareWait
+// WHPX (cpuchoice), wrote nothing to the serial console within wait
 // of writing its PID file, and ends that QEMU (hold): a guest that never ran
 // has nothing to save. Time the host spends asleep does not count. It
 // returns when the console shows output or the start ends.
-func watchFirmware(ctx context.Context, cancel context.CancelCauseFunc, inst *limatype.Instance, since time.Time, start serialStart, hold func(*limatype.Instance) (qemuEnder, error)) {
+func watchFirmware(ctx context.Context, cancel context.CancelCauseFunc, inst *limatype.Instance, since time.Time, start serialStart, wait time.Duration, hold func(*limatype.Instance) (qemuEnder, error)) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	pidFile := filepath.Join(inst.Dir, filenames.PIDFile(string(limatype.QEMU)))
@@ -74,7 +74,7 @@ func watchFirmware(ctx context.Context, cancel context.CancelCauseFunc, inst *li
 				// The processor is chosen as QEMU's command line is made, and
 				// QEMU writes its PID file once it runs, after this start began.
 				if !cpuchoice.Chosen(inst.Dir, since) || !writtenSince(pidFile, since) {
-					if now.Sub(since) > firmwareWait+time.Minute {
+					if now.Sub(since) > wait+time.Minute {
 						return
 					}
 					continue
@@ -84,7 +84,7 @@ func watchFirmware(ctx context.Context, cancel context.CancelCauseFunc, inst *li
 			if len(readConsole(inst.Dir, start)) > 0 {
 				return
 			}
-			if now.Sub(began) <= firmwareWait {
+			if now.Sub(began) <= wait {
 				continue
 			}
 			// Held before the cause is given: what ends it then ends this

@@ -419,6 +419,10 @@ func TestGPUBlob(t *testing.T) {
 	if next, _ := gpuchoice.Get(dir); err != nil || short.mode != gpuModeZink || next.Blob || next.Renderer != gpuchoice.RendererZink {
 		t.Fatalf("with little commit headroom: %+v, %+v, %v", short, next, err)
 	}
+	// The next mode when this start gave up the plain one as well.
+	if next, err := prepareGPUDisplay(dir, 4<<30, gpuModeZink); err != nil || next.mode != gpuModeD3D12 {
+		t.Fatalf("with little commit headroom and zink given up: %+v, %v", next, err)
+	}
 	if _, ok := readGPUFallback(dir); ok {
 		t.Fatal("little commit headroom was kept as a failure")
 	}

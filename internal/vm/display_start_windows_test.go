@@ -255,3 +255,91 @@ func TestStartAfterBlobCrash(t *testing.T) {
 		t.Errorf("kept off this host: %q", got)
 	}
 }
+
+// A display mode goes on record only for a start in which a later try came
+// further than it did.
+func TestStartRecordsDisplaysThatFailed(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		gpu    bool
+		boots  string
+		starts string
+		record string
+		fails  bool
+	}{
+		{"the firmware runs without the display", false, "2d=hang none=run", "2d none", "2d", false},
+		{"QEMU ends with the display only", false, "2d=exit none=run", "2d none", "2d", false},
+		{"QEMU ends after the kernel with the display only", false, "2d=kernel-end none=run", "2d none", "2d", false},
+		{"the processor was the cause", false, "2d=hang none=hang none+compatible=run", "2d none none+compatible", "", false},
+		{"the processor ended QEMU", false, "2d=exit none=exit none+compatible=run", "2d none none+compatible", "", false},
+		{"QEMU ends with everything", false, "", "2d none none+compatible", "", true},
+		{"QEMU ends after the kernel with everything", false, "2d=kernel-end none=kernel-end", "2d none", "", true},
+		{"the kernel runs, then QEMU ends", false, "2d=exit none=kernel-end", "2d none", "2d", true},
+		{"the driver holds Vulkan", true, "zink-blob=hang zink=hang d3d12=run", "zink-blob zink d3d12", "zink-blob zink", false},
+		{"a crash with everything", true, "zink-blob=whpx-crash zink=whpx zink+compatible=whpx", "zink-blob zink zink+compatible", "", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l, dir := displayStart(t, c.gpu, c.boots)
+			err := l.Start(context.Background(), "v", io.Discard)
+			if (err != nil) != c.fails {
+				t.Errorf("Start: %v", err)
+			}
+			if got := startsMade(dir); got != c.starts {
+				t.Errorf("starts: %s, want %s", got, c.starts)
+			}
+			if got := recordedModes(dir); got != c.record {
+				t.Errorf("kept off this host: %q, want %q", got, c.record)
+			}
+			if _, ok := gpuchoice.LastCrash(dir); ok {
+				t.Error("the crash is left for the next start to count")
+			}
+		})
+	}
+}
+
+// The process of a start can be ended at any moment: the record has to be
+// right while the start still waits. Nothing stands there before a later try
+// shows the display to be the cause, and it does as soon as the firmware runs.
+func TestStartEndedWhileItTriesDisplays(t *testing.T) {
+	for _, c := range []struct{ name, none, record string }{
+		{"the firmware does not run without the display either", bootHang, ""},
+		{"the firmware runs without the display", bootFirmware, "2d"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l, dir := displayStart(t, false, "2d="+bootHang, "none="+c.none)
+			// The second try waits until the test ends it.
+			firmwareWait = 3 * time.Second
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ended := make(chan error, 1)
+			go func() { ended <- l.Start(ctx, "v", io.Discard) }()
+			waitFor := func(what string, done func() bool) {
+				t.Helper()
+				for deadline := time.Now().Add(30 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+					select {
+					case err := <-ended:
+						t.Fatalf("%s: the start ended: %v", what, err)
+					default:
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("%s: not in time", what)
+					}
+				}
+			}
+			waitFor("the second try", func() bool { return startsMade(dir) == "2d none" })
+			if c.record != "" {
+				waitFor("the record", func() bool { return recordedModes(dir) != "" })
+			}
+			if got := recordedModes(dir); got != c.record {
+				t.Errorf("while the start waits, kept off this host: %q, want %q", got, c.record)
+			}
+			cancel()
+			if err := <-ended; err == nil {
+				t.Error("the ended start succeeded")
+			}
+			if got := recordedModes(dir); got != c.record {
+				t.Errorf("after it, kept off this host: %q, want %q", got, c.record)
+			}
+		})
+	}
+}

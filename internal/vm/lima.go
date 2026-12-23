@@ -921,7 +921,9 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			ctx = instance.WithWatchHostAgentTimeout(ctx, FirstBootMaxWait)
 			ctx = instance.WithWatchHostAgentIdleTimeout(ctx, FirstBootIdleWait)
 		}
-		boot := func(inst *limatype.Instance) (time.Time, startEnd, error) {
+		tries := &displayTries{dir: inst.Dir}
+		defer tries.drop()
+		boot := func(inst *limatype.Instance, display gpuChoice) (time.Time, startEnd, error) {
 			if err := reconcile.Reconcile(ctx, name); err != nil {
 				return time.Now(), startEnd{}, err
 			}
@@ -936,8 +938,10 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			var kernel atomic.Bool
 			console := serialOffset(inst.Dir)
 			go watchHostCPUBoot(startCtx, cancel, inst.Dir, started, console, &kernel)
-			go watchFirmware(startCtx, cancel, inst, started, console, holdQEMU)
+			go watchFirmware(startCtx, cancel, inst, started, console, firmwareWait, holdQEMU)
+			stopWatch := tries.watch(startCtx, console, display)
 			err := startWithPaths(startCtx, inst, false, progress, "", guestAgent)
+			stopWatch()
 			if err != nil {
 				switch cause := context.Cause(startCtx); {
 				case errors.Is(cause, errNoFirmware):
@@ -953,6 +957,17 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 				found := endOfStart(inst.Dir, console, started)
 				found.kernel = found.kernel || end.kernel
 				end = found
+				if end.blobCrash {
+					takeBlobCrash(inst.Dir)
+				}
+			}
+			switch {
+			case err == nil:
+				tries.reached(stageStarted, display)
+			case end.kernel:
+				tries.reached(stageKernel, display)
+			case !errors.Is(err, errNoFirmware):
+				tries.reached(consoleStage(readConsole(inst.Dir, console)), display)
 			}
 			return started, end, err
 		}
@@ -960,8 +975,8 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		if err != nil {
 			return err
 		}
-		started, end, err := boot(inst)
-		// The modes left out because the firmware did not run with them.
+		started, end, err := boot(inst, display)
+		// The modes given up because the firmware did not run with them.
 		var firmwareModes []string
 		failed := func(err error, inst *limatype.Instance, started time.Time) error {
 			if errors.Is(err, errNoFirmware) {
@@ -983,32 +998,22 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			if stopErr := l.stopFailedStart(ctx, name); stopErr != nil {
 				return vmStartError(errors.Join(err, stopErr), inst, started)
 			}
-			dir := inst.Dir
-			if recordErr := recordGPUFallback(dir, display); recordErr != nil {
-				return vmStartError(errors.Join(err, recordErr), inst, started)
-			}
+			tries.giveUp(display, err, end)
 			if errors.Is(err, errNoFirmware) {
 				firmwareModes = append(firmwareModes, display.mode)
 			}
 			var prepareErr error
-			if display, prepareErr = prepareGPUDisplay(dir, inst.Memory); prepareErr != nil {
+			if display, prepareErr = prepareGPUDisplay(inst.Dir, inst.Memory, tries.modes...); prepareErr != nil {
 				return vmStartError(errors.Join(err, prepareErr), inst, started)
 			}
 			if inst, err = l.inspect(ctx, name); err != nil {
 				return err
 			}
-			started, end, err = boot(inst)
+			started, end, err = boot(inst, display)
 		}
-		// The firmware did not run without a direct display either (or the
-		// start was ended before that was known): the modes left out for it
-		// did not stop it, and stay in use on this host.
-		if len(firmwareModes) > 0 && (errors.Is(err, errNoFirmware) || ctx.Err() != nil) {
-			if forgetErr := forgetGPUModes(inst.Dir, firmwareModes); forgetErr != nil {
-				diagnostics.Log("warn", "vm/start", "display modes left out for a firmware that did not run stay left out: "+diagnostics.Redact(forgetErr.Error()))
-			} else {
-				diagnostics.Log("warn", "vm/start", "the guest's firmware did not run without a direct display either; "+strings.Join(firmwareModes, ", ")+" stay in use on this host")
-			}
-		}
+		// Those that no display did better than were not the cause: a start
+		// with another processor says nothing about them.
+		tries.drop()
 		if err == nil || ctx.Err() != nil || !cpuchoice.HostCPUAttempted(inst.Dir, started) {
 			return failed(err, inst, started)
 		}
@@ -1031,7 +1036,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			_ = cpuchoice.ForgetCompatibleCPU(dir)
 			return err
 		}
-		started, _, err = boot(inst)
+		started, _, err = boot(inst, display)
 		if err != nil || !keep {
 			_ = cpuchoice.ForgetCompatibleCPU(dir)
 		}
