@@ -6,6 +6,8 @@ import { tailnetText } from "./tailscale-text.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { withHttps } from "./web-address.mjs";
+import { PageWait } from "./page-wait.jsx";
+import { useWait } from "./page-wait.mjs";
 import "./tailscale.css";
 
 const labels = { Running: tailnetText.connected, NeedsLogin: tailnetText.needsLogin, NeedsMachineAuth: tailnetText.needsApproval, Starting: tailnetText.connecting, Stopped: tailnetText.disconnected, NotInstalled: tailnetText.notInstalled };
@@ -23,6 +25,9 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
   const windowVisible = useWindowVisibility();
   const [state, setState] = useState(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [loginError, setLoginError] = useState("");
+  // Why the state could not be read, until it is; error is an action's, until
+  // the next one.
+  const [readError, setReadError] = useState(null);
   const [key, setKey] = useState(""), [notice, setNotice] = useState(""), [query, setQuery] = useState("");
   const [sshOpen, setSSHOpen] = useState(false), [selected, setSelected] = useState(""), [username, setUsername] = useState("");
   const [port, setPort] = useState("80"), [appsOpen, setAppsOpen] = useState(false);
@@ -30,6 +35,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
   const lastControlURL = useRef(undefined);
   const mounted = useRef(true), inflight = useRef(false), loginRequested = useRef(false), revision = useRef(0);
   const ready = status.ready && !status.job?.running;
+  const wait = useWait(ready && !state && !readError);
   const connected = ready && state?.backend === "Running";
   const address = state?.ips?.find(ip => !ip.includes(":"));
   const peers = [...(state?.peers || [])].sort((a, b) => Number(b.online) - Number(a.online) || deviceName(a).localeCompare(deviceName(b)));
@@ -54,12 +60,12 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
     try {
       const value = await api("/tailscale");
       if (mounted.current && current === revision.current) {
-        setState(value); setError(""); syncControlURL(value);
+        setState(value); setReadError(null); syncControlURL(value);
         if (loginRequested.current && value.auth_url) await openLogin(value);
         if (value.backend === "Running") loginRequested.current = false;
       }
       return value;
-    } catch (e) { if (mounted.current && current === revision.current) setError(e.message); }
+    } catch (e) { if (mounted.current && current === revision.current) setReadError(e); }
     finally { if (current === revision.current) inflight.current = false; }
   };
   useEffect(() => {
@@ -120,25 +126,28 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
       setNotice(result.control_url ? tr("已保存自建控制服务器地址") : tr("已恢复使用 Tailscale 官方控制服务器"));
     }
   };
-  // The reading line only while no state has been read; a state without a
-  // line of its own (NotInstalled) renders no line.
-  const description = !ready ? tailnetText.startEnvironment : connected ? tailnetText.joinedNetwork
+  // A state without a line of its own (NotInstalled) renders no line.
+  const description = !ready ? tailnetText.startEnvironment : wait ? "" : connected ? tailnetText.joinedNetwork
     : state?.backend === "NeedsLogin" && !state.auth_url ? tailnetText.waitingForLoginLink
-    : descriptions[state?.backend] || (state ? "" : tailnetText.readingTailscaleStatus);
+    : descriptions[state?.backend] || "";
+  const title = !ready ? tailnetText.waitingForEnvironment : wait ? wait === "shown" && tailnetText.readingStatus
+    : labels[state?.backend] || tailnetText.unconfirmedConnection;
+  // A backend out of reach the workbench says itself.
+  const failed = error || (!connected && loginError) || (state && readError && !readError.unreachable && readError.message);
   return <div className="tailscale-panel">
-      <div className={`tailscale-overview${connected ? " connected" : ""}`}>
+      <div className={`tailscale-overview${connected && !wait ? " connected" : ""}`}>
         <div className="tailscale-state" role="status">
           <div className="tailscale-network-icon"><Network size={24} /></div>
-          <div><strong>{tr(!ready ? tailnetText.waitingForEnvironment : labels[state?.backend] || (state ? tailnetText.unconfirmedConnection : tailnetText.readingStatus))}</strong>
-            {connected && <span>{state.tailnet || tr(tailnetText.privateNetwork)}</span>}
+          <div>{title && <strong>{tr(title)}</strong>}
+            {connected && !wait && <span>{state.tailnet || tr(tailnetText.privateNetwork)}</span>}
           </div>
           <button className="icon-button" aria-label={tr(tailnetText.refreshStatus)} disabled={!ready || busy} onClick={refresh}><RefreshCw size={16} /></button>
         </div>
         {description && <p className="field-help">{tr(description)}</p>}
-        {state?.account && connected && <p className="tailscale-account">{tr(tailnetText.accountLabel, state.account)}</p>}
+        {state?.account && connected && !wait && <p className="tailscale-account">{tr(tailnetText.accountLabel, state.account)}</p>}
         {/* The row keeps its height while the state loads, so the sections below do not jump. */}
-        {ready && <div className="tailscale-actions">
-          {state && (!state.installed ? <button className="primary-button" disabled={busy} onClick={async () => {
+        {ready && (state || wait) && <div className="tailscale-actions">
+          {state && !wait && (!state.installed ? <button className="primary-button" disabled={busy} onClick={async () => {
             setBusy(true); setError("");
             try { await onInstall(); } catch (e) { setError(e.message); }
             finally { if (mounted.current) setBusy(false); }
@@ -150,7 +159,11 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
           </>)}
         </div>}
       </div>
-      {(error || loginError && !connected) && <p className="error-message" role="alert">{tr(error || loginError)}</p>}
+      {failed && <p className="error-message" role="alert">{tr(failed)}</p>}
+      {ready && !state && <PageWait error={readError} path="/tailscale" failed="读取 Tailscale 状态失败，原因是{0}" onRetry={async () => Boolean(await refresh())} />}
+      {/* What the state decides comes with it: an empty device list is not
+          shown before it is known to be empty. */}
+      {!wait && <>
       <section className="tailscale-section">
         <button className="tailscale-disclosure" aria-expanded={controlOpen} aria-controls="tailnet-control-server" onClick={() => setControlOpen(!controlOpen)}>
           <span><Server size={16} />{tr("控制服务器")} · {state?.control_url || tr("Tailscale 官方")}</span>
@@ -233,6 +246,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
         <Fold open={appsOpen}><div id="tailnet-apps" className="tailscale-detail"><p className="field-help">{tr(tailnetText.applicationAccessDetails)}</p><button className="quiet-button" onClick={() => copy(state.proxy_url, tailnetText.copiedNetworkProxy)}>{tr(tailnetText.copyNetworkProxy)}</button><p className="field-help">{tr(tailnetText.networkProxyDetails)}</p></div></Fold>
       </section>}
       <p className="field-help tailscale-footer">{tr(tailnetText.accessRules)}</p>
+      </>}
       {notice && <p className="tailscale-notice" role="status"><Check size={14} />{tr(notice)}</p>}
     </div>;
 }
