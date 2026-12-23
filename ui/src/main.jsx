@@ -129,6 +129,7 @@ import { checkedNetwork, promptPage } from "./network-pause.mjs";
 import { useNetworkResume, usePausedTime } from "./network-resume.js";
 import { HomePaused, PausedPrompt } from "./paused-network";
 import { STARTING_JOBS, environmentVeil, VEIL_TITLES, veilDetail, vmEndReason } from "./environment-veil.mjs";
+import { useEnvironmentTrouble } from "./environment-trouble.mjs";
 import { desktopPageJob, pageJob, sharedLockJob } from "./desktop-install-job.mjs";
 import {
   canCheckNetwork, canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
@@ -421,7 +422,10 @@ function App() {
   // screen, or the one the sidebar opened, until the user goes elsewhere.
   const veilNetwork = connectionError ? { mode: "unknown" } : networkState(status);
   const browserVeil = environmentVeil(status, veilNetwork, { browser: true, disconnected: Boolean(connectionError) });
-  const desktopVeil = environmentVeil(status, veilNetwork, { disconnected: Boolean(connectionError) });
+  // Why the environment is not there, as one card for the home, browser and
+  // Desktop pages; put away on one of them, it stays away on all.
+  const { trouble, away: troubleAway } = useEnvironmentTrouble({ status, job: status?.job, connection: getClientContext().connection_id, tr });
+  const desktopVeil = environmentVeil(status, veilNetwork, { disconnected: Boolean(connectionError), failed: Boolean(trouble) });
   const browserPageRef = useRef(false);
   const browserPage = Boolean(browserVeil) && !storageRecovery && !home && !desktopOpen &&
     browserPageRef.current && current?.kind !== "terminal";
@@ -438,7 +442,7 @@ function App() {
   const unseenFailure = useUnseenFailure(status);
   const endedJob = unseenFailure && !busy ? unseenFailure : status?.job;
   const desktopJobFailed = Boolean(endedJob?.error && !endedJob.running && !endedJob.canceled && pageJob(endedJob));
-  const failureCard = !storageRecovery && !setupProgress && Boolean(endedJob?.error) && !desktopJobFailed;
+  const failureCard = !storageRecovery && !setupProgress && Boolean(endedJob?.error) && !desktopJobFailed && endedJob.id !== troubleAway && !trouble?.ended;
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
     if (storageRecovery) {
@@ -814,6 +818,8 @@ function App() {
   const homeOnline = network.mode === "open" || network.paused || resuming;
   const homeBusy = environmentBusy && !(resuming && status.job.kind === "safety");
   const homeReady = Boolean(status?.vm_running && status.ready && (!busy || resuming) && homeOnline && !storageRecovery && !status.storage_missing && !connectionError);
+  // The user's stop, or a restart on its way down: the terminals end with it.
+  const environmentStopping = Boolean(status?.job?.running && (status.job.kind === "stop" || status.job.stage === "停止环境"));
   // The greeting stays through stopping, starting, connecting and the exit
   // check: the line under it shows that state instead of the quip, so the
   // title does not change four times in one start. First use
@@ -831,7 +837,7 @@ function App() {
   const homeTransitDetail = homeTransit ? welcomeStatus(status, homeBusy, network, tr) : { message: "" };
   // The welcome line names the state; its sentence is a card under the
   // environment card, unless a failure's card is there.
-  const homeNotice = status && !failureCard ? welcomeNotice(status, environmentBusy || resuming, network, tr) : null;
+  const homeNotice = status && !failureCard && !trouble ? welcomeNotice(status, environmentBusy || resuming, network, tr) : null;
   // The block rises by what the recent list below it needs, only while the
   // list shows: stopped, it sits in the middle; once running and read, it
   // glides up as the rows fade in.
@@ -855,12 +861,17 @@ function App() {
   // (crab-motion.mjs): asleep while stopped, working while busy or
   // connecting, awake when ready.
   const homeEnvironment = !status ? "" : homeBusy ? "busy" : !running ? "stopped" : status.ready ? "ready" : "connecting";
+  const homeCrab = trouble ? "alarm" : homeMood(homeEnvironment);
   // A start says its step in the line under the greeting, and its button
   // spins: the rest of the page and the status bar do not say it again. An
   // installation has its card for that.
   const homeStarting = homeVisible && homeBusy && !setupProgress && STARTING_JOBS.has(status.job.kind);
+  // The page on screen under the environment's veil, with its card (trouble).
+  const veiled = !settingsOpen && Boolean(managementPage ? appPageOpen && desktopVeil : desktopOpen ? desktopVeil
+    : (browserPage || browserVisible) && browserVeil);
   // What the page on screen says, for the status bar not to repeat.
-  const pageSays = homeStarting ? "step" : "";
+  const pageSays = homeStarting ? "step"
+    : homeVisible && (failureCard || setupProgress && status.job.error) || veiled && trouble && trouble.id === endedJob?.id ? "failure" : "";
   const [homeVisit, setHomeVisit] = useState(0);
   // Elsewhere the status bar names the step only, and the operation log has
   // no job to say why.
@@ -1284,6 +1295,8 @@ function App() {
       browserPageRef.current = true;
       if (!tab || !status?.ready) {
         setManagementPage(""); setDesktopOpen(false); setHome(false);
+        // An ended terminal still chosen would keep home in front.
+        if (current?.kind === "terminal") setActive(tab?.id || "");
         return undefined;
       }
     }
@@ -2921,7 +2934,7 @@ function App() {
       busy={state === "stopped" ? !canStart(availability) : !canRecoverBrowser(availability)}
       className={page === "desktop" ? "desktop-veil" : ""}
       detail={state === "stopped" ? vmEndReason(status.vm_end, tr) : veilDetail(tr(VEIL_TITLES[state]), step)}
-      job={environmentBusy ? status.job : null}
+      trouble={trouble} onTool={failureTool} job={environmentBusy ? status.job : null}
       onStart={() => void startHere()} onRecover={() => startEnvironment({})} />;
   };
   const sidebarButton = side => sidebarCollapsed && side !== "right" &&
@@ -3375,7 +3388,7 @@ function App() {
               <div className="management-content">
                 {/* An application's page with the environment stopped, stopping
                     or starting: the Desktop page's veil, with 启动环境. */}
-                {appPageOpen && desktopVeil && (!status.vm_running || desktopVeil === "stopping") ? environmentVeilFor("desktop")
+                {appPageOpen && desktopVeil && (!status.vm_running || trouble || desktopVeil === "stopping") ? environmentVeilFor("desktop")
                 : appPageOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
                   plugin={openPage.plugin} app={openPage.app} icon={openPage.icon} status={status}
                   uploads={desktopFiles.uploads} downloads={desktopFiles.downloads}
@@ -3533,6 +3546,7 @@ function App() {
                         <TerminalView
                           session={{ ...tab, id: tab.sessionId, paused: !tab.closed && cliSessions.sessions.some(s => s.id === tab.cli_session_id && s.paused) }}
                           onContinued={cliSessions.continued}
+                          stopping={environmentStopping} onEnded={() => refreshStatus.current?.()}
                           onLoginTab={showLoginTab}
                           onLoginFailure={showBrowserFailure}
                           onOpenPage={url => openBrowserPage(url, false)}
@@ -3555,7 +3569,7 @@ function App() {
               <div className="welcome" data-environment={homeEnvironment}>
                 {greeting && <HolidayScene />}
                 <div className="welcome-content" style={homeLift ? { "--home-lift": homeLift + "px" } : undefined}>
-                  {!greeting && <CageLogo className="welcome-logo" label="Cage lite" mood={homeMood(homeEnvironment)} hello={homeVisit} />}
+                  {!greeting && <CageLogo className="welcome-logo" label="Cage lite" mood={homeCrab} hello={homeVisit} />}
                   {storageRecovery ? <>
                     <h1>{tr("环境存储需要恢复")}</h1>
                     <p className="welcome-subtitle"><SafetyMessage message={status.storage_recovery.error} /></p>
@@ -3571,7 +3585,7 @@ function App() {
                     <p className="welcome-subtitle">{tr("登录状态已保留，原环境数据无法恢复")}</p>
                     <EnvironmentStorage status={status} onConfirm={confirm} />
                   </> : <>
-                  {greeting ? <HomeGreeting key={homeVisit} name={account?.username} mood={homeMood(homeEnvironment)} arrival={homeVisit} status={homeTransit ? <>
+                  {greeting ? <HomeGreeting key={homeVisit} name={account?.username} mood={homeCrab} quiet={Boolean(failureCard || trouble)} arrival={homeVisit} status={homeTransit ? <>
                     {homeTransitTitle && tr(homeTransitTitle)}
                     {!homeDetails && !homeDisplay && homeTransitTitle && homeTransitDetail.message && " · "}
                     {!homeDetails && !homeDisplay && homeTransitDetail.message && <SafetyMessage {...homeTransitDetail} />}
@@ -3645,9 +3659,7 @@ function App() {
                                 ? tr(network.label)
                                 : setupProxy
                                   ? tr("等待配置代理")
-                                  : status.vm_end
-                                    ? `${tr("环境已停止")} · ${vmEndReason(status.vm_end, tr)}`
-                                    : tr("环境已停止")}
+                                  : [tr("环境已停止"), !trouble?.ended && vmEndReason(status.vm_end, tr)].filter(Boolean).join(" · ")}
                           </small>}
                         </span>
                       </div>
@@ -3740,7 +3752,8 @@ function App() {
                       )}
                     </div>
                   )}
-                  {failureCard && endedJob.failure && <FailureCard failure={endedJob.failure} onTool={failureTool} busy={Boolean(connectionError)} />}
+                  {failureCard && endedJob.failure && <FailureCard failure={endedJob.failure} onTool={failureTool} busy={Boolean(connectionError)} onClose={trouble?.id === endedJob.id ? trouble.close : undefined} />}
+                  {trouble?.ended && !storageRecovery && !setupProgress && <FailureCard key={trouble.id} failure={trouble.failure} onTool={failureTool} busy={Boolean(connectionError)} onClose={trouble.close} />}
                   {homeNotice && <FailureCard failure={homeNotice} onTool={failureTool} busy={Boolean(connectionError)} />}
                   {failureCard && !endedJob.failure && (() => {
                     const heading = endedJob.message ? localizeBackendMessage(endedJob.message, tr) : tr("本次操作未完成");
