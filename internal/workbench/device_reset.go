@@ -1729,9 +1729,10 @@ func (s *Server) deviceResetRestoreHandler(w http.ResponseWriter, r *http.Reques
 // first (stop_guest_services), and nothing started them again, so the
 // environment stayed 「浏览器待恢复」 with the network closed (cage-4d,
 // 2026-11-30). The restored accounts are read after the start, when their
-// shared history can be mounted again.
+// shared history can be mounted again. A pause of the network stays: a
+// restore of data does not ask for the network back.
 func (s *Server) restartAfterRestore() {
-	_, err := s.submitJobWithInitiator(jobInitiatorDesktop, "start", func() error {
+	_, err := s.submitJobKeepingPause(jobInitiatorDesktop, "start", func() error {
 		defer func() { go s.afterClaudeDataRestore() }()
 		if err := s.prepareEnvironment(); err != nil {
 			return err
