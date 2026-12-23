@@ -25,7 +25,7 @@ export function usePasswordVault(ready, tab) {
       const revision = mutation.current;
       clearTimeout(timer);
       try {
-        const value = await api("/vault/browser", { action: "status", tab });
+        const value = await api("/vault/browser", { action: "status", tab }, undefined, {}, { read: true });
         waiting = Boolean(value?.candidates?.some(candidate => candidate.provisional));
         if (!cancelled && revision === mutation.current) setState({ ...emptyBrowser, ...value,
           entries: value?.entries || [], candidates: value?.candidates || [], tab });

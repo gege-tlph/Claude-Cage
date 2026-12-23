@@ -38,7 +38,7 @@ import {
   resolveTextTransferTarget,
   supersedeDialog,
 } from "./workbench-dialog-state.mjs";
-import { api, normalizeURL, native, nativeAvailable } from "./api";
+import { api, followConnection, normalizeURL, native, nativeAvailable } from "./api";
 import { clientKeyboard, clientStorageKey, getClientContext, isRemoteClient, runtimeURL, runtimeSocketURL } from "./client-context.mjs";
 import { clipboardMemory, shareClipboard } from "./shared-clipboard.mjs";
 import { ProductName } from "./product-name.jsx";
@@ -135,6 +135,9 @@ import {
   canStop, canSwitchSessionAccount, canTestLatency, canUseBrowser, homeAction, startRoute, tabActions,
 } from "./action-availability.mjs";
 import { EnvironmentVeil, Veil } from "./environment-veil.jsx";
+import { ANSWER_WITHIN, RETRY_AFTER, SILENT_AFTER, unreachable, workbenchConnection } from "./workbench-connection.mjs";
+import { WorkbenchLost } from "./workbench-lost.jsx";
+import { reportDiagnostic } from "./diagnostics.mjs";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { statusExitLines } from "./status-exit.mjs";
 import { StatusActivity, StatusBarHost, operationLogOpen } from "./status-activity";
@@ -387,6 +390,7 @@ function App() {
     // before that still name the page shown earlier (precedesTabChoice).
     tabChoice = useRef(null),
     refreshStatus = useRef(null),
+    connection = useRef(null),
     lastJob = useRef(""),
     quitAfterStop = useRef(null);
   readyRef.current = Boolean(status?.ready);
@@ -923,12 +927,18 @@ function App() {
   const browserDownloads = browser.downloads || [];
   const downloads = [...browserDownloads, ...desktopFiles.downloads];
   useDownloadNotifications(downloads, notify, Boolean(browser.uploads?.length || desktopFiles.uploads.length));
-  const refreshSettings = async () => {
-    const results = await Promise.allSettled([api("/settings"), api("/proxy")]);
-    if (results[0].status === "fulfilled") setSettings(results[0].value);
-    else notify(results[0].reason.message, "error");
-    if (results[1].status === "fulfilled") setProxy(results[1].value);
-    else setProxy(null);
+  // poll: the status poll reads them after a job. What it cannot read stays
+  // as it was, without a word, and false is returned to read it again.
+  const refreshSettings = async (options) => {
+    const poll = options?.poll === true;
+    const read = (path) => api(path, undefined, undefined, {}, poll ? { signal: AbortSignal.timeout(ANSWER_WITHIN), direct: true } : {});
+    const [saved, core] = await Promise.allSettled([read("/settings"), read("/proxy")]);
+    if (saved.status === "fulfilled") setSettings(saved.value);
+    else if (!poll) notify(saved.reason.message, "error");
+    const missed = poll && unreachable(core.reason);
+    if (core.status === "fulfilled") setProxy(core.value);
+    else if (!missed) setProxy(null);
+    return saved.status === "fulfilled" && !missed;
   };
   const displayDialog = (next) => {
     dialogRef.current = next;
@@ -1982,27 +1992,36 @@ function App() {
     let live = true,
       timer,
       polling = false;
+    // A break shorter than a few seconds only makes this wait; one that lasts
+    // is connectionError, which every place that shows a lost connection asks.
+    const link = connection.current = workbenchConnection({
+      send: (signal) => api("/status", undefined, undefined, {}, { signal, direct: true }),
+      onChange: setConnectionError,
+      watching: windowVisibleRef.current && !lockedRef.current,
+    });
+    const unfollow = followConnection(link);
     const poll = async () => {
       if (!live || polling) return;
       clearTimeout(timer);
       // Every read is refused while locked; unlocking polls at once.
       if (lockedRef.current) return;
       polling = true;
-      let jobRunning = false, refreshTerminals = false;
+      let jobRunning = false, refreshTerminals = false, answered = false, again = false;
       try {
-        const next = await api("/status");
+        const next = await link.read();
         if (!live) return;
+        answered = true;
         jobRunning = next.job.running;
         setStatus((previous) => (sameState(previous, next) ? previous : next));
         setStartRequest(pending => pending?.id && pending.id === next.job.id ? null : pending);
-        setConnectionError("");
         if (
           !next.job.running &&
           next.job.id &&
           lastJob.current !== next.job.id
         ) {
+          const before = lastJob.current;
           lastJob.current = next.job.id;
-          await refreshSettings();
+          if (!(await refreshSettings({ poll: true })) && live) lastJob.current = before;
         }
         if (next.ready) {
           const receivedScope = terminalLayoutScope(next, clientStorageKey("cage-terminal-splits"));
@@ -2010,14 +2029,17 @@ function App() {
           const fetchBrowser = !next.environment_update_required && (!browserStreamReady.current || !initialized.current || browserRecheck.current);
           browserRecheck.current = false;
           const [browserResult, t] = await Promise.all([
-            fetchBrowser ? api("/browser/tabs").then(result => {
+            fetchBrowser ? api("/browser/tabs", undefined, undefined, {}, { signal: AbortSignal.timeout(SILENT_AFTER), direct: true }).then(result => {
               if (live) setBrowserError("");
               return result;
             }).catch(error => {
-              if (live) setBrowserError(error.message);
+              // A read that did not get through says nothing about the
+              // browser: the pages stay, and the next poll reads them.
+              if (unreachable(error)) browserRecheck.current = true;
+              else if (live) setBrowserError(error.message);
               return null;
             }) : null,
-            api("/terminals"),
+            api("/terminals", undefined, undefined, {}, { signal: AbortSignal.timeout(ANSWER_WITHIN), direct: true }),
           ]);
           if (!live) return;
           const b = browserResult ? readBrowserState(browserResult) : browserSnapshot.current;
@@ -2153,13 +2175,16 @@ function App() {
           setPagesRead(false);
         }
       } catch (e) {
-        if (live) setConnectionError(e.message);
+        // The status: link has named it. The terminals: their list stays as it
+        // was and is read again. Anything else is an error of this page.
+        again = unreachable(e);
+        if (answered && !again && !e.status) reportDiagnostic("frontend", e);
       } finally {
         polling = false;
         if (live)
           timer = setTimeout(
             poll,
-            refreshTerminals ? 0 : jobRunning ? 1200 : windowVisibleRef.current ? 3000 : 15000,
+            refreshTerminals ? 0 : again && windowVisibleRef.current ? RETRY_AFTER : jobRunning ? 1200 : windowVisibleRef.current ? 3000 : 15000,
           );
       }
     };
@@ -2191,8 +2216,12 @@ function App() {
       live = false;
       refreshStatus.current = null;
       clearTimeout(timer);
+      unfollow();
+      link.dispose();
     };
   }, []);
+  // Before the reads that follow a window seen again, and unlocking.
+  useEffect(() => { connection.current?.watch(windowVisible && !locked); }, [windowVisible, locked]);
   useEffect(() => {
     if (windowVisible) refreshStatus.current?.();
   }, [windowVisible]);
@@ -3349,12 +3378,7 @@ function App() {
           )}
           {/* The workbench's own connection: a veil over every page, which
               all show what was read before it ended. */}
-          {connectionError && (
-            <Veil key="workbench-disconnected" className="workbench-veil" trouble title={tr("工作台连接中断")} detail={connectionError}
-              action={<button className="primary" onClick={() => nativeAvailable() ? native("reconnect") : location.reload()}>
-                <RefreshCw size={16} aria-hidden="true" />{tr("重新连接工作台")}
-              </button>} />
-          )}
+          <WorkbenchLost reason={connectionError} />
           {managementPage && (
             <main className="management-page" aria-labelledby={appPageOpen ? undefined : managementPage + "-title"}
               aria-label={appPageOpen ? openPage.app.title || openPage.app.id : undefined}>

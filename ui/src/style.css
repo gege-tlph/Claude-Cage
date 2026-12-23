@@ -1114,8 +1114,6 @@ button.large {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The workbench's lost connection, over every page and its floating panels. */
-.environment-veil.workbench-veil { z-index: 30; }
 .connection-banner {
   background: color-mix(in srgb, var(--danger) 8%, var(--paper));
   border-bottom: 1px solid color-mix(in srgb, var(--danger) 24%, var(--line));

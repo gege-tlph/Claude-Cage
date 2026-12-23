@@ -64,7 +64,7 @@ export function useCLISessions(enabled, visible) {
         setError(result.notice || "");
         setLoaded(true);
       },
-      onError: error => setError(error.message),
+      onError: error => { if (!error.lost) setError(error.message); },
     });
   }, [enabled, visible, revision]);
   const continued = view => {

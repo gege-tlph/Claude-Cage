@@ -8,6 +8,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -20,7 +21,7 @@ import {
   Server,
   ShieldCheck,
 } from "lucide-react";
-import { api, native, nativeAvailable } from "./api";
+import { api, connectionFollowed, native, nativeAvailable, onConnectionFollowed } from "./api";
 import { setClientContext } from "./client-context.mjs";
 import { Modal } from "./modal";
 import { applyInterfaceLanguage } from "./interface-language.mjs";
@@ -92,6 +93,8 @@ export function ClientRoot({ children }) {
   const [languageReady, setLanguageReady] = useState(false);
   const [context, setContext] = useState(null);
   const [error, setError] = useState("");
+  // The workbench names a break of its own, and only one that lasts.
+  const followed = useSyncExternalStore(onConnectionFollowed, connectionFollowed);
   const [place, setPlace] = useState(null);
   const [covered, setCovered] = useState(false);
   const layer = useMemo(() => ({ place, covered, setCovered }), [place, covered]);
@@ -199,7 +202,7 @@ export function ClientRoot({ children }) {
   return (
     <PageLayer.Provider value={layer}>
       <div className="client-shell">
-        {error && (
+        {error && !followed && (
           <div className="client-error error-message" role="alert" inert={covered || undefined}>
             {tr(error)}
             <button onClick={reconnect}>{tr("重新连接")}</button>
