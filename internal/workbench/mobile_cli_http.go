@@ -301,7 +301,7 @@ func (s *Server) mobileProjects(w http.ResponseWriter, r *http.Request) {
 	shared := sharedCLILauncher(claudeTerminalCommand(s.preferences))
 	s.mu.Unlock()
 	name, _ := os.Hostname()
-	jsonReply(w, map[string]any{"projects": projects, "ready": ready, "host": name, "shared_sessions": shared})
+	jsonReply(w, map[string]any{"projects": projects, "ready": ready, "host": name, "shared_sessions": shared, "account": s.account.identity()})
 }
 func (s *Server) mobileSessions(w http.ResponseWriter, r *http.Request) {
 	paths, err := s.projectPaths()
