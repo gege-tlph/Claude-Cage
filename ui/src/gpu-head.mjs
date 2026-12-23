@@ -123,8 +123,13 @@ export const STANDING = ".desktop-title-bar, .desktop-title-tag";
 // Layers looked for by name, as the points can miss them. Some let the
 // pointer through, so no hit finds them: an icon's hint, the composition
 // being typed, a tab being dragged and where it would go. The others are
-// lower than the points are apart: the standing ones.
-export const BY_NAME = `.icon-hint, .remote-preedit, .split-ghost, .split-drop-zone, .split-drop, ${STANDING}`;
+// lower or narrower than the points are apart (STEP), or can be: the standing
+// ones, a plugin's window folded to its head, the volume's panel, a menu or a
+// list with one entry. A new layer that can be so small belongs here.
+export const BY_NAME = `.icon-hint, .remote-preedit, .split-ghost, .split-drop-zone, .split-drop, ${STANDING}, .plugin-floating-window, .audio-volume-panel, .popup-menu, .inline-select-list`;
+// How far apart the points that look for layers are, at most: closer ones
+// take longer on every change of the page.
+export const STEP = 48;
 
 // Whether such a layer shows over view: laid out, not hidden, meeting it,
 // and not holding the screen. A layer fading out stays until it is hidden. A
@@ -302,7 +307,7 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
       return empty.get(e);
     };
     const beyond = (e) => !e || screen.contains(e) || e.contains(screen);
-    for (const [x, y] of samplePoints(view, 48)) {
+    for (const [x, y] of samplePoints(view, STEP)) {
       if (inside([...found.values()], x, y)) continue;
       let hit = doc.elementFromPoint(x, y);
       if (beyond(hit)) continue;

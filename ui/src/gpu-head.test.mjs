@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BY_NAME, cornerSteps, drawsBox, gpuHead, intersect, layerOf, layerOpening, outlineOpening, paintStill, report, samplePoints, sameReport, showsNothing, showsOver, STANDING, takeGpuStill, trackGpuHead } from "./gpu-head.mjs";
+import { BY_NAME, cornerSteps, drawsBox, gpuHead, intersect, layerOf, layerOpening, outlineOpening, paintStill, report, samplePoints, sameReport, showsNothing, showsOver, STANDING, STEP, takeGpuStill, trackGpuHead } from "./gpu-head.mjs";
 
 const rect = (left, top, right, bottom) => ({ left, top, right, bottom });
 
@@ -815,4 +815,26 @@ test("the attribute a title bar comes down by wakes the tracker: without motion 
   const t = setup();
   assert.ok(t.win.observed.attributeFilter.includes("data-shown"));
   t.stop();
+});
+
+test("a layer between two rows or columns of points is found by name", () => {
+  // Folded to its head a plugin's window is 36 px high, a menu with one entry
+  // 44, a list with one 46; the volume's panel is 46 wide.
+  for (const [name, width, height] of [[".plugin-floating-window", 228, 36], [".popup-menu", 216, 44], [".inline-select-list", 160, 46], [".audio-volume-panel", 46, 126]]) {
+    const t = setup();
+    t.state.canvasRect = rect(10, 10, 490, 390);
+    const [columns, rows] = [0, 1].map((axis) => [...new Set(samplePoints(t.state.canvasRect, STEP).map((point) => point[axis]))]);
+    const clear = (lines, length) => lines.find((at, i) => lines[i + 1] - at > length + 0.5) + 0.25;
+    const left = width < STEP ? clear(columns, width) : 100, top = height < STEP ? clear(rows, height) : 100;
+    assert.ok(Number.isFinite(left) && Number.isFinite(top), `${name} fits between the points`);
+    const layer = { ...menu({ current: rect(left, top, left + width, top + height) }), style: { display: "flex", visibility: "visible", opacity: "1", position: "fixed" } };
+    t.state.layer = layer;
+    t.run(1000);
+    assert.deepEqual(t.posts.at(-1).holes, [], `${name}: no point meets it`);
+    t.doc.querySelectorAll = (selector) => selector.split(", ").includes(name) ? [layer] : [];
+    t.win.mutated([{ target: {} }]);
+    t.run(1100);
+    assert.deepEqual(t.posts.at(-1).holes, [{ x: left, y: top, w: width, h: height }], name);
+    t.stop();
+  }
 });
