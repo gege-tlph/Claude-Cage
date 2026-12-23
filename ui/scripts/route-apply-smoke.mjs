@@ -1,5 +1,5 @@
-// 设置 › 网络与代理's 应用并重启 against a stand-in for the backend whose jobs
-// take their time and refuse another meanwhile (409), as the real ones do:
+// 设置 › 网络与代理's 应用并重启 against a stand-in for the backend
+// (route-apply-fixture.mjs):
 //   a restart is asked once, before anything is sent, and only when there is
 //   one: another country, first use, another proxy address, a setting of the
 //   environment changed with the node; 取消 leaves the button as it was;
@@ -7,114 +7,11 @@
 //   ← and the other sections leave while it applies, and it goes on; back on
 //   the page it is still 应用中; what fails after that shows in the status bar
 //   and on home.
-// Nothing here reaches a running Cage.
+// What comes of the page opened again: route-apply-left-smoke.mjs.
 import assert from "node:assert/strict";
-import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
+import { open, runScenes, until } from "./route-apply-fixture.mjs";
 
 const BODY = "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。";
-const until = async (check, what) => {
-  const end = Date.now() + 9000;
-  while (!(await check())) {
-    assert.ok(Date.now() < end, what);
-    await new Promise((resolve) => setTimeout(resolve, 40));
-  }
-};
-
-const nodes = (names) => names.map((name, i) => ({ id: "n" + i, name, type: "trojan" }));
-async function open({ proxy = {}, settings = {}, status = {}, refuse = {}, settingsPage = true } = {}) {
-  const sent = [], jobs = {}, dialogs = [];
-  const b = {
-    sent, jobs, refuse, dialogs,
-    // How each job ends: "" as it should, else its error.
-    fail: {},
-    hold: null, // the kind of job kept running until release()
-    proxy: {
-      sources: [
-        { id: "air", name: "旅行订阅", remote: true, interval_hours: 0, nodes: nodes(["洛杉矶 01", "洛杉矶 02", "伦敦 01", "东京 01"]) },
-        { id: "home", name: "住宅代理", remote: true, interval_hours: 0, nodes: [{ id: "ferry", name: "Ferry 新加坡", type: "vless" }, { id: "plain", name: "专线 7", type: "vless" }] },
-      ],
-      selected: "n0", route: ["n0"], active: true, running: true, core_available: true, port: 17896, state: "ready", state_label: "已联网", network_open: true, ...proxy,
-    },
-  };
-  const { browser, page, state, errors } = await createWorkbench({
-    clientContext: { mode: "local", connection_id: "local", client_platform: "windows", server_platform: "windows", connection: { state: "disconnected" } },
-    beforeNavigate: async (page, fixture) => {
-      Object.assign(fixture.status, { vm_running: true, ready: true, safety: { gate: { mode: "open", until: new Date(Date.now() + 36e5).toISOString() } } }, status);
-      Object.assign(fixture.settings, { auto_timezone: true }, settings);
-      let sequence = 0;
-      const refused = (route, body, status = 409) => route.fulfill({ status, contentType: "text/plain; charset=utf-8", body });
-      const start = (kind, done) => {
-        if (fixture.status.job.running) jobs[fixture.status.job.id] = { ...fixture.status.job, running: false, canceled: true };
-        const job = { id: `${kind}-${++sequence}`, kind, running: true, stage: kind, message: kind };
-        fixture.status.job = jobs[job.id] = job;
-        const end = () => {
-          if (jobs[job.id].canceled) return;
-          const error = b.fail[kind] || "";
-          if (!error) done?.();
-          jobs[job.id] = { ...job, running: false, error, stage: error ? kind + "失败" : "", ...(error ? { failure: { level: "error", lead: kind + "失败", reason: error } } : {}) };
-          if (fixture.status.job.id === job.id) fixture.status.job = jobs[job.id];
-        };
-        if (b.hold === kind) b.release = () => { b.hold = null; end(); }; else setTimeout(end, 350);
-        return job;
-      };
-      b.job = start;
-      const post = (path, kind, done, guard = true) => page.route("**/api" + path, (route) => {
-        if (route.request().method() !== "POST") return route.fallback();
-        const body = route.request().postDataJSON();
-        sent.push({ path, body });
-        if (refuse[path]) return refused(route, refuse[path]);
-        if (guard && fixture.status.job.running) return refused(route, "另一个操作仍在进行，请稍候");
-        return route.fulfill({ json: { id: start(kind, () => done?.(body)).id } });
-      });
-      const running = (on) => Object.assign(fixture.status, { vm_running: on, ready: on });
-      await page.route("**/api/proxy", (route) => route.fulfill({ json: b.proxy }));
-      await page.route("**/api/proxy/logs", (route) => route.fulfill({ json: { lines: [] } }));
-      await page.route("**/api/agent/jobs/*", (route) => {
-        const job = jobs[new URL(route.request().url()).pathname.split("/").at(-1)];
-        return job ? route.fulfill({ json: job }) : refused(route, "作业不存在", 404);
-      });
-      await post("/proxy/route", "proxy", (body) => { b.proxy = { ...b.proxy, active: true, restart_to_apply: false, selected: body.node_ids.at(-1), route: body.node_ids, port: body.port || b.proxy.port }; });
-      await post("/proxy/restart", "proxy", (body) => { b.proxy = { ...b.proxy, port: body.port }; });
-      await post("/settings", "settings", (body) => Object.assign(fixture.settings, body));
-      await post("/environment/restart", "restart", () => running(true));
-      await post("/stop", "stop", () => running(false), false);
-      await post("/start", "start", () => running(true));
-      await page.exposeFunction("dialogShown", (text) => dialogs.push(text));
-    },
-  });
-  // Every dialog that opens, by its title and body.
-  await page.evaluate(() => new MutationObserver((changes) => {
-    for (const { addedNodes } of changes) for (const node of addedNodes) {
-      const dialog = node.nodeType === 1 && (node.matches('[role="dialog"]') ? node : node.querySelector('[role="dialog"]'));
-      if (dialog) window.dialogShown(dialog.innerText.replace(/\s+/g, " "));
-    }
-  }).observe(document.body, { childList: true, subtree: true }));
-  const bar = page.locator(".settings-submit");
-  const button = bar.locator("button.primary");
-  Object.assign(b, {
-    page, state, bar, button,
-    posts: () => sent.map(({ path }) => path),
-    restarts: () => sent.filter(({ path }) => path === "/environment/restart" || path === "/stop").length,
-    dialog: page.getByRole("dialog"),
-    label: () => button.innerText().then((text) => text.trim()),
-    summary: () => bar.locator(".settings-submit-text").innerText(),
-    section: (name) => page.locator(".settings-sidebar nav").getByRole("button", { name, exact: true }).click(),
-    tab: (name) => page.getByRole("tab", { name, exact: true }).click(),
-    network: async () => {
-      if (!(await page.locator(".settings-page").count())) await openSettings(page);
-      await b.section("网络与代理");
-      await page.locator(".proxy-node").first().waitFor();
-    },
-    pick: (name) => page.getByRole("button", { name: `选择节点 ${name}`, exact: true }).click(),
-    leave: () => page.locator("#settings-back").click(),
-    left: () => page.locator(".settings-page").waitFor({ state: "detached", timeout: 2000 }),
-    // The confirmation's button, whatever its words.
-    agree: async () => { await b.dialog.waitFor(); await b.dialog.locator("button.primary").click(); },
-    close: async () => { assert.deepEqual(errors, []); await browser.close(); },
-  });
-  if (settingsPage) await b.network();
-  return b;
-}
 
 const scenes = {
   // Another country with 跟随出口时区: asked once, nothing sent before the answer.
@@ -398,13 +295,4 @@ const scenes = {
   },
 };
 
-// SCENE runs the ones whose name has it.
-const failed = [];
-for (const [name, run] of Object.entries(scenes)) {
-  if (process.env.SCENE && !name.includes(process.env.SCENE)) continue;
-  try { await run(); console.log("ok   " + name); }
-  catch (error) { failed.push(name); console.log(`FAIL ${name}: ${error.message.split("\n").slice(0, 3).join(" ")}`); if (process.env.TRACE) console.log(error.stack); }
-}
-assert.deepEqual(failed, []);
-console.log("route apply: a restart is asked once and only when there is one, 取消 changes nothing, a typed port stays typed, leaving lets the apply go on and its failure shows on home.");
-process.exit(0);
+await runScenes(scenes, "route apply: a restart is asked once and only when there is one, 取消 changes nothing, a typed port stays typed, leaving lets the apply go on and its failure shows on home.");

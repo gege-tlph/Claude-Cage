@@ -1,12 +1,13 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { failureOf } from "./failure-text.mjs";
+import { followSaved } from "./settings-pending.mjs";
 
 // What 设置 is applying, kept outside its page (settings.jsx applyAll). A node
 // in another country is several requests: the route, the restart its time zone
 // waits for, the settings changed with it. The page may close meanwhile (← and
 // the other sections leave at once): the rest still runs, the page opened
-// again shows 应用中 with the same draft, and how it ends goes to the page on
-// screen, or without one to the workbench (useUnseenFailure).
+// again shows 应用中 with the same changes (draftOf), and how it ends goes to
+// the page on screen, or without one to the workbench (useUnseenFailure).
 let applying = null;
 let page = null;
 let unseen = null;
@@ -22,6 +23,13 @@ const setUnseen = (next) => {
 };
 
 export const applyInProgress = () => applying;
+
+// draftOf is the draft of an apply over the settings saved now (current):
+// apply.saved are the ones it was made from, so what differs from them is the
+// user's, and the rest follows what the backend saved meanwhile (the new
+// node's IP rule, the time zone of its exit). Taken as it was at the click,
+// the old node's rule would show as a change to apply to the new node.
+export const draftOf = (apply, current) => followSaved(apply.draft, apply.saved, current);
 
 // showApply names the settings page on screen: ended(apply, result) hears the
 // end of an apply, also one begun on a page closed since. Returns what takes

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { applyInProgress, runApply, showApply, stepFailure, useUnseenFailure } from "./settings-apply.mjs";
+import { applyInProgress, draftOf, runApply, showApply, stepFailure, useUnseenFailure } from "./settings-apply.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { setMessages } from "./message-catalog.mjs";
 
@@ -54,6 +54,16 @@ test("with no page, a failed job speaks for itself, a stopped one says nothing, 
   assert.deepEqual([kept.running, kept.after, kept.stage], [false, "j7", "重启环境失败"]);
   assert.equal(kept.error, "重启环境失败，原因是另一个操作仍在进行，请稍候。解决建议：保存工作后重启环境。");
   assert.deepEqual(kept.failure.tools, ["restart"]);
+});
+
+test("the draft shown during an apply keeps the user's changes over what the backend saved since", () => {
+  const rule = (country) => ({ mode: "dynamic", scope: "country", country_code: country });
+  const saved = { dns_url: "https://a/dns-query", timezone: "America/Los_Angeles", exit_policy: rule("US") };
+  const now = { ...saved, timezone: "Europe/London", exit_policy: rule("GB") };
+  assert.deepEqual(draftOf({ draft: saved, saved }, now), now);
+  assert.deepEqual(draftOf({ draft: { ...saved, dns_url: "https://b/dns-query" }, saved }, now), { ...now, dns_url: "https://b/dns-query" });
+  const edited = { mode: "static", scope: "country", ip: "203.0.113.4" };
+  assert.deepEqual(draftOf({ draft: { ...saved, exit_policy: edited }, saved }, now), { ...now, exit_policy: edited });
 });
 
 test("a step that throws ends the apply as a failure", async () => {

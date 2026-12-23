@@ -32,7 +32,7 @@ import { FailureCard } from "./failure-card";
 import { DNSField, DNSPreset, SettingsDNSCheck } from "./dns-preset";
 import { failureOf } from "./failure-text.mjs";
 import { autoInterface, patient, reapplyNode, recheckNetwork, restartEnvironment, restoreFerry, waitForJob } from "./failure-flows.mjs";
-import { applyInProgress, runApply, showApply, stepFailure } from "./settings-apply.mjs";
+import { applyInProgress, draftOf, runApply, showApply, stepFailure } from "./settings-apply.mjs";
 import { OutboundInterfaceRow } from "./outbound-interface";
 import { SettingsSubmitBar } from "./settings-submit-bar";
 import { RouteText } from "./route-text";
@@ -116,9 +116,9 @@ export function SettingsPanel({
   useEffect(() => { if (status?.storage_recovery?.required) setEnvTab("restore"); }, [status?.storage_recovery?.required]);
   // What this page, or one closed since, is applying (settings-apply.mjs): ←
   // and the other sections leave at once meanwhile, and the page opened again
-  // shows the draft it sent and 应用中 until it ends.
+  // shows the user's changes and 应用中 until it ends.
   const [applying, setApplying] = useState(applyInProgress);
-  const [draft, setDraft] = useState(() => ({ ...(applying?.draft ?? current) })),
+  const [draft, setDraft] = useState(() => ({ ...(applying ? draftOf(applying, current) : current) })),
     [section, setSection] = useState(String(initialSection).split(":")[0]),
     [probe, setProbe] = useState(null),
     [probing, setProbing] = useState(false),
@@ -356,7 +356,7 @@ export function SettingsPanel({
   // applyEnded: how the apply ended, begun here or on a page closed since.
   const applyEnded = (apply, { ok, canceled, job, step, error, shown }) => {
     setApplying(null);
-    if (job) return jobEnded(job, apply.draft);
+    if (job) return jobEnded(job, draftOf(apply, current));
     if (ok) {
       setStaticDraftOffer(false);
       onSaved();
@@ -368,7 +368,7 @@ export function SettingsPanel({
     }
     if (canceled) return savePhase.reset();
     savePhase.finish(false);
-    if (step === "settings") revert(apply.draft);
+    if (step === "settings") revert(draftOf(apply, current));
     if (shown || !error) return;
     setError(error.message);
     setFailure(step === "restart" ? stepFailure(step, error) : failureOf(error));
@@ -384,7 +384,7 @@ export function SettingsPanel({
     setStaticDraftOffer(false);
     savePhase.start();
     const apply = {
-      draft, route: proxyPending?.route ?? null, summary: submitSummary, label: submitLabel, busyLabel: submitBusy,
+      draft, saved: current, route: proxyPending?.route ?? null, summary: submitSummary, label: submitLabel, busyLabel: submitBusy,
       start: carrying ? async () => { if (!(await patient(api)("/status")).vm_running) await onCarryOn?.(); } : null,
     };
     setApplying(apply);
@@ -444,6 +444,7 @@ export function SettingsPanel({
     const restartAfter = deferrable && !later;
     if ((restartNeeded || restartAfter) && !(await onConfirm(RESTART_CONFIRM))) return;
     await run(async (apply) => {
+      let rule;
       if (resourcePending) {
         const stored = await resourcePending.save();
         if (!stored.ok) return stored;
@@ -458,11 +459,14 @@ export function SettingsPanel({
         // what the user did not edit as the backend left it.
         if (changed) {
           const saved = await api("/settings").catch(() => null);
-          if (saved) apply.draft = { ...followSaved(draft, current, saved), exit_policy: saved.exit_policy };
+          if (saved) {
+            Object.assign(apply, { draft: draftOf(apply, saved), saved });
+            rule = { exit_policy: saved.exit_policy };
+          }
         }
       }
       if (changed) {
-        const saved = await sendSettings(apply);
+        const saved = await sendSettings(apply, rule);
         if (!saved.ok) return saved;
       }
       if (restartAfter) {
