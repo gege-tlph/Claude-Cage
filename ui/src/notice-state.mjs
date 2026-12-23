@@ -28,11 +28,16 @@ export const noticeTime = (state, action = null) => action ? 10_000 : ({ fail: 1
 // How long it takes to fade out.
 export const LEAVE_MS = 130;
 
-// nextNotice is the card after something more was said. "quiet" shows none:
-// its result is on screen, and it is only heard. A failure gives way to
-// another failure only, until it is over.
-export function nextNotice(card, next) {
-  if (next.state === "quiet") return card;
-  if (card?.state === "fail" && !card.leaving && next.state !== "fail") return card;
-  return next;
+// nextNotices is what shows ({ card, kept }) after something more was said.
+// "quiet" shows no card: its result is on screen, and it is only heard. A
+// failure gives way to another failure only, until it is over. What offers a
+// step back meanwhile is kept, the last one: its button is on its card only,
+// which shows once the failure is over.
+export function nextNotices({ card, kept }, next) {
+  if (next.state === "quiet") return { card, kept };
+  if (card?.state === "fail" && !card.leaving && next.state !== "fail") return { card, kept: next.action ? next : kept };
+  return { card: next, kept: next.action ? null : kept };
 }
+
+// noticesAfter is what shows once the card has gone.
+export const noticesAfter = ({ kept }) => ({ card: kept, kept: null });

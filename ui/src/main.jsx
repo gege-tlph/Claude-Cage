@@ -312,7 +312,7 @@ function App() {
   // The mask closes an open Desktop rename box (renameUnderMask).
   useEffect(() => { setRename((current) => renameUnderMask(current, privacyMask)); }, [privacyMask]);
   const shownRename = renameUnderMask(rename, privacyMask);
-  const { card: notice, spoken, notify: setToast, leave: leaveNotice, close: closeNotice } = useNotices();
+  const { card: notice, turn: noticeTurn, spoken, notify: setToast, leave: leaveNotice, close: closeNotice } = useNotices();
   const toast = spoken.text, toastCount = spoken.count;
   // The state keeps the chosen width. A narrow window only limits
   // what is shown, so the choice comes back when the window grows again.
@@ -3156,7 +3156,7 @@ function App() {
       {appDataMenu && <AppDataMenu anchor={appDataMenu.anchor} plugin={appDataMenu.page.plugin} app={appDataMenu.page.app}
         title={appDataMenu.page.title} running={Boolean(appsRunning.running[`${appDataMenu.page.plugin}/${appDataMenu.page.app.id}`])}
         onClose={() => setAppDataMenu(null)} onConfirm={confirm} onNotify={notify} />}
-      {notice && <Notice card={notice} onLeave={leaveNotice} onClose={closeNotice} />}
+      {notice && <Notice key={noticeTurn} card={notice} onLeave={leaveNotice} onClose={closeNotice} />}
       {(quitting || quitDialog) && createPortal(
         // At the end of the page: never inert with it, and the last dialog
         // there. As a browser dialog, the question takes Ctrl+W and no other

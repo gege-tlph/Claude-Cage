@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { useTranslation } from "./interface-language.mjs";
-import { LEAVE_MS, nextNotice, noticeParts, noticeState, noticeTime } from "./notice-state.mjs";
+import { LEAVE_MS, nextNotices, noticeParts, noticesAfter, noticeState, noticeTime } from "./notice-state.mjs";
 import { SafetyChecklistButton } from "./safety-message";
 import { MIN_BUSY_MS, reducedMotion } from "./status-phase.mjs";
 import { StatusIcon } from "./status-icon.jsx";
@@ -18,14 +18,15 @@ import "./notice.css";
 // happened, which is read out and shows no card; without one the text decides
 // (notice-state.mjs). action is one step back ({ label, run }), e.g. 恢复 after
 // closing tabs. stays: until what notify gives back is called, which takes
-// away this notice only.
+// away this notice only. turn is the card's key: what is said while one shows
+// changes that card, and one that comes after it has gone is another.
 export function useNotices() {
-  const [card, setCard] = useState(null);
+  const [{ card, turn }, setCards] = useState({ card: null, kept: null, turn: 0 });
   const [spoken, setSpoken] = useState({ text: "", count: 0 });
   const last = useRef(0);
-  const change = (count, to) => setCard((current) => current?.count === count ? to(current) : current);
-  const leave = useCallback((count) => change(count, (current) => ({ ...current, leaving: true })), []);
-  const close = useCallback((count) => change(count, () => null), []);
+  const change = (count, to) => setCards((current) => current.card?.count === count ? to(current) : current);
+  const leave = useCallback((count) => change(count, (current) => ({ ...current, card: { ...current.card, leaving: true } })), []);
+  const close = useCallback((count) => change(count, (current) => ({ ...noticesAfter(current), turn: current.turn + 1 })), []);
   const notify = useCallback((text, tone = "", { action = null, stays = false } = {}) => {
     if (!text) return undefined;
     // Each one counts: one said twice in a row stays its full time again, and
@@ -33,10 +34,10 @@ export function useNotices() {
     const count = ++last.current, at = performance.now();
     setSpoken({ text, count });
     const state = tone === "quiet" ? tone : noticeState(text, tone);
-    setCard((current) => nextNotice(current, { text, state, count, action, stays }));
+    setCards((current) => ({ ...current, ...nextNotices(current, { text, state, count, action, stays }) }));
     return () => { setTimeout(() => leave(count), Math.max(0, at + MIN_BUSY_MS - performance.now())); };
   }, [leave]);
-  return { card, spoken, notify, leave, close };
+  return { card, turn, spoken, notify, leave, close };
 }
 
 // The card comes while the user types elsewhere: its buttons leave the
