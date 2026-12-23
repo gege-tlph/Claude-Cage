@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { Folder, ListFilter, RefreshCw, Search, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { InlineSelect } from "./inline-select";
+import { Fold } from "./fold";
+import { useListMotion } from "./list-motion.mjs";
 import "./cli-sessions.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { reconcileSessionSnapshot, retainArchivedSelection, startSessionPolling } from "./cli-session-state.mjs";
@@ -9,6 +11,13 @@ import { reconcileSessionSnapshot, retainArchivedSelection, startSessionPolling 
 export const desktopSessionRequest = (path, options = {}) => api("/cli" + path, options.body, undefined, {}, options);
 export const sessionsChanged = () => window.dispatchEvent(new Event("cage-cli-sessions-changed"));
 const archiveDateCache = new Map();
+// One project's archived sessions.
+function ArchiveRows({ items, still, children }) {
+  const list = useRef(null);
+  useListMotion(list, items.map(session => session.id), { still });
+  return <div ref={list} className="archive-project-list">{children}</div>;
+}
+
 function formatArchiveDate(date) {
   const lang = activeInterfaceLanguage();
   let formatter = archiveDateCache.get(lang);
@@ -172,8 +181,8 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, canRe
       </div>
       {hasDeleting && <p className="archive-note archive-bulk-note">{tr("所选会话包含删除未完成项，请取消选择这些会话后再取消归档。")}</p>}
     </div>}
-    {progress && <p role="status" className="archive-note">{tr("正在处理") + " "}{progress.done} / {progress.total}{" " + tr("个会话…")}</p>}
-    {resultMessage && <p role="status" className="archive-note">{resultMessage}</p>}
+    <Fold open={Boolean(progress)}>{progress && <p role="status" className="archive-note">{tr("正在处理") + " "}{progress.done} / {progress.total}{" " + tr("个会话…")}</p>}</Fold>
+    <Fold open={Boolean(resultMessage)}><p role="status" className="archive-note">{resultMessage}</p></Fold>
     {bulkConfirm && <div className="archive-confirm" role="group" aria-label={tr("确认批量永久删除会话")}>
       <p>{tr("永久删除所选的") + " "}{bulkConfirm.length}{" " + tr("个会话及其 Claude Code 原始对话和子代理记录？此操作无法撤销。")}</p>
       <div className="archived-session-actions"><button className="archive-button" disabled={busy} onClick={() => setBulkConfirm(null)}>{tr("取消")}</button>
@@ -189,7 +198,7 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, canRe
       <header className="archive-project-heading">
         <ArchiveSelection items={items} selected={selected} onToggle={toggleSelection} disabled={busy} label={tr("全选项目 {0} 的当前筛选结果", (path))} />
         <Folder size={18}/><h3 title={path}>{projectLabel(path)}</h3><span>{items.length}{" " + tr("个会话")}</span></header>
-      <div className="archive-project-list">{items.map(session => {
+      <ArchiveRows items={items} still={`${filter} ${selectedProject} ${search}`}>{items.map(session => {
         const date = new Date(session.updated_at);
         return <article className="archived-session" key={session.id}>
           <div className="archived-session-row">
@@ -211,7 +220,7 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, canRe
               <button className="archive-button archive-delete" disabled={busy || !ready} onClick={() => change([session], "purge")}>{tr("永久删除")}</button></div>
           </div>}
         </article>;
-      })}</div>
+      })}</ArchiveRows>
     </section>)}
     {!ready && null}
   </section>;

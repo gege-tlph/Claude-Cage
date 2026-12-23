@@ -6,6 +6,7 @@ import "./password-vault.css";
 import { useTranslation } from "./interface-language.mjs";
 import { AccountProof, onThisComputer, useAccount, useProof } from "./account";
 import { Modal } from "./modal";
+import { useListMotion } from "./list-motion.mjs";
 import { PopupMenu } from "./popup-menu";
 import { ActionButton, useAction, usePhase } from "./action-button";
 import { localizeBackendMessage } from "./backend-message.mjs";
@@ -311,6 +312,8 @@ export function PasswordVaultSettings({ onConfirm }) {
     catch (error) { if (alive.current) setRowFailure({ id: origin, text: failedBecause(tr, "恢复提示失败，原因是{0}", error) }); }
   };
   const entries = (store?.entries || []).filter(entry => `${entry.origin} ${entry.username}`.toLowerCase().includes(search.toLowerCase()));
+  const list = useRef(null);
+  useListMotion(list, entries.map(entry => entry.id), { still: search });
   const rowError = id => rowFailure?.id === id && !rowFailure.copy && <small className="account-row-error" role="alert">{rowFailure.text}</small>;
   return <section className="vault-settings">
     <div className="section-title"><h3>{tr("密码保险箱")}</h3></div>
@@ -326,7 +329,7 @@ export function PasswordVaultSettings({ onConfirm }) {
         </div>}
         <button type="button" className="quiet-button vault-add" onClick={() => { setRowFailure(null); setEditing({ origin: "", username: "" }); }}><Plus size={15} aria-hidden="true" />{tr("添加密码")}</button>
       </div>
-      {entries.length ? <div className="settings-card vault-list">{entries.map(entry => {
+      {entries.length ? <div ref={list} className="settings-card vault-list">{entries.map(entry => {
         const shown = revealed?.id === entry.id;
         const copyFailed = rowFailure?.id === entry.id && rowFailure.copy;
         const lockedOut = elsewhere ? tr("仅限在本机操作") : noSystemSignIn ? tr("需先设置账户密码") : undefined;

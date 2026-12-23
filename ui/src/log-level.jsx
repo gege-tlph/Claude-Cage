@@ -37,7 +37,7 @@ const labels = { debug: "调试", info: "信息", warn: "警告", error: "错误
 export function LogLevelControl() {
   const tr = useTranslation();
   const level = useLogLevel();
-  return <div className="settings-segmented" role="group" aria-label={tr("日志等级")}>
+  return <div className="settings-segmented picked-slide" role="group" aria-label={tr("日志等级")}>
     {LOG_LEVELS.map((value) => (
       <button key={value} type="button" aria-pressed={level === value} onClick={() => setLogLevel(value)}>{tr(labels[value])}</button>
     ))}

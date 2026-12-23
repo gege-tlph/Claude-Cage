@@ -1117,7 +1117,7 @@ function AccountDeleteSettings({ disabled }) {
         <form className="account-password-dialog account-delete-dialog" noValidate onSubmit={submit}>
           <fieldset disabled={busy}>
             <p className="account-step-who"><AccountAvatar account={account} />{account.username}</p>
-            <div className="account-delete-scope" role="radiogroup" aria-label={tr("删除范围")}>
+            <div className="account-delete-scope picked-slide" role="radiogroup" aria-label={tr("删除范围")}>
               {[["account", "仅账户"], ["all", "账户和全部数据"]].map(([key, label]) => (
                 <button key={key} type="button" role="radio" aria-checked={scope === key} onClick={() => setScope(key)}>{tr(label)}</button>
               ))}
@@ -1238,7 +1238,7 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
           <div className="account-menu-choice">
             <Palette size={16} aria-hidden="true" />
             <span>{tr("外观")}</span>
-            <div role="group" aria-label={tr("外观")} className="account-menu-segments">
+            <div role="group" aria-label={tr("外观")} className="account-menu-segments picked-slide">
               {[["light", "浅色", Sun], ["dark", "深色", Moon], ["system", "跟随系统", Monitor]].map(([mode, label, Icon]) => (
                 <button key={mode} role="menuitemradio" aria-checked={appearance.mode === mode} aria-label={tr(label)} title={tr(label)}
                   onClick={() => { if (appearance.mode !== mode) void updateAppearance((previous) => ({ ...previous, mode })); }}>
@@ -1250,7 +1250,7 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
           <div className="account-menu-choice">
             <Languages size={16} aria-hidden="true" />
             <span>{tr("语言")}</span>
-            <div role="group" aria-label={tr("界面语言")} className="account-menu-segments">
+            <div role="group" aria-label={tr("界面语言")} className="account-menu-segments picked-slide">
               {[["zh-CN", "中文"], ["en", "EN"]].map(([id, label]) => (
                 <button key={id} role="menuitemradio" aria-checked={language.active === id} aria-busy={language.saving || undefined}
                   disabled={language.saving} onClick={() => { if (language.active !== id) void language.choose(id); }}>

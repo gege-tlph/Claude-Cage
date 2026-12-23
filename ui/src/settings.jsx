@@ -162,8 +162,10 @@ export function SettingsPanel({
     setSection("network");
     setTimeout(() => {
       if (!dnsSection.current) return;
-      if (advancedSection.current) advancedSection.current.open = true;
-      dnsSection.current.open = true;
+      // At once, not by their height: the scroll below needs their place.
+      const folds = [advancedSection.current, dnsSection.current].filter(Boolean);
+      for (const fold of folds) { fold.dataset.instant = ""; fold.open = true; }
+      requestAnimationFrame(() => requestAnimationFrame(() => { for (const fold of folds) delete fold.dataset.instant; }));
       const until = Date.now() + 5000;
       const reveal = () => {
         const shown = dnsSection.current;
@@ -601,7 +603,7 @@ export function SettingsPanel({
             <div className="section-title">
               <h3>{tr("环境与恢复")}</h3>
             </div>
-            <div role="tablist" aria-label={tr("环境与恢复")} className="proxy-tabs env-tabs">
+            <div role="tablist" aria-label={tr("环境与恢复")} className="proxy-tabs picked-slide env-tabs">
               {[["resources", "资源"], ["clean", "清理"], ["reset", "换机"], ["restore", "恢复"]].map(([id, label]) => (
                 <button key={id} type="button" role="tab" aria-selected={envTab === id} disabled={id !== "restore" && Boolean(status.storage_recovery?.required)} onClick={() => setEnvTab(id)}>{tr(label)}</button>
               ))}
@@ -993,7 +995,7 @@ export function SettingsPanel({
                     <div className="settings-row-copy">
                       <strong>{tr("时间显示格式")}</strong>
                     </div>
-                    <div className="settings-segmented" role="group" aria-label={tr("时间显示格式")}>
+                    <div className="settings-segmented picked-slide" role="group" aria-label={tr("时间显示格式")}>
                       <button
                         type="button"
                         aria-pressed={!draft.clock_12_hour}

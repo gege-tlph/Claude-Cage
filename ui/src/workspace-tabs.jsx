@@ -23,6 +23,8 @@ import {
   X,
 } from "lucide-react";
 import { batchCloseRows, dropAfter, tabName } from "./workspace-state.mjs";
+import { sessionKey } from "./session-order.mjs";
+import { useListMotion } from "./list-motion.mjs";
 import { AgentIcon } from "./agent-icon";
 import { FailureTools } from "./failure-card";
 import { onCloseMenus } from "./menu-placement.mjs";
@@ -109,6 +111,12 @@ export function WorkspaceTabs({
   const trigger = useRef();
   const list = useRef();
   const strip = useRef();
+  // In a tab strip the rows that come or go move by their own rules, and a
+  // horizontal drag has already taken them where they go.
+  useListMotion(list, tabs.map((tab) => sessionKey(tab)), {
+    rows: (node) => [...node.querySelectorAll(":scope > [data-tab-id]")],
+    height: !horizontal && !vertical, reorderOnly: horizontal || vertical, still: horizontal && drag ? "drag" : "",
+  });
   // Tabs share the strip with what follows them (新建网页), which stays
   // right after the last tab: their room is the strip less those buttons.
   useEffect(() => {

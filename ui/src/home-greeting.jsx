@@ -1,7 +1,8 @@
 // Home page greeting and recent sessions. The greeting shows in
 // every calm or passing state once set up; see main.jsx (greeting).
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, EyeOff, ListX, Pencil, Pin, PinOff, TerminalSquare } from "lucide-react";
+import { useListMotion } from "./list-motion.mjs";
 import { PopupMenu } from "./popup-menu";
 import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
@@ -311,6 +312,8 @@ export function RecentSessions({ sessions, projectLabel, onOpen, opening, onRena
     return () => clearTimeout(timer);
   }, [fading]);
   const rows = recent.length ? recent : fading ? last : [];
+  const list = useRef(null);
+  useListMotion(list, rows.map(session => session.id));
   if (!rows.length) return null;
   const remove = session => update(current => {
     // Keep notes only for sessions that still exist.
@@ -326,7 +329,7 @@ export function RecentSessions({ sessions, projectLabel, onOpen, opening, onRena
       <h2>{tr("最近会话")}</h2>
       <button type="button" className="home-recent-clear" onClick={clear}>{tr("清空")}</button>
     </div>
-    <ul>
+    <ul ref={list}>
       {rows.map((session, index) => <li key={session.id} style={{ "--row": index }}>
         <button type="button" className="home-recent-open" disabled={Boolean(opening)} onClick={() => onOpen(session)}
           onContextMenu={event => { event.preventDefault(); setMenu({ session, anchor: event.currentTarget }); }}>

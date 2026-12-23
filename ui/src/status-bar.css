@@ -61,7 +61,7 @@
 .operation-log-head h2 { margin: 0 auto 0 0; font-size: 0.9286rem; font-weight: 600; color: var(--strong); }
 .operation-log-views { display: inline-flex; padding: 2px; border-radius: 7px; background: var(--hover); }
 .operation-log-views button { min-height: 24px; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--muted); font-size: 0.8571rem; }
-.operation-log-views button[aria-pressed="true"] { background: var(--paper); color: var(--strong); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.operation-log-views button[aria-pressed="true"] { background: var(--picked-face, var(--paper)); color: var(--strong); box-shadow: var(--picked-shadow, 0 1px 2px rgb(0 0 0 / 0.12)); }
 .operation-log-views button:hover:not([aria-pressed="true"]) { color: var(--strong); background: none; }
 .operation-log-close { display: inline-grid; place-items: center; width: 28px; height: 28px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
 .operation-log-close:hover { background: var(--hover); color: var(--strong); }

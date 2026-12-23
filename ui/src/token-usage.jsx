@@ -358,7 +358,7 @@ export function TokenUsagePanel({ onConfirm, held = false }) {
         </div>
       </section>
       <section className="token-trend" aria-labelledby="token-trend-title">
-        <div className="token-section-heading"><h3 id="token-trend-title">{tr("用量趋势")}</h3><div className="token-segments" role="group" aria-label={tr("曲线周期")}>{[["daily",tr("每天")],["weekly",tr("每周")],["cumulative",tr("累计总量")]].map(([key,label])=><button key={key} aria-pressed={mode===key} onClick={()=>setMode(key)}>{label}</button>)}</div></div>
+        <div className="token-section-heading"><h3 id="token-trend-title">{tr("用量趋势")}</h3><div className="token-segments picked-slide" role="group" aria-label={tr("曲线周期")}>{[["daily",tr("每天")],["weekly",tr("每周")],["cumulative",tr("累计总量")]].map(([key,label])=><button key={key} aria-pressed={mode===key} onClick={()=>setMode(key)}>{label}</button>)}</div></div>
         <UsageCurve key={chartKey} series={series} mode={mode} metric={metric}/>
       </section>
       {breakdown.length>0 && <section className="token-breakdown" aria-labelledby="token-breakdown-title">

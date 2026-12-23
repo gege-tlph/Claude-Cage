@@ -922,7 +922,7 @@ func classifyAccountProbeError(err error, stderr string) *accountProbeError {
 		}
 	case strings.Contains(stderr, "准备终端或启动官方 Claude CLI 失败"):
 		return &accountProbeError{
-			message:  "读取账号状态失败，原因是准备终端失败。解决建议：在「版本与组件」点「更新环境工具」。",
+			message:  "读取账号状态失败，原因是准备终端失败。解决建议：在「关于」点「更新环境工具」。",
 			cause:    err,
 			exitCode: exitCode,
 		}

@@ -10,6 +10,9 @@
 .tailscale-account { color: var(--muted); font-size: 12px; margin: 8px 0 0; overflow-wrap: anywhere; }
 .tailscale-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; min-height: 36px; }
 .tailscale-section { display: flex; flex-direction: column; gap: 12px; min-width: 0; border-top: 1px solid var(--border); padding-top: 18px; }
+/* The gap above a folded part opens and closes with it. */
+.tailscale-section > .fold { margin-top: -12px; }
+.tailscale-section > .fold > .fold-body::before { content: ""; display: block; height: 12px; }
 .tailscale-section h3 { margin: 0; font-size: 14px; }
 .tailscale-section h3 > span { margin-left: 8px; color: var(--muted); font-weight: 400; }
 .tailscale-section .field-help { margin: 0; }

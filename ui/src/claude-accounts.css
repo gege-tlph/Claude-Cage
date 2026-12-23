@@ -167,7 +167,6 @@
   border: 1px solid var(--line-subtle);
   border-radius: 10px;
   background: color-mix(in srgb, var(--chrome) 70%, var(--paper));
-  animation: popover-in 140ms var(--ease-out);
 }
 .claude-config-field {
   display: grid;

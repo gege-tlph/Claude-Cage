@@ -22,6 +22,9 @@ export function useAnchoredPlacement(ref, anchor, align = "end") {
     const place = () => {
       if (!anchor.isConnected) return;
       const box = anchor.getBoundingClientRect();
+      const below = box.bottom + 6;
+      // The larger room under or above the button, for a popup that scrolls in it.
+      element.style.setProperty("--popup-room", `${Math.round(Math.max(window.innerHeight - 8 - below, box.top - 14))}px`);
       const { width, height } = element.getBoundingClientRect();
       const centred = align === "center";
       const bar = anchor.closest?.(".status-bar");
@@ -29,7 +32,6 @@ export function useAnchoredPlacement(ref, anchor, align = "end") {
       const floor = centred ? Math.max(8, container?.getBoundingClientRect().left ?? 8) : 8;
       const left = align === "end" ? anchoredLeft(box, width, window.innerWidth, regionOf(box))
         : Math.max(floor, Math.min(align === "start" ? box.left : box.left + (box.width - width) / 2, window.innerWidth - width - 8));
-      const below = box.bottom + 6;
       const top = bar ? Math.max(8, bar.getBoundingClientRect().top - height)
         : below + height <= window.innerHeight - 8 ? below : Math.max(8, box.top - height - 6);
       element.style.left = `${Math.round(left)}px`;

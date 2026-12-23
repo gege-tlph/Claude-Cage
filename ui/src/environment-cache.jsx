@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { InfoButton } from "./info-button";
+import { Fold } from "./fold";
 import { api } from "./api";
 import "./environment-cache.css";
 import { FailureCard } from "./failure-card";
@@ -115,10 +116,10 @@ export function EnvironmentCache({ status, onConfirm }) {
     {diskError && <p role="alert" className="error-message">{localizeBackendMessage(diskError, tr)}</p>}
     {!status.ready && !status.vm_running && <p className="field-help">{tr("请先启动环境")}</p>}
     {error && <p role="alert" className="error-message">{tr(error)}</p>}
-    {result && <div role="status" className="cache-result">
+    <Fold open={Boolean(result)}>{result && <div role="status" className="cache-result">
       <strong>{result.status === "partial" ? tr("部分项目未完成，请查看原因") : result.action === "clean" ? tr("缓存清理完成，恢复副本已保留") : tr("缓存恢复完成")}</strong>
       {result.outcomes.map(item => <p key={item.id}>{localizeBackendMessage(result.titles[item.id] || item.id, tr)}{tr("：")}{localizeBackendMessage(item.reason, tr)}</p>)}
-    </div>}
+    </div>}</Fold>
     {inventory && <>
       <div className="cache-items">
         {inventory.items.filter(item => item.state !== "absent").map(item => <label className="check-line cache-item" key={item.id}>

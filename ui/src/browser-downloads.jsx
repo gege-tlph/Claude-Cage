@@ -26,6 +26,7 @@ import { placeUnder } from "./place-under.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { desktopFilesPollDelay } from "./desktop-files-poll.mjs";
 import { sameState } from "./workspace-state.mjs";
+import { useListMotion } from "./list-motion.mjs";
 import {
   downloadPromptDecision,
   readDownloadPrompt,
@@ -449,6 +450,8 @@ export function BrowserDownloads({
   for (const item of saved)
     if (savedDownloadListed(item, desktop) && !hidden.has(item.id) && !items.some((entry) => entry.id === item.id))
       items.push({ ...item, localSaved: true, state: "saved" });
+  const list = useRef(null);
+  useListMotion(list, items.map((item) => item.id), { rows: (node) => [...node.querySelectorAll(":scope > .browser-download-item")], height: false });
   const finished = items.filter(finishedDownload);
   // Off this list at once; the controller's answer, or its refusal, follows.
   // The files stay where they are.
@@ -585,7 +588,7 @@ export function BrowserDownloads({
                 <X size={17} />
               </button>
             </header>
-            <div className="browser-download-list">
+            <div className="browser-download-list" ref={list}>
               {!items.length && (
                 <div className="browser-download-empty">
                   <ArrowDownToLine size={28} />

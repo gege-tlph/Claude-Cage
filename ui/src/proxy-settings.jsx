@@ -13,7 +13,6 @@ import {
   Pencil,
   LoaderCircle,
   Square,
-  CircleHelp,
   ArrowRight,
   X,
   Route,
@@ -23,6 +22,7 @@ import { api } from "./api";
 import { ActionButton, useAction, usePhase } from "./action-button";
 import { SafetyMessage } from "./safety-message";
 import { Modal } from "./modal";
+import { InfoButton } from "./info-button";
 import { PopupMenu } from "./popup-menu";
 import { isLocalListener } from "./proxy-server.mjs";
 import { groupNodesByRegion, regionLabel } from "./proxy-region.mjs";
@@ -44,6 +44,8 @@ import { FailureCard } from "./failure-card";
 import { failureOf } from "./failure-text.mjs";
 import { confirmRouteRemoved, autoInterface, enableClientHelloSplit, openSettingsSection, repairAfterRouteDropped, restartEnvironment, restoreFerry } from "./failure-flows.mjs";
 import { StatusIcon } from "./status-icon";
+import { Fold } from "./fold";
+import { useHeightMotion, useListMotion } from "./list-motion.mjs";
 import { ProxyRouteEditor } from "./proxy-route-editor";
 import { groupRange, groupValid, hopsFromProxy, isGroup, routeBody, routeKey, toggleNode } from "./relay-group.mjs";
 import { RouteText } from "./route-text";
@@ -164,11 +166,12 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     ], { duration: 1200, easing: "ease-out" });
   }, [pickCue]);
   const [relayPort, setRelayPort] = useState("");
-  const [helpOpen, setHelpOpen] = useState(false);
   const [readingFile, setReadingFile] = useState(false);
   const routePhase = usePhase(), importPhase = usePhase();
   const alive = useRef(true),
     regionBarRef = useRef(null),
+    sourceList = useRef(null),
+    routeBox = useRef(null),
     mutating = useRef(false),
     delayReasons = useRef({}),
     // The fallback target that answered when the usual one timed out (#1125).
@@ -548,6 +551,9 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     onDirty?.(routeChanged || sourceDirty);
     return () => onDirty?.(false);
   }, [onDirty, routeChanged, sourceDirty]);
+  useHeightMotion(regionBarRef, regionsExpanded);
+  useHeightMotion(routeBox, route.length > 1);
+  useListMotion(sourceList, (proxy?.sources || []).map((s) => s.id));
   useEffect(() => {
     const el = regionBarRef.current;
     if (!el) { setRegionsOverflow(false); return; }
@@ -801,56 +807,6 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   return (
     <div className="proxy-manager">
       {renderExit && !needsMigration && renderExit(exitLabel)}
-      {helpOpen && (
-        <section
-          id="proxy-help"
-          className="proxy-help"
-          aria-labelledby="proxy-help-title"
-        >
-          <h4 id="proxy-help-title">{tr("代理使用说明")}</h4>
-          <p className="proxy-help-intro">
-            {tr("自带代理核心，无需另外安装 Clash。请先准备你已有的代理订阅或节点信息，Cage lite 不提供代理节点。")}
-          </p>
-          <ol className="proxy-help-steps">
-            <li>
-              <strong>{tr("导入你的代理")}</strong>
-              <p>{tr("打开「订阅」→「添加订阅」，填写订阅名称，再选择一种方式：")}</p>
-              <ul>
-                <li>
-                  <strong>{tr("订阅链接：")}</strong>{tr("从代理服务商处复制 Clash/Mihomo 格式的 HTTPS 订阅地址，粘贴后点击「导入并验证」。订阅默认经电脑本机网络直接下载。")}
-                </li>
-                <li>
-                  <strong>{tr("节点配置")}</strong> · {tr("粘贴 v2rayN 导出的节点分享链接（每行一个），或导入 Clash/Mihomo YAML、WireGuard/AmneziaWG .conf。")}
-                </li>
-                <li>
-                  <strong>{tr("手动节点：")}</strong>{tr("支持 HTTP CONNECT、SOCKS5 和 SSH。填写节点名称、服务器地址、端口及认证信息；SSH 可选择密码或私钥认证，再点击「导入并验证」。")}
-                </li>
-              </ul>
-            </li>
-            <li>
-              <strong>{tr("选择节点并启用")}</strong>
-              <p>
-                {tr("导入完成后切到「节点」，选择最终出口，再点击「应用代理」。住宅代理无法从国内连接时，选择「链式代理」，在它前面添加可连接的中转节点；节点可以来自不同订阅。首次启用时若环境正在运行，需要重启；后续切换只重建网络连接。")}
-              </p>
-            </li>
-            <li>
-              <strong>{tr("确认可以联网")}</strong>
-              <p>
-                {initializing ? tr("点击“开始安装”，等待环境安装和网络检查完成。以初始化界面的检查结果为准；") : tr("回到工作台启动环境，等待网络检查通过。以工作台的联网状态为准；")}{tr("「测速」只检测节点延迟。Cage lite 内的浏览器、终端和开发工具会共用所选节点，无需分别配置代理。")}
-              </p>
-            </li>
-          </ol>
-          <div className="proxy-help-notes">
-            <strong>{tr("导入失败或无法联网？")}</strong>
-            <p>
-              {tr("确认复制的是订阅地址，而非服务商登录页或管理页。可导入 Clash/Mihomo YAML、WireGuard/AmneziaWG .conf、分享链接列表或其 Base64 编码；暂不支持只引用远程节点列表的配置。无法识别的节点会列在跳过原因中。")}
-            </p>
-            <p>
-              {tr("订阅下载失败时，可检查主机是否能访问订阅地址，或改用本地 YAML。节点不可用时，换一个节点并查看「诊断」；更换节点后仍需通过出口 IP 和地区检查。")}
-            </p>
-          </div>
-        </section>
-      )}
       {(!renderExit || needsMigration) && <div className="proxy-summary">
         <Server size={22} />
         <div>
@@ -892,7 +848,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         </div>
       )}
       <div className="proxy-tab-row">
-        <div role="tablist" aria-label={tr("代理管理")} className="proxy-tabs">
+        <div role="tablist" aria-label={tr("代理管理")} className="proxy-tabs picked-slide">
           {[
             ["import", "外部导入"],
             ["sources", "订阅"],
@@ -910,17 +866,55 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          className="icon-button proxy-help-toggle"
-          aria-label={tr("代理使用说明")}
-          title={helpOpen ? tr("收起代理使用说明") : tr("查看代理使用说明")}
-          aria-expanded={helpOpen}
-          aria-controls="proxy-help"
-          onClick={() => setHelpOpen((open) => !open)}
-        >
-          <CircleHelp size={17} aria-hidden="true" />
-        </button>
+        <InfoButton label={tr("代理使用说明")} className="proxy-help-toggle" popupClassName="proxy-help-popover" align="end" size={17}>
+          <div className="proxy-help">
+            <h4>{tr("代理使用说明")}</h4>
+            <p className="proxy-help-intro">
+              {tr("自带代理核心，无需另外安装 Clash。请先准备你已有的代理订阅或节点信息，Cage lite 不提供代理节点。")}
+            </p>
+            <ol className="proxy-help-steps">
+              <li>
+                <strong>{tr("导入你的代理")}</strong>
+                <p>{tr("打开「订阅」→「添加订阅」，填写订阅名称，再选择一种方式：")}</p>
+                <ul>
+                  <li>
+                    <strong>{tr("订阅链接：")}</strong>{tr("从代理服务商处复制 Clash/Mihomo 格式的 HTTPS 订阅地址，粘贴后点击「导入并验证」。订阅默认经电脑本机网络直接下载。")}
+                  </li>
+                  <li>
+                    <strong>{tr("节点配置")}</strong> · {tr("粘贴 v2rayN 导出的节点分享链接（每行一个），或导入 Clash/Mihomo YAML、WireGuard/AmneziaWG .conf。")}
+                  </li>
+                  <li>
+                    <strong>{tr("手动节点：")}</strong>{tr("支持 HTTP CONNECT、SOCKS5 和 SSH。填写节点名称、服务器地址、端口及认证信息；SSH 可选择密码或私钥认证，再点击「导入并验证」。")}
+                  </li>
+                </ul>
+              </li>
+              <li>
+                <strong>{tr("选择节点并启用")}</strong>
+                <p>
+                  {initializing ? tr("导入完成后切到「节点」，选择最终出口，再点击「应用代理」。") : tr("导入完成后切到「节点」，选择最终出口，再用页面底部的按钮应用。")}
+                </p>
+                <p>
+                  {tr("住宅代理无法从国内连接时，选择「链式代理」，在它前面添加可连接的中转节点；节点可以来自不同订阅。首次启用时若环境正在运行，需要重启；后续切换只重建网络连接。")}
+                </p>
+              </li>
+              <li>
+                <strong>{tr("确认可以联网")}</strong>
+                <p>
+                  {initializing ? tr("点击“开始安装”，等待环境安装和网络检查完成。以初始化界面的检查结果为准；") : tr("回到工作台启动环境，等待网络检查通过。以工作台的联网状态为准；")}{tr("「测速」只检测节点延迟。Cage lite 内的浏览器、终端和开发工具会共用所选节点，无需分别配置代理。")}
+                </p>
+              </li>
+            </ol>
+            <div className="proxy-help-notes">
+              <strong>{tr("导入失败或无法联网？")}</strong>
+              <p>
+                {tr("确认复制的是订阅地址，而非服务商登录页或管理页。可导入 Clash/Mihomo YAML、WireGuard/AmneziaWG .conf、分享链接列表或其 Base64 编码；暂不支持只引用远程节点列表的配置。无法识别的节点会列在跳过原因中。")}
+              </p>
+              <p>
+                {tr("订阅下载失败时，可检查主机是否能访问订阅地址，或改用本地 YAML。节点不可用时，换一个节点并查看「诊断」；更换节点后仍需通过出口 IP 和地区检查。")}
+              </p>
+            </div>
+          </div>
+        </InfoButton>
       </div>
       {tab === "import" && (
         <div className="proxy-import-tab">
@@ -938,7 +932,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
             >
               <div className="proxy-route-heading">
                 <div
-                  className="proxy-route-mode"
+                  className="proxy-route-mode picked-slide"
                   role="group"
                   aria-label={tr("连接方式")}
                 >
@@ -972,33 +966,35 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                   </button>
                 )}
               </div>
-              {route.length === 1 && (
-                <div className="proxy-route-editor">
-                  <ol className="proxy-route-hops" aria-label={tr("单节点")}>
-                    <li className={`proxy-route-hop is-exit${activeHop === 0 ? " is-active" : ""}`}>
-                      <button type="button" className="proxy-hop-pick" disabled={busy} aria-pressed={activeHop === 0}
-                        onClick={() => editRoute({ route, active: 0 })}>
-                        <span className="proxy-hop-role">{tr("出口")}</span>
-                        <span className={`proxy-hop-name${route[0] ? "" : " empty"}`}>
-                          {route[0] ? routeName(route[0]) : activeHop === 0 ? tr("在下面选择节点") : tr("待选择")}
-                        </span>
-                      </button>
-                    </li>
-                  </ol>
-                </div>
-              )}
-              {route.length > 1 && (
-                <ProxyRouteEditor
-                  route={route}
-                  active={activeHop}
-                  nameOf={routeName}
-                  disabled={busy}
-                  addable={route.length < usableNodes.length}
-                  sources={proxy.sources}
-                  current={groupCurrent}
-                  onChange={editRoute}
-                />
-              )}
+              <div ref={routeBox}>
+                {route.length === 1 && (
+                  <div className="proxy-route-editor">
+                    <ol className="proxy-route-hops" aria-label={tr("单节点")}>
+                      <li className={`proxy-route-hop is-exit${activeHop === 0 ? " is-active" : ""}`}>
+                        <button type="button" className="proxy-hop-pick" disabled={busy} aria-pressed={activeHop === 0}
+                          onClick={() => editRoute({ route, active: 0 })}>
+                          <span className="proxy-hop-role">{tr("出口")}</span>
+                          <span className={`proxy-hop-name${route[0] ? "" : " empty"}`}>
+                            {route[0] ? routeName(route[0]) : activeHop === 0 ? tr("在下面选择节点") : tr("待选择")}
+                          </span>
+                        </button>
+                      </li>
+                    </ol>
+                  </div>
+                )}
+                {route.length > 1 && (
+                  <ProxyRouteEditor
+                    route={route}
+                    active={activeHop}
+                    nameOf={routeName}
+                    disabled={busy}
+                    addable={route.length < usableNodes.length}
+                    sources={proxy.sources}
+                    current={groupCurrent}
+                    onChange={editRoute}
+                  />
+                )}
+              </div>
               {!onPending && <div className="proxy-route-actions">
                 <span aria-live="polite">
                   {routeChanged
@@ -1054,7 +1050,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               </button>
             </div>
           )}
-          {notice && noticeLine}
+          <Fold open={Boolean(notice)}>{noticeLine}</Fold>
           <div className="proxy-toolbar">
             <div className="proxy-search">
               <Search size={15} aria-hidden="true" />
@@ -1091,7 +1087,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
             {fastest && fastest !== route.at(-1) && allNodes.some((n) => n.id === fastest) && (
               <button
                 disabled={busy}
-                title={tr("把测速最快的节点设为待应用的出口；点击「应用代理」后才会切换并重新检查网络")}
+                title={tr("把测速最快的节点设为待应用的出口")}
                 onClick={() => setRouteDraft([fastest])}
               >
                 {tr("选用最快：{0}", routeName(fastest))}
@@ -1176,7 +1172,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                         <span className="proxy-region-count">{group.nodes.length}</span>
                         <ChevronDown size={14} className={`proxy-region-chevron ${collapsed ? "collapsed" : ""}`} />
                       </button>
-                      {!collapsed && group.nodes.map(renderNodeRow)}
+                      <Fold open={!collapsed}>{group.nodes.map(renderNodeRow)}</Fold>
                     </div>
                   );
                 })
@@ -1207,8 +1203,8 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               {tr("添加订阅")}
             </button>
           </div>
-          {notice && noticeLine}
-          {proxy.sources.map((s) => (
+          <Fold open={Boolean(notice)}>{noticeLine}</Fold>
+          <div ref={sourceList}>{proxy.sources.map((s) => (
             <div className="proxy-source" key={s.id}>
               <div>
                 <strong>{s.name}</strong>
@@ -1291,7 +1287,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                 </button>
               </div>
             </div>
-          ))}
+          ))}</div>
           {/* Only the Cage window on this computer changes a local relay
               (proxy_local_relay.go: a trusted view, else 403): a remote client
               sees the allowed ports and no 撤销 or 允许, as it sees no local
@@ -1352,7 +1348,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               footer={importActions}>
             <div className="proxy-import modal-body">
               {!form.id && (
-                <div className="proxy-tabs">
+                <div className="proxy-tabs picked-slide">
                   {[
                     ["url", "订阅链接"],
                     ["file", "节点配置"],
@@ -1729,7 +1725,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
           </div>
         </>
       )}
-      {pending && (
+      <Fold open={Boolean(pending)}>{pending && (
         <p className="proxy-progress" role="status">
           <LoaderCircle size={14} className="spin" />
           {pending === "delay"
@@ -1738,9 +1734,9 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               ? localizeBackendMessage(status.job.message, tr)
               : tr("正在处理…")}
         </p>
-      )}
+      )}</Fold>
       {!form && !(tab === "nodes" && allNodes.length > 0) && failureBlock("error-message")}
-      {notice && tab !== "nodes" && tab !== "sources" && noticeLine}
+      {tab !== "nodes" && tab !== "sources" && <Fold open={Boolean(notice)}>{noticeLine}</Fold>}
     </div>
   );
 }

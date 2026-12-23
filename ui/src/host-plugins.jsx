@@ -19,6 +19,7 @@ import { marketAnswer, marketKept, marketQuery, marketRequestFailed } from "./pl
 import { appOpening } from "./app-page-failure.mjs";
 import { closedFailure, useClosedFailures } from "./closed-failures.js";
 import { DesktopRowStatus, rowState } from "./desktop-row-status";
+import { Fold } from "./fold";
 import { grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
 
 const permissions = {
@@ -581,7 +582,7 @@ function SidebarSection({ title, count, open, onToggle, action, children }) {
         </button>
         {action}
       </div>
-      {open && <div className="plugin-sidebar-rows">{children}</div>}
+      <Fold open={open}><div className="plugin-sidebar-rows">{children}</div></Fold>
     </section>
   );
 }
@@ -916,7 +917,7 @@ function Grants({ model, plugin, onConfirm }) {
     <section className="plugin-grants" aria-label={tr("授权")}>
       <div className="plugin-grants-head">
         <div><strong>{tr("授权")}</strong></div>
-        <div className="plugin-segmented" role="radiogroup" aria-label={tr("调用工具时")}>
+        <div className="plugin-segmented picked-slide" role="radiogroup" aria-label={tr("调用工具时")}>
           <button type="button" role="radio" aria-checked={!inForce} disabled={Boolean(busy)} onClick={() => inForce && setAlways(false)}>{tr("每次询问")}</button>
           <button type="button" role="radio" aria-checked={inForce} disabled={Boolean(busy)} onClick={() => !inForce && setAlways(true)}>{tr("始终允许")}</button>
         </div>
@@ -1185,7 +1186,7 @@ function Detail({ model, name, status, onConfirm, onPage }) {
         <p>{plugin.missing_program ? missingProgramGuide(plugin.missing_program) : plugin.problem}</p>
       </div></div>}
       {offer?.problem && <div className="plugin-banner problem" role="status"><TriangleAlert size={17} /><div><strong>{plugin ? tr("暂时无法更新") : tr("暂时无法安装")}</strong><p>{offer.problem}</p></div></div>}
-      <nav className="plugin-tabs" role="tablist" aria-label={tr("{0} 的内容", (info.title))}>
+      <nav className="plugin-tabs picked-slide" role="tablist" aria-label={tr("{0} 的内容", (info.title))}>
         <button type="button" role="tab" aria-selected={tab === "tools"} onClick={() => setTab("tools")}>{tr("工具")}<em>{tools.length}</em></button>
         <button type="button" role="tab" aria-selected={tab === "permissions"} onClick={() => setTab("permissions")}>{plugin ? tr("授权与权限") : tr("权限")}<em>{declared.length}</em></button>
         {plugin?.settings?.length > 0 && <button type="button" role="tab" aria-selected={tab === "settings"} onClick={() => setTab("settings")}>{tr("设置")}<em>{plugin.settings.length}</em></button>}
@@ -1512,7 +1513,7 @@ function DraftCard({ draft, model, onConfirm, onPage }) {
       <div className="plugin-draft-meta">
         <div>
           <span className="plugin-draft-label">{tr("运行位置")}</span>
-          <div className="plugin-segmented" role="radiogroup" aria-label={tr("选择运行位置")}>
+          <div className="plugin-segmented picked-slide" role="radiogroup" aria-label={tr("选择运行位置")}>
             <button type="button" role="radio" aria-checked={kind === "guest"} disabled={Boolean(busy)} onClick={() => setKind("guest")}>
               {tr("环境内（推荐）")}
             </button>
