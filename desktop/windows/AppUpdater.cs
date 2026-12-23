@@ -74,7 +74,7 @@ internal sealed class AppUpdater : IDisposable
     // The helper that installed an update runs from a copy of the previous App
     // and cannot delete itself. Later starts remove finished copies; one that
     // still runs is locked by Windows and stays until the next start.
-    private static void RemoveFinishedHelpers()
+    internal static void RemoveFinishedHelpers()
     {
         try
         {

@@ -101,9 +101,13 @@ if (args is ["begin-recovery", var interruptedTarget])
     Environment.ExitCode = await InstallationRecovery.Begin(interruptedTarget, Environment.ProcessPath!, InstallationRecoveryTests.CopyHost() with { Open = () => throw new InvalidOperationException("the hand-over asked") });
     return;
 }
-if (args is [InstallationRecovery.Argument, var recoveredTarget, var recoveryStarter, var recoveryStarted])
+if (args is [InstallationRecovery.Argument, var recoveredTarget, var recoveryStarter, var recoveryStarted, var recoverySignal])
 {
-    Environment.ExitCode = await InstallationRecovery.Run(recoveredTarget, recoveryStarter, recoveryStarted, InstallationRecoveryTests.CopyHost());
+    // A copy that something ends at once, or that never gets to its window.
+    var copyMode = Environment.GetEnvironmentVariable(InstallationRecoveryTests.CopyMode);
+    if (copyMode == "ends") Environment.Exit(3);
+    if (copyMode == "hangs") Thread.Sleep(TimeSpan.FromMinutes(1));
+    Environment.ExitCode = await InstallationRecovery.Run(recoveredTarget, recoveryStarter, recoveryStarted, recoverySignal, InstallationRecoveryTests.CopyHost());
     return;
 }
 // Manual check: the update window through a whole update, as the helper

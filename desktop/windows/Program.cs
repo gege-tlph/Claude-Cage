@@ -25,11 +25,11 @@ internal static class Program
                 return UpdateProgress.Open(versions, updateKey);
             }).GetAwaiter().GetResult();
         }
-        if (args is [InstallationRecovery.Argument, var interrupted, var starter, var started])
+        if (args is [InstallationRecovery.Argument, var interrupted, var starter, var started, var takenOver])
         {
             ApplicationConfiguration.Initialize();
             InterfaceLanguage.UseBuiltIn();
-            return InstallationRecovery.Run(interrupted, starter, started, RecoveryHost.Real(interrupted)).GetAwaiter().GetResult();
+            return InstallationRecovery.Run(interrupted, starter, started, takenOver, RecoveryHost.Real(interrupted)).GetAwaiter().GetResult();
         }
         if (args is ["--smoke-test", var output] && Path.IsPathFullyQualified(output))
         {

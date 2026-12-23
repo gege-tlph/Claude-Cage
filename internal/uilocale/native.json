@@ -108,6 +108,7 @@
     "记录安装进度的文件 {0} 已损坏。请从发布页下载安装包，安装到另一个文件夹。配置、项目和环境磁盘都会保留。": "The file with the installation progress, {0}, is damaged. Download the installer from the releases page and install into another folder. Configuration, projects and environment disks are kept.",
     "{0} 里的内容与安装进度对不上。请从发布页下载安装包，安装到另一个文件夹。配置、项目和环境磁盘都会保留。": "The contents of {0} don't match the installation progress. Download the installer from the releases page and install into another folder. Configuration, projects and environment disks are kept.",
     "处理 {0} 时出错。请重启电脑后重试；仍不行时，从发布页下载安装包，安装到另一个文件夹。配置、项目和环境磁盘都会保留。": "Handling {0} failed. Restart the computer and try again; if that doesn't help, download the installer from the releases page and install into another folder. Configuration, projects and environment disks are kept.",
+    "恢复程序没有启动起来，可能被安全软件拦截了。请重启电脑后重试；仍不行时，从发布页下载安装包，安装到另一个文件夹。配置、项目和环境磁盘都会保留。": "The repair program didn't start; security software may have blocked it. Restart the computer and try again; if that doesn't help, download the installer from the releases page and install into another folder. Configuration, projects and environment disks are kept.",
     "Cage lite 正在安装、更新或卸载。请等它完成，或关闭安装程序，然后重试。": "Cage lite is being installed, updated or uninstalled. Wait for it to finish, or close the installer, then try again.",
     "已导出诊断包": "Diagnostics Exported",
     "导出失败": "Export Failed",

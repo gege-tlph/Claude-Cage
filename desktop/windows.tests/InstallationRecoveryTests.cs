@@ -42,7 +42,8 @@ internal static class InstallationRecoveryTests
     }
 
     private static RecoveryHost Host(View? view, Action<string> start, IAppRegistration? registration = null, string? installationLock = null) =>
-        new(() => view?.Opened(), () => throw new InvalidOperationException("nothing to bring forward"), start, registration ?? new Registration(null), installationLock ?? Lock);
+        new(() => view?.Opened(), () => throw new InvalidOperationException("nothing to bring forward"), start, registration ?? new Registration(null), installationLock ?? Lock)
+        { Message = (reason, _, _) => throw new InvalidOperationException("a message instead of a window: " + reason) };
 
     // The new version's Cage.exe is this program, which has a version.
     private static string NewLauncher => Environment.ProcessPath!;
@@ -165,6 +166,8 @@ internal static class InstallationRecoveryTests
             await AfterTheInstallerStopped(Path.Combine(root, "helper"));
             await HandOver(Path.Combine(root, "handover"));
             await CopyRun(Path.Combine(root, "copy"));
+            await CopyFails(Path.Combine(root, "copy-fails"));
+            await CopyMeetsTheUnforeseen(Path.Combine(root, "unforeseen"));
             Texts();
             await UpdateWaitTests.RunRecovery();
         }
@@ -282,7 +285,7 @@ internal static class InstallationRecoveryTests
         {
             File.Delete(Path.Combine(target, gone));
             offered = (true, false);
-            Check(await InstallationRecovery.Run(target, "0", "0", Host(view, _ => opened++)) == 1 && opened == 2 && offered == (false, true), $"without {gone} the App was opened");
+            Check(await InstallationRecovery.Run(target, "0", "0", "none", Host(view, _ => opened++)) == 1 && opened == 2 && offered == (false, true), $"without {gone} the App was opened");
             Check(view.Asked[^1].Contains(Path.Combine(target, gone), StringComparison.Ordinal), "the missing program is not named: " + view.Asked[^1]);
             File.WriteAllText(Path.Combine(target, @"resources\cage.exe"), "backend");
         }
@@ -369,11 +372,7 @@ internal static class InstallationRecoveryTests
     {
         await MakeStates(root, "detached");
         var target = Path.Combine(root, "detached", "Cage");
-        // The test program needs its libraries beside the copy; the released
-        // single-file App does not.
-        Directory.CreateDirectory(AppUpdater.Root);
-        foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory))
-            if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) File.Copy(file, Path.Combine(AppUpdater.Root, Path.GetFileName(file)));
+        Libraries(AppUpdater.Root);
         var starts = new[] { "begin-recovery", "begin-recovery" }.Select(command => Process.Start(Backend.StartInfo(NewLauncher, command, target))!).ToArray();
         foreach (var start in starts)
             using (start)
@@ -389,10 +388,97 @@ internal static class InstallationRecoveryTests
         CheckWhole(target, "old", "repaired by the copy");
     }
 
+    // The test program needs its libraries beside the copy; the released
+    // single-file App does not.
+    private static void Libraries(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory))
+            if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) File.Copy(file, Path.Combine(folder, Path.GetFileName(file)), true);
+    }
+
+    private static string[] Copies() => Directory.Exists(AppUpdater.Root) ? Directory.GetFiles(AppUpdater.Root, "helper-*.exe") : [];
+
+    public const string CopyMode = "CAGE_RECOVERY_TEST";
+
+    // A copy that ends, or shows nothing for too long: the start that made it
+    // says so, and leaves no copies behind however often it is tried.
+    private static async Task CopyFails(string root)
+    {
+        await MakeStates(root, "detached");
+        var target = Path.Combine(root, "detached", "Cage");
+        Libraries(AppUpdater.Root);
+        foreach (var left in Copies()) File.Delete(left);
+        File.Delete(Path.Combine(AppUpdater.Root, OpenedFile));
+        // From an earlier double click whose copy ended with its window.
+        File.WriteAllText(Path.Combine(AppUpdater.Root, "helper-" + Guid.NewGuid() + ".exe"), "ended");
+        var expected = InstallationRecovery.Explain(new Settled("not_started"));
+        try
+        {
+            foreach (var mode in new[] { "ends", "hangs" })
+            {
+                Environment.SetEnvironmentVariable(CopyMode, mode);
+                var asked = 0; var opened = 0;
+                var view = new View((reason, retry, releases) =>
+                {
+                    Check((reason, retry, releases) == expected, $"a copy that {mode}: {reason}");
+                    Check(retry && releases, $"a copy that {mode} leaves no way on");
+                    Check(Copies().Length == 0 && UpdateWait.RunningHelper() == null, $"a copy that {mode} stayed: {string.Join(", ", Copies())}");
+                    return ++asked < 3;
+                }, target);
+                var host = Host(null, _ => { }) with { Open = () => { opened++; return view.Opened(); }, CopyLimit = TimeSpan.FromSeconds(mode == "hangs" ? 2 : 30), Unnoticed = TimeSpan.FromSeconds(mode == "hangs" ? 0.5 : 20) };
+                Check(await InstallationRecovery.Begin(target, NewLauncher, host) == 1 && asked == 3 && opened == 1, $"a copy that {mode} was reported {asked} times in {opened} windows");
+                Check(UpdateRecovery.Pending(target) && !File.Exists(Path.Combine(AppUpdater.Root, OpenedFile)), $"a copy that {mode} changed the installation");
+            }
+            // Whatever ended it is gone when the user tries again.
+            Environment.SetEnvironmentVariable(CopyMode, "ends");
+            var again = new View((_, _, _) => { Environment.SetEnvironmentVariable(CopyMode, null); return true; });
+            // The copy waits for the start that made it, this program here.
+            var start = InstallationRecovery.Begin(target, NewLauncher, Host(again, _ => { }));
+            Check(await start.WaitAsync(TimeSpan.FromSeconds(30)) == 0 && again.Asked.Count == 1 && again.Closed, "trying again did not hand over");
+            Check(UpdateWait.RunningHelper() != null && UpdateRecovery.Pending(target), "the copy did not wait for the start that made it");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(CopyMode, null);
+            foreach (var process in Process.GetProcesses())
+                using (process) if (process.ProcessName.StartsWith("helper-", StringComparison.Ordinal) && Copies().Any(copy => Path.GetFileNameWithoutExtension(copy) == process.ProcessName)) { process.Kill(); process.WaitForExit(); }
+        }
+    }
+
+    // Anything unforeseen after the copy took over, while it repairs, asks in
+    // the same window and can be tried again; without a window, in a message.
+    private sealed class Broken(int times) : IAppRegistration
+    {
+        private int left = times;
+        public string? Location => left-- > 0 ? throw new InvalidOperationException("unforeseen") : null;
+        public void SetVersion(string version) { }
+    }
+
+    private static async Task CopyMeetsTheUnforeseen(string root)
+    {
+        await MakeStates(root, "detached", "attached");
+        foreach (var (state, version) in new[] { ("detached", "old"), ("attached", "new") })
+        {
+            var target = Path.Combine(root, state, "Cage");
+            var opened = 0;
+            var view = new View((_, _, _) => true);
+            var broken = new Registration(null) as IAppRegistration;
+            // The old version here has no version number to register.
+            if (state == "attached") broken = new Broken(2);
+            var host = Host(view, _ => { if (state == "detached" && opened++ == 0) throw new InvalidOperationException("unforeseen"); if (state == "attached") opened++; }, broken);
+            var windows = 0;
+            if (state == "attached") host = host with { Open = () => windows++ == 1 ? throw new InvalidOperationException("no window") : view, Message = (reason, retry, _) => { view.Asked.Add(reason); return retry; } };
+            Check(await InstallationRecovery.Run(target, "0", "0", "none", host) == 0, state + ": the copy ended without a word");
+            Check(opened == (state == "detached" ? 2 : 1) && view.Asked.Count == (state == "detached" ? 1 : 2) && view.Asked[0] == InstallationRecovery.Explain(new Settled("failed", target)).Reason, $"{state}: opened {opened} times after {string.Join(" ", view.Asked)}");
+            CheckWhole(target, version, state + " after something unforeseen");
+        }
+    }
+
     // What a copy started by these tests finds in place of windows, the App
     // and the registry.
     public static RecoveryHost CopyHost() => new(() => null, () => true, folder => File.WriteAllText(Path.Combine(AppUpdater.Root, OpenedFile), folder),
-        new Registration(null), @"Local\Cage-recovery-test-copy");
+        new Registration(null), @"Local\Cage-recovery-test-copy") { Message = (reason, _, _) => throw new InvalidOperationException(reason) };
 
     // The copy's own run, in this process, after a start that takes a while
     // to end: the installation is not touched before that.
@@ -403,15 +489,25 @@ internal static class InstallationRecoveryTests
         var release = Path.Combine(root, "release");
         using var starter = Process.Start(Backend.StartInfo(NewLauncher, "smoke-wait", release))!;
         var opened = 0; var forward = 0;
-        var host = Host(null, _ => opened++) with { BringForward = () => { forward++; return true; } };
-        var run = InstallationRecovery.Run(target, starter.Id.ToString(), starter.StartTime.ToUniversalTime().Ticks.ToString(), host);
+        var signalName = @"Local\Cage-recovery-test-signal-" + Environment.ProcessId;
+        using var signal = new EventWaitHandle(false, EventResetMode.ManualReset, signalName);
+        var view = new View((_, _, _) => false);
+        var host = Host(null, _ => opened++) with
+        {
+            Open = () => { Check(!signal.WaitOne(0), "the starter was told to end before there is a window"); return view; },
+            BringForward = () => { forward++; return true; },
+        };
+        var run = InstallationRecovery.Run(target, starter.Id.ToString(), starter.StartTime.ToUniversalTime().Ticks.ToString(), signalName, host);
         await Task.Delay(1500);
+        Check(signal.WaitOne(0), "the starter was not told that the copy has taken over");
         Check(!run.IsCompleted && UpdateRecovery.Pending(target) && Launcher(target) == "new", "the copy repaired while its starter still ran from the installation");
         File.WriteAllText(release, "");
         Check(await run.WaitAsync(TimeSpan.FromSeconds(30)) == 0 && opened == 1 && forward == 0, "the copy did not repair after its starter ended");
         CheckWhole(target, "old", "after its starter ended");
         // Another program repairs: its window comes forward, nothing opens.
-        using (new Mutex(false, Lock)) Check(await InstallationRecovery.Run(target, "0", "0", host) == 0 && opened == 1 && forward == 1, "a second copy did not bring the first one's window forward");
+        signal.Reset();
+        using (new Mutex(false, Lock)) Check(await InstallationRecovery.Run(target, "0", "0", signalName, host) == 0 && opened == 1 && forward == 1, "a second copy did not bring the first one's window forward");
+        Check(signal.WaitOne(0), "the start that made a second copy was left waiting");
         // The App that it opens knows that it was repaired, once.
         var start = InstallationRecovery.AppStartInfo(target);
         Check(start.FileName == Path.Combine(target, "Cage.exe") && !InstallationRecovery.TakeRecovered(), "the repaired App is not the one that opens");
@@ -432,10 +528,10 @@ internal static class InstallationRecoveryTests
                 InterfaceLanguage.UseBuiltIn();
                 Check(InterfaceLanguage.Text("恢复未完成") == title, language + " is not built in");
                 Check(InterfaceLanguage.Text("正在恢复上次中断的更新").Any(char.IsAsciiLetter) == (language == "en"), "the repair's window is not in " + language);
-                foreach (var cause in new[] { "installing", "in_use", "disk_full", "damaged", "unreadable", "unclear", "failed" })
+                foreach (var cause in new[] { "not_started", "installing", "in_use", "disk_full", "damaged", "unreadable", "unclear", "failed" })
                 {
                     var (reason, retry, releases) = InstallationRecovery.Explain(new Settled(cause, @"D:\Cage\resources", 5));
-                    Check((cause == "installing" || reason.Contains(@"D:\Cage\resources", StringComparison.Ordinal)) && (retry || releases), cause + " leaves the user without the place or a way on");
+                    Check((cause is "installing" or "not_started" || reason.Contains(@"D:\Cage\resources", StringComparison.Ordinal)) && (retry || releases), cause + " leaves the user without the place or a way on");
                     Check(reason.Any(character => character is >= '\u4e00' and <= '\u9fff') == (language == "zh-CN"), $"{cause} in {language}: {reason}");
                     foreach (var word in new[] { ".json", "回执", "事务", "transaction" }) Check(!reason.Contains(word, StringComparison.OrdinalIgnoreCase), $"{cause} speaks of the record: {reason}");
                 }
