@@ -166,6 +166,10 @@ import { SidebarToggle } from "./sidebar-toggle";
 import { keepAttention, markAttention, strongestAttention } from "./session-attention.mjs";
 import { stopAndExit } from "./quit";
 import { oneRead } from "./one-read.mjs";
+import { atMost } from "./press-once.mjs";
+import { stepFailure } from "./error-message.mjs";
+import { usePress } from "./use-press.js";
+import { NewTerminalAt, NewTerminalIcon, PressIcon } from "./press-icon.jsx";
 import { useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
@@ -657,6 +661,11 @@ function App() {
     if (newlyClosed) void claudeProfiles.load();
   }, [tabs, claudeProfiles.load]);
   const notify = setToast;
+  // What a press sent is held until its answer, and the status read after it,
+  // are on screen (press-once.mjs); longer only while nothing answers.
+  const readStatus = () => atMost(refreshStatus.current?.(), 5000);
+  const pausePress = usePress(), stopPress = usePress(), restartPress = usePress(),
+    terminalPress = usePress(), claudeWebPress = usePress();
   // Ferry signed this computer out of an account limited to some computers
   // (internal/workbench/ferry_revoke.go): said once, wherever the user is.
   const ferryRevoked = Number(status?.ferry_revoked) || 0;
@@ -674,11 +683,13 @@ function App() {
     setDefaultDesktopSignal((n) => n + 1);
   }, []);
   // Where the user is, for what ends later: it goes to its own page only while
-  // they are still there.
+  // they are still there. The page on top alone counts: the tabs under it
+  // change by themselves, as when the browser lists its pages.
   const standing = () => {
     const at = () => {
       const view = notificationViewRef.current;
-      return JSON.stringify([view.showHome, view.desktopOpen, view.managementPage, view.settingsOpen, view.activeDesktopID, view.layout]);
+      return JSON.stringify(view.settingsOpen ? "settings" : view.managementPage || (view.showHome ? "home"
+        : view.desktopOpen ? [view.activeDesktopID] : view.layout));
     };
     const from = at();
     return () => at() === from;
@@ -797,7 +808,7 @@ function App() {
   // 恢复外网, one action for the home card, the status bar's popup, an
   // address opened in the browser and 网络与隔离检查 (network-resume.js).
   const networkResume = useNetworkResume({ status, network: readNetwork,
-    confirm: (question) => confirm(question), refresh: () => refreshStatus.current?.() });
+    confirm: (question) => confirm(question), refresh: readStatus });
   const resuming = networkResume.phase === "busy";
   const network = checkedNetwork(readNetwork, resuming);
   const pausedSince = usePausedTime(network.pausedAt, settings?.clock_12_hour);
@@ -970,10 +981,10 @@ function App() {
   // (下次启动生效): the status bar's 待重启 is the reminder; asked only from it.
   const restartPending = status?.vm_running ? status.restart_pending ?? [] : [];
   const askRestart = async (pending) => {
-    if (!(await confirm(restartDialog(pending, tr)))) return;
-    try { await api("/environment/restart", {}); }
-    catch (error) { notify(error.message, "error"); }
+    if (restartPress.pressed() || !(await confirm(restartDialog(pending, tr)))) return;
+    await sendRestart("pending");
   };
+  const sendRestart = (from) => restartPress.run(async () => { if (await action("/environment/restart", {}, "重启环境失败，原因是{0}")) await readStatus(); }, from);
   // 放弃修改: the saved settings go back to what the environment runs with.
   const discardRestart = async () => {
     try {
@@ -988,9 +999,8 @@ function App() {
   const gpuAcceleration = isRemoteClient() ? null : status?.gpu_acceleration ?? null;
   // 重启环境 from GPU 加速 while its display does not answer.
   const restartEnvironment = async () => {
-    if (!(await confirm({ title: "重启环境？", body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。", confirm: "重启环境" }))) return;
-    try { await api("/environment/restart", {}); }
-    catch (error) { notify(error.message, "error"); }
+    if (restartPress.pressed() || !(await confirm({ title: "重启环境？", body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。", confirm: "重启环境" }))) return;
+    await sendRestart("gpu");
   };
   const turnOffGpuAcceleration = async () => {
     try {
@@ -1177,11 +1187,12 @@ function App() {
       return true;
     },
   };
-  const action = async (path, body = {}) => {
+  // failed: how its failure reads, as 「停止环境失败，原因是{0}」.
+  const action = async (path, body = {}, failed = "") => {
     try {
       return await api(path, body);
     } catch (e) {
-      notify(e.message, "error");
+      notify(failed ? stepFailure(failed, path, e.message, tr) : e.message, "error");
       return null;
     }
   };
@@ -1201,10 +1212,11 @@ function App() {
   const openBrowserPage = async (
     url = settings?.browser_home_url || "https://www.bing.com/",
     incognito = Boolean(current?.incognito),
+    failed,
   ) => {
     setTailnetLogin(null);
     browserDismissed.current = false;
-    const result = await action("/browser/new", { url, incognito });
+    const result = await action("/browser/new", { url, incognito }, failed);
     if (result) {
       setManagementPage("");
       setDesktopOpen(false);
@@ -1229,6 +1241,9 @@ function App() {
     return result;
   };
   const newPage = () => openBrowserPage();
+  const openClaudeWeb = () => claudeWebPress.run(async () => { 
+    if (await openBrowserPage("https://claude.ai/", undefined, "打开 claude.ai 失败，原因是{0}")) await readStatus();
+  });
   const showBrowserResult = result => {
     if (!result?.id) return;
     browserDismissed.current = false;
@@ -1285,26 +1300,36 @@ function App() {
     return tab ? select(tab.id) : newPage();
   };
   const newTerminal = (path = workspace, anchor = terminalTrigger.current) => {
+    if (terminalPress.pressed()) return;
     if (!path) { setProjectDialog({}); return; }
     setTerminalChoice((previous) =>
       previous?.anchor === anchor ? null : { path, anchor },
     );
   };
   const newSplit = (tab, side, anchor) => {
+    if (terminalPress.pressed()) return;
     setTerminalChoice(previous => previous?.anchor === anchor ? null
       : { path: tab.workspace, anchor, split: { target: tab.id, side } });
   };
-  const createTerminal = async (path, kind, accountId, autoHandoff, split, worktree) => {
+  // location: the button its menu opened under, which turns meanwhile. One is
+  // made at a time (terminal_service.go createTerminal takes the lock alone).
+  // It shows only to a user who still waits where it was asked for; elsewhere
+  // it is in the sidebar.
+  const createTerminal = async (path, kind, accountId, autoHandoff, split, worktree, location) => {
     setTerminalChoice(null);
-    const result = await api("/terminals", {
+    const here = standing();
+    const result = await terminalPress.run(() => api("/terminals", {
       workspace: path, kind,
       ...(accountId && { claude_account_id: accountId }),
       ...(autoHandoff !== undefined && { auto_handoff: autoHandoff }),
       ...(kind === "claude" && typeof worktree === "string" && { worktree }),
-    });
-    showTerminal(result, split);
+    }), location);
+    if (!result) return;
+    const waits = here();
+    showTerminal(result, split, waits);
+    void refreshStatus.current?.();
     // A sign-in first: it opens in the account's own browser.
-    if (result.browser_instance_id) await showAccountLogin(result, "terminal");
+    if (result.browser_instance_id) await showAccountLogin(result, "terminal", () => waits);
     sessionsChanged();
     if (kind === "claude" && result.claude_account_id &&
         !claudeProfiles.accounts?.some((profile) => profile.id === result.claude_account_id)) {
@@ -1408,12 +1433,11 @@ function App() {
     if (tab) showBrowserResult(tab);
     return result.id;
   };
-  const showTerminal = (result, split) => {
+  // shown: false adds it to the sidebar only.
+  const showTerminal = (result, split, shown = true) => {
     // A creation/open response belonging to a previous environment must not
     // replace the current environment's terminal catalog or layout.
     if (layoutScopeRef.current !== layoutScope) return;
-    setTailnetLogin(null);
-    setManagementPage("");
     const tab = {
       ...result, id: "terminal:" + result.id, sessionId: result.id,
       terminalKind: result.kind, kind: "terminal",
@@ -1426,6 +1450,9 @@ function App() {
     }
     setTabs((list) => [...list.filter((t) => (!replacingScope || t.kind !== "terminal") &&
       t.id !== tab.id && (!tab.cli_session_id || t.cli_session_id !== tab.cli_session_id)), tab]);
+    if (!shown) return;
+    setTailnetLogin(null);
+    setManagementPage("");
     setSelectedProject(result.workspace);
     setDesktopOpen(false);
     setHome(false);
@@ -1440,6 +1467,7 @@ function App() {
     sessionOpenRequest.current = request;
     setOpeningSession(session.id);
     setSessionOpenError(null);
+    const here = standing();
     const timer = setTimeout(() => controller.abort(new Error("打开会话超时，历史已保留。请重新打开；若仍失败，请在设置中导出诊断包。")), 60000);
     try {
       const view = await api("/cli/sessions/" + session.id + "/open", {}, undefined, {}, { signal: controller.signal });
@@ -1447,7 +1475,7 @@ function App() {
       if (sessionOpenRequest.current !== request) return;
       const terminal = terminals.find(item => item.id === view.desktop_terminal_id && item.cli_session_id === session.id);
       if (!terminal) throw new Error("终端状态已变化，请重新打开会话");
-      showTerminal(terminal);
+      showTerminal(terminal, undefined, here());
       sessionsChanged();
     } catch (error) {
       if (sessionOpenRequest.current === request && error.code !== "connection_changed") {
@@ -1512,12 +1540,12 @@ function App() {
       onClose={() => setTerminalChoice(null)}
       onSelect={(kind, accountId, autoHandoff, worktree) => {
         const { path, split: beside } = terminalChoice;
-        const create = () => createTerminal(path, kind, accountId, autoHandoff, beside, worktree);
+        const create = () => createTerminal(path, kind, accountId, autoHandoff, beside, worktree, location);
         const here = standing();
         create().catch((e) => {
           // The account signs in first, and its browser did not open.
           if (isBrowserFailure(e)) showBrowserFailure(e, { account: claudeProfiles.accounts?.find(account => account.id === accountId), retry: create, show: here() });
-          else notify(e.message, "error");
+          else notify(stepFailure("新建终端失败，原因是{0}", "/terminals", e.message, tr), "error");
         });
       }} />
   );
@@ -1826,7 +1854,19 @@ function App() {
     await action("/browser/navigate", { id, url });
     remote.current?.focus();
   };
+  // A failed pause says why where it was asked for, while that is open.
+  const pauseNetwork = () => pausePress.run(async () => {
+    try {
+      await api("/safety/close", {});
+      await readStatus();
+    } catch (error) {
+      const message = stepFailure("暂停外网失败，原因是{0}", "/safety/close", error.message, tr);
+      if (notificationViewRef.current.safetyOpen) throw new Error(message, { cause: error });
+      notify(message, "error");
+    }
+  });
   const stop = async () => {
+    if (stopPress.pressed()) return undefined;
     if (
       !(await confirm({
         title: setupProgress ? "停止安装环境？" : "停止当前环境？",
@@ -1835,7 +1875,7 @@ function App() {
       }))
     )
       return TOOL_CANCELED;
-    await action("/stop");
+    await stopPress.run(async () => { if (await action("/stop", {}, "停止环境失败，原因是{0}")) await readStatus(); });
   };
   // Starting as the main button does: with the chosen system while it is not
   // yet installed.
@@ -1890,6 +1930,7 @@ function App() {
       const stopping = await action("/stop");
       // action has shown why; the button shows 失败.
       if (!stopping?.id) throw new Error("stop");
+      void refreshStatus.current?.();
       for (;;) {
         const current = await api("/status");
         if (current.job?.id !== stopping.id || !current.job.running) {
@@ -3195,6 +3236,7 @@ function App() {
   };
   return (
     <SafetyChecklistContext.Provider value={() => setSafetyOpen(true)}>
+    <NewTerminalAt.Provider value={terminalPress.phase === "busy" ? terminalPress.key : ""}>
     <div className={`app ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <HostListInSidebar collapsed={sidebarCollapsed && !sidebarPeek.open} onExpand={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />
       <div
@@ -3278,7 +3320,8 @@ function App() {
               if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
             }}
             desktopOpen={!managementPage && desktopOpen}
-            onClaudeWeb={() => openBrowserPage("https://claude.ai/")}
+            onClaudeWeb={openClaudeWeb}
+            claudeWebOpening={claudeWebPress.phase === "busy"}
             defaultDesktopRunning={defaultDesktopRunning}
             defaultDesktopOpening={defaultDesktopOpening}
             onDefaultDesktopStop={stopDefaultDesktop}
@@ -3664,7 +3707,7 @@ function App() {
                         ) : !workspace ? (
                           <FolderOpen size={16} />
                         ) : (
-                          <TerminalSquare size={16} />
+                          <NewTerminalIcon location="start" size={16}><TerminalSquare size={16} /></NewTerminalIcon>
                         )}
                         {homeBusy
                           ? tr("正在处理…")
@@ -3747,7 +3790,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork, stopPress, restartPress }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -4005,6 +4048,9 @@ function App() {
           resumePhase={networkResume.phase}
           pausedNote={pausedSince.note}
           onCheck={networkResume.run}
+          checkSending={networkResume.sending}
+          onPause={pauseNetwork}
+          pausing={pausePress.phase === "busy"}
         />
       )}
       {dialogs}
@@ -4014,6 +4060,7 @@ function App() {
         onAnswered={(scope) => { if (scope === "always" && pluginsAvailable) hostPlugins.refreshAfterGrant(); }}
       />
     </div>
+    </NewTerminalAt.Provider>
     </SafetyChecklistContext.Provider>
   );
 }
@@ -4082,12 +4129,12 @@ function StatusBar(p) {
     <span className="status-dynamic">
       {p.sidebarCollapsed && <AppUpdateButton updates={p.appUpdates} />}
       <MicrophoneIndicator mic={p.mic} />
-      {p.running && p.restartPending.length > 0 && <RestartButton pending={p.restartPending} usable={canRestartNow(p.availability)} onRestart={() => p.askRestart(p.restartPending)} onDiscard={p.discardRestart} />}
+      {p.running && p.restartPending.length > 0 && <RestartButton restarting={p.restartPress.phase === "busy" && p.restartPress.key === "pending"} pending={p.restartPending} usable={canRestartNow(p.availability)} onRestart={() => p.askRestart(p.restartPending)} onDiscard={p.discardRestart} />}
       {p.pluginsAvailable && p.hostModeOn && (
         <HostModeButton unasked={p.hostModeUnasked} onOpen={p.openHostMode}
           current={p.managementPage === "plugins" && p.pluginPage?.kind === "plugin" && p.pluginPage.name === "commands"} />
       )}
-      {p.running && p.gpuAcceleration && <GpuAccelerationButton info={p.gpuAcceleration} onTurnOff={p.turnOffGpuAcceleration} canRestart={canRestartNow(p.availability)} onRestart={p.restartEnvironment} />}
+      {p.running && p.gpuAcceleration && <GpuAccelerationButton restarting={p.restartPress.phase === "busy" && p.restartPress.key === "gpu"} info={p.gpuAcceleration} onTurnOff={p.turnOffGpuAcceleration} canRestart={canRestartNow(p.availability)} onRestart={p.restartEnvironment} />}
     </span>
     {menuAt !== null && <StatusBarMenu at={menuAt} folded={folded} items={items} setItem={setItem}
       rows={{ latency, speed: <NetworkSpeed enabled={speedLive} rates={rates} />, clock, audio }} onClose={() => setMenuAt(null)} />}
@@ -4096,8 +4143,9 @@ function StatusBar(p) {
     {/* One rule with the tray's 停止环境 (action-availability.mjs canStop). */}
     <button onClick={p.stop}
       disabled={!canStop(p.availability)}
+      aria-busy={p.stopPress.phase === "busy" || undefined}
       title={tr("停止当前环境")}>
-      <Power size={12} />
+      <PressIcon busy={p.stopPress.phase === "busy"} size={12}><Power size={12} /></PressIcon>
       <span>{tr("停止环境")}</span>
     </button>
   </footer>;

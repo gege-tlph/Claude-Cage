@@ -33,6 +33,7 @@ export function operationName(path = "", method = "GET") {
   if (path === "/environment/device-reset/execute") return "执行环境换机";
   if (path === "/environment/device-reset/restore") return "恢复旧环境";
   if (path === "/environment/device-reset/delete-archive") return "删除旧环境归档";
+  if (path === "/environment/restart") return "重启环境";
   if (path.startsWith("/environment/")) return "更新环境";
   if (path.startsWith("/input/files") || path.startsWith("/browser/files")) return "传递文件";
   if (path.startsWith("/tailscale")) return reading ? "读取 Tailscale 状态" : "操作 Tailscale";
@@ -41,6 +42,7 @@ export function operationName(path = "", method = "GET") {
   if (path === "/proxy/import-local") return "导入本机代理配置";
   if (path === "/proxy/delay") return "测试节点延迟";
   if (path.startsWith("/proxy")) return reading ? "读取代理设置" : "应用代理设置";
+  if (path === "/safety/close") return "暂停外网";
   if (path.startsWith("/safety")) return "检查联网条件";
   if (path.startsWith("/settings/probe")) return "验证代理出口";
   if (path.startsWith("/settings")) return reading ? "读取设置" : "保存设置";
@@ -54,6 +56,7 @@ export function operationName(path = "", method = "GET") {
   if (path === "/terminals/dismiss-ended") return "清除已结束的终端";
   if (path === "/terminals/stop-running") return "停止全部终端";
   if (path === "/terminals/auto-dismiss") return "切换「本机 Claude 退出后关闭标签」";
+  if (path === "/terminals" && !reading) return "新建终端";
   if (path.startsWith("/terminals")) return "连接终端";
   if (path === "/start") return "启动环境";
   if (path === "/stop") return "停止环境";
@@ -90,6 +93,13 @@ export function httpErrorMessage(path, status, text = "", contentType = "", meth
     504: "等待后台响应超时。请检查环境负载，恢复连接后核对操作是否已生效。",
   };
   return localizeFailure(localize, errorText.http, action, status, reasons[status] || "尚未取得可识别的原因。请在设置中导出诊断包。");
+}
+
+// stepFailure names the step (failed, 「停止环境失败，原因是{0}」) in a message
+// that holds the reason alone, as the backend answers most refusals. The
+// messages made here start with the operation and stay as they are.
+export function stepFailure(failed, path, message, localize = formatMessage) {
+  return message.startsWith(localize(operationName(path, "POST"))) ? message : localize(failed, message);
 }
 
 export function connectionErrorMessage(path, method = "GET", localize = formatMessage) {
