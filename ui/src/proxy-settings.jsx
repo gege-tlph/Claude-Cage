@@ -141,6 +141,10 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     [notice, setNotice] = useState(""),
     [delays, setDelays] = useState({}),
     [fastest, setFastest] = useState(""),
+    // The node whose own 测速 was pressed last, and what a screen reader hears
+    // of it.
+    [tested, setTested] = useState(""),
+    [testSaid, setTestSaid] = useState(""),
     [nodeEdit, setNodeEdit] = useState(nodeEditOf(null)),
     [connections, setConnections] = useState({ connections: [] }),
     [logs, setLogs] = useState([]),
@@ -430,11 +434,15 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     }
     return { ok: true };
   };
-  const measure = async (ids) => {
+  // own: a node's own 测速. Its row shows it, and the page's end nothing.
+  const measure = async (ids, own = false) => {
     if (measuring.current) return;
     measuring.current = true;
-    setPending("delay");
+    setPending(own ? "delay-row" : "delay");
+    setTested(own ? ids[0] : "");
+    setTestSaid(own ? tr("正在测速…") : "");
     setError("");
+    const say = (label) => { if (own) setTestSaid(`${allNodes.find((n) => n.id === ids[0])?.name || ""} ${tr(label)}`); };
     try {
       // A small worker pool bounds probes without changing the selected group.
       let index = 0;
@@ -449,14 +457,18 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               delete delayReasons.current[id];
               delayTargets.current[id] = result.target;
               if (result.delay > 0) timings[id] = result.delay;
-              if (alive.current)
+              if (alive.current) {
                 setDelays((old) => ({ ...old, [id]: `${result.delay} ms` }));
+                say(`${result.delay} ms`);
+              }
             } catch (e) {
               // The server separates unloaded nodes, timeouts and upstream
               // failures; keep its reason instead of a fixed guess.
               delayReasons.current[id] = e.message;
-              if (alive.current)
+              if (alive.current) {
                 setDelays((old) => ({ ...old, [id]: delayFailureLabel(e.delayFailure) }));
+                say(delayFailureLabel(e.delayFailure));
+              }
             }
           }
         }),
@@ -472,7 +484,8 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       if (alive.current) setPending("");
     }
   };
-  const speedTest = useAction(measure);
+  const speedTest = useAction((ids) => measure(ids));
+  const rowWait = useWait(pending === "delay-row");
   // The relay in front of the exit: the fastest working node of the other
   // sources in the exit's region (else anywhere), as a draft to apply.
   const repickRelay = async () => {
@@ -723,6 +736,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   const renderNodeRow = (n) => {
     const state = nodeState(n);
     const inPool = poolHop ? poolHop.relay.node_ids.includes(n.id) : false;
+    const testing = pending === "delay-row" && tested === n.id;
     const fixedHop = Boolean(poolHop) && route.includes(n.id);
     return (
       <div
@@ -758,10 +772,12 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         <button
           aria-label={tr("测速 {0}", (n.name))}
           title={tr("检测此节点到 www.gstatic.com 的 HTTP 往返延迟，通常不含建连开销，不代表网页首开耗时")}
-          disabled={measureHeld || Boolean(n.blocked_reason)}
-          onClick={() => measure([n.id])}
+          disabled={!testing && (measureHeld || Boolean(n.blocked_reason))}
+          aria-disabled={testing || undefined}
+          aria-busy={testing || undefined}
+          onClick={() => measure([n.id], true)}
         >
-          <Activity size={14} />
+          {rowWait === "shown" && tested === n.id ? <StatusIcon state="busy" size={14} /> : <Activity size={14} />}
         </button>
       </div>
     );
@@ -1206,6 +1222,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
             </div>
           ) : (
             <div className="proxy-node-list">
+              <span className="sr-only" role="status">{testSaid}</span>
               {showGroupedList ? (
                 regionGroups.map((group) => {
                   const collapsed = Boolean(collapsedRegions[group.code]);
@@ -1780,7 +1797,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
           </div>
         </>
       )}
-      <Fold open={Boolean(pending)}>{pending && (
+      <Fold open={Boolean(pending) && pending !== "delay-row"}>{pending && (
         <p className="proxy-progress" role="status">
           <LoaderCircle size={14} className="spin" />
           {pending === "delay"
