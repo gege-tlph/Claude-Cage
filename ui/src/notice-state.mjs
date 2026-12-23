@@ -2,8 +2,9 @@
 
 const states = { error: "fail", success: "done", busy: "busy", info: "info" };
 
-// noticeState is the notice's icon: "fail", "busy", "done" or "info". Without
-// a tone the text decides; most come from the backend or the desktop apps.
+// noticeState is the notice's icon: "fail", "busy", "done" or "info". What is
+// said here has its tone; without one the text decides, as for a few that come
+// from the desktop apps.
 export function noticeState(text, tone = "") {
   if (states[tone]) return states[tone];
   if (/^正在/.test(text)) return "busy";
@@ -20,5 +21,18 @@ export function noticeParts(text) {
 }
 
 // How long a notice stays, in ms: a failure takes longer to read and may need
-// something done, a success only confirms what was just done.
-export const noticeTime = (state) => ({ fail: 10_000, done: 2500 })[state] ?? 4500;
+// something done, as does one that offers a step back; a success only confirms
+// what was just done.
+export const noticeTime = (state, action = null) => action ? 10_000 : ({ fail: 10_000, done: 2500 })[state] ?? 4500;
+
+// How long it takes to fade out.
+export const LEAVE_MS = 130;
+
+// nextNotice is the card after something more was said. "quiet" shows none:
+// its result is on screen, and it is only heard. A failure gives way to
+// another failure only, until it is over.
+export function nextNotice(card, next) {
+  if (next.state === "quiet") return card;
+  if (card?.state === "fail" && !card.leaving && next.state !== "fail") return card;
+  return next;
+}

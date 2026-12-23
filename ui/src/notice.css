@@ -12,6 +12,9 @@
   animation: notice-in 170ms ease-out;
 }
 @keyframes notice-in { from { opacity: 0; transform: translateY(6px); } }
+/* As long as notice-state.mjs LEAVE_MS. */
+.notice.leaving { animation: notice-out 130ms ease-out both; }
+@keyframes notice-out { to { opacity: 0; } }
 .notice > .status-icon { margin-top: 4px; }
 .notice-text { min-width: 0; padding-block: 2px; }
 .notice-text p { margin: 0; font-size: 0.8571rem; line-height: 20px; overflow-wrap: anywhere; }
@@ -19,8 +22,8 @@
 .notice-text .notice-title + p { color: var(--muted); }
 .notice > .icon-button { width: 24px; height: 24px; min-width: 0; min-height: 0; padding: 0; border: none; background: none; color: var(--muted); }
 .notice > .icon-button:hover { color: var(--strong); }
-:root[data-reduced-motion="true"] .notice { animation: none; }
-@media (prefers-reduced-motion: reduce) { .notice { animation: none; } }
+:root[data-reduced-motion="true"] .notice, :root[data-reduced-motion="true"] .notice.leaving { animation: none; }
+@media (prefers-reduced-motion: reduce) { .notice, .notice.leaving { animation: none; } }
 /* A notice with a step back (恢复): the step on the same line as the text,
    a small button before the X, all centred on the line. */
 .notice.has-action { grid-template-columns: 16px minmax(0, 1fr) auto auto; align-items: center; }

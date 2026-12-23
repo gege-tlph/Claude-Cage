@@ -353,7 +353,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       await refresh(true, true);
       if (e.canceled) {
         if (openingAttempt(openingsRef.current, id) !== attempt) return undefined;
-        notify(e.message);
+        notify(e.message, "info");
         dismiss(id);
         return undefined;
       }
@@ -1006,7 +1006,7 @@ export function DesktopPane({
     const clipboard = shareClipboard({
       connect: () => new WebSocket(runtimeSocketURL(base + "/clipboard")),
       native,
-      onStatus: (text, tone) => current.current.onStatus?.(text, tone),
+      onStatus: (...said) => current.current.onStatus?.(...said),
       setActive: (active) => { clipboardReady.current = Boolean(active); },
       memory: clipboardMemory(runtimeSocketURL(base + "/clipboard")),
       isVisible: () => clipboardVisibleRef.current,
@@ -1155,7 +1155,7 @@ export function DesktopPane({
               tabId: () => `desktop:${account.id}`,
               mode: () => current.current.keyboard,
               isActive: valid,
-              onStatus: (text, tone) => current.current.onStatus?.(text, tone),
+              onStatus: (...said) => current.current.onStatus?.(...said),
               onFallback: (...args) => current.current.onFallback?.(...args),
             },
           );
@@ -1302,7 +1302,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
         defaultControl: defaultControl?.current,
         controls: controls.current,
         text,
-        onUnavailable: () => onStatus?.(translate("粘贴连接未就绪，请重新连接画面后重试")),
+        onUnavailable: () => onStatus?.(translate("粘贴连接未就绪，请重新连接画面后重试"), "error"),
       }),
     }),
     [activePaneID, defaultControl, onStatus],

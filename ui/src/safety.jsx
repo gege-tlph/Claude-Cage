@@ -14,7 +14,7 @@ import {
   ChevronDown,
   Play,
 } from "lucide-react";
-import { api, writeClipboard } from "./api";
+import { writeClipboard } from "./api";
 import { Modal } from "./views";
 import { DeviceChecks } from "./device-checks";
 import { EnvironmentShield } from "./environment-shield";
@@ -70,17 +70,21 @@ function InterruptionDetails({ interruption, status, network, clock12Hour, tr })
 }
 
 // onCheck checks the network, or starts the environment for it
-// (network-resume.js run); resumePhase: that check's, while it resumes a
-// paused network; pausedNote: when the pause began.
+// (network-resume.js run); checkSending: it has no answer yet; resumePhase:
+// that check's, while it resumes a paused network; pausedNote: when the pause
+// began. onPause pauses the network; pausing: that has no answer yet.
 export function SafetyPanel({
   status,
   resumePhase,
+  checkSending = false,
   pausedNote,
   clock12Hour = false,
   onClose,
   onSettings,
   onOpenPage,
   onCheck,
+  onPause,
+  pausing = false,
 }) {
   const tr = useTranslation();
   const [error, setError] = useState(""),
@@ -115,7 +119,7 @@ export function SafetyPanel({
   const pause = async () => {
     setError("");
     try {
-      await api("/safety/close", {});
+      await onPause();
     } catch (e) {
       setError(e.message);
     }
@@ -152,13 +156,13 @@ export function SafetyPanel({
         <>
           {busy && <span className="save-note">{step}</span>}
           {(online || network.mode === "checking") && (
-            <button onClick={pause}>
+            <ActionButton phase={pausing ? "busy" : "idle"} onClick={pause}>
               {network.mode === "checking" ? tr("取消检测并关闭外网") : tr("暂停外网")}
-            </button>
+            </ActionButton>
           )}
           {/* While the network is paused another operation is no check of it:
               the button waits for that one. */}
-          <ActionButton className="primary" phase={busy && !network.paused ? "busy" : resumePhase === "done" ? "done" : "idle"}
+          <ActionButton className="primary" phase={busy && !network.paused || checkSending ? "busy" : resumePhase === "done" ? "done" : "idle"}
             icon={network.paused || resumePhase !== "idle" ? <Play size={15} /> : <ShieldCheck size={15} />} busyLabel={tr("检查进行中")}
             disabled={busy && network.paused} title={busy && network.paused ? tr("另一个操作仍在进行") : undefined} onClick={run}>
             {network.paused
