@@ -66,6 +66,61 @@ func (s *Server) abandonedVMRunning(ctx context.Context, name string) (bool, err
 	return inst.Status == vm.Running || inst.Orphaned || inst.Status == vm.Broken && inst.ConfigErr == nil, nil
 }
 
+// removeSetAsideGuests deletes the environments setAsideAbandonedEnvironment
+// moved, but not the system images downloaded for them (guest-media/ubuntu-*).
+// Links are removed, never followed.
+func removeSetAsideGuests(stateDir string) error {
+	var failures []error
+	remove := func(path string) {
+		if err := host.RemoveAllWritable(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			failures = append(failures, err)
+		}
+	}
+	// each calls visit for what is in dir, a real directory, then removes dir
+	// if nothing is left in it.
+	each := func(dir string, visit func(path string, entry os.DirEntry)) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			failures = append(failures, err)
+			return
+		}
+		for _, entry := range entries {
+			visit(filepath.Join(dir, entry.Name()), entry)
+		}
+		_ = os.Remove(dir)
+	}
+	root := filepath.Join(stateDir, removedGuestsDir)
+	info, err := os.Lstat(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		remove(root)
+		return errors.Join(failures...)
+	}
+	each(root, func(guest string, entry os.DirEntry) {
+		if !entry.IsDir() {
+			remove(guest)
+			return
+		}
+		each(guest, func(path string, entry os.DirEntry) {
+			if entry.Name() != "guest-media" || !entry.IsDir() {
+				remove(path)
+				return
+			}
+			each(path, func(media string, entry os.DirEntry) {
+				if image, _ := filepath.Match("ubuntu-*", entry.Name()); !image || !entry.IsDir() {
+					remove(media)
+				}
+			})
+		})
+	})
+	return errors.Join(failures...)
+}
+
 // setAsideAbandonedEnvironment moves every file of an environment created
 // from a no longer supported system to state/guests-removed/<system>-<time>,
 // so that the next start creates a Debian environment. Nothing is deleted:

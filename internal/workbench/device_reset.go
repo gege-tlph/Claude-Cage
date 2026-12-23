@@ -2063,30 +2063,76 @@ func (s *Server) deviceResetDeleteArchiveHandler(w http.ResponseWriter, r *http.
 		http.Error(w, "旧环境归档状态无效", http.StatusConflict)
 		return
 	}
-	// An archive that is not ready and names no container may still have
-	// the old container under its own ID (审查 N3): it goes too, and an
-	// engine that cannot answer stops the delete.
-	containerID := manifest.ContainerArchiveID
-	if containerID == "" && manifest.State != archiveReady && s.mayHoldArchivedContainer(&manifest) {
-		containerID = manifest.ID
-	}
-	var removeContainer func() error
-	if containerID != "" && (manifest.RuntimeKind == "container" || manifest.RuntimeKind == "") {
-		removeContainer = func() error {
-			env, err := s.loadArchivedContainers()
-			if err != nil {
-				return err
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-			defer cancel()
-			return env.DeleteArchive(ctx, containerID)
-		}
-	}
-	if err := removeDeviceArchive(archiveDir, manifest, removeContainer); err != nil {
+	if err := removeDeviceArchive(archiveDir, manifest, s.archivedContainerRemoval(r.Context(), &manifest)); err != nil {
 		requestError(w, err)
 		return
 	}
 	jsonReply(w, map[string]any{"status": "ok", "id": input.ID})
+}
+
+// archivedContainerRemoval deletes the container an archive holds, for
+// removeDeviceArchive; nil when it holds none. An archive that is not ready
+// and names no container may still have the old container under its own ID
+// (审查 N3): it goes too, and an engine that cannot answer stops the delete.
+func (s *Server) archivedContainerRemoval(ctx context.Context, manifest *deviceResetArchive) func() error {
+	containerID := manifest.ContainerArchiveID
+	if containerID == "" && manifest.State != archiveReady && s.mayHoldArchivedContainer(manifest) {
+		containerID = manifest.ID
+	}
+	if containerID == "" || manifest.RuntimeKind != "container" && manifest.RuntimeKind != "" {
+		return nil
+	}
+	return func() error {
+		env, err := s.loadArchivedContainers()
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		return env.DeleteArchive(ctx, containerID)
+	}
+}
+
+// removeDeviceArchives deletes every old environment a device reset kept,
+// whatever its state: 删除账户 with all data. One that cannot be deleted stays
+// listed and the others still go; deleting again goes on with it. Links are
+// removed, never followed.
+func (s *Server) removeDeviceArchives(ctx context.Context) error {
+	root := s.deviceResetArchivesRoot()
+	info, err := os.Lstat(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return host.RemoveAllWritable(root)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, entry := range entries {
+		dir := filepath.Join(root, entry.Name())
+		if !entry.IsDir() || !deviceResetIDPattern.MatchString(entry.Name()) {
+			failures = append(failures, host.RemoveAllWritable(dir))
+			continue
+		}
+		manifest := deviceResetArchive{ID: entry.Name()}
+		if data, err := os.ReadFile(filepath.Join(dir, "manifest.json")); err == nil {
+			var saved deviceResetArchive
+			if json.Unmarshal(data, &saved) == nil && saved.ID == entry.Name() {
+				manifest = saved
+			}
+		}
+		failures = append(failures, removeDeviceArchive(dir, manifest, s.archivedContainerRemoval(ctx, &manifest)))
+	}
+	if err := errors.Join(failures...); err != nil {
+		return err
+	}
+	return os.Remove(root)
 }
 
 // Reconcile a user-initiated restore or delete with the saved receipt.

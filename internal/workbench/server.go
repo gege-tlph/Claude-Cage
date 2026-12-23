@@ -383,6 +383,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 			// is listed again before anything can move it.
 			s.recoverDeviceResetArchives()
 		}
+		s.resumeAccountDataRemoval()
 		// Invalid intent keeps the gate paused and its error visible in status.
 		s.restoreNetworkIntent()
 		if s.preferences.Keyboard == "" {

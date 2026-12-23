@@ -292,13 +292,21 @@ func (s *Server) resumeAccountWipe() {
 		}
 	}
 	_ = s.saveAccountWipe(wipe)
-	if wipe.Scope == accountWipeAll && !wipe.DataDone {
-		go func() {
-			if _, err := s.submitJob("account-delete", s.removeAccountData); err != nil {
-				diagnostics.Log("error", "account", "removing all data again: "+err.Error())
-			}
-		}()
+}
+
+// resumeAccountDataRemoval runs at the backend's start, once the archives of
+// old environments are sorted out: 删除账户 with all data that did not finish
+// goes on as a job.
+func (s *Server) resumeAccountDataRemoval() {
+	wipe := s.loadAccountWipe()
+	if !s.accountWipeCurrent(wipe) || wipe.Scope != accountWipeAll || wipe.DataDone {
+		return
 	}
+	go func() {
+		if _, err := s.submitJob("account-delete", s.removeAccountData); err != nil {
+			diagnostics.Log("error", "account", "removing all data again: "+err.Error())
+		}
+	}()
 }
 
 // clearAccountHost clears the sign-ins this computer keeps.
@@ -621,7 +629,9 @@ func (s *Server) deleteAccount(ctx context.Context, scope string) error {
 // accountDataFiles are this computer's records that 删除账户 with all data
 // removes: the project list, the Claude account roster and usage, settings
 // and the proxies (Ferry included). The environment goes separately and its
-// device identity is rotated (rotateGuestIdentity); the user's own project
+// device identity is rotated (rotateGuestIdentity), and so do the session
+// records (removeSessionRecords) and the old environments kept aside
+// (removeDeviceArchives, removeSetAsideGuests); the user's own project
 // folders, the downloaded setup files (the image cache and the base
 // template) and the logs stay.
 var accountDataFiles = []string{
@@ -688,6 +698,10 @@ func (s *Server) removeAccountData() error {
 			}
 		}
 	}
+	failures = append(failures,
+		s.removeDeviceArchives(s.operationContext()),
+		removeSetAsideGuests(filepath.Join(s.profile, "state")),
+		s.removeSessionRecords())
 	// Copies of a damaged ferry.json may hold a session, the user and the
 	// device seed too (review 12-12 #4).
 	paths := make([]string, 0, len(accountDataFiles))
