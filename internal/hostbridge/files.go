@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
@@ -523,38 +525,47 @@ func (c Command) writeLocalFile(ctx context.Context, in writeLocalFileInput) (wr
 		return writeLocalFileOutput{}, err
 	}
 	f, created, err := openToWrite(resolved, existed, in.Append)
+	if errors.Is(err, fs.ErrExist) {
+		return writeLocalFileOutput{}, fmt.Errorf("%s did not exist when the request was made and does now, so it was not overwritten; read it first, then write again if it should be replaced", resolved)
+	}
 	if err != nil {
 		return writeLocalFileOutput{}, err
 	}
-	n, writeErr := f.WriteString(in.Content)
+	localFileChanges.Lock()
+	defer localFileChanges.Unlock()
+	var writeErr error
+	if created || in.Append {
+		_, writeErr = f.WriteString(in.Content)
+	} else {
+		writeErr = replaceContent(f, in.Content)
+	}
 	if err := errors.Join(writeErr, f.Close()); err != nil {
 		return writeLocalFileOutput{}, err
 	}
-	return writeLocalFileOutput{Path: resolved, BytesWritten: n, Created: created}, nil
+	return writeLocalFileOutput{Path: resolved, BytesWritten: len(in.Content), Created: created}, nil
 }
 
-// openToWrite opens the file at path for a write the user allowed: emptied,
-// or at its end to append. existed says whether the file was there when the
-// user was asked.
+// localFileChanges is held while a file is changed, so that two edits of one
+// file, allowed together, each start from what the other left.
+var localFileChanges sync.Mutex
+
+// openToWrite opens the file at path for a write the user allowed, unchanged
+// so far. existed says whether the file was there when the user was asked: one
+// that was not is created, and one that has appeared since is fs.ErrExist,
+// except to append to.
 func openToWrite(path string, existed, appending bool) (f *os.File, created bool, err error) {
-	if existed || appending {
-		flag := os.O_WRONLY
-		if appending {
-			flag |= os.O_APPEND
-		}
-		f, err = openExact(path, flag)
-		// Another append may have created the file since.
-		if existed || !errors.Is(err, fs.ErrNotExist) {
-			if err == nil && !appending {
-				if err = f.Truncate(0); err != nil {
-					f.Close()
-				}
-			}
-			return f, false, err
+	if !existed {
+		f, err = createExact(path, 0o644)
+		if err == nil || !appending || !errors.Is(err, fs.ErrExist) {
+			return f, err == nil, err
 		}
 	}
-	f, err = createExact(path, 0o644)
-	return f, true, err
+	flag := os.O_WRONLY
+	if appending {
+		flag |= os.O_APPEND
+	}
+	f, err = openExact(path, flag)
+	return f, false, err
 }
 
 func (c Command) editLocalFile(ctx context.Context, in editLocalFileInput) (editLocalFileOutput, error) {
@@ -565,24 +576,15 @@ func (c Command) editLocalFile(ctx context.Context, in editLocalFileInput) (edit
 	if err != nil {
 		return editLocalFileOutput{}, err
 	}
-	info, err := os.Stat(resolved)
+	f, err := openExact(resolved, os.O_RDONLY)
 	if err != nil {
 		return editLocalFileOutput{}, err
 	}
-	if info.IsDir() {
-		return editLocalFileOutput{}, fmt.Errorf("path is a directory: %s", resolved)
-	}
-	if info.Size() > maxEditFileBytes {
-		return editLocalFileOutput{}, fmt.Errorf("file exceeds %d byte edit limit", maxEditFileBytes)
-	}
-	raw, err := os.ReadFile(resolved)
+	text, err := editableText(f, resolved)
+	f.Close()
 	if err != nil {
 		return editLocalFileOutput{}, err
 	}
-	if looksBinary(raw) {
-		return editLocalFileOutput{}, fmt.Errorf("file appears to be binary: %s", resolved)
-	}
-	text := string(raw)
 	count := strings.Count(text, in.OldText)
 	if count == 0 {
 		return editLocalFileOutput{}, errors.New("old_text was not found in file")
@@ -607,24 +609,60 @@ func (c Command) editLocalFile(ctx context.Context, in editLocalFileInput) (edit
 	}); err != nil {
 		return editLocalFileOutput{}, err
 	}
-	var updated string
-	if in.ReplaceAll {
-		updated = strings.ReplaceAll(text, in.OldText, in.NewText)
-	} else {
-		updated = strings.Replace(text, in.OldText, in.NewText, 1)
-	}
-	f, err := openExact(resolved, os.O_WRONLY)
+	// The file may have been saved again while the user decided: the change
+	// is made to what it holds now, not to what was read before.
+	f, err = openExact(resolved, os.O_RDWR)
 	if err != nil {
 		return editLocalFileOutput{}, err
 	}
-	if err := errors.Join(replaceContent(f, updated), f.Close()); err != nil {
+	defer f.Close()
+	localFileChanges.Lock()
+	defer localFileChanges.Unlock()
+	if text, err = editableText(f, resolved); err != nil {
+		return editLocalFileOutput{}, err
+	}
+	if now := strings.Count(text, in.OldText); now != count {
+		return editLocalFileOutput{}, fmt.Errorf("the file changed while the request waited: old_text now matches %d times instead of %d, so nothing was changed; read the file again: %s", now, count, resolved)
+	}
+	if err := errors.Join(replaceContent(f, strings.ReplaceAll(text, in.OldText, in.NewText)), f.Close()); err != nil {
 		return editLocalFileOutput{}, err
 	}
 	return editLocalFileOutput{Path: resolved, Replacements: replacements}, nil
 }
 
-// replaceContent makes text all there is in f.
+// editableText is what f, the file at path, holds, for an edit to change.
+func editableText(f *os.File, path string) (string, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("path is a directory: %s", path)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxEditFileBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxEditFileBytes {
+		return "", fmt.Errorf("file exceeds %d byte edit limit", maxEditFileBytes)
+	}
+	if looksBinary(raw) {
+		return "", fmt.Errorf("file appears to be binary: %s", path)
+	}
+	return string(raw), nil
+}
+
+// replaceContent makes text all there is in f. What is not a regular file, as
+// a device, has no length to set.
 func replaceContent(f *os.File, text string) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		_, err = f.WriteString(text)
+		return err
+	}
 	if _, err := f.WriteAt([]byte(text), 0); err != nil {
 		return err
 	}
