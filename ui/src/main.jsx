@@ -1613,7 +1613,13 @@ function App() {
     };
     if (tab.cli_session_id) return openSessionTerminal({ id: tab.cli_session_id }, here);
     keepTerminals([tab.id]);
-    const result = await api("/terminals", { workspace: tab.workspace, kind: "shell" });
+    // Its button comes free as the others do (press-once.mjs). A terminal the
+    // backend still makes after that shows in the sidebar.
+    const limit = new AbortController();
+    const timer = setTimeout(silent("新建终端", (text) => limit.abort(new Error(text))), SILENCE_MS);
+    const result = await api("/terminals", { workspace: tab.workspace, kind: "shell" }, undefined, {}, { signal: limit.signal })
+      .catch((error) => { throw limit.signal.aborted ? limit.signal.reason : error; })
+      .finally(() => clearTimeout(timer));
     showTerminal(result, undefined, here(), tab.id);
     sessionsChanged();
   };
