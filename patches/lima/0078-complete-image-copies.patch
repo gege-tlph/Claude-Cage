@@ -1,0 +1,267 @@
+Subject: [PATCH] instance, downloader: a copy that was cut off never becomes the VM disk
+
+diff --git a/pkg/downloader/downloader.go b/pkg/downloader/downloader.go
+index 3dfa4029a..7adb81b97 100644
+--- a/pkg/downloader/downloader.go
++++ b/pkg/downloader/downloader.go
+@@ -16,6 +16,7 @@ import (
+ 	"os/exec"
+ 	"path"
+ 	"path/filepath"
++	"runtime"
+ 	"slices"
+ 	"strings"
+ 	"sync/atomic"
+@@ -678,18 +679,53 @@ func copyLocal(ctx context.Context, dst, src, ext string, decompress bool, descr
+ 	if err != nil {
+ 		return err
+ 	}
+-	if decompress {
+-		command := decompressor(ext)
+-		if command != "" {
+-			return decompressLocal(ctx, command, dstPath, srcPath, ext, description)
+-		}
+-		commandByMagic := decompressorByMagic(srcPath)
+-		if commandByMagic != "" {
+-			return decompressLocal(ctx, commandByMagic, dstPath, srcPath, ext, description)
++	return publishLocal(dstPath, func(tmp string) error {
++		if decompress {
++			if command := decompressorFor(srcPath, ext); command != "" {
++				return decompressLocal(ctx, command, tmp, srcPath, ext, description)
++			}
+ 		}
++		// TODO: progress bar for copy
++		return fs.CopyFile(tmp, srcPath)
++	})
++}
++
++// publishLocal writes dst through a temporary file next to it, flushed to disk
++// before it takes the name. A copy that ends early, by an error, a killed
++// process or a power loss, never leaves a short file as dst: the callers take
++// an existing dst as complete.
++func publishLocal(dst string, write func(tmp string) error) error {
++	tmp := perProcessTempfile(dst)
++	defer os.Remove(tmp)
++	if err := write(tmp); err != nil {
++		return err
++	}
++	if err := syncFile(tmp); err != nil {
++		return err
++	}
++	return os.Rename(tmp, dst)
++}
++
++func syncFile(path string) error {
++	// Windows flushes only a handle opened for writing. Elsewhere any does,
++	// also for a copy that kept a read-only mode.
++	flag := os.O_RDONLY
++	if runtime.GOOS == "windows" {
++		flag = os.O_RDWR
++	}
++	f, err := os.OpenFile(path, flag, 0)
++	if err != nil {
++		return err
++	}
++	defer f.Close()
++	return f.Sync()
++}
++
++func decompressorFor(file, ext string) string {
++	if command := decompressor(ext); command != "" {
++		return command
+ 	}
+-	// TODO: progress bar for copy
+-	return fs.CopyFile(dstPath, srcPath)
++	return decompressorByMagic(file)
+ }
+ 
+ func decompressor(ext string) string {
+diff --git a/pkg/downloader/downloader_test.go b/pkg/downloader/downloader_test.go
+index cf45ab3b7..cc4fef93e 100644
+--- a/pkg/downloader/downloader_test.go
++++ b/pkg/downloader/downloader_test.go
+@@ -4,6 +4,7 @@
+ package downloader
+ 
+ import (
++	"bytes"
+ 	"compress/gzip"
+ 	"io"
+ 	"net/http"
+@@ -413,6 +414,21 @@ func TestDownloadCompressed(t *testing.T) {
+ 		return gz.Close()
+ 	}
+ 
++	// The callers take an existing local path as complete.
++	t.Run("cut off", func(t *testing.T) {
++		t.Setenv("PATH", t.TempDir())
++		dir := t.TempDir()
++		source := filepath.Join(dir, "test-file.gz")
++		var b bytes.Buffer
++		assert.NilError(t, writeGz(&b))
++		assert.NilError(t, os.WriteFile(source, b.Bytes()[:b.Len()-4], 0o644))
++		local := filepath.Join(dir, "out", "local")
++		_, err := Download(t.Context(), local, "file://"+source, WithDecompress(true))
++		assert.ErrorContains(t, err, "unexpected EOF")
++		left, err := os.ReadDir(filepath.Dir(local))
++		assert.NilError(t, err)
++		assert.Equal(t, len(left), 0, "%v", left)
++	})
+ 	t.Run("gzip", func(t *testing.T) { check(t, ".gz", writeGz, false) })
+ 	t.Run("gzip without external binary", func(t *testing.T) { check(t, ".gz", writeGz, true) })
+ 
+diff --git a/pkg/instance/start.go b/pkg/instance/start.go
+index a2333dc69..461ce058e 100644
+--- a/pkg/instance/start.go
++++ b/pkg/instance/start.go
+@@ -105,6 +105,12 @@ func Prepare(ctx context.Context, inst *limatype.Instance, guestAgent string) (*
+ 	kernel := filepath.Join(inst.Dir, filenames.Kernel)
+ 	kernelCmdline := filepath.Join(inst.Dir, filenames.KernelCmdline)
+ 	initrd := filepath.Join(inst.Dir, filenames.Initrd)
++	// WSL2 has no disk file: its image stays as it is.
++	if len(inst.Config.Images) > 0 && inst.VMType != limatype.WSL2 && !osutil.FileExists(disk) {
++		if err := removeUnusedImage(imagePath); err != nil {
++			return nil, err
++		}
++	}
+ 	if !osutil.FileExists(imagePath) && !osutil.FileExists(disk) {
+ 		var ensuredImage bool
+ 		var targetVariant, targetArchVariant string
+@@ -211,6 +217,23 @@ func Prepare(ctx context.Context, inst *limatype.Instance, guestAgent string) (*
+ 	}, nil
+ }
+ 
++// removeUnusedImage removes an image that never became the disk, and what
++// interrupted copies left of it. Nothing ran from it, and it can be cut off:
++// earlier versions copied straight to its name. It is copied again from the
++// download cache.
++func removeUnusedImage(imagePath string) error {
++	leftovers, err := filepath.Glob(imagePath + ".tmp.*")
++	if err != nil {
++		return err
++	}
++	for _, path := range append(leftovers, imagePath) {
++		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
++			return fmt.Errorf("failed to remove the unused image: %w", err)
++		}
++	}
++	return nil
++}
++
+ // StartWithPaths starts the hostagent in the background, which in turn will start the instance.
+ // StartWithPaths will listen to hostagent events and log them to STDOUT until either the instance
+ // is running, or has failed to start.
+diff --git a/pkg/instance/start_image_test.go b/pkg/instance/start_image_test.go
+new file mode 100644
+index 000000000..3a1c7b83d
+--- /dev/null
++++ b/pkg/instance/start_image_test.go
+@@ -0,0 +1,108 @@
++// SPDX-FileCopyrightText: Copyright The Lima Authors
++// SPDX-License-Identifier: Apache-2.0
++
++package instance
++
++import (
++	"bytes"
++	"context"
++	"fmt"
++	"os"
++	"path/filepath"
++	"runtime"
++	"testing"
++
++	"github.com/opencontainers/go-digest"
++	"gotest.tools/v3/assert"
++
++	"github.com/lima-vm/lima/v2/pkg/downloader"
++	"github.com/lima-vm/lima/v2/pkg/driver"
++	"github.com/lima-vm/lima/v2/pkg/limatype"
++	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
++	"github.com/lima-vm/lima/v2/pkg/registry"
++	"github.com/lima-vm/lima/v2/pkg/store"
++)
++
++// imageDriver stands in for a hypervisor. Its CreateDisk renames the image as
++// QEMU's does.
++type imageDriver struct {
++	driver.Driver
++	inst *limatype.Instance
++}
++
++func (d *imageDriver) Info(context.Context) driver.Info { return driver.Info{Name: "imagetest"} }
++func (d *imageDriver) Configure(_ context.Context, inst *limatype.Instance) (*driver.ConfiguredDriver, error) {
++	d.inst = inst
++	return &driver.ConfiguredDriver{Driver: d}, nil
++}
++func (d *imageDriver) Validate(context.Context) error { return nil }
++func (d *imageDriver) Create(context.Context) error   { return nil }
++func (d *imageDriver) InspectStatus(context.Context, *limatype.Instance) string {
++	return limatype.StatusStopped
++}
++
++func (d *imageDriver) CreateDisk(context.Context) error {
++	disk := filepath.Join(d.inst.Dir, filenames.Disk)
++	if _, err := os.Stat(disk); err == nil {
++		return nil
++	}
++	return os.Rename(filepath.Join(d.inst.Dir, filenames.Image), disk)
++}
++
++// imageInstance is an instance whose image is complete in the download cache,
++// and a function that prepares its start.
++func imageInstance(t *testing.T, image []byte) (dir string, prepare func() error) {
++	t.Helper()
++	root := t.TempDir()
++	home, cache := filepath.Join(root, "lima"), filepath.Join(root, "cache")
++	t.Setenv("LIMA_HOME", home)
++	t.Setenv("CAGE_LIMA_CACHE_DIR", cache)
++	const url = "https://images.invalid/image.raw"
++	sum := digest.SHA512.FromBytes(image)
++	shad := filepath.Join(cache, "download", "by-url-sha256", downloader.CacheKey(url))
++	assert.NilError(t, os.MkdirAll(shad, 0o700))
++	assert.NilError(t, os.WriteFile(filepath.Join(shad, "data"), image, 0o600))
++	assert.NilError(t, os.WriteFile(filepath.Join(shad, "sha512.digest"), []byte(sum), 0o600))
++	dir = filepath.Join(home, "vm")
++	assert.NilError(t, os.MkdirAll(dir, 0o700))
++	config := fmt.Sprintf("vmType: imagetest\nmountType: reverse-sshfs\nimages:\n- location: %q\n  arch: %q\n  digest: %q\ncontainerd: {user: false, system: false}\n",
++		url, limatype.NewArch(runtime.GOARCH), sum)
++	assert.NilError(t, os.WriteFile(filepath.Join(dir, filenames.LimaYAML), []byte(config), 0o600))
++	registry.Register(t.Context(), func() driver.Driver { return &imageDriver{} })
++	return dir, func() error {
++		inst, err := store.Inspect(t.Context(), "vm")
++		assert.NilError(t, err)
++		inst.Disk = int64(len(image))
++		_, err = Prepare(t.Context(), inst, "agent")
++		return err
++	}
++}
++
++// A copy that a stopped start cut off must not become the disk: the image is
++// taken from the cache again, and what the copy left goes.
++func TestPrepareCopiesAnUnusedImageAgain(t *testing.T) {
++	image := bytes.Repeat([]byte("0123456789abcdef"), 1<<14)
++	dir, prepare := imageInstance(t, image)
++	assert.NilError(t, os.WriteFile(filepath.Join(dir, "image"), image[:1000], 0o600))
++	assert.NilError(t, os.WriteFile(filepath.Join(dir, "image.tmp.123.1"), image[:1000], 0o600))
++
++	assert.NilError(t, prepare())
++	disk, err := os.ReadFile(filepath.Join(dir, "disk"))
++	assert.NilError(t, err)
++	assert.Assert(t, bytes.Equal(disk, image), "the disk is not the whole image")
++	left, err := filepath.Glob(filepath.Join(dir, "image*"))
++	assert.NilError(t, err)
++	assert.Equal(t, len(left), 0, "%v", left)
++}
++
++// A disk in use is the guest's: whatever else is there, it stays.
++func TestPrepareKeepsTheDisk(t *testing.T) {
++	image := bytes.Repeat([]byte("0123456789abcdef"), 1<<10)
++	dir, prepare := imageInstance(t, image)
++	used := bytes.Repeat([]byte("used by a guest "), 1<<10)
++	assert.NilError(t, os.WriteFile(filepath.Join(dir, "disk"), used, 0o600))
++	assert.NilError(t, prepare())
++	disk, err := os.ReadFile(filepath.Join(dir, "disk"))
++	assert.NilError(t, err)
++	assert.Assert(t, bytes.Equal(disk, used))
++}

@@ -68,7 +68,7 @@ Claude Code 和 Claude Desktop 在实际下载安装时查询官方最新版本�
 
 下载中断时查看错误，修复网络或磁盘空间后点“继续安装”。已有连续进度和已保存的分段会用于续传；即使剩余不足 8 MiB，也会继续复用分段。摘要不符或服务器不支持续传时，从头下载该文件。Claude Desktop 的官方最新安装包没有预先固定的摘要，中断后可能需要重新下载整个安装包。不要通过清空 `.claude-cage` 或重建账户解决安装失败。
 
-下载时显示已接收字节、可取得的总量与采样速度；校验单独显示处理进度。工具安装没有可测总量时显示阶段。继续安装沿用原安装记录和已创建磁盘。
+下载时显示已接收字节、可取得的总量与采样速度；校验单独显示处理进度。工具安装没有可测总量时显示阶段。继续安装沿用原安装记录和已创建磁盘；如果没装完的基础系统启动不了，会丢弃它并重新创建一次，已下载的镜像保留。代理、网络、软件源的故障和停止安装不会丢弃它。
 
 <figure class="guide-shot">
   <a href="../../www/public/docs/screenshots/windows-native-download.png" target="_blank" rel="noopener" aria-label="查看原图：Windows 原生应用首次下载镜像的进度"><img src="../../www/public/docs/screenshots/windows-native-download.png" alt="Windows 原生应用首次下载镜像的进度" width="750" height="320" loading="lazy" decoding="async" /></a>
