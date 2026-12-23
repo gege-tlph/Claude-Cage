@@ -39,7 +39,7 @@ during installation can also be retained in its late-* subdirectories.
 If an installation or update is interrupted, for example by a power cut, open
 Cage as usual: it completes or undoes the interrupted installation first and
 then starts. Running the installer or the uninstaller does the same. A
-.cage-installation.json record and the nsa*.tmp folders beside the application
+.cage-installation.json record and the ns*.tmp folders beside the application
 folder belong to this repair; do not delete them before it has finished. If a
 file is in use, Cage names it and tries again after you have closed the other
 program. An interrupted first installation has no shortcut yet: run the

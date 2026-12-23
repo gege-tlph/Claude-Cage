@@ -24,7 +24,7 @@ using System;
 using System.IO;
 public static class Interruption
 {
-    public static int Count, At;
+    public static int Count, At, Total;
     public static bool Stopped, NoLinks;
     public static void Arm(int at) { Count = 0; At = at; Stopped = false; }
     public static void Step()
@@ -44,11 +44,20 @@ public static class InterruptedFile
     public static void Move(string from, string to) { Interruption.Step(); File.Move(from, to); }
     public static void Copy(string from, string to) { Interruption.Step(); File.Copy(from, to); }
     public static void Delete(string path) { Interruption.Step(); File.Delete(path); }
+    public static void WriteAllText(string path, string text, System.Text.Encoding encoding) { Interruption.Step(); File.WriteAllText(path, text, encoding); }
+    public static void WriteAllText(string path, string text) { Interruption.Step(); File.WriteAllText(path, text); }
 }
 public static class InterruptedDirectory
 {
     public static DirectoryInfo CreateDirectory(string path) { if (!Directory.Exists(path)) Interruption.Step(); return Directory.CreateDirectory(path); }
-    public static void Move(string from, string to) { Interruption.Step(); Directory.Move(from, to); }
+    // The folder that another program makes again as soon as it has moved.
+    public static string Remade;
+    public static void Move(string from, string to)
+    {
+        Interruption.Step(); Directory.Move(from, to);
+        if (from != Remade) return;
+        Remade = null; Directory.CreateDirectory(from); File.WriteAllText(Path.Combine(from, "saved.txt"), "saved meanwhile");
+    }
     public static void Delete(string path) { Interruption.Step(); Directory.Delete(path); }
     public static void Delete(string path, bool recursive) { Interruption.Step(); Directory.Delete(path, recursive); }
 }
@@ -69,7 +78,7 @@ $helper = Join-Path $root 'installation-files.ps1'
 $text = [IO.File]::ReadAllText((Join-Path $packaging 'installation-files.ps1'))
 foreach ($call in @(
     @('[IO.File]::Move($From, $To, $true)', '[IO.File]::Move($From, $To)'),
-    @('[IO.File]::Move(', '[InterruptedFile]::Move('), @('[IO.File]::Copy(', '[InterruptedFile]::Copy('), @('[IO.File]::Delete(', '[InterruptedFile]::Delete('),
+    @('[IO.File]::Move(', '[InterruptedFile]::Move('), @('[IO.File]::Copy(', '[InterruptedFile]::Copy('), @('[IO.File]::Delete(', '[InterruptedFile]::Delete('), @('[IO.File]::WriteAllText(', '[InterruptedFile]::WriteAllText('),
     @('[IO.Directory]::CreateDirectory(', '[InterruptedDirectory]::CreateDirectory('), @('[IO.Directory]::Move(', '[InterruptedDirectory]::Move('), @('[IO.Directory]::Delete(', '[InterruptedDirectory]::Delete('),
     @('[CageVerifiedFile]::Delete($stream)', '(Stop-VerifiedDelete $stream)'), @('[CageVerifiedFile]::Replace($From, $To)', '(Stop-VerifiedReplace $From $To)'), @('[CageVerifiedFile]::Link($To, $From)', '(Stop-VerifiedLink $To $From)'),
     @('        Write-Flushed $temporary $bytes', '        Stop-FlushedWrite; Write-Flushed $temporary $bytes'), @('Start-Sleep -Milliseconds 100', ''),
@@ -187,7 +196,16 @@ function New-Template($Computer, [string]$Kind) {
         # Cleaned by hand; the installer has given it its marker again.
         Write-File "$($Computer.target)\Cage.install-id" 'io.github.lee-xeo.claude-cage'
     }
-    if ($Kind -like 'rollback*') { Invoke-Operation ($seed + @{Target = $Computer.stage}); [IO.File]::Delete("$folder\seed.json") }
+    if ($Kind -like 'rollback*') {
+        Invoke-Operation ($seed + @{Target = $Computer.stage}); [IO.File]::Delete("$folder\seed.json")
+        if ($Kind -notlike '*-plain*') {
+            # The updater copied it from the installation as it was: with the
+            # program files that its user had changed or that were missing.
+            Write-File "$($Computer.stage)\resources\customizable.txt" 'customized before'
+            Write-File "$($Computer.stage)\resources\runtime\library.dll" 'replaced library'
+            [IO.File]::Delete("$($Computer.stage)\only-in-old.txt")
+        }
+    }
     if ($Kind -like '*-plain*') { return }
     Write-File "$($Computer.target)\my project\work.txt" 'project'
     [IO.Directory]::CreateDirectory("$($Computer.target)\empty project") | Out-Null
@@ -213,13 +231,18 @@ function Invoke-Transaction($Computer, [string]$Kind) {
     }
     $prepare.Backup = $Computer.backup; $prepare.Deferred = $true
     if ($Kind -like 'rollback*') { $prepare.LegacyTarget = $true }
-    if ($Kind -like 'legacy*') {
+    if ($Kind -like '*legacy*') {
         # Up to 0.3.4: one record name, no field added since, and Cage.exe
-        # moved in its turn like any other entry.
+        # moved in its turn like any other entry. A record with the second
+        # name goes unnoticed.
         $prepare.Remove('Deferred')
-        Invoke-Operation $prepare
+        $early = $Computer.receipt + '.prepared'
+        $unseen = [IO.File]::Exists($early)
+        if ($unseen) { [IO.File]::Move($early, "$($Computer.folder)\unseen") }
+        try { Invoke-Operation $prepare } finally { if ($unseen) { [IO.File]::Move("$($Computer.folder)\unseen", $early) } }
         $record = [IO.File]::ReadAllText($Computer.receipt) | ConvertFrom-Json
-        foreach ($field in @('launcher', 'stageEntries')) { $record.PSObject.Properties.Remove($field) }
+        foreach ($field in @('launcher', 'stageEntries', 'stageList', 'stageChanged')) { $record.PSObject.Properties.Remove($field) }
+        foreach ($entry in @($record.moves)) { if ($entry) { $entry.PSObject.Properties.Remove('program') } }
         $record | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $Computer.receipt -Encoding UTF8
         [InterruptedDirectory]::CreateDirectory($Computer.backup) | Out-Null
         Move-LegacyEntries $Computer.target $Computer.backup
@@ -260,6 +283,7 @@ function Invoke-Interrupted([int]$At, [scriptblock]$Action) {
     catch { if (![Interruption]::Stopped) { throw }; $finished = $false }
     # A handler can swallow the interruption and return.
     if ([Interruption]::Stopped) { $finished = $false }
+    [Interruption]::Total = [Interruption]::Count
     [Interruption]::Arm(0)
     return $finished
 }
@@ -320,6 +344,8 @@ function Check-Repaired($Computer, [string]$Kind, [string]$State, [bool]$Pending
         foreach ($name in @('before', 'after')) { foreach ($line in Compare-Object $lines ($folders.$name -split "`n")) { Write-Host "  not as $name the update: $($line.SideIndicator) $($line.InputObject)" } }
         throw "The installation is neither version whole ($outcome): $State"
     }
+    # The version that a rollback replaces did not start.
+    if ($Kind -like 'rollback*' -and $Pending) { Check ($version -eq 'after') "A rollback returned to the version that did not start: $State" }
     # The settling that was stopped can have removed the record already.
     Check ($outcome -eq $(if ($Pending) { $names.$version } else { 'none' }) -or ($Kind -like 'same*' -and $outcome -in $names.Values)) "The version $version the update is in place, the report says $($outcome): $State"
     Check-Settled $Computer $State $outcome
@@ -349,6 +375,125 @@ function Check-SettleFails($Computer, [string]$Cause, [string]$Path, [string]$St
     if ($Path) { Check ($report[1] -eq $Path) "Settling named $($report[1]) instead of $($Path): $State" }
     [IO.File]::Delete($Computer.report)
     if ($Cause -in @('unreadable', 'unclear')) { Check ((Read-Folder $Computer.folder) -ceq $before) "Settling changed what it could not tell: $State" }
+}
+function Read-Contents([string]$Path) { Get-ChildItem -LiteralPath $Path -File -Recurse -Force | ForEach-Object { [IO.File]::ReadAllText($_.FullName) } }
+# What a user had put into the installation folder and is still somewhere.
+$personalFiles = @('project', 'notes', 'nested', 'added library', 'personal readme', 'customized', 'kept before')
+function Read-Personal($Computer) {
+    $contents = @(Read-Contents $Computer.folder)
+    return @($personalFiles | Where-Object { $contents -ccontains $_ })
+}
+# Every program file of one version and none of the other; the user's own are
+# somewhere below the installation folder.
+function Check-Version($Computer, [string]$Version, [string]$State, [string[]]$Personal = $personalFiles, [switch]$Unlisted) {
+    $files = @{'Cage.exe' = "launcher $Version"; 'resources\cage.exe' = "backend $Version"; 'resources\runtime\library.dll' = "library $Version"; "only-in-$Version.txt" = $Version; 'Uninstall.exe' = "uninstaller $Version"; 'LICENSE.txt' = 'license'}
+    foreach ($name in $files.Keys) {
+        $path = Join-Path $Computer.target $name
+        Check ([IO.File]::Exists($path) -and [IO.File]::ReadAllText($path) -ceq $files[$name]) "Not whole ${Version}, $name is missing or another: $State"
+    }
+    # A damaged installation can have lost its list: then nobody knows an old
+    # program file for one.
+    foreach ($other in @('old', 'new', 'third')) { if ($other -ne $Version -and !$Unlisted) { Check (![IO.File]::Exists("$($Computer.target)\only-in-$other.txt")) "Files of $other among those of ${Version}: $State" } }
+    $contents = @(Read-Contents $Computer.target)
+    foreach ($content in $Personal) { Check ($contents -ccontains $content) "A personal file is not in the installation folder, '$content': $State" }
+}
+# Neither version is whole: nothing changes, however often the App starts.
+# The next installation takes the folder over with everything personal.
+function Check-Damaged($Computer, [string]$Missing, [string]$State) {
+    if (Test-Path -LiteralPath $Computer.report) { [IO.File]::Delete($Computer.report) }
+    $before = Read-Folder $Computer.folder
+    $personal = Read-Personal $Computer
+    foreach ($start in 1, 2) {
+        Invoke-Settle $Computer
+        $report = Read-Report $Computer
+        Check ($report[0] -eq 'damaged' -and (!$Missing -or $report[1] -eq "$($Computer.target)\$Missing")) "A damaged installation was reported as $($report -join ' '): $State"
+        [IO.File]::Delete($Computer.report)
+        Check ((Read-Folder $Computer.folder) -ceq $before) "Settling changed a damaged installation: $State"
+    }
+    Check-Launcher $Computer $State
+    Invoke-Settle $Computer @{Salvage = $true}
+    Check ((Read-Report $Computer)[0] -eq 'damaged') "Making room for an installation reported $((Read-Report $Computer)[0]): $State"
+    $next = $Computer.Clone(); $next.stage = "$($Computer.folder)\nsaF00D.tmp"; $next.backup = "$($Computer.folder)\nsaFACE.tmp"
+    Write-App $next.stage 'third'
+    Invoke-Transaction $next 'update'
+    Check-Version $Computer 'third' "$State, then installed again" $personal -Unlisted
+    Check-Settled $Computer "$State, then installed again" 'installed'
+}
+# Between the interruption and the repair somebody deletes a folder that looks
+# like a temporary one, or security software takes the previous Cage.exe.
+function Test-ChangedFolders {
+    [Interruption]::Arm(0); [Interruption]::NoLinks = $false
+    $changes = (Expected-Folders 'update').changes
+    $outcomes = @{}
+    for ($at = 6; $at -le $changes; $at += 5) {
+        foreach ($gone in @('stage', 'backup', 'both', 'launcher')) {
+            $computer = New-Computer 'update'; $state = "stopped before change $at of $changes, then $gone deleted"
+            $null = Invoke-Interrupted $at { Invoke-Transaction $computer 'update' }
+            if (!(Test-Path -LiteralPath $computer.receipt) -and !(Test-Path -LiteralPath ($computer.receipt + '.prepared'))) { Remove-Computer $computer; continue }
+            foreach ($path in @(switch ($gone) { 'stage' { $computer.stage } 'backup' { $computer.backup } 'both' { $computer.stage; $computer.backup } })) {
+                if ([IO.Directory]::Exists($path)) { Remove-Folder $path; [IO.Directory]::Delete($path) }
+            }
+            if ($gone -eq 'launcher') { [IO.File]::Delete("$($computer.backup)\Cage.exe") }
+            $personal = Read-Personal $computer
+            $again = 1 + ($at * 3) % 11
+            $null = Invoke-Interrupted $again { Invoke-Settle $computer }
+            Check-Launcher $computer $state
+            Invoke-Settle $computer
+            $outcome = (Read-Report $computer)[0]
+            if ($outcome -eq 'damaged') { Check-Damaged $computer '' $state }
+            else {
+                $version = [IO.File]::ReadAllText($computer.target + '\Cage.exe').Replace('launcher ', '')
+                Check ($outcome -in @('none', $(if ($version -eq 'old') { 'previous' } else { 'installed' }))) "The version $version is reported as $($outcome): $state"
+                Check-Version $computer $version $state $personal
+                Check-Settled $computer $state 'previous'
+            }
+            $outcomes["$gone $outcome"] = 1 + $outcomes["$gone $outcome"]
+            Remove-Computer $computer
+        }
+    }
+    foreach ($seen in @('backup installed', 'both damaged', 'stage previous', 'launcher installed')) { Check ($outcomes[$seen] -gt 0) "The test did not come to: $seen" }
+}
+# The new installer stops while its record has the second name. A program up
+# to 0.3.4 does not know that one, works on the folder and stops as well.
+function Test-OlderPrograms {
+    [Interruption]::Arm(0); [Interruption]::NoLinks = $false
+    $stops = @()
+    for ($at = 1; $at -lt 40; $at++) {
+        $computer = New-Computer 'update'
+        $null = Invoke-Interrupted $at { Invoke-Transaction $computer 'update' }
+        $formal = Test-Path -LiteralPath $computer.receipt
+        if (Test-Path -LiteralPath ($computer.receipt + '.prepared')) { $stops += $at }
+        Remove-Computer $computer
+        if ($formal) { break }
+    }
+    Check ($stops.Count -ge 3) 'The record never had its second name.'
+    foreach ($early in @($stops[0], $stops[-1])) { foreach ($kind in @('rollback-legacy', 'legacy')) {
+        $total = 1
+        for ($at = 0; $at -le $total; $at += 7) {
+            $computer = New-Computer 'update'; $state = "stopped before change $early, then $kind before change $at"
+            $before = Read-Folder $computer.target
+            $null = Invoke-Interrupted $early { Invoke-Transaction $computer 'update' }
+            $next = $computer.Clone()
+            if ($kind -eq 'legacy') { $next.stage = "$($computer.folder)\nsaF00D.tmp"; $next.backup = "$($computer.folder)\nsaFACE.tmp"; Write-App $next.stage 'third' }
+            else {
+                # What its updater had copied before it started the installer.
+                $next.stage = $computer.target + '.restore-' + $id; $next.backup = $computer.target + '.failed-' + $id
+                foreach ($name in @('Cage.install-id', 'LICENSE.txt', 'only-in-old.txt', 'resources\cage.exe', 'resources\customizable.txt', 'resources\runtime\library.dll', 'Uninstall.exe', 'Cage.install-files.json')) {
+                    Write-File "$($next.stage)\$name" ([IO.File]::ReadAllText("$($computer.target)\$name"))
+                }
+                Write-File "$($next.stage)\Cage.exe" 'launcher old'
+            }
+            $finished = Invoke-Interrupted $at { Invoke-Transaction $next $kind }
+            if (!$at) { $total = [Interruption]::Total }
+            $null = Invoke-Interrupted (1 + ($at * 5) % 23) { Invoke-Settle $computer }
+            Invoke-Settle $computer
+            $version = [IO.File]::ReadAllText($computer.target + '\Cage.exe').Replace('launcher ', '')
+            Check-Version $computer $version $state
+            Check (!(Test-Path -LiteralPath $computer.stage) -and !(Test-Path -LiteralPath $computer.backup)) "Folders of the older record stayed: $state"
+            Check (!(Test-Path -LiteralPath $computer.receipt) -and !(Test-Path -LiteralPath ($computer.receipt + '.prepared'))) "A record stayed: $state"
+            Remove-Computer $computer
+        }
+    } }
 }
 function Test-States {
     [Interruption]::Arm(0); [Interruption]::NoLinks = $false
@@ -426,6 +571,8 @@ function Test-States {
     # Records that do not describe these folders change nothing.
     foreach ($edit in @(
         { param($r, $c) $r.installPath = "$($c.folder)\Other" }, { param($r, $c) $r.stagePath = "$($c.folder)\elsewhere\stage" },
+        { param($r, $c) $r.stagePath = "$($c.folder)\elsewhere" }, { param($r, $c) $r.backupPath = "$($c.folder)\elsewhere" }, { param($r, $c) $r.backupPath = $r.stagePath },
+        { param($r, $c) $r.moves[0].path = '../elsewhere/disk.img' }, { param($r, $c) $r.moves[0].destination = '..\elsewhere\disk.img' }, { param($r, $c) $r.files[0].path = '../Other/file' },
         { param($r, $c) $r.stagePath = $c.target }, { param($r, $c) $r.stagePath = "$($c.target)\CageData" }, { param($r, $c) $r.backupPath = 'nsaBEEF.tmp' }, { param($r, $c) $r.kind = 'other' })) {
         $computer = New-Computer 'update'; Start-Transaction $computer 'detach'
         $record = [IO.File]::ReadAllText($computer.receipt) | ConvertFrom-Json
@@ -447,41 +594,85 @@ function Test-States {
     Check-Settled $computer 'files written meanwhile' 'previous'
     Remove-Computer $computer
 
-    # Files of the new version did not reach the disk. The previous one is
-    # whole: back to it. It is not: the report asks for a new installation.
+    # Files of the new version did not reach the disk: back to the previous
+    # one. Files of that are gone as well: nothing changes, the report asks
+    # for a new installation, and that one finds everything personal.
     foreach ($previousWhole in @($true, $false)) {
         $computer = New-Computer 'update'; Start-Transaction $computer 'attach'
         [IO.File]::WriteAllText("$($computer.target)\resources\cage.exe", '')
-        if (!$previousWhole) { [IO.File]::Delete("$($computer.backup)\LICENSE.txt") }
-        Invoke-Settle $computer
-        $report = Read-Report $computer
-        if ($previousWhole) {
-            Check ($report[0] -eq 'previous' -and [IO.File]::ReadAllText("$($computer.target)\resources\cage.exe") -eq 'backend old') 'A damaged new version was kept over the whole previous one.'
-        } else { Check ($report[0] -eq 'damaged' -and $report[1] -eq "$($computer.target)\resources/cage.exe".Replace('/', '\')) "A damaged version was reported as $($report -join ' ')" }
-        Check (@(Get-ChildItem -LiteralPath $computer.target -File -Recurse | Where-Object { [IO.File]::ReadAllText($_.FullName) -ceq 'project' }).Count -eq 1) 'A damaged version cost a project.'
-        Check (!(Test-Path -LiteralPath $computer.receipt)) 'A damaged version blocks the installation that would repair it.'
+        if ($previousWhole) { Invoke-Settle $computer; Check-Repaired $computer 'update' 'a damaged new version' $true }
+        else {
+            [IO.File]::Delete("$($computer.backup)\only-in-old.txt")
+            Check-Damaged $computer 'resources\cage.exe' 'both versions damaged'
+        }
         Remove-Computer $computer
     }
 
-    # A version up to 0.3.4 does not know the second name of the record. What
-    # it installed since is not touched.
-    $computer = New-Computer 'update'; Start-Transaction $computer 'prepare'
-    [Interruption]::Arm(0)
-    $null = Invoke-Interrupted 4 { Invoke-Operation @{Operation = 'detach'; Target = $computer.backup; Source = $computer.target; Receipt = $computer.receipt} }
-    Check ((Test-Path -LiteralPath ($computer.receipt + '.prepared')) -and [IO.File]::ReadAllText("$($computer.target)\Cage.exe") -eq 'launcher new') 'The test does not stop right after Cage.exe was exchanged.'
-    [IO.File]::WriteAllText("$($computer.target)\Cage.exe", 'launcher of a third version')
-    $before = Read-Folder $computer.target
-    Invoke-Settle $computer
-    Check ((Read-Folder $computer.target) -ceq $before) 'An outdated record changed a later installation.'
-    Check-Settled $computer 'an outdated record' 'previous'
+    # A note of an unpacked folder, and the version it stopped at, stay as
+    # they are when a program holds a staged file: the next installation
+    # deletes that folder.
+    $computer = New-Computer 'update'; Start-Transaction $computer 'move'
+    $held = [IO.File]::Open("$($computer.stage)\resources\cage.exe", 'Open', 'Read', 'Read')
+    $note = $computer.target + '.cage-stage.txt'
+    try {
+        Invoke-Settle $computer
+        Check ((Read-Report $computer)[0] -eq 'previous' -and (Read-Folder $computer.target) -ceq $whole.before) 'A held staged file kept the previous version from coming back.'
+        Check ([IO.File]::ReadAllText($note, [Text.Encoding]::Unicode) -eq $computer.stage) 'Nothing names the staged folder that stayed.'
+        Check (@(Get-ChildItem -LiteralPath $computer.stage -File -Recurse).Count -eq 2) 'More than the held file and the list stayed in the staged folder.'
+        $failed = $false
+        try { Invoke-Operation @{Operation = 'discard-stage'; Target = $computer.target; Source = $note} } catch { $failed = $true }
+        Check ($failed -and (Test-Path -LiteralPath $note)) 'The note was deleted before its folder.'
+    } finally { $held.Dispose() }
+    Invoke-Operation @{Operation = 'discard-stage'; Target = $computer.target; Source = $note}
+    Check-Settled $computer 'a held staged file' 'previous'
     Remove-Computer $computer
 
-    # Somebody deleted the staged folder in the middle.
-    foreach ($until in @('detach', 'move')) {
-        $computer = New-Computer 'update-plain'; Start-Transaction $computer $until
-        Remove-Folder $computer.stage; [IO.Directory]::Delete($computer.stage)
+    # A personal folder is made again while the record says that it may have
+    # moved, whether it had or not: both stay, on the first try.
+    foreach ($stop in 0..7) {
+        $computer = New-Computer 'update'; Start-Transaction $computer 'detach'
+        $null = Invoke-Interrupted (1 + $stop * 2) { Invoke-Operation @{Operation = 'move'; Target = $computer.stage; Source = $computer.backup; Receipt = $computer.receipt} }
+        Write-File "$($computer.target)\my project\later.txt" 'written meanwhile'
         Invoke-Settle $computer
-        Check-Repaired $computer 'update-plain' "the staged folder deleted after $until" $true
+        Check ([IO.File]::ReadAllText("$($computer.target)\my project\work.txt") -eq 'project' -and @(Read-Contents $computer.target) -ccontains 'written meanwhile') "A project made again was lost: stop $stop"
+        Check-Settled $computer "a project made again, stop $stop" 'previous'
+        Remove-Computer $computer
+    }
+
+    # What another program writes while detach fails is no part of the staged
+    # copy, which the updater deletes.
+    $computer = New-Computer 'rollback'; Start-Transaction $computer 'prepare'
+    $stage = Read-Folder $computer.stage
+    $held = [IO.File]::Open("$($computer.target)\resources\cage.exe", 'Open', 'Read', 'Read')
+    [InterruptedDirectory]::Remade = "$($computer.target)\my project"
+    $failed = $false
+    try { Invoke-Operation @{Operation = 'detach'; Target = $computer.backup; Source = $computer.target; Receipt = $computer.receipt} } catch { $failed = $true } finally { $held.Dispose() }
+    Check ($failed -and ![InterruptedDirectory]::Remade) 'The test did not make a folder again while detach failed.'
+    Check ((Read-Folder $computer.stage) -ceq $stage -and @(Read-Contents $computer.target) -ccontains 'saved meanwhile') 'A file written meanwhile went into the staged copy.'
+    Remove-Computer $computer
+
+    # Security software had removed Cage.exe before: the new one stays, and
+    # the installation is completed.
+    foreach ($until in @('detach', 'move')) {
+        $computer = New-Computer 'update'; [IO.File]::Delete("$($computer.target)\Cage.exe")
+        Start-Transaction $computer $until
+        Invoke-Settle $computer
+        Check ((Read-Report $computer)[0] -eq 'installed') "A missing Cage.exe was brought back as missing: $until"
+        Check-Version $computer 'new' "Cage.exe missing before, $until"
+        Check-Settled $computer "Cage.exe missing before, $until" 'installed'
+        Remove-Computer $computer
+    }
+
+    # The folder around the installation has another name by now, as a drive
+    # can have another letter.
+    foreach ($until in @('prepare', 'detach', 'move', 'attach')) {
+        $computer = New-Computer 'update-plain'; Start-Transaction $computer $until
+        $moved = $computer.folder + ' moved'
+        [IO.Directory]::Move($computer.folder, $moved)
+        foreach ($name in @('target', 'receipt', 'report', 'stage', 'backup')) { $computer[$name] = $computer[$name].Replace($computer.folder, $moved) }
+        $computer.folder = $moved
+        Invoke-Settle $computer
+        Check-Repaired $computer 'update-plain' "the folder around it renamed after $until" $true
         Remove-Computer $computer
     }
 
@@ -510,28 +701,31 @@ function Test-States {
 }
 
 try {
-    $kinds = @('update', 'update-plain', 'undone', 'same-plain', 'reused', 'unlisted', 'update-plain-without-links', 'legacy', 'legacy-undone', 'rollback', 'rollback-plain', 'rollback-plain-without-links', 'first', 'first-existing-folder')
+    $kinds = @('update', 'update-plain', 'undone', 'same-plain', 'reused', 'unlisted', 'update-plain-without-links', 'legacy', 'legacy-undone', 'rollback', 'rollback-plain', 'rollback-plain-without-links', 'rollback-legacy', 'first', 'first-existing-folder')
     if ($Only) { $kinds = @($kinds | Where-Object { $_ -in ($Only -split ',') }) }
     foreach ($kind in $kinds) {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         [Interruption]::NoLinks = $kind -like '*-without-links'
+        $done = 0
         $changes = (Expected-Folders $kind).changes
         Check ($changes -gt 2) "The transaction has no changes to stop at: $kind"
-        # These differ from the others in what they start from or in the way
-        # they went back; every other change of theirs is enough.
-        $step = if ($kind -in @('undone', 'unlisted', 'legacy-undone')) { 2 } else { 1 }
-        for ($at = 1; $at -le $changes; $at += $step) {
+        # An update and a rollback with everything a user can have are stopped
+        # before each change. The others differ from them in what they start
+        # from or in the way they went back: every second or third is enough.
+        $step = if ($kind -in @('update', 'rollback', 'first', 'first-existing-folder')) { 1 } elseif ($kind -in @('undone', 'unlisted', 'legacy-undone', 'rollback-legacy')) { 3 } else { 2 }
+        for ($at = if ($kind -like '*-without-links') { 2 } else { 1 }; $at -le $changes; $at += $step) {
             $state = "$kind stopped before change $at of $changes"
+            $done++
             $computer = New-Computer $kind
             $finished = Invoke-Interrupted $at { Invoke-Transaction $computer $kind }
             Check (!$finished) "Nothing was stopped: $state"
-            if (!$computer.first -and $kind -notlike 'legacy*') { Check-Launcher $computer $state }
+            if (!$computer.first -and $kind -notlike '*legacy*') { Check-Launcher $computer $state }
             # Settling is stopped as well, at another change each time, and
             # must still find its way.
             $again = 1 + ($at * 5) % 23
             $null = Invoke-Interrupted $again { Invoke-Settle $computer }
             $state += ", settling before change $again"
-            if (!$computer.first -and $kind -notlike 'legacy*') { Check-Launcher $computer $state }
+            if (!$computer.first -and $kind -notlike '*legacy*') { Check-Launcher $computer $state }
             $pending = (Test-Path -LiteralPath $computer.receipt) -or (Test-Path -LiteralPath ($computer.receipt + '.prepared'))
             Invoke-Settle $computer
             Check-Repaired $computer $kind $state $pending
@@ -544,9 +738,14 @@ try {
             }
             Remove-Computer $computer
         }
-        Write-Output ("{0}: {1} interruptions repaired in {2:0} s" -f $kind, [Math]::Ceiling($changes / $step), $clock.Elapsed.TotalSeconds)
+        Write-Output ("{0}: {1} interruptions repaired in {2:0} s" -f $kind, $done, $clock.Elapsed.TotalSeconds)
     }
-    if (!$Only -or 'states' -in ($Only -split ',')) { Test-States }
+    foreach ($group in @('states', 'changed-folders', 'older-programs')) {
+        if ($Only -and $group -notin ($Only -split ',')) { continue }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        switch ($group) { 'states' { Test-States } 'changed-folders' { Test-ChangedFolders } 'older-programs' { Test-OlderPrograms } }
+        Write-Output ("{0}: {1:0} s" -f $group, $clock.Elapsed.TotalSeconds)
+    }
     Write-Output "Interrupted installations ($($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)): $checks checks passed."
 } finally {
     Remove-Folder $root; [IO.Directory]::Delete($root)

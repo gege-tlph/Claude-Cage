@@ -4,10 +4,13 @@
 ; TransactionRecord and DiagnosticArguments, extracts installation-files.ps1
 ; and verified-file-deletion.cs into $PLUGINSDIR, and has the CageSettle*
 ; strings (CageInstallerLanguages.nsh).
-; "" completes or undoes; "-Direction back" only undoes, after this run failed.
+; "" completes or undoes; "-Direction back" undoes, after this run failed.
+; "-Salvage" also makes room when neither version is whole, before a complete
+; one is installed or this one is removed.
 Var SettleDirection
 Var SettleExit
 ; previous, installed, damaged or none when $SettleExit is 0, else the cause.
+; damaged: files of both versions are missing; $SettlePath is one of them.
 Var SettleOutcome
 Var SettlePath
 Var SettleCode
@@ -58,6 +61,9 @@ Function ${UN}SettleInstallation
   ${ElseIf} $SettleOutcome == "disk_full"
     StrCpy $SettleReason "$(CageSettleDiskFull)"
     StrCpy $SettleAdvice "$(CageSettleDiskFullFix)"
+  ${ElseIf} $SettleOutcome == "damaged"
+    StrCpy $SettleReason "$(CageSettleDamaged)"
+    StrCpy $SettleAdvice "$(CageSettleDamagedFix)"
   ${ElseIf} $SettleOutcome == "unreadable"
     StrCpy $SettleReason "$(CageSettleUnreadable)"
   ${ElseIf} $SettleOutcome == "unclear"
