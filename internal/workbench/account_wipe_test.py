@@ -115,6 +115,65 @@ class AccountWipeTest(unittest.TestCase):
             self.assertTrue((app / "input" / ".config" / "layout").exists())
             self.assertTrue((app / "launch.lock").exists())
 
+    def test_market_applications_sign_out_and_keep_the_rest(self):
+        w = self.work
+        gone = [
+            ".codex/auth.json", ".codex/.credentials.json", ".codex/secrets/codex_auth.age",
+            ".config/Codex/Default/Cookies", ".config/Codex/Default/Local Storage/leveldb/000003.log",
+            ".config/Codex/Partitions/codex-browser-app/Network/Cookies",
+            ".gemini/jetski-standalone-oauth-token", ".gemini/antigravity-unified-session", ".gemini/oauth_creds.json",
+            ".gemini/google_accounts.json", ".gemini/gemini-credentials.json", ".gemini/mcp-oauth-tokens-v2.json",
+            ".gemini/antigravity/mcp_oauth_tokens.json", ".gemini/antigravity/remote_control_host_identity.json",
+            ".gemini/antigravity-cli/antigravity-oauth-token", ".gemini/antigravity-browser-profile/Default/Cookies",
+            ".config/Antigravity/Cookies", ".config/Antigravity/Partitions/hub-browser-1/Cookies",
+            ".config/antigravity/plugin-secrets.json", ".config/antigravity/byok-secrets.json-123", ".config/antigravity/credential-user-scope",
+            ".config/google-chrome/Default/Cookies", ".config/google-chrome/Profile 1/Login Data", ".config/google-chrome/Default/Web Data",
+        ]
+        kept = [
+            ".codex/config.toml", ".codex/sessions/2026/12/24/rollout.jsonl", ".codex/history.jsonl", ".config/Codex/settings.json",
+            ".gemini/settings.json", ".gemini/config/config.json", ".gemini/antigravity/conversations/1.pb",
+            ".gemini/antigravity/brain/1/oauth-token-notes.md", ".gemini/antigravity-browser-profile/Default/Bookmarks",
+            ".config/Antigravity/app_storage.json", ".config/google-chrome/Default/Bookmarks", ".config/google-chrome/Default/History",
+            ".config/google-chrome/Default/Local Extension Settings/a/000003.log", ".config/other-app/auth.json",
+        ]
+        for profile in (".config/Codex/Default", ".config/Codex/Partitions/codex-browser-app", ".gemini/antigravity-browser-profile/Default",
+                        ".config/Antigravity", ".config/Antigravity/Partitions/hub-browser-1", ".config/google-chrome/Default", ".config/google-chrome/Profile 1"):
+            kept.append(profile + "/Preferences")
+        for root in (".mozilla/firefox/a1b2.default-release", ".config/mozilla/firefox/c3d4.default"):
+            gone += [f"{root}/{name}" for name in (
+                "cookies.sqlite", "cookies.sqlite-wal", "logins.json", "key4.db", "signedInUser.json", "webappsstore.sqlite",
+                "sessionstore.jsonlz4", "sessionstore-backups/recovery.jsonlz4", "storage/default/https+++example.com/ls/data.sqlite")]
+            kept += [f"{root}/{name}" for name in (
+                "prefs.js", "places.sqlite", "extensions.json", "cert9.db", "storage/default/moz-extension+++1/idb/1.sqlite", "storage/permanent/chrome/idb/1.sqlite")]
+        for path in gone + kept:
+            write(w / path)
+        account_wipe.wipe(self.work, self.browser, live=False)
+        self.assertEqual([path for path in gone if os.path.lexists(w / path)], [])
+        self.assertEqual([path for path in kept if not (w / path).is_file()], [])
+
+    def test_the_command_lines_that_write_a_sign_in_back_end(self):
+        proc = Path(self.temp.name) / "proc"
+        for pid, (comm, cmdline) in {
+            "11": ("claude", b"claude"), "12": ("codex", b"codex\0resume"), "13": ("node", b"node\0/usr/lib/node_modules/@google/gemini-cli/dist/index.js"),
+            "14": ("bash", b"bash"), "15": ("node", b"node\0server.js"),
+        }.items():
+            write(proc / pid / "comm", comm + "\n")
+            (proc / pid / "cmdline").write_bytes(cmdline)
+        ended = []
+
+        def end(pid, _signal):
+            ended.append(pid)
+            for name in ("comm", "cmdline"):
+                (proc / str(pid) / name).unlink()
+            (proc / str(pid)).rmdir()
+
+        real = Path
+        with mock.patch.object(account_wipe, "Path", side_effect=lambda first, *rest: real(proc if first == "/proc" else first, *rest)), \
+                mock.patch.object(account_wipe.os, "listdir", return_value=["11", "12", "13", "14", "15", "self"]), \
+                mock.patch.object(account_wipe.os, "kill", side_effect=end):
+            account_wipe.stop_sign_in_writers(self.work)
+        self.assertEqual(sorted(ended), [11, 12, 13])
+
     def test_an_opening_under_way_ends_before_the_services_stop(self):
         write(self.work / ".local" / "share" / "desktop-apps" / ("1" * 24) / "launch.lock", "")
         for holds, tries in ((2, 3), (10 ** 9, None)):  # finishes; never does
@@ -129,7 +188,7 @@ class AccountWipeTest(unittest.TestCase):
             with mock.patch.dict("sys.modules", {"fcntl": fake}), mock.patch.object(account_wipe, "OPENING_WAIT", 0.5), \
                     mock.patch.object(account_wipe.time, "sleep"), \
                     mock.patch.object(account_wipe, "stop_services", side_effect=lambda: calls.append("stop")), \
-                    mock.patch.object(account_wipe, "stop_claude"):
+                    mock.patch.object(account_wipe, "stop_sign_in_writers"):
                 self.assertEqual(account_wipe.wipe(self.work, self.browser)["status"], "ok")
             self.assertEqual(calls[-1], "stop")
             if tries is not None:

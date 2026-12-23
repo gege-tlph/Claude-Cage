@@ -31,6 +31,7 @@ type desktopAppReview struct {
 	// (settings, caches, its own browser) and its conversations and sign-in,
 	// relative to the home; 清除数据 removes them (desktopAppDataPaths).
 	// Records may be shared with the vendor's command-line tool.
+	// Their sign-ins are cleared with the account's (account_wipe.py PLACES).
 	data, records []string
 }
 

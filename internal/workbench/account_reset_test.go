@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -534,6 +535,25 @@ func TestAccountWipePythonScript(t *testing.T) {
 	}
 	if out, err := exec.Command(py, "-m", "unittest", "account_wipe_test.py").CombinedOutput(); err != nil {
 		t.Fatalf("account_wipe_test.py failed: %v\n%s", err, out)
+	}
+}
+
+// Whatever a reviewed application keeps its data and sign-in in, caches
+// aside, the clearing of all sign-ins looks at.
+func TestAccountWipeCoversTheReviewedApplications(t *testing.T) {
+	for plugin, review := range reviewedDesktopApps {
+		for _, path := range slices.Concat(review.data, review.records) {
+			if strings.HasPrefix(path, ".cache/") {
+				continue
+			}
+			covered := false
+			for place := path; place != "."; place = filepath.ToSlash(filepath.Dir(place)) {
+				covered = covered || strings.Contains(accountWipeScript, `("work", "`+place+`", `)
+			}
+			if !covered {
+				t.Errorf("%s: account_wipe.py does not look at ~/%s", plugin, path)
+			}
+		}
 	}
 }
 
