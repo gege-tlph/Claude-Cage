@@ -405,6 +405,17 @@ test("a press on the page outside the screen takes the picture; one on the scree
   t.stop();
 });
 
+test("a layer about to open on hover has the picture taken for under it", async () => {
+  let taken = 0;
+  const t = setup({ takeStill: async () => { taken++; return { bitmap: { id: taken, close() {} } }; } });
+  t.run(1000);
+  t.win.now = 2000; t.fire("cage-layer-soon", {});
+  await tick();
+  assert.equal(taken, 1);
+  assert.equal(t.painted.length, 1);
+  t.stop();
+});
+
 test("the picture in the canvas counts as fresh for two seconds after it was asked for", async () => {
   const t = setup({ takeStill: async () => ({ bitmap: { close() {} } }) });
   t.run(1000);

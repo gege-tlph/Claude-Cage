@@ -2268,6 +2268,8 @@
   "通知提示音": "Notification sound",
   "发送测试通知": "Send test notification",
   "Claude Code 等待确认": "Claude Code is waiting for confirmation",
+  "等待确认": "Waiting for confirmation",
+  "已完成回复": "Finished replying",
   "{0} · 点击前往终端处理": "{0} · click to go to the terminal",
   "终端有操作等待确认，点击返回终端": "A terminal is waiting for confirmation. Click to return to it",
   "Claude Code 已完成回复": "Claude Code finished replying",

@@ -5,7 +5,7 @@
 .client-toolbar .brand-logo { height:18px; width:18px; }
 .client-toolbar-hint, .local-background span { color:var(--muted); }
 .client-toolbar .ssh-fallback, .local-background button { margin-left:auto; }
-.client-shell:has(.ssh-navigation) .ssh-fallback { display:none; }
+.client-shell:has(.sidebar-docked .ssh-navigation) .ssh-fallback { display:none; }
 .local-background { background:var(--selected); min-height:38px; }
 .local-background span { margin-left:8px; }
 .local-background button { flex:none; }
@@ -19,7 +19,7 @@
 .client-loading { flex:1; display:flex; align-items:center; justify-content:center; gap:12px; color:var(--muted); }
 .client-error { display:flex; align-items:center; gap:12px; justify-content:space-between; margin:12px; }
 .client-stage > .ssh-sidebar { flex:0 0 var(--sidebar-width); min-width:0; }
-.sidebar-submenu .ssh-sidebar-body { flex:1; margin-inline:0; padding-inline:12px; }
+.sidebar-submenu .ssh-sidebar-body { flex:1; margin-inline:0; padding:0 12px 24px; mask-image:var(--sidebar-list-end); }
 /* Every button here is as wide as the sidebar's rows. */
 .ssh-sidebar-body > button, .ssh-local-action > button { width:100%; }
 .ssh-sidebar:focus { outline:none; }

@@ -392,6 +392,8 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     if (e?.target && screen.contains?.(e.target)) return;
     if (doc.visibilityState !== "hidden" && isShown()) ask();
   };
+  // A layer is about to open without a press (the sidebar on hover).
+  const soon = () => { if (doc.visibilityState !== "hidden" && isShown()) ask(); };
   // The shell dropped what it had shown, or can show a head it could not
   // before: the next report goes to it even when it is the last one sent.
   const again = () => { last = undefined; stale = true; wake(); };
@@ -405,7 +407,7 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
   const sizes = win.ResizeObserver ? new win.ResizeObserver(resized) : null;
   sizes?.observe(container);
   const listen = [[win, "resize", settling], [doc, "scroll", settling], [doc, "visibilitychange", settling],
-    [doc, "pointerdown", pressed], [win, "cage-gpu-heads-report", again],
+    [doc, "pointerdown", pressed], [win, "cage-gpu-heads-report", again], [win, "cage-layer-soon", soon],
     ...MOVES.map((type) => [doc, type, moves]), ...SETTLES.map((type) => [doc, type, settling])];
   for (const [target, type, f] of listen) target.addEventListener(type, f, { capture: true, passive: true });
   // A hidden page runs no animation frames: one asked for stays pending

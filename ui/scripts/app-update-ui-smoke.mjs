@@ -134,7 +134,7 @@ try {
   await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).waitFor();
   assert.equal(count("install"), 2);
   await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
-  assert.equal(await page.locator(".app-update-button").count(), 1, "collapsed sidebar keeps one progress indicator");
+  assert.equal(await page.locator(".app-update-button:visible").count(), 1, "collapsed sidebar keeps one progress indicator");
   await publish({ phase: "current", currentVersion: "0.1.3-alpha.2" });
   await page.locator(".app-update-button").waitFor({ state: "hidden" });
   assert.equal(await page.locator(".app-update-button").count(), 0, "a current version leaves no update affordance");

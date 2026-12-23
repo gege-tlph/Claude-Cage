@@ -23,6 +23,8 @@ export function IconHints() {
     function candidate(node) {
       const element = node instanceof Element ? node.closest('button, a[href], [role="button"], [role="img"][aria-label], svg[aria-label]') : null;
       if (!element || element.closest(".icon-hint")) return null;
+      // The sidebar itself shows there.
+      if (element.matches("[data-sidebar-peek]")) return null;
       const isImage = element.matches('[role="img"], svg');
       if (isImage && element.closest('button, a[href], [role="button"]')) return null;
       if (!isImage) {

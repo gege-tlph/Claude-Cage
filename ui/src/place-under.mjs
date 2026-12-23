@@ -22,6 +22,7 @@ export function anchoredLeft(button, width, viewportWidth, region = { left: 0, r
 export function regionOf(button, doc = globalThis.document) {
   const width = doc?.documentElement?.clientWidth || globalThis.innerWidth || 0;
   const sidebar = [...(doc?.querySelectorAll?.(".workspace-sidebar") || [])]
+    .filter((node) => !node.closest?.(".sidebar-peek"))
     .map((node) => node.getBoundingClientRect()).find((box) => box.width > 0);
   if (!sidebar) return { left: 0, right: width };
   const left = button.left ?? button.right;

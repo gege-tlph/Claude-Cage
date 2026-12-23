@@ -78,7 +78,7 @@ async function run(name, { fitted, clientContext }) {
     await moved(true);
     const collapse = () => page.evaluate(() => document.querySelector('.workspace-sidebar [aria-label="收起侧栏"]').click());
     await collapse();
-    await page.locator('.ssh-sidebar').waitFor({ state: 'detached' });
+    await page.locator('.ssh-sidebar').waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: '展开侧栏', exact: true }).first().click();
     await moved(true);
     await list.getByRole('button', { name: '返回', exact: true }).click();

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUpRight, LoaderCircle, RotateCw } from "lucide-react";
+import { Download, ArrowUpRight, LoaderCircle, RotateCw } from "lucide-react";
 import { api, native, nativeAvailable } from "./api";
 import { getClientContext } from "./client-context.mjs";
 import { Modal } from "./modal";
@@ -251,9 +251,9 @@ export function AppUpdateButton({ updates }) {
             <circle className="app-update-ring-value" cx="10" cy="10" r="7"
               strokeDasharray={circumference} strokeDashoffset={circumference * (1 - (downloading && percent !== null ? Math.max(percent, 2) / 100 : 0.25))} />
           </svg>
-        ) : failed ? <RotateCw size={13} strokeWidth={2.4} aria-hidden="true" />
-          : manual ? <ArrowUpRight size={14} strokeWidth={2.4} aria-hidden="true" />
-          : <ArrowDown size={14} strokeWidth={2.4} aria-hidden="true" />}
+        ) : failed ? <RotateCw size={16} strokeWidth={2} aria-hidden="true" />
+          : manual ? <ArrowUpRight size={16} strokeWidth={2} aria-hidden="true" />
+          : <Download size={16} strokeWidth={2} aria-hidden="true" />}
       </button>}
       {(failure || startupFailure) && (updateFailure(failure || startupFailure, "failed")
         ? <div className="app-update-error card"><FailureCard compact failure={{ ...updateFailure(failure || startupFailure, "failed"), tools: [] }} /></div>
