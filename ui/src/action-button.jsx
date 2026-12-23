@@ -44,6 +44,9 @@ export function useAction(action) {
 // comes back. The width follows the text. Busy buttons keep their colour.
 // With icon (a tool button), the icon shows at rest and turns into the
 // spinner while the action runs.
+// 失败 takes the next click at once, and so does 完成, except with once: an
+// action that is over with its success (a form's save, whose dialog then
+// closes) is not sent a second time.
 export function ActionButton({
   phase = "idle",
   icon,
@@ -53,6 +56,7 @@ export function ActionButton({
   failLabel,
   className = "",
   disabled,
+  once = false,
   onClick,
   ...rest
 }) {
@@ -99,10 +103,11 @@ export function ActionButton({
     const timer = setTimeout(() => { el.style.width = ""; }, 240);
     return () => clearTimeout(timer);
   }, [text, withIcon]);
-  const working = phase !== "idle";
+  const held = phase === "busy" || (phase === "done" && (once || rest.type === "submit"));
   // While it works the button stays focusable (aria-disabled, not disabled):
   // a disabled button drops the keyboard focus to the page. Clicks, and a
-  // form's submit, are held back instead.
+  // form's submit, are held back instead. aria-busy goes on until the result
+  // has shown, as it keeps the button's colour (status-motion.css).
   const hold = (event) => event.preventDefault();
   return (
     <button
@@ -110,10 +115,10 @@ export function ActionButton({
       type="button"
       {...rest}
       className={["action-button", className, withIcon && "has-icon"].filter(Boolean).join(" ")}
-      aria-busy={working || undefined}
-      aria-disabled={working && !disabled ? true : undefined}
+      aria-busy={phase !== "idle" || undefined}
+      aria-disabled={held && !disabled ? true : undefined}
       disabled={disabled}
-      onClick={working ? hold : onClick}
+      onClick={held ? hold : onClick}
     >
       <span className="action-button-slot">
         {icon && <span className={`action-button-icon${phase === "idle" ? "" : " is-hidden"}`} aria-hidden="true">{icon}</span>}
