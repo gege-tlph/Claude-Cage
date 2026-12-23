@@ -8,8 +8,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 const (
@@ -200,5 +204,473 @@ func TestSessionRecordsGoAfterAReadingUnderWay(t *testing.T) {
 	}
 	if list, err := s.mobileCLI.summaries(s.profile, map[string]bool{workspace: true}, false); err != nil || len(list) != 0 {
 		t.Fatalf("sessions after the removal: %+v %v", list, err)
+	}
+}
+
+// markedArchiveForTest is a server whose account was reset without the
+// recovery key while the old environment limaRestoreForTest archives was kept
+// on this computer, and whose current environment has been cleared since.
+func markedArchiveForTest(t *testing.T) (*Server, map[string]string, string) {
+	t.Helper()
+	s, _ := accountResetServer(t)
+	places, id := limaRestoreForTest(t, s)
+	s.accountWipeGuest = func(context.Context) error { return nil }
+	if key, err := s.resetWithoutKey(context.Background(), "another-test-password"); err != nil || key == "" {
+		t.Fatal("reset:", err)
+	}
+	if s.loadAccountWipe() != nil {
+		t.Fatalf("clearing still on record: %+v", s.loadAccountWipe())
+	}
+	return s, places, id
+}
+
+func guestWipeOwedForTest(t *testing.T, s *Server) bool {
+	t.Helper()
+	wipe, err := s.pendingGuestWipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wipe != nil
+}
+
+// Both a reset without the key and a deletion of the account mark the old
+// environments kept then, manifests of earlier versions included; one
+// archived afterwards is not marked.
+func TestResetAndDeletionMarkTheOldEnvironments(t *testing.T) {
+	for name, change := range map[string]func(*Server) error{
+		"reset": func(s *Server) error {
+			_, err := s.resetWithoutKey(context.Background(), "another-test-password")
+			return err
+		},
+		"deletion": func(s *Server) error { return s.deleteAccount(context.Background(), accountWipeAccount) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := accountResetServer(t)
+			s.accountWipeGuest = func(context.Context) error { return nil }
+			writeStagingArchive(t, s, deviceResetArchive{ID: keptArchiveForTest, State: archiveReady, CreatedAt: 1, HasInstance: true}, "lima-instance")
+			// A rebuild stopped between archiving its container and naming it:
+			// startup makes this one ready later.
+			engine := &fakeArchivedContainers{present: map[string]bool{containerArchiveForTest: true}}
+			writeStagingArchive(t, s, deviceResetArchive{ID: containerArchiveForTest})
+			if err := change(s); err != nil {
+				t.Fatal(err)
+			}
+			if s.loadAccountWipe() != nil {
+				t.Fatalf("clearing still on record: %+v", s.loadAccountWipe())
+			}
+			containerProfileForTest(t, s, engine)
+			s.recoverDeviceResetArchives()
+			writeStagingArchive(t, s, deviceResetArchive{ID: "aaaabbbbccccdddd", State: archiveReady, CreatedAt: 2, HasInstance: true}, "lima-instance")
+			archives := archivesByID(s)
+			if len(archives) != 3 || !archives[keptArchiveForTest].ClearSignIns || !archives[containerArchiveForTest].ClearSignIns || archives["aaaabbbbccccdddd"].ClearSignIns {
+				t.Fatalf("archives: %+v", archives)
+			}
+			if kept := archives[keptArchiveForTest]; kept.State != archiveReady || !kept.HasInstance || kept.CreatedAt != 1 {
+				t.Fatalf("marking changed the archive: %+v", kept)
+			}
+		})
+	}
+}
+
+// A marked old environment starts with the clearing on record, which the
+// start then runs. Going back to the environment it replaced clears nothing
+// there: its sign-ins are the new owner's.
+func TestRestoredOldEnvironmentClearsItsSignInsFirst(t *testing.T) {
+	s, places, id := markedArchiveForTest(t)
+	owed := []bool{}
+	s.deviceReset.startEnv = func(bool) error {
+		if got := limaPieceContent("lima-instance", places["lima-instance"]); got == "" {
+			t.Error("started without a disk")
+		}
+		owed = append(owed, guestWipeOwedForTest(t, s))
+		return errors.New("start failed before the clearing")
+	}
+	if err := s.restoreDeviceArchive(id); err == nil {
+		t.Fatal("start failure lost")
+	}
+	replaced := s.listDeviceResetArchives()
+	if len(replaced) != 1 || replaced[0].ClearSignIns {
+		t.Fatalf("replaced environment: %+v", replaced)
+	}
+	// Back to the new owner's environment, then to the old one again, which
+	// has not been cleared yet.
+	if err := s.restoreDeviceArchive(replaced[0].ID); err == nil {
+		t.Fatal("start failure lost")
+	}
+	old := s.listDeviceResetArchives()
+	if len(old) != 1 || !old[0].ClearSignIns {
+		t.Fatalf("old environment archived before its clearing: %+v", old)
+	}
+	if err := s.restoreDeviceArchive(old[0].ID); err == nil {
+		t.Fatal("start failure lost")
+	}
+	if !slices.Equal(owed, []bool{true, false, true}) {
+		t.Fatalf("clearing owed at the starts: %v", owed)
+	}
+	cleared := 0
+	s.accountWipeGuest = func(context.Context) error { cleared++; return nil }
+	if err := s.runPendingGuestWipe(browserAnswers); err != nil || cleared != 1 {
+		t.Fatal("clearing at the start:", err, cleared)
+	}
+	if s.loadAccountWipe() != nil {
+		t.Fatal("clearing record kept")
+	}
+	// Cleared now: archived again, it owes nothing.
+	replaced = s.listDeviceResetArchives()
+	s.deviceReset.startEnv = func(bool) error { return nil }
+	if err := s.restoreDeviceArchive(replaced[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if old = s.listDeviceResetArchives(); len(old) != 1 || old[0].ClearSignIns || guestWipeOwedForTest(t, s) {
+		t.Fatalf("a cleared environment still owes a clearing: %+v", old)
+	}
+}
+
+// A restore cut short leaves the clearing with the environment that has the
+// old sign-ins, and not with the one that came back.
+func TestInterruptedRestoreKeepsTheClearingWithItsEnvironment(t *testing.T) {
+	for at, want := range map[string]struct {
+		disk string
+		owed bool
+	}{
+		"current:lima-base":          {"new", false},
+		"current:guest-profile.json": {"new", false},
+		"archive:lima-instance":      {"old", true},
+		"archive:guest-profile.json": {"old", true},
+	} {
+		t.Run(at, func(t *testing.T) {
+			s, places, id := markedArchiveForTest(t)
+			stopRestoreAfter(t, s, id, at)
+			s.recoverDeviceResetArchives()
+			if got := limaPieceContent("lima-instance", places["lima-instance"]); got != want.disk {
+				t.Fatalf("disk in place: %q", got)
+			}
+			if got := guestWipeOwedForTest(t, s); got != want.owed {
+				t.Fatalf("clearing owed: %v", got)
+			}
+			archive, kept := archivesByID(s)[id]
+			if want.disk == "new" && !archive.ClearSignIns || kept && want.disk == "old" && archive.HasInstance {
+				t.Fatalf("archive after startup: %+v", archive)
+			}
+		})
+	}
+}
+
+// The clearing on record but nothing moved yet, as Cage lite closed right
+// there would leave it: the environment that comes back owes nothing.
+func TestRestoreStoppedAfterRecordingTheClearingDropsIt(t *testing.T) {
+	s, places, id := markedArchiveForTest(t)
+	stopRestoreAfter(t, s, id, "current:guest-profile.json")
+	if err := s.setGuestWipe(true); err != nil {
+		t.Fatal(err)
+	}
+	s.recoverDeviceResetArchives()
+	if got := limaPieceContent("lima-instance", places["lima-instance"]); got != "new" || guestWipeOwedForTest(t, s) {
+		t.Fatalf("disk %q, clearing owed %v", got, guestWipeOwedForTest(t, s))
+	}
+}
+
+// A failed restore puts the current environment back without a clearing, and
+// one that cannot record the clearing does not bring the old one back.
+func TestFailedRestoreOfAMarkedArchive(t *testing.T) {
+	s, places, id := markedArchiveForTest(t)
+	archiveDir := filepath.Join(s.deviceResetArchivesRoot(), id)
+	started := false
+	s.deviceReset.startEnv = func(bool) error { started = true; return nil }
+	check := func(when string, err error) {
+		t.Helper()
+		if err == nil || started {
+			t.Fatalf("%s: restored (%v)", when, err)
+		}
+		for name, place := range places {
+			if got := limaPieceContent(name, place); got != "new" {
+				t.Fatalf("%s: %s is %q", when, name, got)
+			}
+		}
+		archives := archivesByID(s)
+		if len(archives) != 1 || archives[id].State != archiveReady || !archives[id].ClearSignIns {
+			t.Fatalf("%s: archives %+v", when, archives)
+		}
+	}
+	previous := renameForDeviceReset
+	t.Cleanup(func() { renameForDeviceReset = previous })
+	renameForDeviceReset = func(src, dst string) error {
+		if src == filepath.Join(archiveDir, "lima-base") {
+			return errors.New("rename refused")
+		}
+		return previous(src, dst)
+	}
+	err := s.restoreDeviceArchive(id)
+	renameForDeviceReset = previous
+	check("move refused", err)
+	if guestWipeOwedForTest(t, s) {
+		t.Fatal("the environment put back is to be cleared")
+	}
+
+	// A folder in the record's place: it can be neither read nor written.
+	if err := os.MkdirAll(filepath.Join(s.accountWipePath(), "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err = s.restoreDeviceArchive(id)
+	failure, ok := usererror.AsFailure(err)
+	if !ok || !strings.Contains(failure.Reason, "无法记录待清除的登录") {
+		t.Fatalf("failure: %v", err)
+	}
+	check("record refused", err)
+}
+
+// blockManifestForTest makes the archive's manifest unwritable by putting it
+// out of reach, and returns what undoes that.
+func blockManifestForTest(t *testing.T, s *Server, id string) func() {
+	t.Helper()
+	path := filepath.Join(s.deviceResetArchivesRoot(), id, "manifest.json")
+	aside := path + ".aside"
+	if err := os.Rename(path, aside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := errors.Join(os.RemoveAll(path), os.Rename(aside, path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// An archive that cannot be marked neither fails the reset nor is forgotten:
+// the record stays and marks it at the next start, and a restore meanwhile
+// clears the sign-ins without the mark.
+func TestArchiveThatCannotBeMarkedStaysOnRecord(t *testing.T) {
+	for _, restart := range []bool{true, false} {
+		s, _ := accountResetServer(t)
+		_, id := limaRestoreForTest(t, s)
+		other := "bbbbccccddddeeee"
+		writeStagingArchive(t, s, deviceResetArchive{ID: other, State: archiveReady, CreatedAt: 1, HasInstance: true}, "lima-instance")
+		s.accountWipeGuest = func(context.Context) error { return nil }
+		unblock := blockManifestForTest(t, s, other)
+		key, err := s.resetWithoutKey(context.Background(), "another-test-password")
+		if err != nil || len(key) != 71 {
+			t.Fatalf("the reset did not answer with its recovery key: %q %v", key, err)
+		}
+		wipe := s.loadAccountWipe()
+		if wipe == nil || wipe.ArchivesDone || wipe.Guest || !wipe.HostDone {
+			t.Fatalf("record: %+v", wipe)
+		}
+		if guestWipeOwedForTest(t, s) {
+			t.Fatal("the cleared environment stays closed for the archive's sake")
+		}
+		if restart {
+			unblock()
+			s.resumeAccountWipe()
+			if s.loadAccountWipe() != nil || !archivesByID(s)[other].ClearSignIns {
+				t.Fatalf("after a restart: %+v, %+v", s.loadAccountWipe(), archivesByID(s))
+			}
+			continue
+		}
+		// The archive to restore is the one that has no mark.
+		path := filepath.Join(s.deviceResetArchivesRoot(), id, "manifest.json")
+		manifest := archivesByID(s)[id]
+		if !manifest.ClearSignIns {
+			t.Fatal("one unwritable archive kept the others from being marked")
+		}
+		manifest.ClearSignIns = false
+		if err := writePrivate(path, manifest); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.restoreDeviceArchive(id); err != nil {
+			t.Fatal(err)
+		}
+		if !guestWipeOwedForTest(t, s) {
+			t.Fatal("an unmarked archive was restored without the clearing")
+		}
+	}
+}
+
+// A clearing from an earlier version marks the archives too.
+func TestClearingRecordedByAnEarlierVersionMarksArchives(t *testing.T) {
+	s, _ := accountResetServer(t)
+	writeStagingArchive(t, s, deviceResetArchive{ID: keptArchiveForTest, State: archiveReady, CreatedAt: 1, HasInstance: true}, "lima-instance")
+	writeFileForTest(t, s.accountWipePath(), `{"for":"","scope":"reset","host_done":true,"guest":true,"created":1}`)
+	s.resumeAccountWipe()
+	if wipe := s.loadAccountWipe(); wipe == nil || !wipe.Guest || !wipe.ArchivesDone || !archivesByID(s)[keptArchiveForTest].ClearSignIns {
+		t.Fatalf("record %+v, archives %+v", wipe, archivesByID(s))
+	}
+}
+
+// A device reset while the current environment still has sign-ins to clear
+// archives it with the mark; a rollback puts the clearing back on record even
+// though the new environment's start had closed it.
+func TestRebuildCarriesAnOutstandingClearing(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fail    bool
+		blocked bool
+	}{{name: "done"}, {name: "rolled back", fail: true}, {name: "rolled back without the record", fail: true, blocked: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testServer(t)
+			_, instDir, _ := seedFakeLimaEnvironment(t, s.profile, "OLD-BOX1")
+			oweGuestWipe(t, s)
+			s.accountWipeGuest = func(context.Context) error { return nil }
+			s.deviceReset.stopEnv = func(context.Context) error { return nil }
+			s.deviceReset.startEnv = func(bool) error {
+				if err := errors.Join(os.MkdirAll(instDir, 0o700), os.WriteFile(filepath.Join(instDir, "marker.txt"), []byte("new-disk"), 0o600)); err != nil {
+					return err
+				}
+				if err := s.runPendingGuestWipe(browserAnswers); err != nil || s.loadAccountWipe() != nil {
+					t.Errorf("clearing in the new environment: %v", err)
+				}
+				if tc.blocked {
+					if err := os.MkdirAll(filepath.Join(s.accountWipePath(), "x"), 0o700); err != nil {
+						t.Error(err)
+					}
+				}
+				if tc.fail {
+					return errors.New("validation failed")
+				}
+				return nil
+			}
+			err := s.executeRebuildDeviceReset(guestprofile.Options{}, false)
+			if (err != nil) != tc.fail {
+				t.Fatal(err)
+			}
+			disk, _ := os.ReadFile(filepath.Join(instDir, "marker.txt"))
+			archives := s.listDeviceResetArchives()
+			switch {
+			case tc.blocked:
+				// The old disk does not come back without the record.
+				if string(disk) != "new-disk" || len(archives) != 1 || !archives[0].ClearSignIns || !archives[0].HasInstance || !strings.Contains(err.Error(), archives[0].ID) {
+					t.Fatalf("disk %q, archives %+v, %v", disk, archives, err)
+				}
+			case tc.fail:
+				if string(disk) == "new-disk" || len(archives) != 0 || !guestWipeOwedForTest(t, s) {
+					t.Fatalf("disk %q, archives %+v, clearing owed %v", disk, archives, guestWipeOwedForTest(t, s))
+				}
+			default:
+				if len(archives) != 1 || !archives[0].ClearSignIns || guestWipeOwedForTest(t, s) {
+					t.Fatalf("archives %+v, clearing owed %v", archives, guestWipeOwedForTest(t, s))
+				}
+			}
+		})
+	}
+}
+
+// Containers: the clearing goes with the container that has the sign-ins,
+// through a restore, a failed one and one cut short.
+func TestContainerRestoreCarriesTheClearing(t *testing.T) {
+	setup := func(t *testing.T) (*Server, *fakeArchivedContainers) {
+		s := testServer(t)
+		engine := &fakeArchivedContainers{present: map[string]bool{containerArchiveForTest: true}, current: true}
+		containerProfileForTest(t, s, engine)
+		s.deviceReset.stopEnv = func(context.Context) error { return nil }
+		s.deviceReset.startEnv = func(bool) error { return nil }
+		writeCurrentProfileForTest(t, s, "new")
+		writeStagingArchive(t, s, deviceResetArchive{ID: containerArchiveForTest, State: archiveReady, CreatedAt: 1, RuntimeKind: "container",
+			HasGuestProfile: true, ContainerArchiveID: containerArchiveForTest, ClearSignIns: true}, "guest-profile.json")
+		return s, engine
+	}
+	t.Run("restored and back", func(t *testing.T) {
+		s, _ := setup(t)
+		if err := s.restoreDeviceArchive(containerArchiveForTest); err != nil || !guestWipeOwedForTest(t, s) {
+			t.Fatalf("restore: %v, clearing owed %v", err, guestWipeOwedForTest(t, s))
+		}
+		replaced := s.listDeviceResetArchives()
+		if len(replaced) != 1 || replaced[0].ClearSignIns {
+			t.Fatalf("replaced container: %+v", replaced)
+		}
+		if err := s.restoreDeviceArchive(replaced[0].ID); err != nil || guestWipeOwedForTest(t, s) {
+			t.Fatalf("back: %v, clearing owed %v", err, guestWipeOwedForTest(t, s))
+		}
+		if old := s.listDeviceResetArchives(); len(old) != 1 || !old[0].ClearSignIns || old[0].ContainerArchiveID != old[0].ID {
+			t.Fatalf("old container: %+v", old)
+		}
+	})
+	t.Run("restore refused", func(t *testing.T) {
+		s, engine := setup(t)
+		s.deviceReset.archivedContainers = func() (archivedContainers, error) {
+			return &refusedRestoreContainers{fakeArchivedContainers: engine, id: containerArchiveForTest}, nil
+		}
+		if err := s.restoreDeviceArchive(containerArchiveForTest); err == nil {
+			t.Fatal("restore succeeded")
+		}
+		archives := s.listDeviceResetArchives()
+		if !engine.current || guestWipeOwedForTest(t, s) || len(archives) != 1 || !archives[0].ClearSignIns {
+			t.Fatalf("engine %+v, clearing owed %v, archives %+v", engine, guestWipeOwedForTest(t, s), archives)
+		}
+	})
+	t.Run("stopped after the current one was archived", func(t *testing.T) {
+		s, engine := setup(t)
+		oweGuestWipe(t, s)
+		engine.afterRestore = runtime.Goexit
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = s.restoreDeviceArchive(containerArchiveForTest)
+		}()
+		<-done
+		engine.afterRestore = nil
+		s.recoverDeviceResetArchives()
+		if !guestWipeOwedForTest(t, s) {
+			t.Fatal("the restored container's clearing is not on record")
+		}
+		for id, archive := range archivesByID(s) {
+			if !archive.ClearSignIns {
+				t.Fatalf("archive %s lost the mark: %+v", id, archive)
+			}
+		}
+	})
+	t.Run("rolled back rebuild", func(t *testing.T) {
+		s := testServer(t)
+		env := &maintenanceTestContainer{active: "old data"}
+		oweGuestWipe(t, s)
+		s.accountWipeGuest = func(context.Context) error { return nil }
+		manifest := deviceResetArchive{ID: containerArchiveForTest, State: archiveStaging, RuntimeKind: "container", ClearSignIns: true}
+		dir := writeStagingArchive(t, s, manifest)
+		s.deviceReset.stopEnv = func(context.Context) error { return nil }
+		s.deviceReset.startEnv = func(bool) error {
+			return errors.Join(s.runPendingGuestWipe(browserAnswers), errors.New("validation failed"))
+		}
+		if err := s.executeContainerRebuild(context.Background(), env, &guestprofile.Profile{}, deviceResetSummary{}, dir, manifest, false); err == nil {
+			t.Fatal("reported success")
+		}
+		if env.active != "old data" || !guestWipeOwedForTest(t, s) || pathExists(dir) {
+			t.Fatalf("containers %+v, clearing owed %v", env, guestWipeOwedForTest(t, s))
+		}
+	})
+}
+
+// refusedRestoreContainers refuses to rename one archived container back.
+type refusedRestoreContainers struct {
+	*fakeArchivedContainers
+	id string
+}
+
+func (f *refusedRestoreContainers) RestoreArchive(ctx context.Context, id string) error {
+	if id == f.id {
+		return errors.New("engine refused the rename")
+	}
+	return f.fakeArchivedContainers.RestoreArchive(ctx, id)
+}
+
+// Old environments on a disk that is not connected are not taken for none.
+func TestArchivesOnAMissingDiskStayOnRecord(t *testing.T) {
+	s, _ := accountResetServer(t)
+	s.accountWipeGuest = func(context.Context) error { return nil }
+	target := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(s.profile, "state")); err != nil {
+		t.Fatal(err)
+	}
+	linkFolderForTest(t, target, filepath.Join(s.profile, "state"))
+	if err := os.RemoveAll(target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.resetWithoutKey(context.Background(), "another-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	if wipe := s.loadAccountWipe(); wipe == nil || wipe.ArchivesDone {
+		t.Fatalf("record: %+v", wipe)
 	}
 }

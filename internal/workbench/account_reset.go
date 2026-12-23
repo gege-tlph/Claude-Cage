@@ -42,6 +42,11 @@ import (
 // for its next start, before the network opens and anything there can use
 // those sign-ins. Until then the network does not open (runSafetyCheck), and
 // an open one closes (holdNetworkForGuestWipe, monitorSafety).
+//
+// An old environment a device reset kept on this computer (its archive) holds
+// the sign-ins of its time and cannot be cleared where it is: its archive is
+// marked (markDeviceArchives), and restoring it records the clearing for the
+// environment again before that starts.
 
 //go:embed account_wipe.py
 var accountWipeScript string
@@ -68,6 +73,9 @@ type accountWipe struct {
 	Trusted  []string `json:"trusted,omitempty"`
 	HostDone bool     `json:"host_done,omitempty"`
 	Guest    bool     `json:"guest"`
+	// ArchivesDone: every old environment kept then is marked. Missing in
+	// records of earlier versions, which marked none.
+	ArchivesDone bool `json:"archives_done,omitempty"`
 	// DataDone: scope all, the environment and this computer's data are gone.
 	DataDone bool  `json:"data_done,omitempty"`
 	Created  int64 `json:"created"`
@@ -246,7 +254,7 @@ func (s *Server) readAccountWipe() (*accountWipe, error) {
 }
 
 func (s *Server) saveAccountWipe(wipe *accountWipe) error {
-	if wipe.HostDone && !wipe.Guest && (wipe.Scope != accountWipeAll || wipe.DataDone) {
+	if wipe.HostDone && !wipe.Guest && wipe.ArchivesDone && (wipe.Scope != accountWipeAll || wipe.DataDone) {
 		if err := os.Remove(s.accountWipePath()); err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -291,6 +299,7 @@ func (s *Server) resumeAccountWipe() {
 			wipe.HostDone = true
 		}
 	}
+	s.markArchivesFor(wipe)
 	_ = s.saveAccountWipe(wipe)
 }
 
@@ -307,6 +316,71 @@ func (s *Server) resumeAccountDataRemoval() {
 			diagnostics.Log("error", "account", "removing all data again: "+err.Error())
 		}
 	}()
+}
+
+// markArchivesFor marks the old environments a recorded clearing has not
+// marked yet. One it cannot mark keeps the record, which tries again at the
+// next start of the backend and at the next restore; until then every restore
+// clears the sign-ins (archivesUnmarked). An environment archived meanwhile
+// is marked too, which clears its sign-ins if it is restored.
+func (s *Server) markArchivesFor(wipe *accountWipe) {
+	if wipe.ArchivesDone {
+		return
+	}
+	if err := s.markDeviceArchives(); err != nil {
+		diagnostics.Log("error", "account", "marking old environments to clear their sign-ins: "+diagnostics.Redact(err.Error()))
+		return
+	}
+	wipe.ArchivesDone = true
+}
+
+// archivesUnmarked reports whether a reset or a deletion still has old
+// environments to mark, after trying once more: an archive without the mark
+// then says nothing about its sign-ins.
+func (s *Server) archivesUnmarked() bool {
+	wipe, err := s.readAccountWipe()
+	if err != nil {
+		return true
+	}
+	if !s.accountWipeCurrent(wipe) || wipe.ArchivesDone {
+		return false
+	}
+	s.markArchivesFor(wipe)
+	if !wipe.ArchivesDone {
+		return true
+	}
+	if err := s.saveAccountWipe(wipe); err != nil {
+		diagnostics.Log("warn", "account", "recording that old environments are marked: "+diagnostics.Redact(err.Error()))
+	}
+	return false
+}
+
+// guestWipeOwed: the environment in place still has sign-ins to clear, or
+// that cannot be told.
+func (s *Server) guestWipeOwed() bool {
+	wipe, err := s.pendingGuestWipe()
+	return wipe != nil || err != nil
+}
+
+// setGuestWipe records whether the environment being put in place has
+// sign-ins to clear. The caller holds s.op with the environment stopped.
+func (s *Server) setGuestWipe(owed bool) error {
+	wipe, err := s.readAccountWipe()
+	if err != nil {
+		return err
+	}
+	if !s.accountWipeCurrent(wipe) {
+		if !owed {
+			return nil
+		}
+		wipe = &accountWipe{Scope: accountWipeReset, HostDone: true, ArchivesDone: true, Created: time.Now().Unix()}
+	}
+	// With archives left unmarked, one without the mark may still owe it.
+	if wipe.Guest == owed || !owed && !wipe.ArchivesDone {
+		return nil
+	}
+	wipe.Guest = owed
+	return s.saveAccountWipe(wipe)
 }
 
 // clearAccountHost clears the sign-ins this computer keeps.
@@ -410,6 +484,7 @@ func (s *Server) finishAccountWipe(ctx context.Context, wipe *accountWipe) error
 			wipe.HostDone = true
 		}
 	}
+	s.markArchivesFor(wipe)
 	if wipe.Guest {
 		if err := s.wipeGuestSignIns(ctx); err == nil {
 			wipe.Guest = false
@@ -520,6 +595,7 @@ func (s *Server) clearPendingGuestWipe(attach func() error) error {
 		return &guestWipeError{reason: "原因是重置密码或删除账户后，环境内的登录尚未清除（" + diagnostics.Redact(err.Error()) + "），外网保持关闭", err: err}
 	}
 	wipe.Guest = false
+	s.markArchivesFor(wipe)
 	if err := s.saveAccountWipe(wipe); err != nil {
 		return &guestWipeError{reason: "原因是环境内的登录已清除，但记录未能更新（" + diagnostics.Redact(err.Error()) + "），外网保持关闭", record: true, err: err}
 	}
@@ -737,6 +813,7 @@ func (s *Server) removeAccountData() error {
 	if err := errors.Join(failures...); err != nil {
 		return usererror.Fail("删除全部数据", "原因是部分数据未能删除（"+diagnostics.Redact(err.Error())+"）", "重新打开 Cage lite 后再删除一次", err)
 	}
-	wipe.DataDone = true
+	// The old environments went with the rest: none is left to mark.
+	wipe.DataDone, wipe.ArchivesDone = true, true
 	return s.saveAccountWipe(wipe)
 }

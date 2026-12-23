@@ -6,6 +6,8 @@ keyrings sealed with the old account key (plugin desktop applications' too),
 the browser's site cookies and saved logins, the account browsers' login
 jars, and the Tailscale node's sign-in. Kept: conversation history,
 bookmarks and history, settings, the projects, the environment itself.
+The same goes for the data a quick device reset set aside: a recovery batch
+keeps everything but the sign-ins and can still be restored.
 
 Only main() names the real homes. Nothing follows a symbolic link, and every
 path stays inside the home it belongs to. Prints one JSON line.
@@ -13,6 +15,7 @@ path stays inside the home it belongs to. Prints one JSON line.
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import stat
@@ -36,6 +39,8 @@ NETWORK_SIGN_IN = {"Cookies", "Cookies-journal", "Trust Tokens", "Trust Tokens-j
 PROFILE_DEPTH = 5
 # How long an opening of a plugin desktop application may take to finish.
 OPENING_WAIT = 20
+# A recovery batch in ~/.device-reset-recovery (device_reset.py).
+BATCH_RE = re.compile(r"^[0-9a-f]{32}\Z")
 CLAUDE_CONFIG_KEYS = ("oauthAccount", "primaryApiKey")
 
 
@@ -106,26 +111,18 @@ def clear_profiles(root: Path, base: Path, removed: list):
             remove(folder / "Network" / name, base, removed)
 
 
-def clear_claude_code(home: Path, removed: list):
-    roots = [home / ".claude", home / ".claude-accounts",
-             home / ".local" / "share" / "workbench" / "claude-accounts",
-             home / ".local" / "share" / "cage" / "claude-accounts",
-             home / ".local" / "share" / "desktop-profiles"]
-    configs = [home / ".claude.json"]
-    for root in roots:
-        if not root.is_dir() or not inside(root, home):
-            continue
-        for folder in walk_dirs(root, 3):
-            remove(folder / ".credentials.json", home, removed)
-            configs.append(folder / ".claude.json")
-    for config in configs:
-        strip_claude_config(config, home, removed)
+def clear_claude_folder(root: Path, base: Path, removed: list):
+    if not root.is_dir() or not inside(root, base):
+        return
+    for folder in list(walk_dirs(root, 3)):
+        remove(folder / ".credentials.json", base, removed)
+        strip_claude_config(folder / ".claude.json", base, removed)
 
 
-def strip_claude_config(path: Path, home: Path, removed: list):
+def strip_claude_config(path: Path, base: Path, removed: list):
     """The signed-in account in a Claude Code config file; the rest stays
     (its projects, trust and settings)."""
-    if not inside(path, home) or not path.is_file():
+    if not inside(path, base) or not path.is_file():
         return
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -145,41 +142,87 @@ def strip_claude_config(path: Path, home: Path, removed: list):
     removed.append(str(path) + "#account")
 
 
-def clear_desktop(home: Path, removed: list):
-    # The keyrings are sealed with the old account key: the new one cannot
-    # open them, and the Desktop would not start with them in place.
-    remove(home / ".local" / "share" / "keyrings", home, removed)
-    clear_profiles(home / ".config" / "Claude", home, removed)
-    profiles = home / ".local" / "share" / "desktop-profiles"
-    if profiles.is_dir() and inside(profiles, home):
+def clear_desktop_profiles(profiles: Path, base: Path, removed: list):
+    if profiles.is_dir() and inside(profiles, base):
         for entry in sorted(profiles.iterdir()):
             if entry.is_dir() and not entry.is_symlink():
-                remove(entry / "home" / ".local" / "share" / "keyrings", home, removed)
-                clear_profiles(entry / "data", home, removed)
-                clear_profiles(entry / "home" / ".config", home, removed)
+                remove(entry / "home" / ".local" / "share" / "keyrings", base, removed)
+                clear_profiles(entry / "data", base, removed)
+                clear_profiles(entry / "home" / ".config", base, removed)
 
 
-def clear_desktop_apps(home: Path, removed: list):
+def clear_desktop_apps(apps: Path, base: Path, removed: list):
     """A plugin desktop application keeps its own keyring, sealed with the
     old account key as well: it would not start with it in place. What else
     the application keeps stays."""
-    apps = home / ".local" / "share" / "desktop-apps"
-    if apps.is_dir() and inside(apps, home):
+    if apps.is_dir() and inside(apps, base):
         for entry in sorted(apps.iterdir()):
             if entry.is_dir() and not entry.is_symlink():
-                remove(entry / "keyring", home, removed)
+                remove(entry / "keyring", base, removed)
 
 
-def clear_browser(browser_home: Path, removed: list):
-    clear_profiles(browser_home / "profile", browser_home, removed)
+# Where sign-ins are: the home, the place in it, the name the place has in a
+# recovery batch ("" for one a device reset leaves alone) and what clears it,
+# there or in the batch.
+PLACES = (
+    ("work", ".claude", "claude_code/0", (clear_claude_folder,)),
+    ("work", ".claude.json", "claude_code/1", (strip_claude_config,)),
+    ("work", ".claude-accounts", "claude_code/2", (clear_claude_folder,)),
+    ("work", ".local/share/workbench/claude-accounts", "claude_code/3", (clear_claude_folder,)),
+    ("work", ".local/share/cage/claude-accounts", "claude_code/4", (clear_claude_folder,)),
+    ("work", ".config/Claude", "claude_desktop/0", (clear_profiles,)),
+    ("work", ".local/share/desktop-profiles", "claude_desktop/3", (clear_claude_folder, clear_desktop_profiles)),
+    # The keyrings are sealed with the old account key: the new one cannot
+    # open them, and the Desktop would not start with them in place.
+    ("work", ".local/share/keyrings", "claude_desktop/4", (remove,)),
+    ("work", ".local/share/desktop-apps", "", (clear_desktop_apps,)),
+    ("work", ".config/tailnet/tailscaled.state", "", (remove,)),
+    ("work", ".config/cage-tailnet/tailscaled.state", "", (remove,)),
+    ("browser", "profile", "browser_profile/0", (clear_profiles,)),
     # Account sign-in jars and phone browsers hold sign-ins only.
-    remove(browser_home / "LoginProfiles", browser_home, removed)
-    remove(browser_home / "phone-profiles", browser_home, removed)
+    ("browser", "LoginProfiles", "browser_profile/1", (remove,)),
+    ("browser", "phone-profiles", "browser_profile/2", (remove,)),
+)
 
 
-def clear_tailnet(home: Path, removed: list):
-    for folder in ("tailnet", "cage-tailnet"):
-        remove(home / ".config" / folder / "tailscaled.state", home, removed)
+def batch_places(batch: Path, homes: dict):
+    """The home and place each part of a recovery batch came from, by its
+    name there; empty without a readable manifest."""
+    manifest = batch / "manifest.json"
+    places = {}
+    try:
+        if not inside(manifest, batch) or not manifest.is_file():
+            return places
+        entries = json.loads(manifest.read_text(encoding="utf-8"))["entries"]
+        for entry in entries:
+            home = "browser" if entry.get("root") == "browser" else "work"
+            place = Path(entry["original"])
+            if place.is_relative_to(homes[home]):
+                places[entry["stored"]] = (home, place.relative_to(homes[home]).as_posix())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return places
+
+
+def clear_recovery_batches(homes: dict, removed: list):
+    """Sign-ins in the data device resets, and restores of it, set aside. A
+    part the manifest does not name goes by its name in the batch."""
+    root = homes["work"] / ".device-reset-recovery"
+    if not root.is_dir() or not inside(root, homes["work"]):
+        return
+    by_place = {(home, place): clear for home, place, _, clear in PLACES}
+    by_name = {name: clear for _, _, name, clear in PLACES if name}
+    for batch in sorted(root.iterdir()):
+        if not BATCH_RE.match(batch.name) or not batch.is_dir() or batch.is_symlink():
+            continue
+        places = batch_places(batch, homes)
+        for item in sorted(batch.iterdir()):
+            if not item.is_dir() or item.is_symlink():
+                continue
+            for part in sorted(item.iterdir()):
+                name = f"{item.name}/{part.name}"
+                for clear in by_place.get(places[name], ()) if name in places else by_name.get(name, ()):
+                    clear(part, batch, removed)
 
 
 def wait_for_openings(home: Path):
@@ -262,11 +305,11 @@ def wipe(work_home: Path, browser_home: Path, live: bool = True):
         wait_for_openings(work_home)
         stop_services()
         stop_claude(work_home)
-    clear_claude_code(work_home, removed)
-    clear_desktop(work_home, removed)
-    clear_desktop_apps(work_home, removed)
-    clear_browser(browser_home, removed)
-    clear_tailnet(work_home, removed)
+    homes = {"work": work_home, "browser": browser_home}
+    for home, place, _, clearers in PLACES:
+        for clear in clearers:
+            clear(homes[home] / place, homes[home], removed)
+    clear_recovery_batches(homes, removed)
     return {"status": "ok", "removed": len(removed)}
 
 

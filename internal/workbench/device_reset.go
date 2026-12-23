@@ -103,6 +103,11 @@ type deviceResetArchive struct {
 	// the folder holding the environment it replaces (审查 N3c). Startup
 	// recovery reads it if the restore stopped part way.
 	RestoreSwap string `json:"restore_swap,omitempty"`
+	// ClearSignIns: the environment has sign-ins that a keyless password
+	// reset or a deletion of the account cleared elsewhere (account_reset.go).
+	// Restoring it clears them before the network opens. Missing in manifests
+	// of earlier versions.
+	ClearSignIns bool `json:"clear_sign_ins,omitempty"`
 }
 
 // Archive states. A rebuild or restore writes staging while it moves files;
@@ -542,6 +547,56 @@ func (s *Server) listDeviceResetArchives() []deviceResetArchive {
 	return archives
 }
 
+// markDeviceArchives marks every old environment kept on this computer that
+// can be restored, now or once startup has sorted it out, to have its
+// sign-ins cleared then (ClearSignIns).
+func (s *Server) markDeviceArchives() error {
+	root := s.deviceResetArchivesRoot()
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		// None, unless they are on a disk that is not connected.
+		_, err = cage.GetStorageLocation(s.profile)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, entry := range entries {
+		if !entry.IsDir() || !deviceResetIDPattern.MatchString(entry.Name()) {
+			continue
+		}
+		dir := filepath.Join(root, entry.Name())
+		path := filepath.Join(dir, "manifest.json")
+		var manifest deviceResetArchive
+		data, err := os.ReadFile(path)
+		switch {
+		case err == nil:
+			// Anything else is never restored.
+			if json.Unmarshal(data, &manifest) != nil || manifest.ID != entry.Name() || manifest.State != archiveReady && manifest.State != archiveStaging {
+				continue
+			}
+		case errors.Is(err, os.ErrNotExist):
+			// Startup may find its old container (recoverStagingArchive).
+			manifest = deviceResetArchive{ID: entry.Name(), State: archiveStaging}
+			if info, err := entry.Info(); err == nil {
+				manifest.CreatedAt = info.ModTime().Unix()
+			}
+		default:
+			failures = append(failures, err)
+			continue
+		}
+		if manifest.ClearSignIns {
+			continue
+		}
+		manifest.ClearSignIns = true
+		if err := writePrivate(path, manifest); err != nil {
+			failures = append(failures, fmt.Errorf("archive %s: %w", manifest.ID, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
 // listedArchiveState: the states the archive list shows, and delete accepts.
 func listedArchiveState(state string) bool {
 	return state == archiveReady || state == archiveDeleting || state == archiveIncomplete
@@ -673,7 +728,8 @@ func (s *Server) limaPiecePlaces(instName string) map[string]string {
 // it replaces (RestoreSwap).
 //   - None of the archive's pieces went back yet: the replaced environment's
 //     pieces return from the swap folder to their places, as the restore's
-//     own undo does. The archive is whole again.
+//     own undo does. The archive is whole again, and a clearing of sign-ins
+//     recorded for its environment alone is dropped.
 //   - Some went back: those are recorded in InPlace, so restoring the archive
 //     again moves the rest. The swap folder keeps the replaced environment.
 //
@@ -709,6 +765,7 @@ func (s *Server) recoverInterruptedRestore(dir string) {
 				diagnostics.Log("warn", "device-reset", fmt.Sprintf("interrupted restore of %s: %s not put back: %v", manifest.ID, piece.name, err))
 			}
 		}
+		s.dropRestoredGuestWipe(&manifest, swapDir)
 	} else {
 		inPlace := manifest.inPlace()
 		for _, piece := range manifest.archivePieces() {
@@ -727,6 +784,24 @@ func (s *Server) recoverInterruptedRestore(dir string) {
 		return
 	}
 	diagnostics.Log("info", "device-reset", fmt.Sprintf("interrupted restore of %s recovered: %d pieces had gone back", manifest.ID, len(back)))
+}
+
+// dropRestoredGuestWipe takes back the clearing a restore of manifest
+// recorded for its environment (restoreDeviceArchive), when the environment
+// in swapDir is back in its place instead and owes none. Without that
+// environment's manifest, or with its disk still in swapDir, the record stays.
+func (s *Server) dropRestoredGuestWipe(manifest *deviceResetArchive, swapDir string) {
+	if !manifest.ClearSignIns || pathExists(filepath.Join(swapDir, "lima-instance")) {
+		return
+	}
+	var swap deviceResetArchive
+	data, err := os.ReadFile(filepath.Join(swapDir, "manifest.json"))
+	if err != nil || json.Unmarshal(data, &swap) != nil || swap.ClearSignIns {
+		return
+	}
+	if err := s.setGuestWipe(false); err != nil {
+		diagnostics.Log("warn", "device-reset", "the replaced environment is back, but its sign-ins will be cleared: "+diagnostics.Redact(err.Error()))
+	}
 }
 
 // archiveProbe asks the container engine about archived containers, loading
@@ -1396,6 +1471,15 @@ func (s *Server) executeRebuildDeviceReset(customOpts guestprofile.Options, irre
 		PreviousHostname: beforeSummary.Hostname,
 		PreviousUsername: beforeSummary.Username,
 		PreviousProfile:  oldProfile,
+		ClearSignIns:     s.guestWipeOwed(),
+	}
+	if manifest.ClearSignIns {
+		// On record before anything moves: a rebuild cut short leaves an
+		// archive that still says so.
+		if err := writePrivate(filepath.Join(archiveDir, "manifest.json"), manifest); err != nil {
+			_ = os.RemoveAll(archiveDir)
+			return fmt.Errorf("写入旧环境归档的记录失败，原环境未改动：%w", err)
+		}
 	}
 
 	if runtimeKind == "container" {
@@ -1452,6 +1536,10 @@ func (s *Server) executeLimaRebuild(ctx context.Context, nextProfile *guestprofi
 		if err := s.hookStopEnv(stopCtx); err != nil {
 			return s.rebuildArchiveKept(archiveDir, &manifest, had, cause, err,
 				"原因是回滚时未能停止新环境，旧环境保留在归档 "+manifest.ID, "停止环境后在「旧环境归档与恢复」中回滚到此旧机", usererror.ToolStop, usererror.ToolLog)
+		}
+		if err := s.oweRolledBackWipe(&manifest); err != nil {
+			return s.rebuildArchiveKept(archiveDir, &manifest, had, cause, err,
+				"原因是回滚时未能记录待清除的登录，旧环境保留在归档 "+manifest.ID, "确认 Cage lite 配置目录可以读写，再在「旧环境归档与恢复」中回滚到此旧机", usererror.ToolLog, usererror.ToolDiagnostics)
 		}
 		removeNew := func(had, moved bool, path string, remove func(string) error) {
 			if !had || moved {
@@ -1550,6 +1638,16 @@ func (s *Server) executeLimaRebuild(ctx context.Context, nextProfile *guestprofi
 	return errors.Join(cleanupErr, recordErr)
 }
 
+// oweRolledBackWipe records that the old environment a rollback puts back
+// still has sign-ins to clear, if it had: the new one's start may have cleared
+// its own and closed the record.
+func (s *Server) oweRolledBackWipe(manifest *deviceResetArchive) error {
+	if !manifest.ClearSignIns {
+		return nil
+	}
+	return s.setGuestWipe(true)
+}
+
 type rebuildContainer interface {
 	ArchiveCurrent(context.Context, string) (string, error)
 	PrepareFresh(context.Context, *guestprofile.Profile, *guestidentity.Identity, io.Writer) error
@@ -1575,6 +1673,10 @@ func (s *Server) executeContainerRebuild(ctx context.Context, env rebuildContain
 			if stopErr != nil {
 				return s.rebuildArchiveKept(archiveDir, &manifest, had, cause, stopErr,
 					"原因是回滚时未能停止新环境，旧环境保留在归档 "+manifest.ID, "停止环境后在「旧环境归档与恢复」中回滚到此旧机", usererror.ToolStop, usererror.ToolLog)
+			}
+			if err := s.oweRolledBackWipe(&manifest); err != nil {
+				return s.rebuildArchiveKept(archiveDir, &manifest, had, cause, err,
+					"原因是回滚时未能记录待清除的登录，旧环境保留在归档 "+manifest.ID, "确认 Cage lite 配置目录可以读写，再在「旧环境归档与恢复」中回滚到此旧机", usererror.ToolLog, usererror.ToolDiagnostics)
 			}
 			recoveryCtx, cancel := rollbackContext(ctx, 2*time.Minute)
 			defer cancel()
@@ -1745,8 +1847,15 @@ func (s *Server) restartAfterRestore() {
 	}
 }
 
+// restoreDeviceArchive puts an old environment back in place of the current
+// one, which becomes an archive itself. The sign-ins a reset or a deletion of
+// the account cleared go the way of their disk: an archive that has them
+// (ClearSignIns) records the clearing before its disk is back, so that the
+// start clears them before the network opens, and the replaced environment's
+// archive takes over what that one still owed.
 func (s *Server) restoreDeviceArchive(archiveID string) error {
 	ctx := s.operationContext()
+	unmarked := s.archivesUnmarked()
 	archiveDir := filepath.Join(s.deviceResetArchivesRoot(), archiveID)
 	data, err := os.ReadFile(filepath.Join(archiveDir, "manifest.json"))
 	if err != nil {
@@ -1756,6 +1865,7 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 	if json.Unmarshal(data, &manifest) != nil || manifest.State != archiveReady || manifest.ID != archiveID {
 		return errors.New("旧环境归档元数据无效，已停止恢复以保护现有数据")
 	}
+	manifest.ClearSignIns = manifest.ClearSignIns || unmarked
 	// Every piece the archive names must be there: a stopped restore is
 	// recovered by which of them left the folder (recoverInterruptedRestore).
 	if manifest.RuntimeKind != "container" {
@@ -1780,6 +1890,29 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 		return err
 	}
 	swapDir := filepath.Join(s.deviceResetArchivesRoot(), swapID)
+
+	// The replaced environment's own debt, and whether the archive brings a
+	// disk that changes it: its profile alone does not.
+	owed := s.guestWipeOwed()
+	bringsDisk := manifest.HasInstance || manifest.RuntimeKind == "container" && manifest.ContainerArchiveID != ""
+	oweRestored := func() error {
+		if !bringsDisk || !manifest.ClearSignIns {
+			return nil
+		}
+		if err := s.setGuestWipe(true); err != nil {
+			return usererror.Fail("恢复旧环境", "原因是无法记录待清除的登录（"+diagnostics.Redact(err.Error())+"），当前环境已还原", "确认 Cage lite 配置目录可以读写，再重新恢复", err, usererror.ToolLog)
+		}
+		return nil
+	}
+	// settle: the restored environment owes nothing, the replaced one's
+	// archive says what it owed. Left on record, its sign-ins are cleared.
+	settle := func() {
+		if owed && bringsDisk && !manifest.ClearSignIns {
+			if err := s.setGuestWipe(false); err != nil {
+				diagnostics.Log("warn", "device-reset", "the restored environment owes no clearing, but its sign-ins will be cleared: "+diagnostics.Redact(err.Error()))
+			}
+		}
+	}
 
 	// Pieces a rollback already put back stay where they are (InPlace).
 	inPlace := manifest.inPlace()
@@ -1811,15 +1944,24 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 		// An archive without a container holds the profile alone: a rollback
 		// renamed the old container back but could not move its profile.
 		withContainer := manifest.ContainerArchiveID != ""
-		swap := deviceResetArchive{ID: swapID, State: archiveStaging, CreatedAt: time.Now().Unix(), RuntimeKind: "container", InPlace: manifest.InPlace}
+		swap := deviceResetArchive{ID: swapID, State: archiveStaging, CreatedAt: time.Now().Unix(), RuntimeKind: "container", InPlace: manifest.InPlace, ClearSignIns: owed}
 		if cur, _ := env.CurrentIdentity(ctx); cur != nil {
 			swap.PreviousHostname = cur.Hostname
+		}
+		if owed {
+			// Before the container is under the swap's ID: startup lists it
+			// from there without this restore's own record.
+			if err := writePrivate(filepath.Join(swapDir, "manifest.json"), swap); err != nil {
+				_ = os.Remove(swapDir)
+				return fail(err)
+			}
 		}
 		profileSrc := filepath.Join(s.profile, guestprofile.Filename)
 		var movedProfile bool
 		if !inPlace["guest-profile.json"] {
 			if movedProfile, err = moveIfExists(profileSrc, filepath.Join(swapDir, "guest-profile.json")); err != nil {
 				_ = os.Remove(swapDir + "/guest-profile.json")
+				_ = os.Remove(filepath.Join(swapDir, "manifest.json"))
 				_ = os.Remove(swapDir)
 				return fail(err)
 			}
@@ -1830,10 +1972,17 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 				if env.RestoreArchive(ctx, swapID) != nil {
 					return
 				}
+				if !owed && bringsDisk && manifest.ClearSignIns {
+					// The replaced container is back and owes nothing.
+					if err := s.setGuestWipe(false); err != nil {
+						diagnostics.Log("warn", "device-reset", "the replaced environment is back, but its sign-ins will be cleared: "+diagnostics.Redact(err.Error()))
+					}
+				}
 			}
 			if movedProfile && movePath(filepath.Join(swapDir, "guest-profile.json"), profileSrc) != nil {
 				return
 			}
+			_ = os.Remove(filepath.Join(swapDir, "manifest.json"))
 			_ = os.Remove(swapDir)
 		}
 		archivedCurrent := false
@@ -1844,6 +1993,10 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 					return fail(err)
 				}
 				archivedCurrent = true
+			}
+			if err := oweRestored(); err != nil {
+				undoSwap(archivedCurrent)
+				return fail(err)
 			}
 			if err := env.RestoreArchive(ctx, manifest.ContainerArchiveID); err != nil {
 				undoSwap(archivedCurrent)
@@ -1863,9 +2016,11 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 			_ = writePrivate(filepath.Join(swapDir, "manifest.json"), swap)
 		} else {
 			_ = os.Remove(swapDir + "/guest-profile.json")
+			_ = os.Remove(filepath.Join(swapDir, "manifest.json"))
 			_ = os.Remove(swapDir)
 		}
 		_ = os.RemoveAll(archiveDir)
+		settle()
 		s.setMessage("正在启动恢复后的容器环境…")
 		return s.hookStartEnv(false)
 	}
@@ -1881,7 +2036,7 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 	baseBuiltSrc := places["base-built-by"]
 	profileSrc := places["guest-profile.json"]
 
-	swap := deviceResetArchive{ID: swapID, State: archiveStaging, CreatedAt: time.Now().Unix(), RuntimeKind: manifest.RuntimeKind, InstanceName: instName, InPlace: manifest.InPlace}
+	swap := deviceResetArchive{ID: swapID, State: archiveStaging, CreatedAt: time.Now().Unix(), RuntimeKind: manifest.RuntimeKind, InstanceName: instName, InPlace: manifest.InPlace, ClearSignIns: owed}
 	if cur, _ := guestprofile.Load(s.profile); cur != nil {
 		swap.PreviousProfile = cur
 		swap.PreviousHostname = cur.Hostname
@@ -1943,11 +2098,12 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 				ok = false
 			}
 		}
+		// It reads the swap folder's manifest, so that goes after.
+		s.recoverInterruptedRestore(archiveDir)
 		if ok {
 			_ = os.Remove(filepath.Join(swapDir, "manifest.json"))
 			_ = os.Remove(swapDir)
 		}
-		s.recoverInterruptedRestore(archiveDir)
 		probe := &archiveProbe{s: s}
 		s.recoverStagingArchive(archiveDir, probe)
 		s.recoverStagingArchive(swapDir, probe)
@@ -1974,6 +2130,10 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 		undo()
 		return fmt.Errorf("暂存当前环境失败，未做任何改动：%w", err)
 	}
+	if err := oweRestored(); err != nil {
+		undo()
+		return err
+	}
 	for _, p := range archPairs {
 		if !*p.moved {
 			continue
@@ -1996,6 +2156,7 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 		_ = os.Remove(swapDir)
 	}
 	_ = host.RemoveAllWritable(archiveDir)
+	settle()
 	s.setMessage("正在启动恢复后的旧环境…")
 	return s.hookStartEnv(false)
 }
