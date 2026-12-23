@@ -17,6 +17,7 @@
   text-rendering: optimizeLegibility;
   font-size: var(--ui-font-size, 14px);
   --workbench-header-height: 40px;
+  --sidebar-list-end: linear-gradient(to top, transparent, #000 24px);
   /* Quiet desktop chrome; the active work surface carries the visual emphasis. */
   --chrome: #f7f7f7;
   --chrome-dark: #f0f0f0;
@@ -784,19 +785,20 @@ button.large {
 .app-update-button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .app-update-button[aria-disabled="true"] { cursor: progress; }
 /* The hover belongs to the button: its hint carries the percent. */
-.app-update-button > svg { width: 11px; height: 11px; }
-.app-update-button > .app-update-ring { width: 15px; height: 15px; transform: rotate(-90deg); pointer-events: none; }
+.app-update-button > svg { width: 12px; height: 12px; }
+.app-update-button > .app-update-ring { width: 16px; height: 16px; transform: rotate(-90deg); pointer-events: none; }
 .app-update-ring circle { fill: none; stroke-width: 2.4; }
 .app-update-ring-track { stroke: color-mix(in srgb, var(--paper) 22%, var(--strong)); }
 .app-update-ring-value { stroke: var(--paper); stroke-linecap: round; transition: stroke-dashoffset 0.18s linear; }
 .app-update-ring.indeterminate { animation: app-update-turn 1s linear infinite; }
-/* In the account row: a size under its avatar. */
-.sidebar-footer-actions .app-update-button { flex-basis: 16px; width: 16px; height: 16px; min-height: 16px; margin-inline: 3px 11px; }
-.sidebar-footer-actions .app-update-button > svg { width: 10px; height: 10px; }
-.sidebar-footer-actions .app-update-button > .app-update-ring { width: 13px; height: 13px; }
+/* In the account row: larger than the avatar, centred in the column of the
+   rows' own buttons. */
+.sidebar-footer-actions .app-update-button { flex-basis: 24px; width: 24px; height: 24px; min-height: 24px; margin-inline: 3px 7px; }
+.sidebar-footer-actions .app-update-button > svg { width: 16px; height: 16px; }
+.sidebar-footer-actions .app-update-button > .app-update-ring { width: 20px; height: 20px; }
 /* In the status bar (sidebar collapsed): the same disc,
    above the bar's plain-button rules that would take its colour away. */
-.status-bar button.app-update-button { flex-basis: 18px; width: 18px; height: 18px; min-height: 18px; margin-inline: 4px; border-radius: 50%; background: var(--strong); color: var(--paper); }
+.status-bar button.app-update-button { flex-basis: 20px; width: 20px; height: 20px; min-height: 20px; margin-inline: 4px; border-radius: 50%; background: var(--strong); color: var(--paper); }
 .status-bar button.app-update-button:hover:not(:disabled) { background: var(--strong); color: var(--paper); }
 .status-bar button.app-update-button.failed,
 .status-bar button.app-update-button.failed:hover:not(:disabled) { background: var(--warning); color: #fff; }
@@ -2075,7 +2077,7 @@ svg {
   padding-inline-end: 12px;
   padding-bottom: 24px;
   /* No line above the account row: the list fades out before it. */
-  mask-image: linear-gradient(to top, transparent, #000 24px);
+  mask-image: var(--sidebar-list-end);
 }
 .sidebar-section-heading {
   display: flex;
@@ -2425,7 +2427,7 @@ svg {
 }
 .project-children.expanded {
   grid-template-rows: 1fr;
-  visibility: visible;
+  visibility: inherit;
 }
 .project-children > div {
   min-height: 0;

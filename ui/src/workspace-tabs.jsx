@@ -32,6 +32,7 @@ import { PopupMenu } from "./popup-menu";
 import { composingKey } from "./ime-key.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { tabActions } from "./action-availability.mjs";
+import { SidebarMark, markText } from "./sidebar-mark";
 import { reducedMotion } from "./status-phase.mjs";
 
 const batchIcons = {
@@ -97,6 +98,7 @@ export function WorkspaceTabs({
   onSessionOpenTool,
   onSessionAccount,
   afterTabs,
+  attention = {},
 }) {
   const tr = useTranslation();
   const allowed = tab => tabActions(availability, tab);
@@ -460,7 +462,7 @@ export function WorkspaceTabs({
               className={tab.historySession ? "sidebar-session" : undefined}
               aria-busy={opening || undefined}
               aria-describedby={openError ? errorID : undefined}
-              aria-description={tab.sessionPaused ? tr("已暂停") : tab.sessionUnverified ? tr("无法确认") : runningElsewhere ? runningNotice : undefined}
+              aria-description={tab.sessionPaused ? tr("已暂停") : tab.sessionUnverified ? tr("无法确认") : runningElsewhere ? runningNotice : markText(!horizontal && !vertical && attention[tab.id], tr)}
               aria-label={tab.claudeLabel ? `${title} · ${tab.claudeLabel}` : title}
               aria-selected={tab.historySession ? undefined : tab.id === active}
               aria-keyshortcuts={[
@@ -534,6 +536,7 @@ export function WorkspaceTabs({
               {!tab.sessionPaused && tab.sessionUnverified && <small className="session-paused-label">{tr("无法确认")}</small>}
               {!tab.sessionPaused && !horizontal && !vertical && (opening || tab.sessionActive && !runningElsewhere) &&
                 <LoaderCircle size={13} className="spin session-activity" role="img" aria-label={opening ? tr("正在打开会话") : tr("会话正在运行")} />}
+              {!horizontal && !vertical && <SidebarMark kind={attention[tab.id]} />}
             </button>
             {!horizontal && !vertical && runningElsewhere &&
               <span className="session-owner" role="img" aria-label={runningNotice} tabIndex={0}>

@@ -32,6 +32,8 @@ import claudeLogo from "./claude-logo.svg";
 import { dropAfter, isClientProjectPath, moveItem, orderedProjects as sortProjects, projectAppearance, projectName } from "./workspace-state.mjs";
 import { ProjectAppearanceDialog, ProjectIcon } from "./project-appearance";
 import { WorkspaceTabs } from "./workspace-tabs";
+import { SidebarMark } from "./sidebar-mark";
+import { strongestAttention } from "./session-attention.mjs";
 import { SESSION_PREVIEW_LIMIT, endedTerminalTargets, previewSessionRows, projectSessionRows, runningTerminalTargets, sessionKey, unassignedTerminalTabs } from "./session-order.mjs";
 import { MenuGroup, PopupMenu, SwitchItem } from "./popup-menu";
 import { AccountMenu } from "./account";
@@ -327,6 +329,7 @@ export function WorkspaceSidebar({
   onCollapse,
   updateAction,
   screenTerminals = [],
+  attention = {},
 }) {
   const tr = useTranslation();
   const ssh = useSSHNavigation();
@@ -412,14 +415,15 @@ export function WorkspaceSidebar({
           <CageLogo className="brand-logo" />
           <ProductName />
         </button>
-        <button
+        {/* Floating (sidebar-peek.mjs), it has its button beside it. */}
+        {onCollapse && <button
           className="icon-button"
           onClick={onCollapse}
           aria-label={tr("收起侧栏")}
           title={tr("收起侧栏")}
         >
           <PanelLeftClose size={17} />
-        </button>
+        </button>}
       </div>
       <nav className="sidebar-navigation" aria-label={tr("主导航")}>
         {ssh && <button className="sidebar-link ssh-navigation" onClick={ssh.open} aria-label={tr("SSH 主机")}><Server size={17} />SSH</button>}
@@ -583,6 +587,9 @@ export function WorkspaceSidebar({
           const current = home && folders.includes(workspace);
           // A collapsed project still marks the terminal on screen.
           const holdsScreen = !expanded && tabs.some(tab => screenTerminals.includes(tab.id) && folders.includes(tab.workspace));
+          // So does one whose sessions wait for the user, for the rows it
+          // does not show.
+          const hiddenMark = strongestAttention(attention, rows.filter(row => !expanded || !visibleRows.includes(row)).map(row => row.id));
           const setExpanded = open => {
             setCollapsed((previous) => ({ ...previous, [path]: !open }));
             if (!open) setAllSessionsShown((previous) => ({ ...previous, [path]: false }));
@@ -672,6 +679,7 @@ export function WorkspaceSidebar({
                   <ProjectIcon icon={appearance.icon} expanded={expanded} />
                   <span>{project}</span>
                   {holdsScreen && <i className="project-screen-dot" aria-hidden="true" />}
+                  <SidebarMark kind={hiddenMark} />
                   {pinned && <Pin size={11} className="project-pin" aria-label={tr("已置顶")} />}
                 </button>
                 <button
@@ -718,6 +726,7 @@ export function WorkspaceSidebar({
                     <WorkspaceTabs
                       tabs={visibleRows}
                       saved={rowMetadata}
+                      attention={attention}
                       openingSession={openingSession}
                       sessionOpenError={sessionOpenError}
                       onSessionOpenTool={onSessionOpenTool}
@@ -777,6 +786,7 @@ export function WorkspaceSidebar({
               saved={saved}
               active={home || desktopOpen ? "" : active}
               label={tr("其他终端")}
+              attention={attention}
               availability={availability}
               onSelect={onSelect}
               onClose={onClose}

@@ -30,7 +30,7 @@ try {
   const originalBounds = await mainSidebar.boundingBox();
   await mainSidebar.evaluate(sidebar => {
     const panel = sidebar.nextElementSibling;
-    const workspace = sidebar.parentElement.nextElementSibling;
+    const workspace = document.querySelector(".workbench-main");
     const workspaceLeft = workspace.getBoundingClientRect().left;
     panel.addEventListener("transitionstart", event => {
       if (event.target !== panel || event.propertyName !== "transform") return;

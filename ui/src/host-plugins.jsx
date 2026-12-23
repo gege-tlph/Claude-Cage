@@ -661,6 +661,8 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
       if (event.key !== "Escape" || event.defaultPrevented || document.querySelector('[role="dialog"], .settings-page')) return;
       // Only from the plugin views: a terminal or page beside them keeps its Escape.
       // The page's own title counts, since opening a plugin page focuses it.
+      // A collapsed sidebar out of sight has no page to go back from.
+      if (sidebar.current?.closest(".sidebar-peek:not(.open)")) return;
       const target = event.target;
       const inPlugins = target.closest?.(".plugin-sidebar, .plugin-panel") || target.closest?.(".management-page")?.querySelector(".plugin-panel");
       if (!inPlugins || target.matches?.('input[type="search"]') && target.value) return;

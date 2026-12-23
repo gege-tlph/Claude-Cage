@@ -91,6 +91,7 @@ import { startLoginOnRoute } from "./account-exit.mjs";
 import { AccountProvider, AccountGate, useAccount } from "./account";
 import { useAccountLocked } from "./account-lock.js";
 import { BrowserHeader, BrowserTabRail, TerminalHeader, ExpandSidebar, ExpandPane, LeavePane } from "./pane-headers";
+import { SidebarMark, markText } from "./sidebar-mark";
 import { LoginReturn } from "./login-return";
 import { useDownloadNotifications, useDesktopFiles } from "./browser-downloads";
 import { BrowserUploads } from "./browser-uploads";
@@ -155,6 +156,9 @@ import {
 import { AppUpdateButton, AppUpdateDialog, useAppUpdates } from "./app-updates";
 import "./appearance.css";
 import "./motion.css";
+import "./sidebar-peek.css";
+import { useSidebarPeek } from "./sidebar-peek.mjs";
+import { keepAttention, markAttention, strongestAttention } from "./session-attention.mjs";
 import { stopAndExit } from "./quit";
 import { useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
@@ -721,6 +725,18 @@ function App() {
   const activeDesktopID = desktopPanes.some(pane => pane.id === activeDesktopPane)
     ? activeDesktopPane : desktopPanes.at(-1)?.id || "default";
   const viewingAccountDesktop = desktopOpen && activeDesktopID !== "default";
+  // Sessions waiting for the user, marked until they are on screen in a
+  // focused window (session-attention.mjs).
+  const [attention, setAttention] = useState({});
+  const seenTerminals = settingsOpen || viewingAccountDesktop ? "" : screenTerminals.join("\n");
+  const terminalIDs = tabs.filter(tab => tab.kind === "terminal").map(tab => tab.id).join("\n");
+  useEffect(() => {
+    const look = () => setAttention(marks => keepAttention(marks, isWindowFocused() ? seenTerminals.split("\n") : [], terminalIDs.split("\n")));
+    look();
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, [seenTerminals, terminalIDs]);
+  const sidebarPeek = useSidebarPeek(sidebarCollapsed, settingsOpen);
   // Guest audio is shared by every Desktop: a numbered one in front keeps it (upstream #1290).
   const audioEnabled = workbenchAudioEnabled({
     running,
@@ -2176,6 +2192,7 @@ function App() {
       const viewingTerminal = !overlayOpen && Boolean(
         detail.tab_id && (state.layout.active === detail.tab_id || state.layout.other === detail.tab_id),
       );
+      if (!(isWindowFocused() && viewingTerminal)) setAttention(marks => markAttention(marks, detail));
       void dispatchDesktopNotification(detail, {
         prefs: notificationPrefsRef.current,
         viewState: { windowFocused: isWindowFocused(), viewingTerminal },
@@ -2803,7 +2820,7 @@ function App() {
       onStart={() => void startHere()} onRecover={() => startEnvironment({})} />;
   };
   const sidebarButton = side => sidebarCollapsed && side !== "right" &&
-    <ExpandSidebar onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />;
+    <ExpandSidebar mark={strongestAttention(attention)} peek={sidebarPeek.button} onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />;
   const expandButton = tab => (split || visibleTerminalTree) && tab && <ExpandPane onClick={() => {
     if (visibleTerminalTree) setTerminalGroups(previous => previous.filter(tree => !containsPane(tree, tab.id)));
     setLayout({ active: tab.id });
@@ -3082,15 +3099,16 @@ function App() {
   return (
     <SafetyChecklistContext.Provider value={() => setSafetyOpen(true)}>
     <div className={`app ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
-      <HostListInSidebar collapsed={sidebarCollapsed} onExpand={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />
+      <HostListInSidebar collapsed={sidebarCollapsed && !sidebarPeek.open} onExpand={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />
       <div
         className={`workbench-shell ${sidebarResizing ? "sidebar-resizing" : ""}`}
         style={sidebarWidth === DEFAULT_SIDEBAR_WIDTH ? undefined : { "--sidebar-width": `${shownSidebarWidth}px` }}
         inert={settingsOpen || undefined}
       >
-        {!sidebarCollapsed && (
-          <>
+        {/* Collapsed, it stays as it is and floats out from 展开侧栏. */}
+        <div className={sidebarPeek.className} inert={sidebarPeek.inert}>
           <WorkspaceSidebar
+            attention={attention}
             onClaudeAccounts={() => setManagementPage("claude-accounts")}
             claudeAccountsOpen={managementPage === "claude-accounts"}
             tailscaleOpen={managementPage === "tailscale"}
@@ -3198,10 +3216,12 @@ function App() {
             onEditor={openEditor}
             onSettings={openSettings}
             onAccountStatus={notify}
-            onCollapse={() =>
+            onCollapse={sidebarCollapsed ? undefined : () =>
               persist("cage-sidebar-collapsed", true, setSidebarCollapsed)
             }
           />
+        </div>
+        {!sidebarCollapsed && (
           <div
             className="sidebar-resize-handle"
             role="separator"
@@ -3218,7 +3238,6 @@ function App() {
             onDoubleClick={resetSidebarWidth}
             onKeyDown={onSidebarResizeKeyDown}
           />
-          </>
         )}
         <div className="workbench-main">
           {!managementPage && showHome && (sidebarCollapsed || environmentBusy) && (
@@ -3626,7 +3645,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -3931,8 +3950,8 @@ function StatusBar(p) {
   };
   return <footer ref={bar} className="status-bar" onContextMenu={openMenu}>
     {p.sidebarCollapsed && (p.desktopOpen && !p.managementPage || p.appPageOpen) && !p.storageRecovery && !p.settingsOpen && (
-      <button className="status-sidebar-reveal" aria-label={tr("展开侧栏")} title={tr("展开侧栏")}
-        onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><PanelLeftOpen size={15} /></button>
+      <button className="status-sidebar-reveal" aria-label={tr("展开侧栏")} aria-description={markText(strongestAttention(p.attention), tr)} {...p.sidebarPeek.button}
+        onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><PanelLeftOpen size={15} /><SidebarMark kind={strongestAttention(p.attention)} /></button>
     )}
     <NetworkChip label={p.running ? tr(p.network.label) : tr("网络检查")} healthy={networkHealthy(p.network, p.status.ready)} warning={p.network.warning}
       place={place} exitLines={statusExitLines(p.status, p.privacyMask, tr)}
