@@ -795,7 +795,7 @@ const DELETE_ALL = [
 const DELETE_KEPT = { account: FORGOT_KEPT, all: ["项目文件夹", "已下载的安装文件"] };
 // Clearing the sign-ins in a running environment ends what uses them
 // (account_wipe.py): said only while it runs. A draft (D-71-7).
-const SIGN_IN_WIPE_ENDS = "终端里正在运行的 Claude Code、Codex 和 Gemini 会话、浏览器、Claude Desktop 和插件桌面应用将结束运行，请确认你的工作已保存。";
+const SIGN_IN_WIPE_ENDS = "终端里正在运行的 Claude Code 会话、浏览器、Claude Desktop 和插件桌面应用将结束运行，请确认你的工作已保存。";
 // The keyless reset and deleting the account only in the Cage lite app on
 // this computer: from a browser or another computer, whoever reaches the
 // screen could wipe the account and take the environment. The backend must
