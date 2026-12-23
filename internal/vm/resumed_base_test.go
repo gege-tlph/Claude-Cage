@@ -4,11 +4,18 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 )
+
+// endedQEMU is a held QEMU that calls it when it is ended.
+type endedQEMU func()
+
+func (f endedQEMU) end(time.Duration) error { f(); return nil }
 
 func TestWatchOfAnUnfinishedBase(t *testing.T) {
 	const (
@@ -42,8 +49,17 @@ func TestWatchOfAnUnfinishedBase(t *testing.T) {
 			defer stop()
 			ctx, cancel := context.WithCancelCause(limit)
 			defer cancel(nil)
-			watchResumedBase(ctx, cancel, dir, time.Now(), serialStart{}, c.wait)
+			// The guest that is given up answers no power button: its QEMU is
+			// ended, once the start has its cause.
+			var ended []error
+			hold := func(*limatype.Instance) (qemuEnder, error) {
+				return endedQEMU(func() { ended = append(ended, context.Cause(ctx)) }), nil
+			}
+			watchResumedBase(ctx, cancel, &limatype.Instance{Dir: dir}, time.Now(), serialStart{}, c.wait, hold)
 			got := context.Cause(ctx)
+			if c.want == nil && len(ended) != 0 || c.want != nil && !slices.Equal(ended, []error{c.want}) {
+				t.Errorf("QEMU ended at %v, want %v", ended, c.want)
+			}
 			if c.want == nil && limit.Err() != nil {
 				return
 			}
