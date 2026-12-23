@@ -117,7 +117,9 @@ try {
 
   for (let i = 5; i < 35; i++) state.tabs.push({ id: `tab-${i}`, kind: "web", title: `更多网页 ${i}`, url: `https://example.test/${i}` });
   await page.waitForFunction(() => document.querySelectorAll('.browser-tabs [role="tab"]').length === 35);
+  const toggled = await page.getByRole("button", { name: "收起侧栏", exact: true }).boundingBox();
   await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
+  assert.deepEqual(await page.getByRole("button", { name: "展开侧栏", exact: true }).first().boundingBox(), toggled, "the sidebar's button moved when it was hidden");
   for (const width of [1280, 820, 375]) {
     await page.setViewportSize({ width, height: 850 });
     await tabs.getByRole("tab").first().focus();

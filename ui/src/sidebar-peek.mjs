@@ -15,7 +15,7 @@ const FADE = 200;
 // although the pointer is elsewhere; warn runs as soon as the pointer is on
 // the button, before the sidebar shows.
 export function createPeek({ onChange, held = () => false, warn = () => {}, timers = globalThis }) {
-  let open = false, timer = 0, next = null;
+  let open = false, timer = 0, next = null, resting = false;
   const clear = () => { if (timer) timers.clearTimeout(timer); timer = 0; next = null; };
   const set = (value) => { clear(); if (open !== value) { open = value; onChange(value); } };
   const later = (value, delay) => {
@@ -31,6 +31,8 @@ export function createPeek({ onChange, held = () => false, warn = () => {}, time
   return {
     // The pointer came to the button, or left it.
     button(on) {
+      if (!on) resting = false;
+      else if (resting) return;
       if (open) { if (on) clear(); }
       else if (on) { if (next !== true) warn(); later(true, OPEN_AFTER); }
       else clear();
@@ -42,6 +44,9 @@ export function createPeek({ onChange, held = () => false, warn = () => {}, time
       else later(false, CLOSE_AFTER);
     },
     close: () => set(false),
+    // A click hid the sidebar and left the pointer on the button that shows
+    // it: that is no wish to see it again. rest(false): the pointer moved on.
+    rest(on) { resting = on; },
     dispose: clear,
   };
 }
@@ -60,7 +65,7 @@ export function useSidebarPeek(collapsed, blocked = false) {
   // picture; then nothing in it takes the pointer or the focus, whatever its
   // own styles say.
   const [fading, setFading] = useState(false);
-  const pressed = useRef(false);
+  const pressed = useRef(false), clicked = useRef(false);
   const peek = useMemo(() => createPeek({
     onChange: (value) => { setOpen(value); setFading(!value); if (value) setUsed(true); },
     held: () => pressed.current || [...document.querySelectorAll(MENUS)].some(shown)
@@ -77,6 +82,18 @@ export function useSidebarPeek(collapsed, blocked = false) {
     if (!collapsed) setUsed(false);
     if (!collapsed || blocked) peek.close();
   }, [collapsed, blocked, peek]);
+  useLayoutEffect(() => {
+    if (!collapsed || !clicked.current) return undefined;
+    clicked.current = false;
+    peek.rest(true);
+    const move = (event) => {
+      if (event.target?.closest?.("[data-sidebar-peek]")) return;
+      peek.rest(false);
+      window.removeEventListener("pointermove", move, true);
+    };
+    window.addEventListener("pointermove", move, true);
+    return () => { peek.rest(false); window.removeEventListener("pointermove", move, true); };
+  }, [collapsed, peek]);
   useEffect(() => {
     if (!open) return undefined;
     const inside = (event) => Boolean(event.target?.closest?.(INSIDE));
@@ -103,6 +120,8 @@ export function useSidebarPeek(collapsed, blocked = false) {
   return {
     open: collapsed && open,
     inert: collapsed && !open && !(fading && used),
+    // 收起侧栏 was used: by a click (detail counts them) or by a key.
+    hidden: (event) => { clicked.current = event?.detail > 0; },
     className: collapsed ? `sidebar-peek${open ? " open" : ""}${used ? " used" : ""}` : "sidebar-docked",
     // A finger or a pen has no hover: it taps the button.
     button: {

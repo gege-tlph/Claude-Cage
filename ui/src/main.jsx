@@ -26,7 +26,6 @@ import {
   FolderOpen,
   Globe2,
   LoaderCircle,
-  PanelLeftOpen,
   Power,
   RefreshCw,
   Shield,
@@ -158,6 +157,7 @@ import "./appearance.css";
 import "./motion.css";
 import "./sidebar-peek.css";
 import { useSidebarPeek } from "./sidebar-peek.mjs";
+import { SidebarToggle } from "./sidebar-toggle";
 import { keepAttention, markAttention, strongestAttention } from "./session-attention.mjs";
 import { stopAndExit } from "./quit";
 import { useTranslation } from "./interface-language.mjs";
@@ -2820,7 +2820,7 @@ function App() {
       onStart={() => void startHere()} onRecover={() => startEnvironment({})} />;
   };
   const sidebarButton = side => sidebarCollapsed && side !== "right" &&
-    <ExpandSidebar mark={strongestAttention(attention)} peek={sidebarPeek.button} onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />;
+    <ExpandSidebar mark={strongestAttention(attention)} peek={sidebarPeek.button} floating={sidebarPeek.open} onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />;
   const expandButton = tab => (split || visibleTerminalTree) && tab && <ExpandPane onClick={() => {
     if (visibleTerminalTree) setTerminalGroups(previous => previous.filter(tree => !containsPane(tree, tab.id)));
     setLayout({ active: tab.id });
@@ -3216,8 +3216,10 @@ function App() {
             onEditor={openEditor}
             onSettings={openSettings}
             onAccountStatus={notify}
-            onCollapse={sidebarCollapsed ? undefined : () =>
-              persist("cage-sidebar-collapsed", true, setSidebarCollapsed)
+            onCollapse={sidebarCollapsed ? undefined : (event) => {
+              sidebarPeek.hidden(event);
+              persist("cage-sidebar-collapsed", true, setSidebarCollapsed);
+            }
             }
           />
         </div>
@@ -3950,8 +3952,9 @@ function StatusBar(p) {
   };
   return <footer ref={bar} className="status-bar" onContextMenu={openMenu}>
     {p.sidebarCollapsed && (p.desktopOpen && !p.managementPage || p.appPageOpen) && !p.storageRecovery && !p.settingsOpen && (
-      <button className="status-sidebar-reveal" aria-label={tr("展开侧栏")} aria-description={markText(strongestAttention(p.attention), tr)} {...p.sidebarPeek.button}
-        onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><PanelLeftOpen size={15} /><SidebarMark kind={strongestAttention(p.attention)} /></button>
+      <SidebarToggle className="status-sidebar-reveal" state={p.sidebarPeek.open ? "floating" : "collapsed"} size={15}
+        label={tr("展开侧栏")} aria-description={markText(strongestAttention(p.attention), tr)} {...p.sidebarPeek.button}
+        onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><SidebarMark kind={strongestAttention(p.attention)} /></SidebarToggle>
     )}
     <NetworkChip label={p.running ? tr(p.network.label) : tr("网络检查")} healthy={networkHealthy(p.network, p.status.ready)} warning={p.network.warning}
       place={place} exitLines={statusExitLines(p.status, p.privacyMask, tr)}

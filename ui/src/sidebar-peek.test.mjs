@@ -56,6 +56,17 @@ test("expanding or opening settings closes it at once", () => {
   assert.deepEqual(changes.map(([, open]) => open), [true, false]);
 });
 
+test("the pointer that hid the sidebar does not float it out again until it has left the button", () => {
+  const { peek, pass, changes } = clocked();
+  peek.rest(true); peek.button(true); pass(1000);
+  assert.deepEqual(changes, []);
+  peek.button(false); peek.button(true); pass(OPEN_AFTER);
+  assert.deepEqual(changes.map(([, open]) => open), [true]);
+  // Away from the button without an event of its own: the button moved.
+  peek.close(); peek.rest(true); peek.rest(false); peek.button(true); pass(OPEN_AFTER);
+  assert.deepEqual(changes.map(([, open]) => open), [true, false, true]);
+});
+
 test("a session is marked until it is looked at or its terminal is gone", () => {
   let marks = markAttention({}, { tab_id: "a", kind: "turn_completed" });
   marks = markAttention(marks, { tab_id: "b", kind: "approval_requested" });

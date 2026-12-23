@@ -1957,7 +1957,7 @@ svg {
   align-items: center;
   gap: 9px;
   padding: 5px 8px;
-  margin-inline-start: -6px;
+  margin-inline: 2px auto;
   min-height: 34px;
   border: 0;
   border-radius: 8px;
@@ -3833,23 +3833,11 @@ svg {
   opacity: 1;
 }
 
-.brand-logo,
-.sidebar-expand-logo {
+.brand-logo {
   width: 22px;
   height: 22px;
   object-fit: contain;
   border-radius: 4px;
-}
-.sidebar-expand-icon {
-  display: none;
-}
-.sidebar-expand:hover .sidebar-expand-logo,
-.sidebar-expand:focus-visible .sidebar-expand-logo {
-  display: none;
-}
-.sidebar-expand:hover .sidebar-expand-icon,
-.sidebar-expand:focus-visible .sidebar-expand-icon {
-  display: block;
 }
 
 .audio-controls { position: relative; display: flex; align-items: center; flex-shrink: 0; }
