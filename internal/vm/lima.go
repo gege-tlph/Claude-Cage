@@ -939,8 +939,10 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			console := serialOffset(inst.Dir)
 			go watchHostCPUBoot(startCtx, cancel, inst.Dir, started, console, &kernel)
 			go watchFirmware(startCtx, cancel, inst, started, console, firmwareWait, holdQEMU)
+			sleep := gaugeSleep(startCtx)
 			stopWatch := tries.watch(startCtx, console, display)
 			err := startWithPaths(startCtx, inst, false, progress, "", guestAgent)
+			slept := sleep.read()
 			stopWatch()
 			if err != nil {
 				switch cause := context.Cause(startCtx); {
@@ -956,6 +958,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 				// processor; the console shows it with either.
 				found := endOfStart(inst.Dir, console, started)
 				found.kernel = found.kernel || end.kernel
+				found.slept = slept >= hostSleptLong
 				found.guest = guestVerdict(err, inst.Dir, console, started, found)
 				end = found
 				if end.blobCrash {

@@ -66,7 +66,7 @@ func watchFirmware(ctx context.Context, cancel context.CancelCauseFunc, inst *li
 			return
 		case now := <-tick.C:
 			// A gap between ticks is time the host slept or stood still.
-			if gap := now.Sub(last); gap > 5*time.Second && !began.IsZero() {
+			if gap := now.Sub(last); gap > hostSleepGap && !began.IsZero() {
 				began = began.Add(gap)
 			}
 			last = now

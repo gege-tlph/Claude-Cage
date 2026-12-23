@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
+	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 
@@ -33,7 +35,9 @@ const (
 	bootExit      = "exit"       // QEMU ends before the firmware, naming nothing
 	bootHang      = "hang"       // QEMU runs, the firmware does not
 	bootFirmware  = "firmware"   // the firmware runs and no more comes
+	bootNothing   = "nothing"    // the firmware finds nothing to boot
 	bootKernelEnd = "kernel-end" // QEMU ends after the kernel's first line
+	bootStuck     = "stuck"      // the kernel stops, and the wait runs out
 	bootRun       = "run"        // the guest starts
 )
 
@@ -112,10 +116,16 @@ func standInBoot(boots string) func(context.Context, *limatype.Instance, bool, b
 		case bootKernelEnd:
 			write(filenames.SerialLog, kernel)
 			write(filenames.HostAgentStderrLog, driverEnd)
-		case bootHang, bootFirmware:
+		case bootStuck:
+			write(filenames.SerialLog, kernel)
+			return fmt.Errorf("%w for %v", instance.ErrBootProgressTimeout, FirstBootIdleWait)
+		case bootHang, bootFirmware, bootNothing:
 			write("qemu.pid", "0\n")
-			if does[name] == bootFirmware {
+			switch does[name] {
+			case bootFirmware:
 				write(filenames.SerialLog, firmware)
+			case bootNothing:
+				write(filenames.SerialLog, firmware+"BdsDxe: No bootable option or device was found.\n")
 			}
 			<-ctx.Done()
 			return ctx.Err()
@@ -341,5 +351,27 @@ func TestStartEndedWhileItTriesDisplays(t *testing.T) {
 				t.Errorf("after it, kept off this host: %q, want %q", got, c.record)
 			}
 		})
+	}
+}
+
+// A computer that slept through the wait has not waited: nothing is said of
+// the disk.
+func TestSleepingThroughAStartSaysNothing(t *testing.T) {
+	saved := sleepClock
+	t.Cleanup(func() { sleepClock = saved })
+	for _, slept := range []time.Duration{0, 20 * time.Minute} {
+		l, _ := displayStart(t, false, "none=stuck")
+		boot := startWithPaths
+		startWithPaths = func(ctx context.Context, inst *limatype.Instance, a, b bool, c, d string) error {
+			err := boot(ctx, inst, a, b, c, d)
+			sleepClock = func() time.Time { return time.Now().Add(slept) }
+			return err
+		}
+		t.Setenv(SoftwareDisplayEnv, "0")
+		sleepClock = time.Now
+		err := l.Start(WithFirstBoot(t.Context()), "v", io.Discard)
+		if err == nil || errors.Is(err, ErrGuestNotUsable) != (slept == 0) || errors.Is(err, ErrGuestNotBooted) {
+			t.Errorf("slept %v: %v", slept, err)
+		}
 	}
 }

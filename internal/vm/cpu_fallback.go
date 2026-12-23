@@ -149,10 +149,12 @@ func watchHostCPUBoot(ctx context.Context, cancel context.CancelCauseFunc, insta
 // logged its driver's end, which a stop asked for does not), and its error
 // output names no cause of its own. named: the start names a cause of its own
 // (startCause); memory: that cause is the guest's memory. blobCrash: QEMU
-// crashed in this start with blob memory (gpuchoice.RecordCrash). guest: what
-// it says about the guest's own system (guestVerdict).
+// crashed in this start with blob memory (gpuchoice.RecordCrash). display: the
+// guest had a direct display. slept: the host slept through much of the start.
+// guest: what it says about the guest's own system (guestVerdict).
 type startEnd struct {
 	kernel, qemuEnded, named, memory, blobCrash bool
+	display, slept                              bool
 	guest                                       error
 }
 
@@ -167,6 +169,7 @@ func endOfStart(instanceDir string, start serialStart, since time.Time) startEnd
 		named:     named,
 		memory:    memory,
 		blobCrash: crashed && !crash.Time.Before(since),
+		display:   gpuchoice.Used(instanceDir, since),
 	}
 }
 
