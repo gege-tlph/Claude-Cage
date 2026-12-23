@@ -556,15 +556,16 @@ export function AccountGate({ children }) {
 }
 
 // useFailure holds why the last action on the lock failed. lost: the backend
-// could not be reached; that goes once it can be again (connectionError: the
-// account's own reads).
+// could not be reached; that goes once it can be again, at the account's next
+// read (each gives a new account) or once connectionError, theirs, is over.
 function useFailure(connectionError) {
+  const { account } = useAccount();
   const [failure, setFailure] = useState({ error: "", lost: false });
   const setError = (error) => setFailure({ error, lost: false });
-  const fail = (e) => setFailure({ error: e.message, lost: Boolean(e.unreachable) });
+  const fail = (e) => setFailure({ error: e.message, lost: Boolean(e.unreachable || [502, 504].includes(e.status)) });
   useEffect(() => {
     if (!connectionError) setFailure((previous) => previous.lost ? { error: "", lost: false } : previous);
-  }, [connectionError]);
+  }, [connectionError, account]);
   return { ...failure, setError, fail };
 }
 // LockFailure says why it failed, or that the backend cannot be reached. Then

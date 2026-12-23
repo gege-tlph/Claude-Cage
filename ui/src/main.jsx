@@ -2965,8 +2965,9 @@ function App() {
       {(quitting || quitDialog) && createPortal(
         // At the end of the page: never inert with it, and the last dialog
         // there. As a browser dialog, the question takes Ctrl+W and no other
-        // shortcut.
-        <div className="quit-layer" data-browser-dialog={Boolean(quitDialog) || undefined}>
+        // shortcut. Under the lock it waits with the workbench: its answer
+        // would not be sent before unlocking.
+        <div className="quit-layer" inert={locked} data-browser-dialog={Boolean(quitDialog) || undefined}>
           {quitting && (
             <Modal
               title={quitting.error ? tr("未能完成退出") : tr("正在停止环境")}
