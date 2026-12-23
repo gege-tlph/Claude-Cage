@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/desktop"
@@ -30,6 +32,18 @@ const (
 	remotePluginBridgeFrameLimit = 4 << 20
 	remotePluginBridgePingEvery  = 20 * time.Second
 	remotePluginBridgeCallWait   = 3 * time.Minute
+	remotePluginBridgeStartWait  = 25 * time.Second
+	remotePluginBridgeAnswerWait = 10 * time.Second
+	// How often a shared plugin's saved settings are compared with those its
+	// program runs with.
+	remotePluginBridgeSettingsEvery = 3 * time.Second
+	// The waits between attempts to connect, see bridgeRetryWait. A
+	// connection as old as Stable was a good one; Stable is longer than Slow
+	// so that two clients taking turns never count as good.
+	remotePluginBridgeRetryMin  = 500 * time.Millisecond
+	remotePluginBridgeRetryMax  = 5 * time.Second
+	remotePluginBridgeRetrySlow = time.Minute
+	remotePluginBridgeStable    = 2 * time.Minute
 )
 
 type bridgePluginSpec struct {
@@ -39,6 +53,8 @@ type bridgePluginSpec struct {
 }
 
 type bridgeFrame struct {
+	// Type is register, registered, call, cancel, result, ping, pong, or
+	// replaced: the server's last word to a client whose place another took.
 	Type      string                    `json:"type"`
 	ID        string                    `json:"id,omitempty"`
 	Plugins   []bridgePluginSpec        `json:"plugins,omitempty"`
@@ -157,11 +173,26 @@ func (c *serverBridgeConn) callTool(ctx context.Context, name string, args json.
 	}
 }
 
+// replaced tells the client that another took its place, so that it does not
+// connect again and take it back, and closes the connection. The client hangs
+// up when it reads this; closing first could discard it unread.
+func (c *serverBridgeConn) replaced() {
+	stuck := time.AfterFunc(2*time.Second, c.close)
+	defer stuck.Stop()
+	if c.send(bridgeFrame{Type: "replaced"}) != nil {
+		c.close()
+	}
+	<-c.closed
+}
+
 // serverClientPluginBridge manages the reverse-bridged client plugins attached
 // to this server's hostbridge.Bridge.
 type serverClientPluginBridge struct {
-	mu     sync.Mutex
-	active *serverBridgeConn
+	// applying keeps what the tool server offers in step with active: a
+	// connection that ends late must not withdraw its successor's plugins.
+	applying sync.Mutex
+	mu       sync.Mutex
+	active   *serverBridgeConn
 }
 
 func (b *serverClientPluginBridge) attach(conn *serverBridgeConn) {
@@ -170,7 +201,7 @@ func (b *serverClientPluginBridge) attach(conn *serverBridgeConn) {
 	b.active = conn
 	b.mu.Unlock()
 	if previous != nil && previous != conn {
-		previous.close()
+		go previous.replaced()
 	}
 }
 
@@ -183,7 +214,7 @@ func (b *serverClientPluginBridge) detach(conn *serverBridgeConn, bridge *hostbr
 	}
 	b.mu.Unlock()
 	if removed && bridge != nil {
-		bridge.SetEphemeral()
+		b.applyToBridge(bridge)
 	}
 }
 
@@ -198,6 +229,8 @@ func (b *serverClientPluginBridge) close() {
 }
 
 func (b *serverClientPluginBridge) applyToBridge(bridge *hostbridge.Bridge) ([]hostbridge.ToolInfo, []hostbridge.ProxySkipped) {
+	b.applying.Lock()
+	defer b.applying.Unlock()
 	b.mu.Lock()
 	active := b.active
 	b.mu.Unlock()
@@ -399,23 +432,26 @@ func (s *Server) remoteClientPluginBridge(w http.ResponseWriter, r *http.Request
 // --- Client-side reverse bridge manager ---
 
 type clientBridgePluginItem struct {
-	Name        string                    `json:"name"`
-	DisplayName string                    `json:"display_name,omitempty"`
-	Version     string                    `json:"version,omitempty"`
-	Description string                    `json:"description,omitempty"`
-	Permissions []string                  `json:"permissions"`
-	Shared      bool                      `json:"shared"`
-	Running     bool                      `json:"running"`
-	Tools       []hostbridge.ToolInfo     `json:"tools,omitempty"`
-	Skipped     []hostbridge.ProxySkipped `json:"skipped,omitempty"`
-	Problem     string                    `json:"problem,omitempty"`
+	Name        string   `json:"name"`
+	DisplayName string   `json:"display_name,omitempty"`
+	Version     string   `json:"version,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Permissions []string `json:"permissions"`
+	Shared      bool     `json:"shared"`
+	// Running says the remote host can use the plugin now: its program is up,
+	// the channel is connected and the remote host confirmed it.
+	Running bool                      `json:"running"`
+	Tools   []hostbridge.ToolInfo     `json:"tools,omitempty"`
+	Skipped []hostbridge.ProxySkipped `json:"skipped,omitempty"`
+	Problem string                    `json:"problem,omitempty"`
 }
 
 type clientBridgeStatus struct {
 	Supported bool                     `json:"supported"`
 	Connected bool                     `json:"connected"`
 	Plugins   []clientBridgePluginItem `json:"plugins"`
-	Error     string                   `json:"error,omitempty"`
+	// Error is why the channel is down while plugins are shared.
+	Error string `json:"error,omitempty"`
 }
 
 type clientPluginBridgeManager struct {
@@ -427,21 +463,63 @@ type clientPluginBridgeManager struct {
 	uiWait     func() func()
 	uiNotice   func(text string) bool
 	grants     *hostGrants
+	// settingsEvery is how often the saved settings are compared with those
+	// the shared plugins run with.
+	settingsEvery time.Duration
 
-	ctx    context.Context
+	ctx     context.Context
+	cancel  context.CancelFunc
+	closing sync.Once
+	// applying serializes applySettings.
+	applying sync.Mutex
+
+	mu       sync.Mutex
+	shared   map[string]bool
+	running  map[string]*sharedPlugin
+	problems map[string]string
+	accepted map[string][]hostbridge.ToolInfo
+	skipped  map[string][]hostbridge.ProxySkipped
+	// registered are the plugins the remote host last confirmed over link.
+	registered map[string]bool
+	// loop keeps the channel connected while a plugin is shared; loopDone is
+	// closed when the last one started has ended.
+	loop     *clientBridgeLoop
+	loopDone chan struct{}
+	link     *clientBridgeLink
+	// linkErr is why the channel is not usable, until it is again.
+	linkErr string
+	// changed is closed, and replaced, when link, linkErr or loop changes.
+	changed chan struct{}
+}
+
+// sharedPlugin is a plugin of this computer running for the remote host.
+type sharedPlugin struct {
+	*hostbridge.External
+	// settings identifies the settings the program last started with.
+	settings atomic.Value
+}
+
+// clientBridgeLoop is the goroutine that keeps the channel connected.
+type clientBridgeLoop struct {
 	cancel context.CancelFunc
+	wake   chan struct{}
+	done   chan struct{}
+}
 
-	mu          sync.Mutex
-	shared      map[string]bool
-	running     map[string]*hostbridge.External
-	problems    map[string]string
-	accepted    map[string][]hostbridge.ToolInfo
-	skipped     map[string][]hostbridge.ProxySkipped
-	stream      io.ReadWriteCloser
-	streamMu    sync.Mutex
-	streamReady bool
-	streamDone  chan struct{}
-	streamErr   string
+// clientBridgeLink is one connection of the reverse plugin channel.
+type clientBridgeLink struct {
+	stream  io.ReadWriteCloser
+	writeMu sync.Mutex
+	// waiting are the registrations not answered yet, oldest first; answered
+	// says one has been. Both are guarded by the manager's mu.
+	waiting  []bridgeRegistration
+	answered bool
+}
+
+// bridgeRegistration is what one register frame offered.
+type bridgeRegistration struct {
+	plugins map[string]bool
+	owner   map[string]string
 }
 
 func newClientPluginBridgeManager(session *remotehost.Session, hostName, profileDir string, ask approvalAsk) *clientPluginBridgeManager {
@@ -450,20 +528,23 @@ func newClientPluginBridgeManager(session *remotehost.Session, hostName, profile
 	}
 	ctx, cancel := context.WithCancel(session.Context)
 	m := &clientPluginBridgeManager{
-		session:    session,
-		hostName:   hostName,
-		profileDir: profileDir,
-		ask:        ask,
-		grants:     &hostGrants{path: filepath.Join(profileDir, "host-grants.json")},
-		ctx:        ctx,
-		cancel:     cancel,
-		shared:     map[string]bool{},
-		running:    map[string]*hostbridge.External{},
-		problems:   map[string]string{},
-		accepted:   map[string][]hostbridge.ToolInfo{},
-		skipped:    map[string][]hostbridge.ProxySkipped{},
+		session:       session,
+		hostName:      hostName,
+		profileDir:    profileDir,
+		ask:           ask,
+		grants:        &hostGrants{path: filepath.Join(profileDir, "host-grants.json")},
+		settingsEvery: remotePluginBridgeSettingsEvery,
+		ctx:           ctx,
+		cancel:        cancel,
+		shared:        map[string]bool{},
+		running:       map[string]*sharedPlugin{},
+		problems:      map[string]string{},
+		accepted:      map[string][]hostbridge.ToolInfo{},
+		skipped:       map[string][]hostbridge.ProxySkipped{},
+		registered:    map[string]bool{},
+		changed:       make(chan struct{}),
 	}
-	context.AfterFunc(ctx, func() { m.closeAll() })
+	context.AfterFunc(ctx, m.closeAll)
 	return m
 }
 
@@ -472,28 +553,25 @@ func (m *clientPluginBridgeManager) close() {
 	m.closeAll()
 }
 
+// closeAll ends the channel and the programs, once ctx has ended: nothing is
+// started after that. Every caller returns only when it is done.
 func (m *clientPluginBridgeManager) closeAll() {
-	m.mu.Lock()
-	stream := m.stream
-	m.stream = nil
-	m.streamReady = false
-	done := m.streamDone
-	m.streamDone = nil
-	exts := make([]*hostbridge.External, 0, len(m.running))
-	for name, ext := range m.running {
-		exts = append(exts, ext)
-		delete(m.running, name)
-	}
-	m.mu.Unlock()
-	if stream != nil {
-		_ = stream.Close()
-	}
-	if done != nil {
-		<-done
-	}
-	for _, ext := range exts {
-		ext.Close()
-	}
+	m.closing.Do(func() {
+		m.mu.Lock()
+		plugins := make([]*sharedPlugin, 0, len(m.running))
+		for name, plugin := range m.running {
+			plugins = append(plugins, plugin)
+			delete(m.running, name)
+		}
+		done := m.stopLoopLocked()
+		m.mu.Unlock()
+		if done != nil {
+			<-done
+		}
+		for _, plugin := range plugins {
+			plugin.Close()
+		}
+	})
 }
 
 func (m *clientPluginBridgeManager) pluginsDir() string {
@@ -526,6 +604,14 @@ func (m *clientPluginBridgeManager) pluginEnv(manifest hostbridge.Manifest) ([]s
 	return pluginSettingsVars(manifest, saved[manifest.Name], nil)
 }
 
+// bridgeSettingsState identifies the outcome of pluginEnv.
+func bridgeSettingsState(env []string, err error) string {
+	if err != nil {
+		return "error\n" + err.Error()
+	}
+	return "env\n" + strings.Join(env, "\n")
+}
+
 // bridgePluginProblem says why a shared plugin did not start.
 func bridgePluginProblem(err error) error {
 	if missing, ok := errors.AsType[*hostbridge.MissingSettingsError](err); ok {
@@ -537,6 +623,71 @@ func bridgePluginProblem(err error) error {
 		}
 	}
 	return err
+}
+
+func (m *clientPluginBridgeManager) newSharedPlugin(manifest hostbridge.Manifest, dir string) *sharedPlugin {
+	plugin := &sharedPlugin{External: &hostbridge.External{Manifest: manifest, Dir: dir, Approve: m.localApprove(manifest)}}
+	plugin.Env = func(context.Context) ([]string, error) {
+		env, err := m.pluginEnv(manifest)
+		plugin.settings.Store(bridgeSettingsState(env, err))
+		return env, err
+	}
+	return plugin
+}
+
+// sharedPlugins are the plugins running for the remote host, by name.
+func (m *clientPluginBridgeManager) sharedPlugins() []*sharedPlugin {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	plugins := make([]*sharedPlugin, 0, len(m.running))
+	for _, plugin := range m.running {
+		plugins = append(plugins, plugin)
+	}
+	slices.SortFunc(plugins, func(a, b *sharedPlugin) int { return strings.Compare(a.Manifest.Name, b.Manifest.Name) })
+	return plugins
+}
+
+// applySettings starts again the plugins whose saved settings are no longer
+// those their program runs with, as saving them does for this computer's own
+// use. The file is compared because another Cage process may have saved it.
+// It reports whether a program was started again, and so what is registered
+// may have changed.
+func (m *clientPluginBridgeManager) applySettings(ctx context.Context, plugins []*sharedPlugin) bool {
+	m.applying.Lock()
+	defer m.applying.Unlock()
+	restarted := false
+	for _, plugin := range plugins {
+		name := plugin.Manifest.Name
+		env, err := m.pluginEnv(plugin.Manifest)
+		if ctx.Err() != nil {
+			return restarted
+		}
+		if errors.Is(err, errBridgeSettingsRead) || len(pluginSettingsOf(plugin.Manifest)) == 0 || plugin.settings.Load() == bridgeSettingsState(env, err) {
+			continue
+		}
+		startCtx, cancel := context.WithTimeout(ctx, remotePluginBridgeStartWait)
+		err = plugin.Restart(startCtx, nil)
+		cancel()
+		restarted = true
+		if err != nil && ctx.Err() != nil {
+			// Cut short, not failed: the next comparison starts it.
+			plugin.settings.Store("")
+		}
+		m.mu.Lock()
+		current := m.running[name] == plugin
+		if current {
+			delete(m.problems, name)
+			if err != nil && ctx.Err() == nil {
+				m.problems[name] = bridgePluginProblem(err).Error()
+			}
+		}
+		m.mu.Unlock()
+		if !current {
+			// No longer shared since it was stopped for the restart.
+			plugin.Close()
+		}
+	}
+	return restarted
 }
 
 func (m *clientPluginBridgeManager) localApprove(manifest hostbridge.Manifest) func(context.Context, hostbridge.ToolRequest) error {
@@ -572,20 +723,24 @@ func (m *clientPluginBridgeManager) setShared(ctx context.Context, name string, 
 	if !shared {
 		m.mu.Lock()
 		delete(m.shared, name)
-		ext := m.running[name]
+		plugin := m.running[name]
 		delete(m.running, name)
 		delete(m.problems, name)
 		delete(m.accepted, name)
 		delete(m.skipped, name)
-		remaining := len(m.running)
-		m.mu.Unlock()
-		if ext != nil {
-			ext.Close()
+		delete(m.registered, name)
+		var done <-chan struct{}
+		if len(m.running) == 0 {
+			done = m.stopLoopLocked()
 		}
-		if remaining == 0 {
-			m.closeStreamOnly()
+		m.mu.Unlock()
+		if plugin != nil {
+			plugin.Close()
+		}
+		if done != nil {
+			<-done
 		} else {
-			_ = m.pushRegistration()
+			_ = m.registerCurrent()
 		}
 		return m.snapshot(), nil
 	}
@@ -611,197 +766,363 @@ func (m *clientPluginBridgeManager) setShared(ctx context.Context, name string, 
 	m.mu.Lock()
 	already := m.running[name]
 	m.shared[name] = true
-	delete(m.problems, name)
+	if already == nil {
+		delete(m.problems, name)
+	}
 	m.mu.Unlock()
 
 	if already == nil {
-		ext := &hostbridge.External{
-			Manifest: manifest,
-			Dir:      dir,
-			Approve:  m.localApprove(manifest),
-			Env: func(context.Context) ([]string, error) {
-				return m.pluginEnv(manifest)
-			},
-		}
-		startCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-		err := ext.Start(startCtx)
+		plugin := m.newSharedPlugin(manifest, dir)
+		startCtx, cancel := context.WithTimeout(ctx, remotePluginBridgeStartWait)
+		err := plugin.Start(startCtx)
 		cancel()
 		if err != nil {
-			ext.Close()
+			plugin.Close()
 			err = bridgePluginProblem(err)
 			m.mu.Lock()
-			delete(m.shared, name)
-			m.problems[name] = err.Error()
+			// Another request may have started it meanwhile.
+			if m.running[name] == nil {
+				delete(m.shared, name)
+				m.problems[name] = err.Error()
+			}
 			m.mu.Unlock()
 			return m.snapshot(), err
 		}
 		m.mu.Lock()
 		if m.ctx.Err() != nil || !m.shared[name] {
 			m.mu.Unlock()
-			ext.Close()
+			plugin.Close()
 			return m.snapshot(), errors.New("远程连接已变化")
 		}
-		m.running[name] = ext
+		if m.running[name] == nil {
+			m.running[name] = plugin
+			plugin = nil
+		}
 		m.mu.Unlock()
+		if plugin != nil {
+			plugin.Close()
+		}
 	}
 
-	if err := m.ensureStream(ctx); err != nil {
-		m.mu.Lock()
-		m.streamErr = err.Error()
-		m.mu.Unlock()
+	m.mu.Lock()
+	if m.running[name] != nil {
+		m.startLoopLocked()
+	}
+	m.mu.Unlock()
+	if err := m.registerCurrent(); err != nil {
 		return m.snapshot(), err
 	}
-	if err := m.pushRegistration(); err != nil {
-		return m.snapshot(), err
-	}
+	// A channel that is refused or lost is tried again until sharing ends, so
+	// it is a state the snapshot tells, not a failure of this change.
+	m.awaitChannel(ctx)
 	return m.snapshot(), nil
 }
 
-func (m *clientPluginBridgeManager) closeStreamOnly() {
-	m.mu.Lock()
-	stream := m.stream
-	m.stream = nil
-	m.streamReady = false
-	done := m.streamDone
-	m.streamDone = nil
-	m.streamErr = ""
-	m.mu.Unlock()
-	if stream != nil {
-		_ = stream.Close()
+// signalLocked wakes the callers of awaitChannel.
+func (m *clientPluginBridgeManager) signalLocked() {
+	close(m.changed)
+	m.changed = make(chan struct{})
+}
+
+// startLoopLocked keeps the channel connected from now on. Where that is
+// already so but the channel is down, it is tried again at once.
+func (m *clientPluginBridgeManager) startLoopLocked() {
+	if m.ctx.Err() != nil {
+		return
 	}
-	if done != nil {
-		<-done
+	if m.loop != nil {
+		if m.link == nil {
+			m.linkErr = ""
+			select {
+			case m.loop.wake <- struct{}{}:
+			default:
+			}
+		}
+		return
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	loop := &clientBridgeLoop{cancel: cancel, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	previous := m.loopDone
+	m.loop, m.loopDone, m.linkErr = loop, loop.done, ""
+	go m.keepChannel(ctx, loop, previous)
+}
+
+// stopLoopLocked ends the channel and the attempts to connect it. The result,
+// if any, is closed once nothing of it runs.
+func (m *clientPluginBridgeManager) stopLoopLocked() <-chan struct{} {
+	if m.loop != nil {
+		m.loop.cancel()
+		m.loop = nil
+	}
+	m.clearLinkLocked("")
+	return m.loopDone
+}
+
+// clearLinkLocked forgets the connection and what was registered over it.
+func (m *clientPluginBridgeManager) clearLinkLocked(reason string) {
+	m.link, m.linkErr = nil, reason
+	clear(m.registered)
+	clear(m.accepted)
+	clear(m.skipped)
+	m.signalLocked()
+}
+
+// awaitChannel waits a moment for the remote host to answer what was
+// registered, or for the reason it cannot.
+func (m *clientPluginBridgeManager) awaitChannel(ctx context.Context) {
+	timer := time.NewTimer(remotePluginBridgeAnswerWait)
+	defer timer.Stop()
+	for {
+		m.mu.Lock()
+		settled := m.loop == nil || m.linkErr != "" || m.link != nil && m.link.answered && len(m.link.waiting) == 0
+		changed := m.changed
+		m.mu.Unlock()
+		if settled {
+			return
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			return
+		case <-ctx.Done():
+			return
+		case <-m.ctx.Done():
+			return
+		}
 	}
 }
 
-func (m *clientPluginBridgeManager) ensureStream(ctx context.Context) error {
-	m.mu.Lock()
-	if m.stream != nil && m.streamReady {
-		m.mu.Unlock()
-		return nil
-	}
-	m.mu.Unlock()
+// errBridgeReplaced is the remote host serving another client's plugins now.
+var errBridgeReplaced = errors.New("另一个 Cage lite 客户端正在向这台远程主机共享插件，本机的共享已停止；关闭后重新打开共享可换回本机")
 
+// bridgeRetryWait is how long to wait after an attempt and how long the wait
+// before it was. A refused attempt, as while the remote account is locked,
+// costs little and is repeated within seconds. Connections that keep ending
+// soon after they were accepted, as when an older remote host hands the
+// channel to another client, are given more and more time.
+func bridgeRetryWait(before time.Duration, accepted bool, lasted time.Duration) time.Duration {
+	if before == 0 || accepted && lasted >= remotePluginBridgeStable {
+		return remotePluginBridgeRetryMin
+	}
+	limit := remotePluginBridgeRetryMax
+	if accepted {
+		limit = remotePluginBridgeRetrySlow
+	}
+	return min(before*2, limit)
+}
+
+// keepChannel connects the channel, and connects it again whenever it ends,
+// until ctx ends or another client takes it over. previous is the end of the
+// loop before this one: there is never more than one channel.
+func (m *clientPluginBridgeManager) keepChannel(ctx context.Context, loop *clientBridgeLoop, previous <-chan struct{}) {
+	defer close(loop.done)
+	defer loop.cancel()
+	if previous != nil {
+		<-previous
+	}
+	var wait time.Duration
+	logged := ""
+	for {
+		m.applySettings(ctx, m.sharedPlugins())
+		started := time.Now()
+		link, err := m.connect(ctx)
+		accepted := err == nil
+		if accepted {
+			err = m.serveLink(ctx, link)
+		}
+		m.mu.Lock()
+		if ctx.Err() != nil {
+			m.mu.Unlock()
+			return
+		}
+		replaced := errors.Is(err, errBridgeReplaced)
+		if replaced {
+			m.loop = nil
+		}
+		m.clearLinkLocked(err.Error())
+		m.mu.Unlock()
+		// Repeated refusals are logged once.
+		if accepted || err.Error() != logged {
+			diagnostics.Log("info", "host-tools", "client plugin channel ended: "+err.Error())
+		}
+		logged = err.Error()
+		if replaced {
+			return
+		}
+		wait = bridgeRetryWait(wait, accepted, time.Since(started))
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-loop.wake:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
+
+// connect opens the channel. The error is for the user.
+func (m *clientPluginBridgeManager) connect(ctx context.Context) (*clientBridgeLink, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.session.Origin+"/api/host-tools/client-bridge", nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", remotePluginBridgeProtocol)
 	res, err := m.session.Transport.RoundTrip(req)
 	if err != nil {
-		return errors.New("无法建立本机插件反向通道")
+		return nil, errors.New("连不上远程主机的插件服务，正在自动重试")
 	}
 	stream, ok := res.Body.(io.ReadWriteCloser)
 	if res.StatusCode != http.StatusSwitchingProtocols || !ok || !strings.EqualFold(res.Header.Get("Upgrade"), remotePluginBridgeProtocol) {
 		res.Body.Close()
 		if res.StatusCode == http.StatusLocked {
-			return errors.New("请先解锁远程账户，再共享本机插件")
+			return nil, errors.New("远程账户已锁定，解锁后自动恢复共享")
 		}
-		return fmt.Errorf("远程服务未接受反向桥接（HTTP %d）", res.StatusCode)
+		return nil, fmt.Errorf("远程主机没有接受插件共享（HTTP %d），正在自动重试", res.StatusCode)
 	}
-
-	done := make(chan struct{})
+	link := &clientBridgeLink{stream: stream}
 	m.mu.Lock()
-	if m.ctx.Err() != nil {
-		m.mu.Unlock()
+	defer m.mu.Unlock()
+	if ctx.Err() != nil {
 		_ = stream.Close()
-		return errors.New("远程连接已断开")
+		return nil, ctx.Err()
 	}
-	oldStream := m.stream
-	m.stream = stream
-	m.streamReady = true
-	m.streamDone = done
-	m.streamErr = ""
-	m.mu.Unlock()
-	if oldStream != nil {
-		_ = oldStream.Close()
-	}
-
-	go m.readLoop(stream, done)
-	return nil
+	m.link = link
+	return link, nil
 }
 
-func (m *clientPluginBridgeManager) sendFrame(stream io.ReadWriteCloser, frame bridgeFrame) error {
+func encodeBridgeFrame(frame bridgeFrame) ([]byte, error) {
 	data, err := json.Marshal(frame)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > remotePluginBridgeFrameLimit {
+		return nil, errors.New("bridge frame too large")
+	}
+	return append(data, '\n'), nil
+}
+
+func (l *clientBridgeLink) send(frame bridgeFrame) error {
+	data, err := encodeBridgeFrame(frame)
 	if err != nil {
 		return err
 	}
-	if len(data) > remotePluginBridgeFrameLimit {
-		return errors.New("bridge frame too large")
-	}
-	data = append(data, '\n')
-	m.streamMu.Lock()
-	defer m.streamMu.Unlock()
-	_, err = stream.Write(data)
+	l.writeMu.Lock()
+	defer l.writeMu.Unlock()
+	_, err = l.stream.Write(data)
 	return err
 }
 
-func (m *clientPluginBridgeManager) pushRegistration() error {
+// registerCurrent registers over the connection there is, if any; a later one
+// starts by registering.
+func (m *clientPluginBridgeManager) registerCurrent() error {
 	m.mu.Lock()
-	stream := m.stream
-	specs := make([]bridgePluginSpec, 0, len(m.running))
-	names := make([]string, 0, len(m.running))
-	for name := range m.running {
-		names = append(names, name)
+	link := m.link
+	m.mu.Unlock()
+	if link == nil {
+		return nil
 	}
-	sort.Strings(names)
-	for _, name := range names {
-		ext := m.running[name]
-		tools := ext.ModelTools()
+	return m.register(link)
+}
+
+// register tells the remote host which plugins are shared now. The error is a
+// registration that cannot be sent at all; a connection that broke is closed,
+// for its reader to end.
+func (m *clientPluginBridgeManager) register(link *clientBridgeLink) error {
+	// Held from reading the plugins to sending them, so the last registration
+	// sent is the newest.
+	link.writeMu.Lock()
+	defer link.writeMu.Unlock()
+	var specs []bridgePluginSpec
+	registration := bridgeRegistration{plugins: map[string]bool{}, owner: map[string]string{}}
+	for _, plugin := range m.sharedPlugins() {
+		tools := plugin.ModelTools()
 		if len(tools) == 0 {
 			continue
 		}
-		specs = append(specs, bridgePluginSpec{
-			Name:        ext.Manifest.Name,
-			DisplayName: ext.Manifest.DisplayName,
-			Tools:       tools,
-		})
+		name := plugin.Manifest.Name
+		specs = append(specs, bridgePluginSpec{Name: name, DisplayName: plugin.Manifest.DisplayName, Tools: tools})
+		registration.plugins[name] = true
+		for _, tool := range tools {
+			if _, exists := registration.owner[tool.Name]; !exists {
+				registration.owner[tool.Name] = name
+			}
+		}
 	}
+	data, err := encodeBridgeFrame(bridgeFrame{Type: "register", Plugins: specs})
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	link.waiting = append(link.waiting, registration)
 	m.mu.Unlock()
-	if stream == nil {
-		return errors.New("反向插件通道未连接")
+	if _, err = link.stream.Write(data); err != nil {
+		_ = link.stream.Close()
 	}
-	return m.sendFrame(stream, bridgeFrame{Type: "register", Plugins: specs})
+	return nil
 }
 
-func (m *clientPluginBridgeManager) readLoop(stream io.ReadWriteCloser, done chan struct{}) {
-	defer func() {
-		_ = stream.Close()
-		m.mu.Lock()
-		if m.stream == stream {
-			m.stream = nil
-			m.streamReady = false
+// followSettings keeps the shared plugins on the saved settings until ctx
+// ends.
+func (m *clientPluginBridgeManager) followSettings(ctx context.Context, link *clientBridgeLink) {
+	ticker := time.NewTicker(m.settingsEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if m.applySettings(ctx, m.sharedPlugins()) {
+				_ = m.register(link)
+			}
 		}
-		m.mu.Unlock()
-		close(done)
+	}
+}
+
+// serveLink registers the shared plugins and runs the remote host's calls
+// until the connection ends. The error, never nil, is for the user.
+func (m *clientPluginBridgeManager) serveLink(ctx context.Context, link *clientBridgeLink) error {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(ctx, func() { _ = link.stream.Close() })
+	following := make(chan struct{})
+	go func() {
+		defer close(following)
+		m.followSettings(ctx, link)
 	}()
+	defer func() {
+		cancel()
+		stop()
+		_ = link.stream.Close()
+		<-following
+	}()
+	lost := errors.New("与远程主机的插件通道已断开，正在自动重连")
+	if err := m.register(link); err != nil {
+		diagnostics.Log("warn", "host-tools", "client bridge registration: "+err.Error())
+		return lost
+	}
 
 	var cancelsMu sync.Mutex
 	cancels := map[string]context.CancelFunc{}
-	defer func() {
-		cancelsMu.Lock()
-		for _, fn := range cancels {
-			fn()
-		}
-		cancelsMu.Unlock()
-	}()
 
-	scanner := bufio.NewScanner(stream)
+	scanner := bufio.NewScanner(link.stream)
 	scanner.Buffer(make([]byte, 8192), remotePluginBridgeFrameLimit)
 	for scanner.Scan() {
 		var frame bridgeFrame
 		if err := json.Unmarshal(scanner.Bytes(), &frame); err != nil {
 			diagnostics.Log("warn", "host-tools", "client bridge read error: "+err.Error())
-			return
+			return lost
 		}
 		switch frame.Type {
 		case "ping":
-			if err := m.sendFrame(stream, bridgeFrame{Type: "pong"}); err != nil {
-				return
+			if err := link.send(bridgeFrame{Type: "pong"}); err != nil {
+				return lost
 			}
+		case "replaced":
+			return errBridgeReplaced
 		case "registered":
-			m.recordRegistered(frame.Accepted, frame.Skipped)
+			m.recordRegistered(link, frame.Accepted, frame.Skipped)
 		case "cancel":
 			cancelsMu.Lock()
 			fn := cancels[frame.ID]
@@ -814,7 +1135,8 @@ func (m *clientPluginBridgeManager) readLoop(stream io.ReadWriteCloser, done cha
 			callID := frame.ID
 			toolName := frame.Tool
 			args := frame.Arguments
-			callCtx, callCancel := context.WithCancel(m.ctx)
+			// Ends with the connection: nobody is left to answer.
+			callCtx, callCancel := context.WithCancel(ctx)
 			cancelsMu.Lock()
 			cancels[callID] = callCancel
 			cancelsMu.Unlock()
@@ -831,68 +1153,71 @@ func (m *clientPluginBridgeManager) readLoop(stream io.ReadWriteCloser, done cha
 					reply.Error = err.Error()
 					reply.Result = nil
 				}
-				_ = m.sendFrame(stream, reply)
+				_ = link.send(reply)
 			}()
 		}
 	}
+	return lost
 }
 
-func (m *clientPluginBridgeManager) recordRegistered(accepted []hostbridge.ToolInfo, skipped []hostbridge.ProxySkipped) {
+// recordRegistered takes the answer to the oldest registration waiting.
+func (m *clientPluginBridgeManager) recordRegistered(link *clientBridgeLink, accepted []hostbridge.ToolInfo, skipped []hostbridge.ProxySkipped) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	owner := map[string]string{}
-	for name, ext := range m.running {
-		for _, tool := range ext.ModelTools() {
-			if _, exists := owner[tool.Name]; !exists {
-				owner[tool.Name] = name
-			}
+	if m.link != link || len(link.waiting) == 0 {
+		return
+	}
+	registration := link.waiting[0]
+	link.waiting = link.waiting[1:]
+	link.answered = true
+	m.linkErr = ""
+	clear(m.registered)
+	clear(m.accepted)
+	clear(m.skipped)
+	for name := range registration.plugins {
+		// One no longer shared is withdrawn by a registration on its way.
+		if m.running[name] != nil {
+			m.registered[name] = true
 		}
 	}
-	m.accepted = map[string][]hostbridge.ToolInfo{}
-	m.skipped = map[string][]hostbridge.ProxySkipped{}
 	for _, item := range accepted {
-		p := owner[item.Name]
-		m.accepted[p] = append(m.accepted[p], item)
+		if name := registration.owner[item.Name]; m.registered[name] {
+			m.accepted[name] = append(m.accepted[name], item)
+		}
 	}
 	for _, item := range skipped {
-		p := owner[item.Name]
-		m.skipped[p] = append(m.skipped[p], item)
+		if name := registration.owner[item.Name]; m.registered[name] {
+			m.skipped[name] = append(m.skipped[name], item)
+		}
 	}
+	m.signalLocked()
 }
 
 func (m *clientPluginBridgeManager) invokeLocalTool(ctx context.Context, toolName string, args json.RawMessage) (*mcp.CallToolResult, error) {
-	m.mu.Lock()
-	var target *hostbridge.External
-	for _, ext := range m.running {
-		if slices.Contains(ext.Tools(), toolName) {
-			target = ext
-			break
+	// In the order they are registered, so a name two plugins use is the
+	// tool that was offered.
+	for _, plugin := range m.sharedPlugins() {
+		if !slices.Contains(plugin.Tools(), toolName) {
+			continue
 		}
+		// What the user just saved holds for this call already.
+		if m.applySettings(ctx, []*sharedPlugin{plugin}) {
+			_ = m.registerCurrent()
+		}
+		return plugin.CallForModel(ctx, toolName, args)
 	}
-	m.mu.Unlock()
-	if target == nil {
-		return nil, errors.New("the requested tool is not available")
-	}
-	return target.CallForModel(ctx, toolName, args)
+	return nil, errors.New("the requested tool is not available")
 }
 
 func (m *clientPluginBridgeManager) snapshot() clientBridgeStatus {
 	supported := m.session != nil && m.session.Manifest.Capabilities["client_plugin_bridge"]
 	m.mu.Lock()
-	connected := m.stream != nil && m.streamReady
-	streamErr := m.streamErr
-	shared := make(map[string]bool, len(m.shared))
-	for k, v := range m.shared {
-		shared[k] = v
-	}
-	running := make(map[string]*hostbridge.External, len(m.running))
-	for k, v := range m.running {
-		running[k] = v
-	}
-	problems := make(map[string]string, len(m.problems))
-	for k, v := range m.problems {
-		problems[k] = v
-	}
+	connected := m.link != nil && m.link.answered
+	linkErr := m.linkErr
+	shared := maps.Clone(m.shared)
+	running := maps.Clone(m.running)
+	problems := maps.Clone(m.problems)
+	registered := maps.Clone(m.registered)
 	accepted := make(map[string][]hostbridge.ToolInfo, len(m.accepted))
 	for k, v := range m.accepted {
 		accepted[k] = slices.Clone(v)
@@ -925,7 +1250,7 @@ func (m *clientPluginBridgeManager) snapshot() clientBridgeStatus {
 			Description: manifest.Description,
 			Permissions: manifest.Permissions,
 			Shared:      shared[manifest.Name],
-			Running:     running[manifest.Name] != nil && running[manifest.Name].Running(),
+			Running:     registered[manifest.Name] && running[manifest.Name] != nil && running[manifest.Name].Running(),
 			Tools:       accepted[manifest.Name],
 			Skipped:     skipped[manifest.Name],
 			Problem:     problems[manifest.Name],
@@ -939,6 +1264,6 @@ func (m *clientPluginBridgeManager) snapshot() clientBridgeStatus {
 		Supported: supported,
 		Connected: connected,
 		Plugins:   items,
-		Error:     streamErr,
+		Error:     linkErr,
 	}
 }
