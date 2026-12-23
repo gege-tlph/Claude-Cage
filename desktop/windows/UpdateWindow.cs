@@ -66,7 +66,7 @@ internal sealed class UpdateWindow : Form
     private double opening = double.NaN, closing = double.NaN, settled = double.NegativeInfinity;
     private (int From, int To, double Since)? growth;
     private bool result, faded, hasStatus;
-    private ITaskbarList3? taskbar;
+    private readonly TaskbarButton taskbar;
 
     // False while an update runs: closing then only minimizes, since a start
     // of the App brings this window back rather than starting.
@@ -76,6 +76,7 @@ internal sealed class UpdateWindow : Form
     public UpdateWindow(string? subtitle, IReadOnlyList<string> stepNames)
     {
         this.subtitle = subtitle;
+        taskbar = new TaskbarButton(this);
         foreach (var name in stepNames) steps.Add(new Step(InterfaceLanguage.Text(name)));
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
         Text = InterfaceLanguage.Text("Cage lite 更新");
@@ -86,7 +87,7 @@ internal sealed class UpdateWindow : Form
         BackColor = colors.Paper; ForeColor = colors.Ink;
         frames.Tick += (_, _) => Frame();
         FormClosing += CloseRequested;
-        FormClosed += (_, _) => { frames.Stop(); SetTaskbar(TaskbarState.None, 0); };
+        FormClosed += (_, _) => { frames.Stop(); taskbar.SetProgress(TaskbarButton.Progress.None, 0); };
         Relayout(false);
     }
 
@@ -139,7 +140,7 @@ internal sealed class UpdateWindow : Form
         statusText = result; statusSince = now; hasStatus = result.Length > 0; AccessibleDescription = result;
         Relayout(true);
         actions.FirstOrDefault()?.Focus();
-        SetTaskbar(TaskbarState.Error, 1);
+        taskbar.SetProgress(TaskbarButton.Progress.Error, 1);
         Wake();
     }
 
@@ -271,17 +272,11 @@ internal sealed class UpdateWindow : Form
         TopMost = true; TopMost = false;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct FlashInfo { public uint Size; public IntPtr Window; public uint Flags, Count, Timeout; }
-    [DllImport("user32.dll")] private static extern bool FlashWindowEx(ref FlashInfo info);
-
     // A result that appears while another window has the focus: the taskbar
     // button flashes until the window is activated.
     public void Flash()
     {
-        if (GetForegroundWindow() == Handle) return;
-        var info = new FlashInfo { Size = (uint)Marshal.SizeOf<FlashInfo>(), Window = Handle, Flags = 3 | 12 }; // FLASHW_ALL | FLASHW_TIMERNOFG
-        FlashWindowEx(ref info);
+        if (GetForegroundWindow() != Handle) taskbar.Flash();
     }
 
     protected override void OnResize(EventArgs e)
@@ -535,60 +530,25 @@ internal sealed class UpdateWindow : Form
         g.Clip = clip;
     }
 
-    private enum TaskbarState { None = 0, Indeterminate = 1, Normal = 2, Error = 4 }
-
     // The taskbar button carries the progress too: the window is often
     // minimized while the update runs.
     private void UpdateTaskbar()
     {
         if (result) return;
-        if (steps.Count == 0) { SetTaskbar(TaskbarState.Indeterminate, 0); return; }
-        if (active < 0) { SetTaskbar(TaskbarState.Normal, 0); return; }
-        SetTaskbar(TaskbarState.Normal, (active + (target ?? 0) / 100.0) / steps.Count);
-    }
-
-    private void SetTaskbar(TaskbarState state, double fraction)
-    {
-        if (!IsHandleCreated) return;
-        try
-        {
-            if (taskbar == null)
-            {
-                taskbar = (ITaskbarList3)new TaskbarList();
-                taskbar.HrInit();
-            }
-            taskbar.SetProgressState(Handle, (int)state);
-            if (state is TaskbarState.Normal or TaskbarState.Error)
-                taskbar.SetProgressValue(Handle, (ulong)Math.Round(Math.Clamp(fraction, 0, 1) * 1000), 1000);
-        }
-        catch (Exception error) when (error is COMException or InvalidCastException or NotSupportedException) { taskbar = null; }
+        if (steps.Count == 0) { taskbar.SetProgress(TaskbarButton.Progress.Indeterminate, 0); return; }
+        if (active < 0) { taskbar.SetProgress(TaskbarButton.Progress.Normal, 0); return; }
+        taskbar.SetProgress(TaskbarButton.Progress.Normal, (active + (target ?? 0) / 100.0) / steps.Count);
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
-            frames.Dispose(); tip.Dispose(); productIcon?.Dispose();
+            frames.Dispose(); tip.Dispose(); productIcon?.Dispose(); taskbar.Dispose();
             foreach (var font in new[] { titleFont, subtitleFont, stepFont, percentFont, statusFont, resultFont, buttonFont }) font?.Dispose();
         }
         base.Dispose(disposing);
     }
-
-    [ComImport, Guid("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface ITaskbarList3
-    {
-        void HrInit();
-        void AddTab(IntPtr window);
-        void DeleteTab(IntPtr window);
-        void ActivateTab(IntPtr window);
-        void SetActiveAlt(IntPtr window);
-        void MarkFullscreenWindow(IntPtr window, [MarshalAs(UnmanagedType.Bool)] bool fullscreen);
-        void SetProgressValue(IntPtr window, ulong completed, ulong total);
-        void SetProgressState(IntPtr window, int state);
-    }
-
-    [ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090"), ClassInterface(ClassInterfaceType.None)]
-    private class TaskbarList { }
 
     // A flat button with round corners: filled for the default action,
     // outlined for the others.

@@ -100,12 +100,14 @@ await AppUpdaterTests.Run();
 InstallerDiagnosticTests.Run();
 if (args is ["--app-updater-only"]) return;
 TrayStateTests.Run();
+WaitingQuestionsTests.Run();
 
 #if WINDOWS
 NativeInputTests.Run();
 GpuHeadsTests.Run();
 HostRefreshTests.Run();
 TrayMenuTests.Run();
+WaitingQuestionsTests.RunLight();
 await SingleInstanceTests.Run();
 await UpdateWaitTests.Run();
 // Use an in-memory data object to leave the developer's clipboard intact.
