@@ -31,6 +31,10 @@
 .status-network-menu .status-menu-value.is-unreachable,
 .status-network-menu .status-menu-link .status-menu-value { overflow: visible; white-space: normal; }
 .status-network-menu .status-exit-lines span { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+/* 恢复外网 and the pause's time: at the row's end, or on a line of its own
+   under the name where one line does not hold both (English, a date). */
+.popup-menu-item.status-resume > span { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 8px; }
+.status-resume small { color: var(--muted); font-size: 0.7857rem; font-variant-numeric: tabular-nums; }
 .status-network-menu .popup-menu-group { grid-template-columns: max-content minmax(0, 1fr); }
 .status-network-menu .popup-menu-group > * { grid-column: 1 / -1; }
 .status-network-menu .status-menu-row { display: grid; grid-template-columns: subgrid; column-gap: 12px; align-items: center; }

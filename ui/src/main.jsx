@@ -55,7 +55,7 @@ import { AppearanceProvider } from "./appearance";
 import { EnvironmentShield } from "./environment-shield";
 import { closeMenus } from "./menu-placement.mjs";
 import { modalOpen } from "./modal";
-import { environmentState } from "./tray-state.mjs";
+import { environmentState, trayNetwork } from "./tray-state.mjs";
 import { useTrayState } from "./tray-page";
 import { TailscalePanel } from "./tailscale";
 import { HostPluginsPanel, pluginPages, pluginPageTitle, useHostPlugins } from "./host-plugins";
@@ -125,10 +125,13 @@ import {
 import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
 import { networkDot, networkHealthy, networkState, isGuestLocalURL, welcomeNotice, welcomeStatus } from "./safety-state.mjs";
+import { checkedNetwork } from "./network-pause.mjs";
+import { useNetworkResume, usePausedTime } from "./network-resume.js";
+import { HomePaused, PausedPrompt } from "./paused-network";
 import { environmentVeil, VEIL_TITLES, veilDetail, vmEndReason } from "./environment-veil.mjs";
 import { desktopPageJob, pageJob, sharedLockJob } from "./desktop-install-job.mjs";
 import {
-  canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
+  canCheckNetwork, canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
   canStop, canSwitchSessionAccount, canTestLatency, canUseBrowser, homeAction, startRoute, tabActions,
 } from "./action-availability.mjs";
 import { EnvironmentVeil, Veil } from "./environment-veil.jsx";
@@ -286,6 +289,9 @@ function App() {
     [quitDialog, setQuitDialog] = useState(null),
     [transfer, setTransfer] = useState(null),
     [safetyOpen, setSafetyOpen] = useState(false),
+    // An address asked for while the network was paused: { id: its page, url,
+    // anchor: the address bar it floats under }.
+    [pausedPrompt, setPausedPrompt] = useState(null),
     [quitting, setQuitting] = useState(null);
   // The account whose settings Claude 账号管理 opens (账号出口 on a failure).
   const [accountSettings, setAccountSettings] = useState("");
@@ -776,15 +782,30 @@ function App() {
     job: status?.job, running, orphaned, ready: Boolean(status?.ready), connectionLost: Boolean(connectionError),
     storageRecovery: Boolean(storageRecovery), setupProxy: Boolean(setupProxy), guestChoiceReady, startRequest: Boolean(startRequest),
   };
-  const network = connectionError
+  const readNetwork = connectionError
     ? { mode: "unknown", label: "外网状态待确认" }
     : networkState(status);
+  // 恢复外网, one action for the home card, the status bar's popup, an
+  // address opened in the browser and 网络与隔离检查 (network-resume.js).
+  const networkResume = useNetworkResume({ status, network: readNetwork,
+    confirm: (question) => confirm(question), refresh: () => refreshStatus.current?.() });
+  const resuming = networkResume.phase === "busy";
+  const network = checkedNetwork(readNetwork, resuming);
+  const pausedSince = usePausedTime(network.pausedAt, settings?.clock_12_hour);
+  // Why 恢复外网 waits, "" when it can be sent.
+  const resumeHeld = canCheckNetwork(availability) ? "" : connectionError ? "工作台连接中断" : "另一个操作仍在进行";
+  const resumeNetwork = () => networkResume.run().catch((error) => notify(error.message, "error"));
   // The sidebar, the start card and the Windows tray name the same state.
   const runtime = environmentState(status, { disconnected: Boolean(connectionError || fatal), networkMode: network.mode });
   const runtimeLabel = tr(runtime.status);
   // Home page greeting and recent sessions (home-greeting.jsx, 12-08).
   const [recentPrefs] = useRecentSessionPrefs();
-  const homeReady = Boolean(status?.vm_running && status.ready && !busy && network.mode === "open" && !storageRecovery && !status.storage_missing && !connectionError);
+  // Paused by the user, the home page is as it is with the network open: the
+  // environment card says it, on a row of its own that also shows the check
+  // resuming it (HomePaused). homeBusy: any other job of the environment.
+  const homeOnline = network.mode === "open" || network.paused || resuming;
+  const homeBusy = environmentBusy && !(resuming && status.job.kind === "safety");
+  const homeReady = Boolean(status?.vm_running && status.ready && (!busy || resuming) && homeOnline && !storageRecovery && !status.storage_missing && !connectionError);
   // The greeting stays through stopping, starting, connecting and the exit
   // check: the line under it shows that state instead of the quip, so the
   // title does not change four times in one start. First use
@@ -795,18 +816,23 @@ function App() {
   const environmentInstalled = useEnvironmentInstalled(status, localEnvironment);
   const firstUse = Boolean(setupProxy || (localEnvironment && !environmentInstalled));
   const greeting = Boolean(status && !firstUse && !storageRecovery && !status.storage_missing && !connectionError && !setupProgress);
-  const homeTransit = Boolean(status && (environmentBusy || (status.vm_running && (!status.ready || network.mode !== "open"))));
-  const homeTransitTitle = !homeTransit ? "" : environmentBusy
+  const homeTransit = Boolean(status && (homeBusy || (status.vm_running && (!status.ready || !homeOnline))));
+  const homeTransitTitle = !homeTransit ? "" : homeBusy
     ? ({ stop: "正在停止环境", storage: "正在调整环境存储", project: "正在打开项目", "environment-tools": "正在更新环境工具", "environment-update": "正在更新环境组件" })[status.job.kind] || "正在准备环境"
     : !status.ready ? "环境正在连接" : "";
-  const homeTransitDetail = homeTransit ? welcomeStatus(status, environmentBusy, network, tr) : { message: "" };
+  const homeTransitDetail = homeTransit ? welcomeStatus(status, homeBusy, network, tr) : { message: "" };
   // The welcome line names the state; its sentence is a card under the
   // environment card, unless a failure's card is there.
-  const homeNotice = status && !failureCard ? welcomeNotice(status, environmentBusy, network, tr) : null;
+  const homeNotice = status && !failureCard ? welcomeNotice(status, environmentBusy || resuming, network, tr) : null;
   // The block rises by what the recent list below it needs, only while the
   // list shows: stopped, it sits in the middle; once running and read, it
   // glides up as the rows fade in.
-  const recentNow = homeReady && cliSessions.loaded && !cliSessions.error ? recentRows(cliSessions.sessions, recentPrefs).length : 0;
+  // Read once, it stays while the check resumes the network, during which the
+  // sessions are not read (useCLISessions).
+  const recentRead = useRef(false);
+  recentRead.current = homeReady && (recentRead.current || cliSessions.loaded);
+  const recentShown = recentRead.current && !cliSessions.error;
+  const recentNow = recentShown ? recentRows(cliSessions.sessions, recentPrefs).length : 0;
   const homeLift = greeting && recentPrefs.show ? recentLift(recentNow) : 0;
   // An update started on 设置 › 关于 shows its steps there; the home card
   // says the step, n/m and the time, and 查看详情 goes there.
@@ -820,7 +846,7 @@ function App() {
   // The environment's state on the home page, and so its crab's mood
   // (crab-motion.mjs): asleep while stopped, working while busy or
   // connecting, awake when ready.
-  const homeEnvironment = !status ? "" : environmentBusy ? "busy" : !running ? "stopped" : status.ready ? "ready" : "connecting";
+  const homeEnvironment = !status ? "" : homeBusy ? "busy" : !running ? "stopped" : status.ready ? "ready" : "connecting";
   const [homeVisit, setHomeVisit] = useState(0);
   // Elsewhere the status bar names the step only, and the operation log has
   // no job to say why.
@@ -837,7 +863,7 @@ function App() {
   useTrayState(locked ? null : {
     ...runtime,
     ...(fatal && { status: "连接失败" }),
-    network: runtime.environment === "running" && status.ready ? network.label : "",
+    network: trayNetwork(runtime, network, status?.ready),
     workbench: workbenchUp,
   });
   // A Linux environment keeps what it learned about project files for a while.
@@ -982,6 +1008,7 @@ function App() {
     // Here, not in the page: by then the buttons behind it take no focus.
     closeMenus("settings");
     setSafetyOpen(false);
+    setPausedPrompt(null);
     setSettingsSection(section);
     setSettingsRequest(request => request + 1);
     setSettingsOpen(true);
@@ -1735,11 +1762,16 @@ function App() {
       notify(error.message, "error");
     }
   };
-  const navigate = async (id, address) => {
+  // bar: the address bar it was asked for in.
+  const navigate = async (id, address, bar = null) => {
     try {
       const internal = /^cage:\/\/settings(?:#(general|appearance|privacy|extensions|about))?\/?$/.exec(address.trim());
       if (internal) { await openBrowserSettings(internal[1] || "general"); return; }
       const url = normalizeURL(address);
+      if ((network.paused || resuming) && bar && !isGuestLocalURL(url)) {
+        setPausedPrompt({ id, url, anchor: bar });
+        return;
+      }
       if (network.mode !== "open" && !isGuestLocalURL(url)) {
         setSafetyOpen(true);
         notify("请先完成关键检查，再访问外部网站。");
@@ -1750,6 +1782,22 @@ function App() {
     } catch (error) {
       notify(error.message, "error");
     }
+  };
+  // The prompt belongs to the page the address was typed in: once that page
+  // is closed or no longer on screen the prompt goes, and nothing opens.
+  const pausedPage = Boolean(pausedPrompt && browserVisible && !managementPage && !settingsOpen && webPanes.some((tab) => tab.id === pausedPrompt.id));
+  useEffect(() => { if (pausedPrompt && !pausedPage) setPausedPrompt(null); }, [pausedPrompt, pausedPage]);
+  const closePausedPrompt = () => {
+    const field = pausedPrompt.anchor.querySelector("input");
+    setPausedPrompt(null);
+    // After the dialog has given back the focus: the address is still there.
+    setTimeout(() => field?.focus(), 0);
+  };
+  const openPausedAddress = async () => {
+    const { id, url } = pausedPrompt;
+    setPausedPrompt(null);
+    await action("/browser/navigate", { id, url });
+    remote.current?.focus();
   };
   const stop = async () => {
     if (
@@ -2422,6 +2470,7 @@ function App() {
           transfer ||
           operationLogOpen() ||
           safetyOpen ||
+          pausedPrompt ||
           projectDialog ||
           terminalChoice ||
           rename,
@@ -2509,6 +2558,7 @@ function App() {
         quitDialog ||
         operationLogOpen() ||
         safetyOpen ||
+        pausedPrompt ||
         projectDialog ||
         terminalChoice ||
         rename
@@ -2594,6 +2644,7 @@ function App() {
           transfer ||
           operationLogOpen() ||
           safetyOpen ||
+          pausedPrompt ||
           projectDialog ||
           terminalChoice ||
           rename
@@ -2645,6 +2696,7 @@ function App() {
     settingsOpen,
     managementPage,
     safetyOpen,
+    pausedPrompt,
     transfer,
     dialog,
     quitDialog,
@@ -2906,7 +2958,7 @@ function App() {
     back={tab.kind !== "browser-settings" && (browser.split?.history?.[tab.id]?.back ?? (tab.id === browser.active && browser.back))}
     forward={tab.kind !== "browser-settings" && (browser.split?.history?.[tab.id]?.forward ?? (tab.id === browser.active && browser.forward))}
     action={action} onSelect={select} onClose={closeTab} onCloseMany={closeTabs} onRename={renameTab} onPin={pinTab} onReorder={reorder}
-    onNew={newPage} onNavigate={address => navigate(tab.id, address)} onOpen={openBrowserPage}
+    onNew={newPage} onNavigate={(address, bar) => navigate(tab.id, address, bar)} onOpen={openBrowserPage}
     onNewPrivate={() => openBrowserPage(undefined, true)} onNewRegular={() => openBrowserPage(undefined, false)}
     onSettings={openBrowserSettings}
     onReload={() => tab.kind === "browser-settings" ? setBrowserSettingsRevision(value => value + 1) : action("/browser/reload", { id: tab.id })}
@@ -3259,10 +3311,10 @@ function App() {
           />
         )}
         <div className="workbench-main">
-          {!managementPage && showHome && (sidebarCollapsed || environmentBusy) && (
+          {!managementPage && showHome && (sidebarCollapsed || homeBusy) && (
             <div className="home-floating-chrome">
               {sidebarButton()}
-              {environmentBusy && <div className="progress-line" />}
+              {homeBusy && <div className="progress-line" />}
             </div>
           )}
           {/* The workbench's own connection: a veil over every page, which
@@ -3488,7 +3540,7 @@ function App() {
                     {!homeDetails && !homeDisplay && homeTransitDetail.message && <SafetyMessage {...homeTransitDetail} />}
                   </> : null} /> : <>
                   <h1>
-                    {environmentBusy
+                    {homeBusy
                       ? status.job.kind === "stop"
                         ? tr("正在停止环境")
                         : status.job.kind === "storage"
@@ -3508,7 +3560,7 @@ function App() {
                       state, or else the steps while the environment is
                       stopped, so starting does not move the card. */}
                   <div className="welcome-status">
-                  {environmentBusy || (running && (!status.ready || network.mode !== "open")) ? (
+                  {homeTransit ? (
                     <p className="welcome-subtitle">
                       <SafetyMessage {...welcomeStatus(status, environmentBusy, network, tr)} />
                     </p>
@@ -3540,6 +3592,7 @@ function App() {
                           <EnvironmentShield
                             healthy={networkHealthy(network, status.ready)}
                             warning={network.warning}
+                            paused={network.paused}
                             size={20}
                           />
                         </span>
@@ -3547,7 +3600,7 @@ function App() {
                           <strong>{tr("隔离环境")}</strong>
                           <small className="environment-status-line">
                             <i className={`status-dot ${networkDot(network)}`} />
-                            {environmentBusy
+                            {homeBusy
                               ? homeDetails && status.job.steps?.length ? <span>{localizeBackendMessage(status.job.message, tr)}<StepCount job={status.job} /></span> : runtimeLabel
                               : running
                                 ? tr(network.label)
@@ -3572,7 +3625,7 @@ function App() {
                           else newTerminal(workspace, event.currentTarget);
                         }}
                       >
-                        {environmentBusy ? (
+                        {homeBusy ? (
                           <LoaderCircle size={16} className="spin" />
                         ) : !running && setupProxy ? (
                           <Globe2 size={16} />
@@ -3585,7 +3638,7 @@ function App() {
                         ) : (
                           <TerminalSquare size={16} />
                         )}
-                        {environmentBusy
+                        {homeBusy
                           ? tr("正在处理…")
                           : !running
                             ? setupProxy
@@ -3598,14 +3651,16 @@ function App() {
                                 : tr("新建终端")}
                       </button>}
                     </div>
+                    <HomePaused open={Boolean(running && !connectionError && (network.paused || networkResume.phase !== "idle"))} phase={networkResume.phase}
+                      note={pausedSince.note} job={status.job} held={resumeHeld} onResume={resumeNetwork} />
                     {!busy && !running && !account?.guest_system && status.local_vm_storage && !isRemoteClient() && <GuestSystemPicker system={guestSystem} onChange={setGuestSystem} onSettings={() => openSettings("project")} refresh={status.job?.running ? "" : status.job?.id} />}
                     <HomeProgress key={homeVisit} job={status.job} updates={appUpdates} />
                     {terminalMenuAt("start")}
-                    {environmentBusy && !homeDisplay && <StepEdge job={status.job} />}
+                    {homeBusy && !homeDisplay && <StepEdge job={status.job} />}
                   </div>
-                  {homeReady && cliSessions.loaded && !cliSessions.error && <RecentSessions sessions={cliSessions.sessions}
+                  {recentShown && <RecentSessions sessions={cliSessions.sessions}
                     projectLabel={path => tr(projectName(path, groups, tr("新项目")))}
-                    onOpen={openRecentSession} opening={openingSession} onArchive={archiveSession} onPin={pinSession}
+                    onOpen={openRecentSession} opening={openingSession || resuming} onArchive={archiveSession} onPin={pinSession}
                     onRename={session => setRename({ id: session.id, title: session.title, session: true })} />}
                   </>}
                   {status.project_error && (
@@ -3664,7 +3719,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -3898,12 +3953,16 @@ function App() {
           </div>
         </Modal>
       )}
+      {pausedPrompt && pausedPage && <PausedPrompt key={pausedPrompt.id + pausedPrompt.url} anchor={pausedPrompt.anchor} url={pausedPrompt.url}
+        status={status} network={network} checking={resuming} note={pausedSince.note} held={resumeHeld}
+        onResume={networkResume.run} onTool={failureTool} onClose={closePausedPrompt} onOpen={() => void openPausedAddress()} />}
       {safetyOpen && (
         <SafetyPanel
           status={
             connectionError
               ? {
                   ...status,
+                  network_paused: false,
                   safety: {
                     ...status.safety,
                     gate: null,
@@ -3915,7 +3974,9 @@ function App() {
           onClose={() => setSafetyOpen(false)}
           onSettings={openSettings}
           onOpenPage={openBrowserPage}
-          onConfirm={confirm}
+          resumePhase={networkResume.phase}
+          pausedNote={pausedSince.note}
+          onCheck={networkResume.run}
         />
       )}
       {dialogs}
@@ -3974,6 +4035,7 @@ function StatusBar(p) {
         onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><SidebarMark kind={strongestAttention(p.attention)} /></SidebarToggle>
     )}
     <NetworkChip label={p.running ? tr(p.network.label) : tr("网络检查")} healthy={networkHealthy(p.network, p.status.ready)} warning={p.network.warning}
+      paused={p.network.paused} pausedAt={p.pausedSince.time} resumeHeld={p.resumeHeld} onResume={p.resumeNetwork}
       place={place} exitLines={statusExitLines(p.status, p.privacyMask, tr)}
       timezone={p.settings.timezone} timezoneAuto={Boolean(p.settings.auto_timezone)}
       udpOpen={p.running && p.network.mode === "open" && !p.status.network_error && p.status.safety?.udp?.state === "open"}

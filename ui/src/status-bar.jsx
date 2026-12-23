@@ -5,7 +5,7 @@
 // a right click on the bar lists it and chooses what the bar shows. The bar only carries reminders
 // that outlive the page where they arose (待重启, host mode, a failure).
 import React, { useLayoutEffect, useState, useSyncExternalStore } from "react";
-import { ChevronUp, Eye, EyeOff, RefreshCw, Settings2, TerminalSquare, Undo2, ZapOff } from "lucide-react";
+import { ChevronUp, Eye, EyeOff, Play, RefreshCw, Settings2, TerminalSquare, Undo2, ZapOff } from "lucide-react";
 import { restartSettingNames } from "./restart-pending.mjs";
 import { gpuStalled, subscribeGpuStall } from "./gpu-stall.mjs";
 import { useTranslation } from "./interface-language.mjs";
@@ -55,7 +55,9 @@ function UDPMark() {
 // holds the exit (address, then place), the time zone, the latency and the
 // speed. The mask itself stays in the bar (PrivacyMaskButton). On an open
 // network whose line does not reach Anthropic, that takes the place's place.
-export function NetworkChip({ label, healthy, warning, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
+// paused: the user paused the network. No place then, and the popup starts
+// with 恢复外网 (onResume; resumeHeld: why it waits), the pause's time beside it.
+export function NetworkChip({ label, healthy, warning, paused, pausedAt, resumeHeld, onResume, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const close = (then) => () => { setAnchor(null); then(); };
@@ -64,14 +66,22 @@ export function NetworkChip({ label, healthy, warning, place, anthropic, exitLin
   return <>
     <button className="status-network" aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-      <EnvironmentShield size={14} healthy={healthy} warning={warning} />
+      <EnvironmentShield size={14} healthy={healthy} warning={warning} paused={paused} />
       <span className="status-network-state">{label}</span>
       {unreachable
         ? <span className="status-network-anthropic" title={anthropicReason(anthropic, tr)}>· Anthropic {anthropicState}</span>
-        : place && <span className="status-network-place" data-fold="4" data-fold-key="location">· {place}</span>}
+        : !paused && place && <span className="status-network-place" data-fold="4" data-fold-key="location">· {place}</span>}
       <ChevronUp size={12} className="status-network-chevron" aria-hidden="true" />
     </button>
     {anchor && <PopupMenu anchor={anchor} role="dialog" label={tr("网络")} className="status-network-menu" align="center" onClose={() => setAnchor(null)}>
+      {paused && <>
+        {/* The state it changes is the button's own: the focus goes back there. */}
+        <button type="button" className="popup-menu-item status-resume" disabled={Boolean(resumeHeld)} title={resumeHeld ? tr(resumeHeld) : undefined}
+          onClick={() => { anchor.focus(); setAnchor(null); onResume(); }}>
+          <Play size={14} /><span><span>{tr("恢复外网")}</span>{pausedAt && <small>{pausedAt}</small>}</span>
+        </button>
+        <div className="status-menu-sep" />
+      </>}
       <MenuGroup label={tr("网络")}>
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("出口")}</span>

@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   BROWSER_JOBS, browserJob, canAddProject, canCloseTerminal, canDesktopAction, canManageTerminals, canEditSession, canNewTerminal, canOpenBrowserPage,
   canOpenDesktopPage, canShowDesktop, canOpenEditor, canOpenProject, canOpenSession, canReadSessions, canRecoverBrowser, canRefreshProjectFiles, canRenameDesktop,
-  canChangeSettings, canProbeExit, canRestartNow, canSaveName, canStart, canTestLatency, canStop, canSwitchSessionAccount, canUseBrowser, homeAction, projectMenuItems, startRoute,
+  canChangeSettings, canCheckNetwork, canProbeExit, canRestartNow, canSaveName, canStart, canTestLatency, canStop, canSwitchSessionAccount, canUseBrowser, homeAction, projectMenuItems, startRoute,
   tabActions,
 } from "./action-availability.mjs";
 
@@ -107,6 +107,7 @@ test("恢复浏览器 only when the environment runs without its browser and no 
 
 test("立即重启 and 放弃修改 wait for any job", () => {
   row(canRestartNow,    "✓···✓·········✓✓··");
+  row(canCheckNetwork,  "✓···✓·········✓✓··");
 });
 
 test("the project menu opens always: 置顶 and 外观 stay, the rest by their rule (B2)", () => {
