@@ -82,6 +82,71 @@ try {
     assert.equal(await typing(), false, "Escape would go to the terminal");
     await page.keyboard.press("Escape");
     await keeps("the volume");
+    await page.locator(".sidebar-project").first().hover();
+    await page.locator('.sidebar-project button[aria-label*="新建终端"]').first().click();
+    await page.locator(".terminal-create-menu").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".terminal-create-menu").waitFor({ state: "detached" });
+    await keeps("新建终端");
+  });
+
+  await check("the sidebar's sub-panels give it back, and open once", async () => {
+    for (const [button, panel] of [[".host-plugins-entry", "#plugin-sidebar"], [".ssh-navigation", ".ssh-sidebar"]]) {
+      const open = page.locator(`${panel}[data-open="true"]`), inside = () => page.locator(panel).evaluate((node) => node.contains(document.activeElement));
+      for (const press of ["click", "dblclick"]) {
+        await type();
+        await page.keyboard.press("a");
+        await page.locator(button)[press]();
+        await open.waitFor();
+        await page.waitForTimeout(300);
+        assert.equal(await inside(), true, `${panel}, ${press}: the focus is on ${await where()}`);
+        await page.keyboard.press("Escape");
+        await open.waitFor({ state: "detached" });
+        await keeps(`${panel}, ${press}`);
+      }
+      // Opened with the keyboard, it goes back to the entry.
+      await page.locator(button).focus();
+      await page.keyboard.press("Enter");
+      await open.waitFor();
+      await page.waitForTimeout(100);
+      await page.keyboard.press("Escape");
+      await open.waitFor({ state: "detached" });
+      await page.waitForTimeout(100);
+      assert.equal(await page.locator(button).evaluate((node) => node === document.activeElement), true, `${panel}: back on ${await where()}`);
+    }
+  });
+
+  await check("what the mouse opened after typing shows no focus ring; the keyboard brings it", async () => {
+    const ring = () => page.evaluate(() => { const e = document.activeElement; return e.matches(":focus-visible") && !e.matches("input, textarea"); });
+    const typed = async () => { await type(); await page.keyboard.press("a"); };
+    for (const [button, layer] of [[".status-network", ".status-network-menu"], [".account-trigger", ".account-menu"], [".project-more-button", ".project-action-menu"], [".status-log-button", ".operation-log"], [".audio-controls button", ".audio-volume-panel"]]) {
+      await typed();
+      await page.locator(button).first().click();
+      await page.locator(layer).waitFor();
+      await page.waitForTimeout(100);
+      assert.equal(await ring(), false, `${layer}: a ring on ${await where()}`);
+      if (layer === ".project-action-menu") {
+        await page.keyboard.press("ArrowDown");
+        assert.equal(await ring(), true, "the arrow keys show no ring");
+      }
+      await page.keyboard.press("Escape");
+      await page.locator(layer).waitFor({ state: "detached" });
+    }
+    await typed();
+    await page.locator(".status-bar").getByRole("button", { name: "停止环境" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    await page.waitForTimeout(100);
+    assert.equal(await ring(), false, `the question: a ring on ${await where()}`);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    // A page moves the focus to its title.
+    await typed();
+    await page.locator(".sidebar-link", { hasText: "Tailscale" }).first().click();
+    await page.waitForFunction(() => document.activeElement?.closest(".management-page"));
+    assert.equal(await ring(), false, `the page: a ring on ${await where()}`);
+    await page.locator(".sidebar-link", { hasText: "浏览器" }).first().focus();
+    await tab.click();
   });
 
   await check("a question answered with 取消, and a new name", async () => {
@@ -94,6 +159,12 @@ try {
     const name = page.locator("#tab-title");
     await name.waitFor();
     assert.equal(await name.evaluate((node) => node.selectionEnd - node.selectionStart), 4, "the old name is not selected");
+    // The window went away and came back: the field gets the focus again.
+    await page.keyboard.type("发布");
+    await name.evaluate((node) => { node.blur(); node.focus(); });
+    await page.keyboard.type("版");
+    assert.equal(await name.inputValue(), "发布版", "the name being typed was replaced");
+    await name.fill("终端 1");
     await page.keyboard.press("Enter");
     await name.waitFor({ state: "detached" });
     await keeps("重命名");
@@ -139,6 +210,14 @@ try {
       await page.locator(button).first().click();
       await page.locator(layer).waitFor({ state: "detached" });
     }
+    const speaker = page.locator(".audio-controls button").first();
+    await speaker.dblclick();
+    assert.equal(await page.locator(".audio-volume-panel").count(), 1);
+    assert.equal(await speaker.getAttribute("aria-pressed"), "false", "the second click muted the sound");
+    await page.waitForTimeout(700);
+    await speaker.dblclick();
+    assert.equal(await speaker.getAttribute("aria-pressed"), "false", "muted and back");
+    await page.keyboard.press("Escape");
   });
 
   await check("a list opens once as well", async () => {
@@ -173,6 +252,31 @@ try {
     assert.equal(await from(".status-network", ".status-network-menu"), "4px");
     assert.equal(await from(".account-trigger", ".account-menu"), "4px");
     assert.equal(await from(".project-more-button", ".project-action-menu"), "-4px");
+    const from4 = (node) => getComputedStyle(node).getPropertyValue("--popover-from").trim();
+    // A list without the room under its button opens above it.
+    await page.keyboard.press("Control+,");
+    const list = page.locator('.settings-page button[role="combobox"]').first();
+    await list.click();
+    assert.equal(await page.locator(".inline-select-list").evaluate(from4), "-4px", "a list under its button");
+    await page.keyboard.press("Escape");
+    const size = page.viewportSize(), button = await list.boundingBox();
+    await page.setViewportSize({ width: size.width, height: Math.round(button.y + button.height + 40) });
+    await list.click();
+    assert.equal(await page.locator(".inline-select-list").evaluate(from4), "4px", "a list above its button");
+    await page.keyboard.press("Escape");
+    await page.setViewportSize(size);
+    await page.keyboard.press("Escape");
+    await page.locator(".settings-page").waitFor({ state: "detached" });
+  });
+
+  await check("a button's words are there with it", async () => {
+    await page.locator(".status-network").click();
+    await page.locator(".status-network-menu").getByRole("button", { name: "网络检查" }).click();
+    const label = page.getByRole("dialog", { name: /网络与隔离检查/ }).locator(".action-button-label").first();
+    await label.waitFor();
+    assert.equal(await label.evaluate((node) => getComputedStyle(node).animationName), "none", "the words fade in with the dialog");
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "detached" });
   });
 
   await check("the plugin panel opened with the keyboard has no ring around it", async () => {
