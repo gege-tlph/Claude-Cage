@@ -96,8 +96,12 @@ try {
   // Answered elsewhere: the typing goes on where it was.
   await send("resolved", { id: "typing", reason: "answered" });
   await dialog().waitFor({ state: "hidden" });
+  // The focus goes back just after the dialog is gone; no hand types that soon.
+  const typing = () => page.waitForFunction(() => document.activeElement?.matches(".plugin-search input"), null, { timeout: 500 })
+    .catch(() => assert.fail("the focus did not go back to the field"));
+  await typing();
   await page.keyboard.type(" app");
-  assert.equal(await typed.inputValue(), "clock app", "the focus did not go back to the field");
+  assert.equal(await typed.inputValue(), "clock app");
   // From the keyboard on purpose: Tab reaches the buttons, which work. The next
   // question takes the place of the first one, and the focus goes back after it.
   await send("request", await command("first", "npm test"));
@@ -119,8 +123,9 @@ try {
   await page.keyboard.press("Space");
   await dialog().waitFor({ state: "hidden" });
   assert.deepEqual(answers.at(-1), { id: "next", scope: "deny" });
+  await typing();
   await page.keyboard.type("s");
-  assert.equal(await typed.inputValue(), "clock apps", "the focus did not go back after two questions");
+  assert.equal(await typed.inputValue(), "clock apps");
   await page.locator(".plugin-sidebar .sidebar-submenu-title button").click();
 
   // A long one: shown in full, the body scrolls, the answers that allow wait.
