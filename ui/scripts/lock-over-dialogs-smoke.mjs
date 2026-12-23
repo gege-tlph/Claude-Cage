@@ -347,5 +347,40 @@ await run("keys on a new recovery key do not reach what is under it; quitting as
   await settings.waitFor({ state: "detached" });
 });
 
+for (const nativeBridge of [true, false]) await run(`重新连接 is on the lock when the backend is gone (${nativeBridge ? "app" : "browser"})`, { nativeBridge }, async (fixture) => {
+  const { page, veil, field, focus, lock, native, shot } = fixture;
+  await lock();
+  assert.equal(await veil.getByRole("button", { name: "重新连接" }).count(), 0);
+  let down = true;
+  await page.route("**/api/**", (route) => down ? route.abort() : route.fallback());
+  await field.fill(password);
+  await page.keyboard.press("Enter");
+  const reconnect = veil.getByRole("button", { name: "重新连接" });
+  await reconnect.waitFor();
+  await shot("disconnected");
+  assert.match(await veil.getByRole("alert").innerText(), /连接已中断/);
+  assert.equal(await field.inputValue(), password, "the password typed was cleared");
+  // The bar above, with its own button, is under the lock.
+  await page.locator(".client-error").waitFor();
+  const order = [];
+  await field.focus();
+  const controls = ["显示账户密码", "解锁 Cage lite", "重新连接", "记住我", ...(nativeBridge ? leaving : leaving.slice(0, 1))];
+  for (const _ of controls) { await page.keyboard.press("Tab"); order.push(await focus()); }
+  assert.deepEqual(order, controls);
+  await reconnect.click({ timeout: 3000 });
+  if (nativeBridge) { await page.waitForTimeout(200); assert.equal(native.filter((action) => action === "reconnect").length, 1); }
+  // The steps of 忘记密码 say it as well.
+  await veil.getByRole("button", { name: "忘记密码？" }).click();
+  await reconnect.waitFor();
+  await veil.getByRole("button", { name: "返回" }).click();
+  down = false;
+  if (!nativeBridge) await reconnect.click();
+  await reconnect.waitFor({ state: "detached" });
+  assert.equal(await veil.locator(".account-error").count(), 0, "the failure stays once the backend is back");
+  await field.fill(password);
+  await page.keyboard.press("Enter");
+  await veil.waitFor({ state: "detached" });
+});
+
 if (failures.length) { console.log(`${failures.length} failed`); process.exit(1); }
 console.log("PASS: the lock over open dialogs");

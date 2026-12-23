@@ -762,6 +762,7 @@
 .account-step-kept > span { margin-right: 8px; font-weight: 600; color: var(--success); }
 .account-step-submit { width: 100%; min-height: 48px; margin-top: 24px; border-radius: 14px; font-size: 15px; }
 .account-step .account-error { margin: 14px 0 0; text-align: center; }
+.account-step .account-error + button { margin-top: 10px; }
 .account-step-cleared { margin: 12px 0 0; font-size: 12px; line-height: 1.6; color: var(--danger); }
 .account-key-card {
   width: 100%;
