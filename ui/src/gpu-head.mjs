@@ -122,11 +122,12 @@ export const STANDING = ".desktop-title-bar, .desktop-title-tag";
 
 // Layers looked for by name, as the points can miss them. Some let the
 // pointer through, so no hit finds them: an icon's hint, the composition
-// being typed, a tab being dragged and where it would go. The others are
-// lower or narrower than the points are apart (STEP), or can be: the standing
-// ones, a plugin's window folded to its head, the volume's panel, a menu or a
-// list with one entry. A new layer that can be so small belongs here.
-export const BY_NAME = `.icon-hint, .remote-preedit, .split-ghost, .split-drop-zone, .split-drop, ${STANDING}, .plugin-floating-window, .audio-volume-panel, .popup-menu, .inline-select-list`;
+// being typed, a tab being dragged and where it would go, the veil of a lost
+// connection as it fades out. The others are lower or narrower than the points
+// are apart (STEP), or can be: the standing ones, a plugin's window folded to
+// its head, the volume's panel, a menu or a list with one entry. A new layer
+// that can be so small belongs here.
+export const BY_NAME = `.icon-hint, .remote-preedit, .split-ghost, .split-drop-zone, .split-drop, ${STANDING}, .plugin-floating-window, .audio-volume-panel, .popup-menu, .inline-select-list, .workbench-veil.leaving`;
 // How far apart the points that look for layers are, at most: closer ones
 // take longer on every change of the page.
 export const STEP = 48;
