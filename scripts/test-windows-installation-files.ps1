@@ -534,6 +534,24 @@ try {
     $retained = @(Get-ChildItem (Join-Path $old 'Cage-preserved-files') -File -Recurse)
     Check (@($retained | Where-Object { (Get-Content $_.FullName -Raw) -eq 'obsolete library' }).Count -eq 1) 'Legacy DLL bytes were lost.'
     Check (@($retained | Where-Object { (Get-Content $_.FullName -Raw) -eq 'user directory' }).Count -eq 1) 'Conflicting user directory was lost.'
+    # A program folder copied back from a backup medium can be read-only.
+    if ($windows) {
+        $scenario = Join-Path $root 'read-only'
+        $old = Join-Path $scenario 'installed'; $stage = Join-Path $scenario 'staged'; $receipt = Join-Path $scenario 'receipt.json'
+        App $old 'old'; App $stage 'new'
+        Write-File (Join-Path $old 'my-project/work.txt') 'read-only work'
+        foreach ($path in 'program.txt', 'resources/customizable.txt', 'my-project/work.txt') { [IO.File]::SetAttributes((Join-Path $old $path), 'ReadOnly') }
+        Prepare $old $stage $receipt
+        $backup = Commit $old $stage $receipt
+        Check (!(Test-Path -LiteralPath $backup)) 'Read-only program files of the previous version were left behind.'
+        Check ((Get-Content (Join-Path $old 'program.txt') -Raw) -eq 'new') 'A read-only program file was not updated.'
+        Check ((Get-Content (Join-Path $old 'my-project/work.txt') -Raw) -eq 'read-only work') 'A read-only personal file was lost.'
+        [IO.File]::SetAttributes((Join-Path $old 'program.txt'), 'ReadOnly')
+        Invoke-Helper @('-Operation','uninstall','-Target',$old,'-Manifest',(Join-Path $old 'Cage.install-files.json'))
+        Check (!(Test-Path -LiteralPath (Join-Path $old 'program.txt'))) 'Uninstalling left a read-only program file.'
+        Check ((Get-Content (Join-Path $old 'my-project/work.txt') -Raw) -eq 'read-only work') 'Uninstalling took a read-only personal file.'
+        [IO.File]::SetAttributes((Join-Path $old 'my-project/work.txt'), 'Normal')
+    }
     # Packaged Windows installations keep their default storage in CageData.
     # A registered VM may hold its disk open; the update must neither move
     # nor wait for it, and the installation folder itself stays (#108).
