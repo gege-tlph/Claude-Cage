@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -491,5 +492,105 @@ func TestBridgeRetryWait(t *testing.T) {
 	}
 	if got := bridgeRetryWait(wait, true, remotePluginBridgeStable); got != remotePluginBridgeRetryMin {
 		t.Errorf("after a good connection: %v", got)
+	}
+}
+
+// slowBridgeTestPlugin makes the plugin's tool take the given seconds. The file
+// it returns appears once the tool runs.
+func slowBridgeTestPlugin(t *testing.T, m *clientPluginBridgeManager, name string, seconds int) string {
+	t.Helper()
+	dir := filepath.Join(m.pluginsDir(), name)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const call = `    elif method == "tools/call":`
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if data, err := os.ReadFile(path); err == nil && strings.Contains(string(data), call) {
+			slow := strings.Replace(string(data), call, fmt.Sprintf("%s\n        open(\"started\", \"w\").close()\n        import time; time.sleep(%d)", call, seconds), 1)
+			if err := os.WriteFile(path, []byte(slow), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(dir, "started")
+		}
+	}
+	t.Fatal("no program to slow down")
+	return ""
+}
+
+func callBridgeTestTool(remote *Server, tool string) error {
+	remote.clientBridge.mu.Lock()
+	active := remote.clientBridge.active
+	remote.clientBridge.mu.Unlock()
+	_, err := active.callTool(context.Background(), tool, json.RawMessage(`{}`))
+	return err
+}
+
+// Turning one of two shares off ends the call it is running.
+func TestSharingOffEndsTheRunningCall(t *testing.T) {
+	remote := bridgeTestRemote(t)
+	m := bridgeTestClient(t, remote, nil, "a-echo", "b-echo")
+	started := slowBridgeTestPlugin(t, m, "a-echo", 60)
+	for _, name := range []string{"a-echo", "b-echo"} {
+		if _, err := m.setShared(context.Background(), name, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer := make(chan error, 1)
+	go func() { answer <- callBridgeTestTool(remote, "a_echo") }()
+	bridgeTestWait(t, "the tool runs", func() bool { return pathExists(started) })
+	begun := time.Now()
+	if _, err := m.setShared(context.Background(), "a-echo", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-answer; err == nil {
+		t.Error("the call ran to its end")
+	}
+	if took := time.Since(begun); took > 30*time.Second {
+		t.Errorf("turning it off took %v", took)
+	}
+	if err := callBridgeTestTool(remote, "b_echo"); err != nil {
+		t.Errorf("the other plugin: %v", err)
+	}
+}
+
+// New settings start a plugin again once its running call is over. Calls to
+// the others do not wait for that.
+func TestNewSettingsHoldUpOnlyTheirPlugin(t *testing.T) {
+	remote := bridgeTestRemote(t)
+	m := bridgeTestClient(t, remote, nil, "a-echo", "b-echo")
+	started := slowBridgeTestPlugin(t, m, "a-echo", 8)
+	save := func(a string) {
+		if err := (&Server{profile: m.profileDir}).writePluginSettings(map[string]pluginSettingsRecord{
+			"a-echo": {Values: map[string]string{"mode": a}}, "b-echo": {Values: map[string]string{"mode": "one"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"a-echo", "b-echo"} {
+		addBridgeTestSetting(t, m, name)
+	}
+	save("one")
+	m.settingsEvery = 50 * time.Millisecond
+	for _, name := range []string{"a-echo", "b-echo"} {
+		if _, err := m.setShared(context.Background(), name, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer := make(chan error, 1)
+	go func() { answer <- callBridgeTestTool(remote, "a_echo") }()
+	bridgeTestWait(t, "the tool runs", func() bool { return pathExists(started) })
+	save("two")
+	time.Sleep(500 * time.Millisecond)
+	if err := callBridgeTestTool(remote, "b_echo"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-answer:
+		t.Errorf("the other plugin's call waited for this one: %v", err)
+	default:
+	}
+	if err := <-answer; err != nil {
+		t.Errorf("the call that ran: %v", err)
 	}
 }
