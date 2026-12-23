@@ -508,6 +508,8 @@ export function SettingsPanel({
   }, [sectionRequest]);
   useEffect(() => {
     contentRef.current?.scrollTo(0, 0);
+    // Opened on a section below the fold of a low window (关于 from the tray).
+    sidebar.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
   }, [section]);
   const currentLoc = probe || status.location;
   // The privacy mask (#804) also covers the exit shown here.
@@ -562,7 +564,7 @@ export function SettingsPanel({
                   onClick={() => goToSection(id)}
                 >
                   <Icon size={17} />
-                  {tr(label)}
+                  <span className="settings-nav-label" data-label={tr(label)}><span>{tr(label)}</span></span>
                 </button>
               ))}
             </div>
