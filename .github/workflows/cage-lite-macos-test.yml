@@ -1,0 +1,60 @@
+name: Cage lite macOS test package
+# An internal test DMG for Apple Silicon: ad-hoc signed, not notarized, and
+# never published. The checks are macos-build.yml's, unchanged; this workflow
+# only packages the App those checks built. Releases stay with
+# cage-lite-release.yml.
+on:
+  # A workflow that is not on main yet cannot be started by hand, so a branch
+  # named macos-test/... starts it by being pushed.
+  push:
+    branches: ['macos-test/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cage-lite-macos-test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    if: github.repository == 'gege-tlph/Claude-Cage'
+    uses: ./.github/workflows/macos-build.yml
+    with:
+      ref: ${{ github.sha }}
+      release: false
+      artifact_name: cage-lite-macos-arm64-app
+  package:
+    needs: checks
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cage-lite-macos-arm64-app
+          path: _output/ci-macos-test
+      - name: Unpack the App the checks built
+        run: |
+          version=$(tr -d '\r\n' < VERSION)
+          (cd _output/ci-macos-test && shasum -a 256 -c SHA256SUMS)
+          tar -xzf "_output/ci-macos-test/Cage-$version-macos-arm64-test.tar.gz" -C _output
+          test -d _output/Cage.app
+      - name: Package and verify the test DMG
+        run: |
+          version=$(tr -d '\r\n' < VERSION)
+          bash scripts/package-macos-test.sh
+          bash scripts/verify-macos-test-package.sh "_output/test-packages/$version/Cage-$version-macos-arm64-test.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cage-lite-macos-arm64-test-dmg
+          path: |
+            _output/test-packages/*/Cage-*-macos-arm64-test.dmg
+            _output/test-packages/*/Cage-*-macos-arm64-test.dmg.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

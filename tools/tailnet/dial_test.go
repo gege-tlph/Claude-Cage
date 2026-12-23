@@ -54,12 +54,21 @@ func TestDialLooksInTheAccountHomeWhenHOMEMoves(t *testing.T) {
 	}
 	profile := t.TempDir()
 	setTestHome(t, profile)
-	want := []string{filepath.Join(profile, ".config", "cage-tailnet"), filepath.Join(account.HomeDir, ".config", "cage-tailnet")}
+	// The node in the account home uses its folder there, or the former one
+	// while that could not be copied over.
+	want := []string{
+		filepath.Join(profile, ".config", "tailnet"),
+		filepath.Join(account.HomeDir, ".config", "tailnet"),
+		filepath.Join(account.HomeDir, ".config", "cage-tailnet"),
+	}
 	if got := dialDirs(); !slices.Equal(got, want) {
 		t.Fatalf("dial dirs = %v, want %v", got, want)
 	}
 	setTestHome(t, account.HomeDir)
-	if got := dialDirs(); len(got) != 1 {
-		t.Fatalf("the account home must be searched once, got %v", got)
+	got, inHome := dialDirs(), slices.Clone(want[1:])
+	slices.Sort(got)
+	slices.Sort(inHome)
+	if !slices.Equal(got, inHome) {
+		t.Fatalf("each folder in the account home must be searched once, got %v", got)
 	}
 }

@@ -56,6 +56,7 @@ func TestLimaManualHostnameAndAccounts(t *testing.T) {
 }
 
 func TestLimaCreationCloneAndEditIdentity(t *testing.T) {
+	placeholderQEMU(t)
 	l := newTestLima(t)
 	ctx := t.Context()
 	none := []Mount{}
@@ -108,6 +109,7 @@ func TestLimaCreationCloneAndEditIdentity(t *testing.T) {
 }
 
 func TestLimaLegacyIdentityIsNotMigratedByEdit(t *testing.T) {
+	placeholderQEMU(t)
 	l := newTestLima(t)
 	ctx := t.Context()
 	none := []Mount{}

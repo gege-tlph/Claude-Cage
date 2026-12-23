@@ -9,7 +9,11 @@ import (
 )
 
 func TestMissingIdentityKeepsFilesystemCause(t *testing.T) {
-	home := t.TempDir()
+	// Lima reports paths under its resolved home; macOS's /tmp is a link.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("LIMA_HOME", home)
 	t.Setenv(logicalLimaHomeEnv, "")
 	l, err := NewLima(home, t.TempDir())

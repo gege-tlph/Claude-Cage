@@ -89,6 +89,7 @@ func TestStartProbesDebianSourcesOnlyBeforeAnInstall(t *testing.T) {
 // folder cost no sudo call.
 func TestStartSudoSkipsWritesThatChangeNothing(t *testing.T) {
 	skipGuestScriptOnWindows(t)
+	bash := guestBash(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	work := filepath.Join(dir, "work")
@@ -128,7 +129,7 @@ sudo install -d -m 0755 "$FOLDER"
 sudo install -d -m 0700 "$FOLDER"
 sudo rm -f "$SAME.none"
 `
-	cmd := exec.Command("bash", "-c", script)
+	cmd := exec.Command(bash, "-c", script)
 	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "SUDO_LOG="+log, "SAME="+same, "OTHER="+other, "FOLDER="+folder)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -145,7 +146,7 @@ sudo rm -f "$SAME.none"
 	if err := os.Remove(log); err != nil {
 		t.Fatal(err)
 	}
-	cmd = exec.Command("bash", "-c", "set -euo pipefail\n"+guestStartSudo+"\nprintf 'kept\\n' | sudo tee \"$SAME\" >/dev/null\n")
+	cmd = exec.Command(bash, "-c", "set -euo pipefail\n"+guestStartSudo+"\nprintf 'kept\\n' | sudo tee \"$SAME\" >/dev/null\n")
 	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "SUDO_LOG="+log, "SAME="+same)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)

@@ -46,6 +46,7 @@ func TestNetworkConfinedRejectsDriversThatBypassNetstack(t *testing.T) {
 
 // Start refuses a VM whose config has a network, before booting anything.
 func TestLimaStartRefusesNetworks(t *testing.T) {
+	placeholderQEMU(t)
 	ctx := context.Background()
 	l := newTestLima(t)
 	none := []Mount{}

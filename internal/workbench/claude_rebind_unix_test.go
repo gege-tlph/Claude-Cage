@@ -5,7 +5,9 @@ package workbench
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -34,7 +36,15 @@ printf '{"configDirectory":"%s","loggedIn":true,"authMethod":"claude.ai","apiPro
 	if err = os.Symlink(helper, filepath.Join(home, "account.py")); err != nil {
 		t.Fatal(err)
 	}
+	// macOS has no namespaces: the login is read without them there, and the
+	// isolation has its own tests (account_probe_test.go).
+	_, namespaces := exec.LookPath("unshare")
 	mobileTestSSHRewrite(t, s, home, []string{"HOME=" + home, "PATH=/usr/bin:/bin:/usr/local/bin"}, func(command string) string {
+		if runtime.GOOS == "darwin" && namespaces != nil {
+			// Both as they are inside the quoted script of the login shell.
+			quoted := func(script string) string { return strings.ReplaceAll(script, "'", `'"'"'`) }
+			command = strings.ReplaceAll(command, quoted(offlineNamespaceScript()), quoted(accountNamespaceRunPayload))
+		}
 		return strings.ReplaceAll(command, "/usr/local/libexec/claude-account", "/usr/bin/python3 ./account.py")
 	})
 	a := claudeAccount{ID: strings.Repeat("a", 24), ProfileID: strings.Repeat("b", 24), Email: "one@example.test", Organization: "team", Status: "ready", Source: "managed", Label: "Work", Enabled: true}

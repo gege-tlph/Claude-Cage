@@ -21,6 +21,8 @@ func TestClaudeDesktopSnapshotFailureReason(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 unavailable")
 	}
+	// The snapshot reads the guest's memory here; macOS has no such file.
+	_, memoryErr := os.Stat("/proc/meminfo")
 	dir := t.TempDir()
 	for name, script := range map[string]string{
 		"dpkg-query": "#!/bin/sh\nprintf 'install ok installed\\n4.4212.0\\n'\n",
@@ -48,7 +50,7 @@ func TestClaudeDesktopSnapshotFailureReason(t *testing.T) {
 		}
 		failed := tc.active == "failed"
 		if state.FailureReason != tc.want || state.FailureStatus != tc.code || state.Failed != failed || state.Running != (tc.active == "active") ||
-			(state.FailureID == "run1") != failed || (state.MemoryMiB > 0) != (failed && tc.result == "oom-kill") {
+			(state.FailureID == "run1") != failed || (state.MemoryMiB > 0) != (memoryErr == nil && failed && tc.result == "oom-kill") {
 			t.Fatalf("%+v: %+v", tc, state)
 		}
 	}
