@@ -17,6 +17,7 @@ const topModal = () => usableDialogs('[aria-modal="true"]').filter((node) => sho
 function focusModal(node) {
   const target =
     (node.contains(document.activeElement) ? document.activeElement : null) ||
+    (node.hasAttribute("tabindex") ? node : null) ||
     node.querySelector("[autofocus]:not([disabled])") ||
     node.querySelector(
       ':scope > :not(.modal-head) :is(input,textarea,select,button,[tabindex]):not([disabled]):not([tabindex="-1"])',
@@ -33,7 +34,10 @@ function focusModal(node) {
 // scrimClassName styles the page around it, as the theme editor's clear one.
 // movable: its head drags it about, kept inside the window (the theme editor);
 // a double-click on the head puts it back.
-export function Modal({ title, icon, aside, children, onClose, wide = false, footer, anchor, scrimCloses = true, closeLabel = "关闭面板", scrimClassName = "", movable = false }) {
+// focusSelf: the focus goes to the dialog, not to one of its buttons. One that
+// pops up on its own must not take a space or Enter being typed as an answer;
+// screen readers say its name.
+export function Modal({ title, icon, aside, children, onClose, wide = false, footer, anchor, scrimCloses = true, closeLabel = "关闭面板", scrimClassName = "", movable = false, focusSelf = false }) {
   const tr = useTranslation();
   const panel = useRef(),
     closeRef = useRef(onClose),
@@ -179,6 +183,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
         role="dialog"
         aria-modal="true"
         aria-label={tr(title)}
+        tabIndex={focusSelf ? -1 : undefined}
       >
         <header
           className="modal-head"
