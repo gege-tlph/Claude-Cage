@@ -1,9 +1,11 @@
 // An address opened while external networking is paused, on its way to the
-// page: through a repair from the failure card and under another dialog
-// (src/paused-network.jsx PausedPrompt).
+// page: through a repair from the failure card, under another dialog, and
+// through a restart of the environment, which brings the browser's pages back
+// under new ids (src/paused-network.jsx PausedPrompt, src/network-pause.mjs
+// promptPage).
 // CAGE_SHOTS, ONLY: network-paused-fixture.mjs.
 import assert from "node:assert/strict";
-import { fails, focusedText, later, passes, PROXY_FAILURE, run, runCases, says, STEP, TARGET, works } from "./network-paused-fixture.mjs";
+import { chip, fails, focusedText, later, passes, PROXY_FAILURE, restart, run, runCases, says, STEP, TARGET, works } from "./network-paused-fixture.mjs";
 
 // What the prompt shows from now on, frame by frame: its title, its main
 // button while that works, and whether the keyboard is in the prompt.
@@ -155,6 +157,171 @@ run("browser: a check passed under another dialog leaves the keyboard there, the
   await page.keyboard.press("Escape");
   await panel.waitFor({ state: "detached" });
   await page.waitForFunction(() => document.activeElement?.closest(".browser-lane .pane-body"), null, { timeout: 2000 });
+});
+
+const noGate = (page, state) => { state.status.safety = {}; };
+// 恢复外网 in the prompt, and 重启并检查 on the question over it.
+const confirmRestart = async ({ page, openPage, prompt }) => {
+  await openPage();
+  await prompt.getByRole("button", { name: "恢复外网", exact: true }).click();
+  await page.getByRole("dialog", { name: "重启环境并加载检测组件？", exact: true }).getByRole("button", { name: "重启并检查", exact: true }).click();
+};
+const veil = (page, title) => page.locator(".environment-veil h2", { hasText: title }).waitFor();
+// The environment goes down and comes back to its check.
+const goesDown = async ({ page, state, prompt }) => {
+  restart.stopping(state);
+  await veil(page, "正在启动环境");
+  await prompt.waitFor({ state: "detached" });
+  restart.stopped(state);
+  await page.locator(".browser-held").waitFor();
+};
+
+run("browser: the restart asked over the prompt, and the address opens in the page that came back", { prepare: noGate }, async (it) => {
+  const { page, state, requests, navigated, opened, checks, openPage, prompt, shot } = it;
+  await openPage();
+  await prompt.getByRole("button", { name: "恢复外网", exact: true }).click();
+  const question = page.getByRole("dialog", { name: "重启环境并加载检测组件？", exact: true });
+  await question.waitFor();
+  await page.keyboard.press("Escape");
+  await question.waitFor({ state: "detached" });
+  await prompt.waitFor();
+  assert.equal(requests("/start").length, 0);
+  assert.equal(await prompt.locator("footer .primary").innerText(), "恢复外网");
+  await prompt.getByRole("button", { name: "取消", exact: true }).click();
+  await prompt.waitFor({ state: "detached" });
+  await confirmRestart(it);
+  await prompt.getByRole("button", { name: "检查中", exact: true }).waitFor();
+  await goesDown(it);
+  await page.waitForTimeout(400);
+  await shot("restart-down");
+  assert.equal(navigated().length, 0);
+  restart.checking(state);
+  // Back under the bar of the page that came back, with the address.
+  await prompt.getByText(STEP).waitFor();
+  await prompt.getByText(TARGET).waitFor();
+  assert.equal(await prompt.getAttribute("aria-label"), "正在检查");
+  assert.equal(await focusedText(page), "检查中");
+  const [bar, box] = await Promise.all([page.locator(".browser-lane:not([hidden]) .address-bar").boundingBox(), prompt.evaluate((node) => ({ x: node.offsetLeft, y: node.offsetTop }))]);
+  assert.ok(Math.abs(bar.x - box.x) <= 1 && box.y >= bar.y + bar.height && box.y <= bar.y + bar.height + 8, `under the address bar: ${JSON.stringify([bar, box])}`);
+  await page.waitForTimeout(400);
+  await shot("restart-back");
+  passes(state.status);
+  await prompt.waitFor({ state: "detached" });
+  await opened(state.active);
+  assert.notEqual(state.active, "page-1");
+  assert.deepEqual([requests("/start").length, checks.length], [1, 0]);
+});
+
+run("browser: a restart over before it is seen still opens the address in the new page", { prepare: async (page, state) => {
+  noGate(page, state);
+  // The list of the pages takes a while after the environment is back.
+  await page.route("**/api/browser/tabs", async (route) => {
+    if (state.slowTabs) await new Promise((resolve) => setTimeout(resolve, 2500));
+    return route.fallback();
+  });
+} }, async (it) => {
+  const { state, opened } = it;
+  await confirmRestart(it);
+  await goesDown(it);
+  state.slowTabs = true;
+  restart.checking(state);
+  passes(state.status);
+  await opened(state.active);
+});
+
+for (const [how, leave] of [
+  ["another page opened while the environment restarts", async ({ page, state }) => {
+    await page.locator(".workspace-sidebar").getByRole("button", { name: "Claude 账号管理", exact: false }).first().click();
+    await page.locator(".browser-held").waitFor({ state: "hidden" });
+    restart.checking(state);
+  }],
+  ["the environment stopped during the restart", async ({ page, state }) => {
+    // As POST /stop does: the start is called off and a pause of its own recorded.
+    state.status.network_paused = true;
+    works(state.status, "stop", "正在停止环境…");
+    await veil(page, "正在停止环境");
+    Object.assign(state.status.job, { running: false, message: "已完成" });
+    await veil(page, "环境已停止");
+    // Started again later, on its own.
+    restart.asked(state.status);
+    await veil(page, "正在启动环境");
+    restart.checking(state);
+  }],
+  ["取消 once the environment is back", async ({ state, prompt }) => {
+    restart.checking(state);
+    await prompt.getByText(STEP).waitFor();
+    await prompt.getByRole("button", { name: "取消", exact: true }).click();
+    await prompt.waitFor({ state: "detached" });
+  }],
+]) run(`browser: ${how}, nothing opens`, { prepare: noGate }, async (it) => {
+  const { page, state, navigated, prompt } = it;
+  await confirmRestart(it);
+  await goesDown(it);
+  await leave(it);
+  await page.waitForTimeout(1600);
+  passes(state.status);
+  await chip(page).getByText("外网已放行").waitFor();
+  await page.waitForTimeout(1800);
+  assert.equal(await prompt.count(), 0);
+  assert.deepEqual(navigated(), []);
+});
+
+run("browser: a restart whose check does not pass brings the prompt back with the address", { prepare: noGate, scheme: "dark" }, async (it) => {
+  const { page, state, opened, checks, prompt, shot } = it;
+  await confirmRestart(it);
+  await goesDown(it);
+  restart.checking(state);
+  fails(state.status, PROXY_FAILURE);
+  await prompt.locator(".failure-card", { hasText: "终端检测通道未能确认" }).waitFor();
+  await prompt.getByText(TARGET).waitFor();
+  await page.waitForTimeout(300);
+  await shot("restart-failed");
+  await prompt.getByRole("button", { name: "重新检测", exact: true }).click();
+  await prompt.getByText(STEP).waitFor();
+  passes(state.status);
+  await opened(state.active);
+  assert.equal(checks.length, 1);
+});
+
+run("browser: 重启环境 on the failure card opens the address after it", { prepare: async (page, state) => {
+  await page.route("**/api/stop", async (route) => {
+    // server.go stop: a pause of its own, then the job.
+    state.status.network_paused = true;
+    works(state.status, "stop", "正在停止环境…");
+    Object.assign(state.status, { ready: false });
+    await route.fulfill({ json: state.status.job });
+  });
+} }, async ({ page, state, opened, requests, openPage, prompt }) => {
+  await openPage();
+  await prompt.getByRole("button", { name: "恢复外网", exact: true }).click();
+  await prompt.getByText(STEP).waitFor();
+  fails(state.status, { level: "error", lead: "重新检测失败", reason: "原因是隔离浏览器重启后仍未就绪", next: "重启环境后再检测", tools: ["restart"] });
+  await prompt.getByRole("button", { name: "重启环境", exact: true }).click();
+  await page.getByRole("dialog", { name: "重启环境？", exact: true }).getByRole("button", { name: "重启环境", exact: true }).click();
+  await veil(page, "正在停止环境");
+  await prompt.waitFor({ state: "detached" });
+  Object.assign(state.status, { vm_running: false });
+  Object.assign(state.status.job, { running: false, message: "已完成" });
+  await veil(page, "正在启动环境");
+  assert.equal(requests("/start").length, 1);
+  restart.checking(state);
+  await prompt.getByText(TARGET).waitFor();
+  passes(state.status);
+  await opened(state.active);
+});
+
+run("browser: a check that restarts the environment's browser opens the address in the page that came back", {
+  // The event stream breaks with the browser: the pages are read by polling.
+  prepare: (page) => page.route("**/api/browser/events", (route) => route.fulfill({ status: 503, body: "" })),
+}, async ({ page, state, opened, openPage, prompt }) => {
+  await openPage();
+  await prompt.getByRole("button", { name: "恢复外网", exact: true }).click();
+  await prompt.getByText(STEP).waitFor();
+  restart.checking(state);
+  await page.waitForTimeout(2600);
+  await prompt.getByText(TARGET).waitFor();
+  passes(state.status);
+  await opened(state.active);
 });
 
 await runCases("paused address");

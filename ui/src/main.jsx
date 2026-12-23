@@ -20,7 +20,7 @@ import { HomeGreeting, HomeProgress, RecentSessions, recentLift, recentRows, use
 import { StepCount, StepEdge, openJobDetails } from "./job-steps.jsx";
 import { aboutJob } from "./job-steps.mjs";
 import { installingDisplay } from "./home-progress.mjs";
-import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   FolderOpen,
@@ -125,7 +125,7 @@ import {
 import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
 import { networkDot, networkHealthy, networkState, isGuestLocalURL, welcomeNotice, welcomeStatus } from "./safety-state.mjs";
-import { checkedNetwork } from "./network-pause.mjs";
+import { checkedNetwork, promptPage } from "./network-pause.mjs";
 import { useNetworkResume, usePausedTime } from "./network-resume.js";
 import { HomePaused, PausedPrompt } from "./paused-network";
 import { environmentVeil, VEIL_TITLES, veilDetail, vmEndReason } from "./environment-veil.mjs";
@@ -172,6 +172,9 @@ function readStoredProjectAppearances(key) {
   try { return readProjectAppearances(key); }
   catch { return {}; }
 }
+
+// The header of the browser's page id, with its address bar (pane-headers.jsx).
+const browserHeaderOf = (id) => [...document.querySelectorAll("[data-browser-tab]")].find((node) => node.dataset.browserTab === id);
 
 // What a dialog's list of checks has ticked: each check's default until
 // changed, and one whose required check is not ticked counts as not ticked.
@@ -290,10 +293,13 @@ function App() {
     [transfer, setTransfer] = useState(null),
     [safetyOpen, setSafetyOpen] = useState(false),
     // An address asked for while the network was paused: { id: its page, url,
-    // anchor: the address bar it floats under }.
+    // anchor: the address bar the prompt floats under, null while it waits for
+    // the environment to come back, known: the browser's pages }.
     [pausedPrompt, setPausedPrompt] = useState(null),
     // The repairs of its failure card that have not ended.
     [promptRepairs, setPromptRepairs] = useState(0),
+    // The browser's pages were read since the environment is ready.
+    [pagesRead, setPagesRead] = useState(false),
     [quitting, setQuitting] = useState(null);
   // The account whose settings Claude 账号管理 opens (账号出口 on a failure).
   const [accountSettings, setAccountSettings] = useState("");
@@ -1771,7 +1777,7 @@ function App() {
       if (internal) { await openBrowserSettings(internal[1] || "general"); return; }
       const url = normalizeURL(address);
       if ((network.paused || resuming) && bar && !isGuestLocalURL(url)) {
-        setPausedPrompt({ id, url, anchor: bar });
+        setPausedPrompt({ id, url, anchor: bar, known: browserTabIds });
         return;
       }
       if (network.mode !== "open" && !isGuestLocalURL(url)) {
@@ -1785,10 +1791,23 @@ function App() {
       notify(error.message, "error");
     }
   };
-  // The prompt belongs to the page the address was typed in: once that page
-  // is closed or no longer on screen the prompt goes, and nothing opens.
-  const pausedPage = Boolean(pausedPrompt && browserVisible && !managementPage && !settingsOpen && webPanes.some((tab) => tab.id === pausedPrompt.id));
-  useEffect(() => { if (pausedPrompt && !pausedPage) setPausedPrompt(null); }, [pausedPrompt, pausedPage]);
+  // The prompt stays with its page (network-pause.mjs promptPage), also
+  // through a restart it asked for: while the environment is down the page's
+  // veil says so, and the prompt comes back under the bar of the page that
+  // came back. Before the next frame: its bar may have gone with the page.
+  const promptShown = Boolean(pausedPrompt?.anchor);
+  const browserTabIds = tabs.filter((tab) => tab.kind !== "terminal").map((tab) => tab.id);
+  useLayoutEffect(() => {
+    if (!pausedPrompt) return;
+    const read = Boolean(status?.ready && pagesRead);
+    const id = promptPage(pausedPrompt, { here: (browserVisible || browserPage) && !managementPage && !settingsOpen,
+      tabs: browserTabIds, shown: webPanes.map((tab) => tab.id), read, status, waits: promptRepairs > 0 || Boolean(startRequest) });
+    if (!id) { setPausedPrompt(null); return; }
+    const down = status.ready ? !read : status.job?.running;
+    const anchor = down ? null : browserHeaderOf(id)?.querySelector(".address-bar") || null;
+    if (id !== pausedPrompt.id || anchor !== pausedPrompt.anchor)
+      setPausedPrompt({ ...pausedPrompt, id, anchor, known: id === pausedPrompt.id ? pausedPrompt.known : browserTabIds });
+  });
   const repairForPrompt = async (name) => {
     setPromptRepairs((count) => count + 1);
     try { return await failureTool(name); }
@@ -2120,7 +2139,10 @@ function App() {
           }
           // The first list that the browser itself answered: one read from the
           // snapshot of before a stop holds the old tab ids.
-          if (browserResult || !fetchBrowser) initialized.current = true;
+          if (browserResult || !fetchBrowser) {
+            initialized.current = true;
+            setPagesRead(true);
+          }
         } else {
           // A start or restart brings the browser's tabs back under new ids:
           // its first list is read as at launch, and opens no browser page
@@ -2128,6 +2150,7 @@ function App() {
           // The environment's scope stays the same across a restart, so the
           // scope change above does not see it.
           initialized.current = false;
+          setPagesRead(false);
         }
       } catch (e) {
         if (live) setConnectionError(e.message);
@@ -2477,7 +2500,7 @@ function App() {
           transfer ||
           operationLogOpen() ||
           safetyOpen ||
-          pausedPrompt ||
+          promptShown ||
           projectDialog ||
           terminalChoice ||
           rename,
@@ -2531,7 +2554,7 @@ function App() {
         allowed = canNewTerminal(availability);
       } else if (intent.type === "focus-address") {
         handle = () => {
-          const input = [...document.querySelectorAll("[data-browser-tab]")].find(node => node.dataset.browserTab === active)?.querySelector(".address-bar input");
+          const input = browserHeaderOf(active)?.querySelector(".address-bar input");
           input?.focus();
           input?.select();
         };
@@ -2565,7 +2588,7 @@ function App() {
         quitDialog ||
         operationLogOpen() ||
         safetyOpen ||
-        pausedPrompt ||
+        promptShown ||
         projectDialog ||
         terminalChoice ||
         rename
@@ -2651,7 +2674,7 @@ function App() {
           transfer ||
           operationLogOpen() ||
           safetyOpen ||
-          pausedPrompt ||
+          promptShown ||
           projectDialog ||
           terminalChoice ||
           rename
@@ -2703,7 +2726,7 @@ function App() {
     settingsOpen,
     managementPage,
     safetyOpen,
-    pausedPrompt,
+    promptShown,
     transfer,
     dialog,
     quitDialog,
@@ -3960,7 +3983,7 @@ function App() {
           </div>
         </Modal>
       )}
-      {pausedPrompt && pausedPage && <PausedPrompt key={pausedPrompt.id + pausedPrompt.url} anchor={pausedPrompt.anchor} url={pausedPrompt.url}
+      {promptShown && <PausedPrompt key={pausedPrompt.url} anchor={pausedPrompt.anchor} url={pausedPrompt.url}
         status={status} network={network} checking={resuming} repairing={promptRepairs > 0} note={pausedSince.note} held={resumeHeld}
         onResume={networkResume.run} onTool={repairForPrompt} onClose={closePausedPrompt} onOpen={() => void openPausedAddress()} />}
       {safetyOpen && (
