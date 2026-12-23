@@ -2,7 +2,8 @@
 // picture over the page and leaves out only what the page reports, so a layer
 // that is not reported cannot be seen. A Desktop's title bar, down or pinned,
 // its handle and its name in a split, on the default Desktop, an account's
-// browser and a plugin's application. These stay for as long as the picture
+// browser and a plugin's application; a plugin's window folded to its head,
+// wherever it stands. The bar and its tabs stay for as long as the picture
 // does and must not keep the shell copying it; a menu over the picture does,
 // for its shadow.
 // The shell and the backend are stand-ins; nothing here reaches a running
@@ -23,6 +24,8 @@ const instances = [
 const plugins = [
   { name: "codex-app", display_name: "Codex", kind: "guest", supported: true, enabled: true, permissions: [], tools: [],
     contributes: { views: [], desktop_apps: [{ id: "codex", title: "Codex", icon: false, source: "apt", schemes: ["codex"] }] } },
+  { name: "notes", display_name: "笔记", kind: "guest", supported: true, enabled: true, version: "0.1.0", permissions: [], tools: [],
+    contributes: { views: [{ id: "pad", title: "便签", presentation: "floating", url: "about:blank", width: 320, height: 260 }], desktop_apps: [] } },
 ];
 
 const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5198", { frameInterval: 1000, accountScreens: true, name: "gpu-head-0" });
@@ -177,8 +180,30 @@ try {
   await shows("the bar without motion", ".desktop-title-bar", "#desktop-pane-default", { within: 300 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
 
+  // A plugin's window over the browser's picture: open, then folded, at every
+  // height within the distance of two rows of points.
+  await page.locator(".workspace-sidebar .sidebar-link", { hasText: "浏览器" }).first().click();
+  await page.locator(".remote-canvas canvas").first().waitFor();
+  await page.locator(".sidebar-link", { hasText: "便签" }).first().click();
+  const head = page.locator(".plugin-floating-head");
+  const drag = async (to) => {
+    const box = await head.boundingBox();
+    await page.mouse.move(box.x + 60, box.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 60, box.y + 12 + to - Math.round(box.y), { steps: 3 });
+    await page.mouse.up();
+    await page.mouse.move(500, 20);
+  };
+  await drag(200);
+  await shows("the open plugin window", ".plugin-floating-window", "body", { within: 3000 });
+  await page.locator(".plugin-floating-btn").first().click();
+  for (let y = 130; y < 180; y += 6) {
+    await drag(y);
+    await shows(`the folded plugin window at ${y}`, ".plugin-floating-window", "body");
+  }
+  await shot("plugin-window-folded");
   assert.deepEqual(errors, []);
-  console.log("title bar and its tabs over a guest's picture: pass");
+  console.log("title bar, tabs and folded plugin windows over a guest's picture: pass");
 } catch (error) {
   await shot("failed");
   throw error;
