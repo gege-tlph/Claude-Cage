@@ -363,10 +363,10 @@
   color: var(--strong);
 }
 .settings-page .settings-content .settings-segmented button[aria-pressed="true"] {
-  background: var(--paper);
+  background: var(--picked-face, var(--paper));
   color: var(--strong);
   font-weight: 560;
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--picked-shadow, var(--shadow-xs));
 }
 /* Network exit verification card */
 .settings-page .settings-exit-card {
@@ -1181,6 +1181,7 @@
 .settings-page .env-block-head > h4 { margin: 0; }
 .info-button { width: 24px; height: 24px; color: var(--muted); }
 .popup-menu.info-popover { max-width: min(340px, calc(100vw - 16px)); }
+.info-popover-body:focus { outline: none; }
 .info-popover-body { display: grid; gap: 6px; padding: 6px 8px; font-size: .8929rem; line-height: 1.5; }
 .info-popover-body p { margin: 0; color: var(--ink); }
 .info-popover-body .info-popover-note { color: var(--muted); }

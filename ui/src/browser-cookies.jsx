@@ -313,7 +313,7 @@ export function BrowserCookies({ tab, floating = false, anchorRef, onClose, onLa
       {tools}
       <button className="icon-button" aria-label={tr("关闭")} title={tr("关闭")} onClick={onClose}><X size={17} /></button>
     </header>}
-    {hostname && <div className="plugin-segmented cookie-scope" role="radiogroup" aria-label={tr("Cookie 网站范围")}>
+    {hostname && <div className="plugin-segmented picked-slide cookie-scope" role="radiogroup" aria-label={tr("Cookie 网站范围")}>
       {[["site", hostname], ["all", tr("所有网站")]].map(([id, label]) => <button key={id} type="button" role="radio"
         aria-checked={scope === id} disabled={busy} onClick={() => scope !== id && changeView(() => setScope(id))}>{label}</button>)}
     </div>}

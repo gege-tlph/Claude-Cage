@@ -6,6 +6,7 @@ import { InlineSelect } from "./inline-select";
 import { cleanDisplayURL } from "./browser-omnibox.mjs";
 import { isMac } from "./platform.mjs";
 import { modalOpen } from "./modal";
+import { Fold } from "./fold";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { placeUnder } from "./place-under.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
@@ -233,7 +234,7 @@ export function BrowserHistory({ ready, onOpen, shortcuts = true, menu = false, 
                   onChange={(event) => setQuery(event.target.value)}
                 />
               </label>
-              {clearing && (
+              <Fold open={clearing}>
                 <div className="history-clear-bar">
                   <InlineSelect aria-label={tr("清除时间范围")} value={range} onValueChange={setRange}>
                     <option value="hour">{tr("最近 1 小时")}</option>
@@ -248,7 +249,7 @@ export function BrowserHistory({ ready, onOpen, shortcuts = true, menu = false, 
                     {tr("取消")}
                   </button>
                 </div>
-              )}
+              </Fold>
               {error && (
                 <div className="favorites-error" role="alert">
                   <p>{error}</p>

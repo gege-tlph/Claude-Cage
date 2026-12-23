@@ -258,7 +258,7 @@
 }
 .plugin-tabs button:hover:not(:disabled) { background: transparent; color: var(--strong); }
 .plugin-tabs button[aria-selected="true"] { color: var(--strong); font-weight: 600; }
-.plugin-tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--strong); }
+.plugin-tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--picked-face, var(--strong)); }
 .plugin-tabs em { min-width: 20px; padding: 1px 7px; border-radius: 10px; background: var(--hover); color: var(--muted); font-size: 0.7857rem; font-style: normal; font-weight: 600; }
 
 .plugin-page-body { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 40px; align-items: start; }
@@ -405,7 +405,7 @@
 .plugin-grants p { margin: 4px 0 0; color: var(--muted); font-size: 0.9286rem; line-height: 1.6; }
 .plugin-segmented { display: inline-flex; flex: none; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--chrome); }
 .plugin-segmented button { border: 0; border-radius: 6px; background: transparent; color: var(--muted); padding: 5px 12px; font-size: 0.8571rem; }
-.plugin-segmented button[aria-checked="true"] { background: var(--paper); color: var(--strong); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.plugin-segmented button[aria-checked="true"] { background: var(--picked-face, var(--paper)); color: var(--strong); box-shadow: var(--picked-shadow, 0 1px 2px rgb(0 0 0 / 0.12)); }
 /* One "always allow" per row: name, what it covers, and taking it back. */
 .plugin-grant-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
 .plugin-grants-page .plugin-grants { margin: 0; }

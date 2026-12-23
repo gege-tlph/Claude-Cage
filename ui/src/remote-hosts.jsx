@@ -32,6 +32,7 @@ import { LanguageSettings } from "./language-settings";
 import { createSessionBootstrapper } from "./workbench-dialog-state.mjs";
 import { ProductName } from "./product-name.jsx";
 import { useTrayState } from "./tray-page";
+import { useListMotion } from "./list-motion.mjs";
 
 const Navigation = createContext(null);
 export const useSSHNavigation = () => useContext(Navigation);
@@ -226,6 +227,8 @@ function Environment({ context, refresh, unreachable, children }) {
   const [listHidden, setListHidden] = useState(false);
   const list = useRef(null);
   const [hosts, setHosts] = useState([]);
+  const hostRows = useRef(null);
+  useListMotion(hostRows, hosts.map((item) => item.id), { rows: (node) => [...node.querySelectorAll(":scope > .ssh-host-row")], height: false });
   const [selected, setSelected] = useState(context.host_id || recent());
   const [form, setForm] = useState(null);
   const [importSSH, setImportSSH] = useState(false);
@@ -651,7 +654,7 @@ function Environment({ context, refresh, unreachable, children }) {
           {tr("SSH 主机")}
         </span>
       </div>
-      <div className="ssh-sidebar-body">
+      <div className="ssh-sidebar-body" ref={hostRows}>
         <div className="ssh-list-heading">
           <span>{tr("已保存的主机")}</span>
           <button

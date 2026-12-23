@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { CLAUDE_DESKTOP_UPDATE_CONFIRM } from "./account-desktop-state.mjs";
@@ -10,6 +10,8 @@ import { keepReading, lastReading } from "./last-reading.mjs";
 import { canDesktopAction } from "./action-availability.mjs";
 import { DesktopJobProgress, JobStepList, useWatchedJob } from "./job-steps.jsx";
 import { ABOUT_JOBS } from "./job-steps.mjs";
+import { Fold } from "./fold";
+import { useHeightMotion } from "./list-motion.mjs";
 import { ENVIRONMENT_TOOLS_CONFIRM } from "./failure-flows.mjs";
 
 // 设置 › 关于 › 环境组件: the environment's components, its tools and
@@ -111,6 +113,8 @@ export function EnvironmentVersions({ status, onConfirm, availability = { job: s
   const rows = toolRowsFrom(shown?.tools, live || (Boolean(kept) && shown === kept.versions));
   const outdated = rows.filter((row) => row.outdated);
   const others = rows.filter((row) => !row.outdated);
+  const toolList = useRef(null);
+  useHeightMotion(toolList, showAll);
   const failure = error || (live && data?.error);
   // Three plain columns: name, installed version, where it goes. Only an
   // update is colored; the rest say 最新 or what they follow.
@@ -155,10 +159,10 @@ export function EnvironmentVersions({ status, onConfirm, availability = { job: s
           </div>}
         </div>
         {toolsJob && <JobStepList job={toolsJob} />}
-        {(outdated.length > 0 || showAll) && <div className="about-tools" role="table" aria-label={tr("环境工具")}>
+        <Fold open={outdated.length > 0 || showAll}><div ref={toolList} className="about-tools" role="table" aria-label={tr("环境工具")}>
           {outdated.map(toolRow)}
           {showAll && others.map(toolRow)}
-        </div>}
+        </div></Fold>
       </>}
       {shownDesktop?.installed && <div className="settings-row about-desktop">
         <div className="about-tools-title">

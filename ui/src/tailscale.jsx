@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Copy, ExternalLink, KeyRound, LoaderCircle, Monitor, Network, RefreshCw, Search, Server, Smartphone, Terminal, Trash2 } from "lucide-react";
+import { Fold } from "./fold";
 import { api, writeClipboard } from "./api";
 import { tailnetText } from "./tailscale-text.mjs";
 import { useTranslation } from "./interface-language.mjs";
@@ -155,7 +156,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
           <span><Server size={16} />{tr("控制服务器")} · {state?.control_url || tr("Tailscale 官方")}</span>
           <ChevronDown size={16} />
         </button>
-        {controlOpen && <div id="tailnet-control-server" className="tailscale-detail">
+        <Fold open={controlOpen}><div id="tailnet-control-server" className="tailscale-detail">
           <label className="field-label" htmlFor="tailscale-control-url">{tr("自建控制服务器地址（HTTPS，留空为官方）")}</label>
           <div className="tailscale-connect-form">
             <input
@@ -177,7 +178,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
               {tr("恢复官方服务")}
             </button>}
           </div>
-        </div>}
+        </div></Fold>
       </section>
       {ready && state?.health?.length > 0 && <div className="tailscale-health" role="status"><strong>{tr(tailnetText.networkWarning)}</strong>{state.health.map((message, i) => <p key={i}>{tr(message)}</p>)}</div>}
       {ready && state?.renamed_from && <div className="tailscale-health" role="status">
@@ -202,7 +203,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
               <button className="icon-button" aria-label={tr(tailnetText.copyDeviceAddress, deviceName(peer))} onClick={() => copy(peer.ip, tailnetText.copiedDeviceAddress)}><Copy size={15} /></button>
               <button className="quiet-button" aria-expanded={selected === peer.ip} aria-controls={`tailnet-device-${peer.ip}`} onClick={() => { setSelected(selected === peer.ip ? "" : peer.ip); setUsername(""); setPort("80"); }}>{tr(tailnetText.useDevice)}<ChevronDown size={14} /></button>
             </div>
-            {selected === peer.ip && <div className="tailscale-device-detail" id={`tailnet-device-${peer.ip}`}>
+            <Fold open={selected === peer.ip}><div className="tailscale-device-detail" id={`tailnet-device-${peer.ip}`}>
               {peer.name && <p className="field-help tailscale-dns">{peer.name}</p>}
               {!peer.online && <p className="field-help">{tr(tailnetText.deviceOffline)}</p>}
               <label className="field-label" htmlFor="tailnet-service-port">{tr(tailnetText.deviceServices)}</label>
@@ -213,23 +214,23 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
               <p className="field-help">{tr(tailnetText.sshUsernameDetails)}</p>
               <div className="tailscale-connect-form"><input id="tailnet-ssh-user" value={username} onChange={e => setUsername(e.target.value)} placeholder={tr(tailnetText.sshUsername)} autoComplete="off" maxLength={128} /><button className="quiet-button" disabled={!username.trim() || !/^[a-zA-Z0-9_.@\\-]+$/.test(username.trim())} onClick={() => copy(`ssh -l '${username.trim()}' ${peer.ip}`, tailnetText.copiedSshCommand)}>{tr(tailnetText.copySshCommand)}</button></div>
               <p className="field-help">{tr(tailnetText.sshToolsDetails)}</p>
-            </div>}
+            </div></Fold>
           </article>)}</div>}
       </section>
       {connected && <section className="tailscale-section">
         <button className="tailscale-disclosure" aria-expanded={sshOpen} aria-controls="tailnet-inbound-ssh" onClick={() => setSSHOpen(!sshOpen)}><span><KeyRound size={16} />{tr(tailnetText.inboundSsh)}</span><ChevronDown size={16} /></button>
-        {sshOpen && <div id="tailnet-inbound-ssh" className="tailscale-detail">
+        <Fold open={sshOpen}><div id="tailnet-inbound-ssh" className="tailscale-detail">
           <p className="field-help">{tr(tailnetText.inboundSshDetails)}</p>
           {address && <div className="tailscale-command"><code>{`ssh ${state.user}@${address}`}</code><button className="icon-button" aria-label={tr(tailnetText.copyCageCommand)} onClick={() => copy(`ssh ${state.user}@${address}`)}><Copy size={15} /></button></div>}
           <label className="field-label" htmlFor="tailscale-key">{tr(tailnetText.publicKey)}</label>
           <textarea id="tailscale-key" rows={3} placeholder="ssh-ed25519 AAAA…" value={key} onChange={e => setKey(e.target.value)} maxLength={8192} spellCheck={false} />
           <button className="quiet-button" disabled={busy || !key.trim()} onClick={() => act("add-key", { key: key.trim() })}>{tr(tailnetText.addPublicKey)}</button>
           <div className="tailscale-keys">{(state.keys || []).map(entry => <div className="tailscale-key" key={entry}><code title={entry}>{entry}</code><button className="icon-button" disabled={busy} aria-label={tr(tailnetText.removePublicKey)} onClick={() => act("remove-key", { key: entry })}><Trash2 size={14} /></button></div>)}</div>
-        </div>}
+        </div></Fold>
       </section>}
       {connected && state.proxy_url && <section className="tailscale-section">
         <button className="tailscale-disclosure" aria-expanded={appsOpen} aria-controls="tailnet-apps" onClick={() => setAppsOpen(!appsOpen)}><span><Network size={16} />{tr(tailnetText.applicationAccess)}</span><ChevronDown size={16} /></button>
-        {appsOpen && <div id="tailnet-apps" className="tailscale-detail"><p className="field-help">{tr(tailnetText.applicationAccessDetails)}</p><button className="quiet-button" onClick={() => copy(state.proxy_url, tailnetText.copiedNetworkProxy)}>{tr(tailnetText.copyNetworkProxy)}</button><p className="field-help">{tr(tailnetText.networkProxyDetails)}</p></div>}
+        <Fold open={appsOpen}><div id="tailnet-apps" className="tailscale-detail"><p className="field-help">{tr(tailnetText.applicationAccessDetails)}</p><button className="quiet-button" onClick={() => copy(state.proxy_url, tailnetText.copiedNetworkProxy)}>{tr(tailnetText.copyNetworkProxy)}</button><p className="field-help">{tr(tailnetText.networkProxyDetails)}</p></div></Fold>
       </section>}
       <p className="field-help tailscale-footer">{tr(tailnetText.accessRules)}</p>
       {notice && <p className="tailscale-notice" role="status"><Check size={14} />{tr(notice)}</p>}

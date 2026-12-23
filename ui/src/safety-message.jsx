@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { useHeightMotion } from "./list-motion.mjs";
 import { isSafetyCheckMessage } from "./safety-state.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
@@ -22,6 +23,7 @@ export function FoldedText({ text, className, lines = 3 }) {
     const element = body.current;
     if (element && !open) setLong(element.scrollHeight > element.clientHeight + 1);
   }, [text, open]);
+  useHeightMotion(body, open);
   return <>
     <p ref={body} className={className} style={open ? undefined : { display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: lines, overflow: "hidden" }}>{text}</p>
     {(long || open) && <button type="button" className="text-button folded-text-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? tr("收起") : tr("展开")}</button>}

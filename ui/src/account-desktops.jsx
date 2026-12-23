@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import RFB from "../.generated/novnc/core/rfb.js";
 import { InlineSelect } from "./inline-select";
+import { Fold } from "./fold";
 import { api, native, nativeAvailable } from "./api";
 import { AccountIconNumber } from "./agent-icon";
 import { BrowserUploads } from "./browser-uploads";
@@ -726,7 +727,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
             </div>
           )}
         </div>
-        {creating && canCreate && (
+        <Fold key="create" open={creating && canCreate}>
           <DesktopCreateForm
             catalog={catalog}
             accountID={accountID}
@@ -738,7 +739,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
             onRestore={restore}
             flat
           />
-        )}
+        </Fold>
       </div>
     );
   }
@@ -761,7 +762,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
         {/* Folded, the list's header says that one of them did not open. */}
         {!expanded && <DesktopRowStatus failed={showDefault && defaultOpening === "failed" || otherInstances.some((a) => openings[a.id]?.phase === "failed")} />}
       </button>
-      {expanded && (
+      <Fold key="list" open={expanded}>
         <div className="account-desktop-list">
           {showDefault && (
             <div className={`account-desktop-row ${defaultSelected ? "active" : ""}`}>
@@ -878,7 +879,7 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                 <Plus size={16} />
                 {tr("新建 Desktop")}
               </button>
-              {creating && (
+              <Fold open={creating}>
                 <DesktopCreateForm
                   catalog={catalog}
                   accountID={accountID}
@@ -889,11 +890,11 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
                   onCancel={cancelCreate}
                   onRestore={restore}
                 />
-              )}
+              </Fold>
             </div>
           )}
         </div>
-      )}
+      </Fold>
     </div>
   );
 }

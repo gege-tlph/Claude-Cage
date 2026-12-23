@@ -440,7 +440,7 @@ func TestScanFlClashForOixCloudEncryptedProfiles(t *testing.T) {
 	if oix.Client != "FlClash for oixCloud" || oix.Name != "加密配置" || oix.Nodes != 0 || len(oix.Data) != 0 || oix.Refreshable {
 		t.Fatalf("unexpected oixCloud entry: %s", mustJSON(t, oix))
 	}
-	for _, want := range []string{"age", "添加来源", "手动添加"} {
+	for _, want := range []string{"age", "添加订阅", "手动添加"} {
 		if !strings.Contains(oix.Error, want) {
 			t.Fatalf("oixCloud error missing %q: %q", want, oix.Error)
 		}
@@ -482,7 +482,7 @@ func TestScanFlClashForOixCloudEncryptedProfiles(t *testing.T) {
 	plainRoot := t.TempDir()
 	writeConfig(t, plainRoot, "locked.yaml", ageBinary)
 	plain := Scan([]Location{{"FlClash", plainRoot, Plain, ""}}, []byte("session"))
-	if len(plain) != 1 || !strings.Contains(plain[0].Error, "age") || !strings.Contains(plain[0].Error, "添加来源") {
+	if len(plain) != 1 || !strings.Contains(plain[0].Error, "age") || !strings.Contains(plain[0].Error, "添加订阅") {
 		t.Fatalf("standard client age file did not report encrypted reason: %s", mustJSON(t, plain))
 	}
 }

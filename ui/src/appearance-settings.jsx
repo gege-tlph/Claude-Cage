@@ -433,7 +433,7 @@ function ThemeEditor({ variant, label, value, vars, terminal, patch, setColor, c
       <div className="theme-editor-body">
         <div
           ref={tabList}
-          className="theme-editor-tabs"
+          className="theme-editor-tabs picked-slide"
           role="tablist"
           aria-orientation="vertical"
           aria-label={tr("颜色分组")}
@@ -813,7 +813,7 @@ export function AppearanceSettings() {
       <fieldset disabled={loading} className="appearance-fields">
         <div className="settings-card">
           <SettingRow label={tr("主题")}>
-            <div className="appearance-mode" role="group" aria-label={tr("主题模式")}>
+            <div className="appearance-mode picked-slide" role="group" aria-label={tr("主题模式")}>
               {[
                 ["light", "浅色", Sun],
                 ["dark", "深色", Moon],

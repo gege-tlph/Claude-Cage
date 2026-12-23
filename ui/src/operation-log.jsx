@@ -144,7 +144,7 @@ export function OperationLog({ job, exportAlways = false, anchor, onClose }) {
     <section ref={box} className="operation-log" role="dialog" aria-label={tr("操作日志")} tabIndex={-1}>
       <header className="operation-log-head">
         <h2>{tr("操作日志")}</h2>
-        <span className="operation-log-views" role="group" aria-label={tr("操作日志")}>
+        <span className="operation-log-views picked-slide" role="group" aria-label={tr("操作日志")}>
           <button type="button" aria-pressed={view === "simple"} onClick={() => choose("simple")}>{tr("简易")}</button>
           <button type="button" aria-pressed={view === "raw"} onClick={() => choose("raw")}>{tr("高级")}</button>
         </span>

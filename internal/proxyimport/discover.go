@@ -83,7 +83,7 @@ const vortexCacheError = "私有缓存不含可读的节点；用服务商的明
 
 const privateConfigError = "私有格式，无法导入；请改用服务商提供的 Clash/Mihomo 订阅"
 
-const encryptedConfigError = "配置文件使用 age 加密，Cage lite 不会解密私有配置，无法直接导入。请从原客户端或服务商导出明文 Clash/Mihomo YAML 后通过“添加来源”导入，或手动添加节点"
+const encryptedConfigError = "配置文件使用 age 加密，Cage lite 不会解密私有配置，无法直接导入。请从原客户端或服务商导出明文 Clash/Mihomo YAML 后通过“添加订阅”导入，或手动添加节点"
 
 type Location struct {
 	Client, Directory string

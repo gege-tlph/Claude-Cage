@@ -6,6 +6,7 @@ import { onCloseMenus } from "./menu-placement.mjs";
 import "./session-account.css";
 import { useTranslation } from "./interface-language.mjs";
 import { labelName, usePrivacyMask } from "./privacy-mask.mjs";
+import { Fold } from "./fold";
 
 const failures = {rate_limit:"请求受到限流，请核对额度后选择等待或接续",authentication_failed:"账号登录失效，请重新登录",account_on_hold:"账号受限，自动接续已停止",overloaded:"服务暂时过载，保留原账号",server_error:"服务暂时异常，保留原账号"};
 
@@ -151,6 +152,6 @@ export function SessionAccount({ id, request, onChanged, onConfirm, compact = fa
     {!defaultOpen && <button type="button" className="quiet-button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>
       {session.account_label || tr("Claude 账号")} · {state || tr("换账号")}
     </button>}
-    {open && <div className="session-account-options">{options}</div>}
+    <Fold open={open}><div className="session-account-options">{options}</div></Fold>
   </section>;
 }

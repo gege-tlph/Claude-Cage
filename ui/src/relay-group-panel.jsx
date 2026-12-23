@@ -1,7 +1,8 @@
-import React, { useId } from "react";
+import React, { useId, useRef } from "react";
 import { ArrowDown, ArrowUp, X } from "lucide-react";
 import { InlineSelect } from "./inline-select";
 import { useTranslation } from "./interface-language.mjs";
+import { useListMotion } from "./list-motion.mjs";
 import { STRATEGIES, moveNode, problemName, strategyName, toggleNode, withMode, withSource, withStrategy } from "./relay-group.mjs";
 import "./relay-group.css";
 
@@ -19,6 +20,8 @@ export function RelayGroupPanel({ hop, sources, current, problem, disabled, onCh
   const nodeName = (id) => sources.flatMap((s) => s.nodes || []).find((n) => n.id === id)?.name || id;
   const ordered = hop.relay.strategy === "fallback";
   const chosen = hop.mode === "nodes" ? hop.relay.node_ids : [];
+  const nodeList = useRef(null);
+  useListMotion(nodeList, chosen);
   return <div className="proxy-group-panel">
     <div className="proxy-group-line" role="radiogroup" aria-labelledby={rangeLabel}>
       <span className="proxy-group-label" id={rangeLabel}>{tr("范围")}</span>
@@ -39,7 +42,7 @@ export function RelayGroupPanel({ hop, sources, current, problem, disabled, onCh
       {hop.mode === "nodes" && <span className="proxy-group-count">{tr("已选 {0} 个", hop.relay.node_ids.length)}</span>}
       {trouble && <span className="proxy-group-problem">{trouble}</span>}
     </div>
-    {chosen.length > 0 && <ol className={`proxy-group-nodes${ordered ? " is-ordered" : ""}`} aria-label={tr("自选节点")}>
+    {chosen.length > 0 && <ol ref={nodeList} className={`proxy-group-nodes${ordered ? " is-ordered" : ""}`} aria-label={tr("自选节点")}>
       {chosen.map((id, index) => <li key={id}>
         <span className="proxy-group-node-name">{nodeName(id)}</span>
         {ordered && <>
@@ -54,7 +57,7 @@ export function RelayGroupPanel({ hop, sources, current, problem, disabled, onCh
     </ol>}
     <div className="proxy-group-line">
       <span className="proxy-group-label" id={strategyLabel}>{tr("策略")}</span>
-      <span className="proxy-route-mode" role="group" aria-labelledby={strategyLabel}>
+      <span className="proxy-route-mode picked-slide" role="group" aria-labelledby={strategyLabel}>
         {STRATEGIES.map((strategy) => <button type="button" key={strategy} aria-pressed={hop.relay.strategy === strategy} disabled={disabled}
           onClick={() => onChange(withStrategy(hop, strategy), false)}>{strategyName(strategy, tr)}</button>)}
       </span>

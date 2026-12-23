@@ -329,13 +329,13 @@
 }
 .account-menu-segments button:hover:not(:disabled) { color: var(--strong); }
 .account-menu-segments button[aria-checked="true"] {
-  background: var(--paper);
+  background: var(--picked-face, var(--paper));
   color: var(--strong);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
+  box-shadow: var(--picked-shadow, 0 1px 2px rgb(0 0 0 / 0.18));
 }
 /* Dark: the chosen one lighter than its group, not a hole in it. */
 :root[data-theme="dark"] .account-menu-segments button[aria-checked="true"] {
-  background: color-mix(in srgb, var(--strong) 16%, transparent);
+  background: var(--picked-face, color-mix(in srgb, var(--strong) 16%, transparent));
   box-shadow: none;
 }
 .account-settings {
@@ -814,8 +814,8 @@
 .account-delete-scope button[aria-checked="true"] {
   color: var(--strong);
   font-weight: 600;
-  background: var(--paper);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.14), 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent);
+  background: var(--picked-face, var(--paper));
+  box-shadow: var(--picked-shadow, 0 1px 2px rgb(0 0 0 / 0.14), 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent));
 }
 .account-delete-dialog .account-step-group { margin-top: 0; }
 .account-delete-dialog .account-step-group li { min-height: 36px; }

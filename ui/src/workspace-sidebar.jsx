@@ -36,6 +36,7 @@ import { SESSION_PREVIEW_LIMIT, endedTerminalTargets, previewSessionRows, projec
 import { MenuGroup, PopupMenu, SwitchItem } from "./popup-menu";
 import { AccountMenu } from "./account";
 import { networkDot, networkHealthy } from "./safety-state.mjs";
+import { useListMotion } from "./list-motion.mjs";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
@@ -341,6 +342,7 @@ export function WorkspaceSidebar({
   const [projectDrag, setProjectDrag] = useState(null);
   const pinnedSet = new Set(pinnedProjects);
   const orderedProjects = sortProjects(projects, projectOrder, pinnedProjects);
+  useListMotion(scroll, orderedProjects, { rows: (node) => [...node.querySelectorAll(":scope > [data-sidebar-project]")], height: false });
   const moveProject = (from, to, after) => {
     if (pinnedSet.has(from) !== pinnedSet.has(to)) return;
     const order = moveItem(orderedProjects, from, to, after);
