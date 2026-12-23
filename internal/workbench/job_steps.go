@@ -99,9 +99,7 @@ func (m *jobManager) beginGPUStepsLocked(key string) bool {
 	m.state.Steps = steps
 	m.gpuSteps, m.gpuStepsResume = true, m.state.Message
 	if m.state.Message != gpuStepsMessage {
-		m.state.Message = gpuStepsMessage
-		m.state.Stage = jobStage(m.state.Kind, gpuStepsMessage)
-		m.log.progress(m.state)
+		m.sayLocked(gpuStepsMessage)
 	}
 	return true
 }
@@ -114,9 +112,7 @@ func (m *jobManager) endGPUStepsLocked() {
 	m.state.Steps = nil
 	// A message the job has set since stays.
 	if m.state.Running && m.state.Message == gpuStepsMessage && m.gpuStepsResume != gpuStepsMessage {
-		m.state.Message = m.gpuStepsResume
-		m.state.Stage = jobStage(m.state.Kind, m.gpuStepsResume)
-		m.log.progress(m.state)
+		m.sayLocked(m.gpuStepsResume)
 	}
 }
 
@@ -187,9 +183,7 @@ func (m *jobManager) beginStepLocked(key string) {
 	m.state.Steps = steps
 	m.state.outputAt = now
 	if message := jobStepMessages[key]; message != "" {
-		m.state.Message = message
-		m.state.Stage = jobStage(m.state.Kind, message)
-		m.log.progress(m.state)
+		m.sayLocked(message)
 	}
 }
 
@@ -243,6 +237,9 @@ func (job Job) withTimes(now time.Time) Job {
 	job.ElapsedMs = end.Sub(job.started).Milliseconds()
 	if job.Running && !job.outputAt.IsZero() {
 		job.QuietMs = now.Sub(job.outputAt).Milliseconds()
+	}
+	if job.Running && !job.stageAt.IsZero() {
+		job.StageMs = now.Sub(job.stageAt).Milliseconds()
 	}
 	if len(job.Steps) > 0 {
 		steps := append([]JobStep(nil), job.Steps...)
