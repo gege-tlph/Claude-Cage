@@ -110,6 +110,8 @@ internal static class Program
         // Held, never locked: its existence tells a later start that this
         // App's window is on the same desktop.
         using var onThisDesktop = new Mutex(false, desktopMarker);
+        // Those in the updates folder: AppUpdater.
+        UpdateWait.RemoveTemporaryHelpers();
         using var form = new MainWindow();
         using var cancellation = new CancellationTokenSource();
         _ = Task.Run(async () =>
