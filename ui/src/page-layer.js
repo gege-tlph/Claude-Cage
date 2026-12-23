@@ -23,7 +23,7 @@ export function useCoversPage(covers) {
 
 // Menus, panels and notices are drawn at the end of the page, outside the
 // workbench: they go inert here, also one that comes while the page is
-// covered. The question before quitting stays: it is above the cover.
+// covered. The question before quitting sees to itself (main.jsx).
 export function useInertPageEnd(covered) {
   useLayoutEffect(() => {
     if (!covered) return undefined;

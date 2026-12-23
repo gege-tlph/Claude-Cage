@@ -382,5 +382,40 @@ for (const nativeBridge of [true, false]) await run(`重新连接 is on the lock
   await veil.waitFor({ state: "detached" });
 });
 
+// Only the unlock itself meets the gap: the account is read before and after.
+for (const [gap, answer] of [["cut off", (route) => route.abort()], ["answered by the gateway", (route) => route.fulfill({ status: 502, contentType: "text/plain; charset=utf-8", body: "本机后台没有响应" })]])
+  await run(`an unlock ${gap} stops saying so once the backend answers`, {}, async ({ page, veil, field, lock, unlock }) => {
+    await lock();
+    let down = true;
+    await page.route("**/api/account/unlock", (route) => down ? answer(route) : route.fallback());
+    await field.fill(password);
+    await page.keyboard.press("Enter");
+    const failure = veil.locator(".account-error");
+    await failure.waitFor();
+    assert.equal(await veil.getByRole("button", { name: "重新连接" }).count(), 1);
+    down = false;
+    await failure.waitFor({ state: "detached", timeout: 6000 });
+    assert.equal(await veil.getByRole("button", { name: "重新连接" }).count(), 0);
+    assert.equal(await field.inputValue(), password, "the password typed was cleared");
+    await unlock();
+  });
+
+await run("the question before quitting waits under the lock", {}, async ({ page, state, field, lock, unlock, shot }) => {
+  await page.evaluate(() => { void window.cageNativeAction("quit"); });
+  const quit = page.getByRole("dialog", { name: "退出 Cage lite", includeHidden: true });
+  await quit.waitFor();
+  await lock();
+  await shot("quit-asked-before");
+  const box = await field.boundingBox();
+  assert.equal(await field.evaluate((input, [x, y]) => document.elementFromPoint(x, y) === input, [box.x + box.width / 2, box.y + box.height / 2]), true, "the question lies over the password");
+  await assert.rejects(quit.getByRole("button", { name: "停止环境并退出", includeHidden: true }).click({ timeout: 800 }));
+  const sent = state.requests.length;
+  await unlock();
+  await page.waitForTimeout(800);
+  assert.equal(state.requests.slice(sent).some((request) => request.path === "/stop"), false);
+  await quit.getByRole("button", { name: "取消" }).click({ timeout: 3000 });
+  await quit.waitFor({ state: "detached" });
+});
+
 if (failures.length) { console.log(`${failures.length} failed`); process.exit(1); }
 console.log("PASS: the lock over open dialogs");
