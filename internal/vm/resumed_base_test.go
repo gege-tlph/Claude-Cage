@@ -23,6 +23,9 @@ func TestWatchOfAnUnfinishedBase(t *testing.T) {
 	}{
 		{"the firmware finds nothing", firmware + "BdsDxe: No bootable option or device was found.\n", time.Hour, errBootEnded},
 		{"the boot loader finds nothing", firmware + "grub rescue> ", time.Hour, errBootEnded},
+		{"half an image", cutImageConsole, time.Hour, errBootEnded},
+		{"an image without its end", cutInitrdConsole, time.Hour, errBootEnded},
+		{"a whole image", wholeImageConsole, time.Second, nil},
 		{"the kernel finds no root", kernel + "Kernel panic - not syncing: VFS: Unable to mount root fs\n", time.Hour, errBootEnded},
 		{"only the firmware", firmware, time.Second, errNoKernel},
 		{"the firmware goes on", firmware, time.Hour, nil},
