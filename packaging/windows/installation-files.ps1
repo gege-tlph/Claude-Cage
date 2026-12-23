@@ -316,6 +316,7 @@ function Write-Record([string]$Path, $Value) {
 # goes only once the new one is on the disk, or a power cut could leave neither.
 # A file that cannot be opened for writing does not stop the installation.
 function Flush-Files([string]$Root, [string[]]$Paths) {
+    if ('CageVerifiedFile' -as [type]) { [CageVerifiedFile]::WriteOut($Root, $Paths); return }
     foreach ($path in $Paths) {
         try {
             $file = [IO.File]::Open((Join-Path $Root $path), [IO.FileMode]::Open, [IO.FileAccess]::Write, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
@@ -1299,7 +1300,7 @@ if ($Operation -eq 'prepare') {
     # What the staged version lacks, and in the updater's copy of an installed
     # one also what the user had changed: it is whole without that.
     $changed = @(foreach ($path in $current.Keys) {
-        if (!(Test-Path -LiteralPath (Join-Path $Target $path) -PathType Leaf)) { @{path = $path; sha256 = $null}; continue }
+        if (![IO.File]::Exists((Join-Path $Target $path))) { @{path = $path; sha256 = $null}; continue }
         if (!$LegacyTarget) { continue }
         $hash = File-Hash (Join-Path $Target $path)
         if ($hash -ne $current[$path]) { @{path = $path; sha256 = $hash} }
