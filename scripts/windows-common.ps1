@@ -616,12 +616,12 @@ function Get-VerifiedGitArchive {
                         break
                     } catch {
                         if ($attempt -ge 3) { throw }
-                        Write-Warning "Fetching the pinned QEMU source failed (attempt $attempt). Retrying."
+                        Write-Warning "Fetching the pinned source for $($Dependency.file) failed (attempt $attempt). Retrying."
                         Start-Sleep -Seconds (2 * $attempt)
                     }
                 }
                 $actualCommit = & $git '--git-dir' $checkout 'rev-parse' 'FETCH_HEAD'
-                if ($LASTEXITCODE -ne 0 -or $actualCommit -ne $Dependency.commit) { throw 'Fetched source commit does not match the pinned QEMU build.' }
+                if ($LASTEXITCODE -ne 0 -or $actualCommit -ne $Dependency.commit) { throw "Fetched source commit does not match the pinned commit of $($Dependency.file)." }
                 # Keep the pinned tar identical to the reviewed POSIX-generated archive.
                 Invoke-BuildTool $git @('--git-dir', $checkout, '-c', 'core.autocrlf=false', '-c', 'tar.umask=0002', 'archive', '--format=tar', "--prefix=$($Dependency.prefix)", "--output=$partial", $Dependency.commit)
             }
