@@ -701,6 +701,39 @@ function Enter-WindowsQemuOutputLock {
     }
 }
 
+# Everything that decides whether a cached QEMU runtime can be used. The pins
+# cover SDL2 and msys2RuntimeRevision, so a new SDL2 package, or a deliberate
+# update of the other MSYS2 libraries, builds the runtime again.
+function Get-WindowsQemuFingerprint {
+    param($Dependencies, [string[]]$Inputs)
+    $text = $Dependencies.qemuSource.hash + $Dependencies.qemuKeycodemap.hash + $Dependencies.virglrendererSource.hash + $Dependencies.virglrendererPyYAML.hash +
+        $Dependencies.msys2SDL2.hash + (($Inputs | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join '')
+    $text += ConvertTo-Json -Compress -InputObject @([string]$Dependencies.msys2RuntimeRevision, $env:CC, $env:CXX)
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text)))
+}
+
+# The MSYS2 libraries a runtime carries whose installed version is another one,
+# as "source-package shipped -> installed". Empty without an MSYS2 installation.
+function Get-WindowsQemuLibraryDrift {
+    param([string]$Directory, [string]$MsysDirectory)
+    $database = if ($MsysDirectory) { Join-Path $MsysDirectory 'var/lib/pacman/local' }
+    if (-not $database -or -not (Test-Path -LiteralPath $database -PathType Container)) { return }
+    $installed = @{}
+    foreach ($package in (Get-ChildItem -LiteralPath $database -Directory)) {
+        $description = Join-Path $package.FullName 'desc'
+        if (-not (Test-Path -LiteralPath $description -PathType Leaf)) { continue }
+        $text = [IO.File]::ReadAllText($description)
+        if ($text -notmatch '(?m)^%BASE%\r?\n(\S+)') { continue }
+        $base = $Matches[1]
+        if ($text -notmatch '(?m)^%VERSION%\r?\n(\S+)') { continue }
+        $installed[$base] = @(@($installed[$base]) + $Matches[1] | Where-Object { $_ } | Select-Object -Unique)
+    }
+    foreach ($line in [IO.File]::ReadAllLines((Join-Path $Directory 'build-source-packages.txt'))) {
+        $base, $version = $line -split ' ', 2
+        if ($installed.ContainsKey($base) -and $version -notin $installed[$base]) { "$base $version -> $($installed[$base] -join ', ')" }
+    }
+}
+
 function Test-WindowsQemuBuildManifest {
     param([string]$Directory, [string]$Fingerprint)
     try {
