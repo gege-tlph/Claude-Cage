@@ -44,6 +44,12 @@ internal sealed class TrayState
     private TrayReport report = TrayReport.None;
     private bool pageShown, failed;
 
+    // The page's questions, which go with it as what it said does. Under the
+    // window's own screen nobody can answer one, so none is marked.
+    internal WaitingQuestions Questions { get; } = new();
+    internal bool Asks => pageShown && Questions.Marked;
+    internal bool Ask(IReadOnlyList<string> ids, bool inFront) => Questions.Report(ids, inFront) && pageShown;
+
     private TrayReport Current => pageShown ? report : TrayReport.None;
 
     internal TrayEnvironment Environment => Current.Environment;
@@ -54,6 +60,15 @@ internal sealed class TrayState
     // when the page has nothing to say.
     internal string Status(string disconnected) => !pageShown ? disconnected
         : report.Network.Length > 0 ? report.Status + " · " + report.Network : report.Status;
+
+    // The tray icon's tooltip: the state, or the question that waits while the
+    // window is hidden (waiting: its name). Trouble is named with the question.
+    internal string Tip(string disconnected, string waiting, bool windowShown)
+    {
+        var status = Status(disconnected);
+        if (!Asks || windowShown) return status;
+        return status.Length > 0 && (Outage || Environment == TrayEnvironment.Error) ? status + " · " + waiting : waiting;
+    }
 
     // The workbench's command for the menu's 启动环境 / 停止环境, null while
     // there is nothing to start or stop.
@@ -77,9 +92,13 @@ internal sealed class TrayState
     // into the browser when it went.
     internal TrayUpdate? StillOffered(TrayUpdate update) => update == TrayUpdate.ReleasePage || Workbench ? update : null;
 
-    // The tray icon (Resources/tray-*.ico, design T3). An outage has the
-    // error's red dot; the environment still runs, so its command stays.
-    internal string Icon(bool newerRelease) => failed || Environment == TrayEnvironment.Error ? "error"
+    // The tray icon (Resources/tray-*.ico, design T3). windowShown: the window
+    // has a taskbar button, which then carries the questions' mark instead. A
+    // question can be answered for a short time only, so it comes before an
+    // outage, which has the error's red dot and is checked again by itself; the
+    // environment still runs then, so its command stays.
+    internal string Icon(bool newerRelease, bool windowShown = true) => failed || Environment == TrayEnvironment.Error ? "error"
+        : Asks && !windowShown ? "approval"
         : Outage ? "error"
         : Environment is TrayEnvironment.Starting or TrayEnvironment.Stopping or TrayEnvironment.Busy ? "busy"
         : newerRelease ? "update"
@@ -95,11 +114,11 @@ internal sealed class TrayState
     internal void PageSays(TrayReport value) => report = value;
 
     // The page is being replaced: what it said goes with it.
-    internal void PageLeaves() => report = TrayReport.None;
+    internal void PageLeaves() { report = TrayReport.None; Questions.Clear(); }
 
     internal void ShowPage() { pageShown = true; failed = false; }
 
-    internal void ShowConnecting() { pageShown = false; report = TrayReport.None; }
+    internal void ShowConnecting() { pageShown = false; PageLeaves(); }
 
     // The backend answered, but with something to decide first (a pending update).
     internal void ShowChoice() { ShowConnecting(); failed = false; }

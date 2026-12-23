@@ -2268,6 +2268,7 @@
   "始终": "Always",
   "通知": "Notifications",
   "系统通知已就绪": "System notifications ready",
+  "已关闭": "Off",
   "尚未开启系统通知权限": "System notification permission not granted yet",
   "系统通知权限已关闭": "System notification permission is off",
   "当前运行方式暂不支持系统通知": "System notifications aren't supported in this mode yet",

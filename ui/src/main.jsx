@@ -4126,6 +4126,9 @@ function App() {
       <HostApprovalOverlay
         connectionKey={`${getClientContext().mode}:${getClientContext().connection_id}:${getClientContext().connection?.state || ""}`}
         onNotice={(text) => setToast(text, "error")}
+        onUnanswered={(tab) => {
+          if (!(isWindowFocused() && seenTerminals.split("\n").includes(tab))) setAttention(marks => markAttention(marks, { tab_id: tab, kind: "approval_expired" }));
+        }}
         onAnswered={(scope) => { if (scope === "always" && pluginsAvailable) hostPlugins.refreshAfterGrant(); }}
       />
     </div>

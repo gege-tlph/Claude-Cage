@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CLOSE_AFTER, HOLD, OPEN_AFTER, createPeek } from "./sidebar-peek.mjs";
-import { keepAttention, markAttention, strongestAttention } from "./session-attention.mjs";
+import { keepAttention, markAttention, shownMark, strongestAttention } from "./session-attention.mjs";
 
 function clocked(options = {}) {
   let now = 0, id = 0;
@@ -78,4 +78,15 @@ test("a session is marked until it is looked at or its terminal is gone", () => 
   assert.equal(keepAttention(marks, [], ["a", "b"]), marks);
   assert.deepEqual(keepAttention(marks, ["b"], ["a", "b"]), { a: "done" });
   assert.deepEqual(keepAttention(marks, [], ["b"]), { b: "approval" });
+});
+
+test("a question nobody answered in time stays marked after the session has finished", () => {
+  let marks = markAttention({ b: "approval" }, { tab_id: "a", kind: "approval_expired" });
+  marks = markAttention(marks, { tab_id: "a", kind: "turn_completed" });
+  marks = markAttention(marks, { tab_id: "b", kind: "turn_completed" });
+  // One answered in its terminal or on the phone ends with the reply.
+  assert.deepEqual([shownMark(marks.a), shownMark(marks.b)], ["approval", "done"]);
+  assert.equal(strongestAttention(marks), "approval");
+  marks = keepAttention(marks, ["a"], ["a", "b"]);
+  assert.equal(strongestAttention(markAttention(marks, { tab_id: "a", kind: "turn_completed" }), ["a"]), "done");
 });
