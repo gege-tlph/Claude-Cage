@@ -137,8 +137,8 @@ run("browser: an address asks to resume, then opens", {}, async ({ page, state, 
   assert.equal(await page.evaluate(async () => {
     const { layerOf } = await import("/src/gpu-head.mjs");
     const modal = document.querySelector(".paused-prompt .modal").getBoundingClientRect();
-    const hit = document.elementFromPoint(modal.left + modal.width / 2, modal.bottom - 4);
-    const layer = layerOf(hit, document.querySelector(".browser-lane .pane-body"), (e) => getComputedStyle(e).position).getBoundingClientRect();
+    const [x, y] = [modal.left + modal.width / 2, modal.bottom - 4];
+    const layer = layerOf(document.elementFromPoint(x, y), document.querySelector(".browser-lane .pane-body"), (e) => getComputedStyle(e).position, x, y).getBoundingClientRect();
     return layer.left <= modal.left && layer.right >= modal.right && layer.top <= modal.top && layer.bottom >= modal.bottom;
   }), true);
   await shot("browse");
