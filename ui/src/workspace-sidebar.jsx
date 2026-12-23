@@ -34,6 +34,7 @@ import { ProjectAppearanceDialog, ProjectIcon } from "./project-appearance";
 import { WorkspaceTabs } from "./workspace-tabs";
 import { SidebarMark } from "./sidebar-mark";
 import { SidebarToggle } from "./sidebar-toggle";
+import { NewTerminalIcon, PressIcon } from "./press-icon.jsx";
 import { strongestAttention } from "./session-attention.mjs";
 import { SESSION_PREVIEW_LIMIT, endedTerminalTargets, previewSessionRows, projectSessionRows, runningTerminalTargets, sessionKey, unassignedTerminalTabs } from "./session-order.mjs";
 import { MenuGroup, PopupMenu, SwitchItem } from "./popup-menu";
@@ -318,6 +319,7 @@ export function WorkspaceSidebar({
   onClaudeAccounts,
   claudeAccountsOpen,
   onClaudeWeb,
+  claudeWebOpening = false,
   onClaudeDesktop,
   defaultDesktopRunning,
   defaultDesktopOpening = "",
@@ -443,9 +445,10 @@ export function WorkspaceSidebar({
             onClick={onClaudeWeb}
             disabled={!canUseBrowser(availability)}
             aria-label="claude.ai"
+            aria-busy={claudeWebOpening || undefined}
             title={tr("打开 claude.ai")}
           >
-            <img src={claudeLogo} width="18" height="18" alt="" />
+            <PressIcon busy={claudeWebOpening} size={18}><img src={claudeLogo} width="18" height="18" alt="" /></PressIcon>
           </button>
         </div>
         {accountDesktops && <AccountBrowserRows
@@ -698,7 +701,7 @@ export function WorkspaceSidebar({
                     onNewTerminal(path, event.currentTarget);
                   }}
                 >
-                  <SquareTerminal size={15} />
+                  <NewTerminalIcon location={path} size={15}><SquareTerminal size={15} /></NewTerminalIcon>
                 </button>
                 <button
                   type="button"
