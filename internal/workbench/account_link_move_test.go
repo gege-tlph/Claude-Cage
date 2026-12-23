@@ -175,7 +175,14 @@ func TestRunningSessionsFollowFerrysNewExit(t *testing.T) {
 		claudeAccount{ID: routeAccountB, Source: "managed", ProxyNodeID: f.old, Enabled: true})
 	before := f.open(t, routeAccountA)
 	f.update(t)
-	f.round(t)
+	// The network monitor is what starts a round, also while an operation
+	// holds the environment. Held here, it keeps the monitor from closing the
+	// network of a fixture whose core does not run.
+	skipped := 0
+	f.op.Lock()
+	f.runNetworkMonitorTick(t.Context(), &skipped)
+	f.op.Unlock()
+	f.waitForRound(t)
 	link := f.link(routeAccountA)
 	if !ended(before) || link == nil || ended(link) || link.node != f.new {
 		t.Fatalf("the running sessions stayed on the old exit: %+v", link)
@@ -259,8 +266,12 @@ func TestAccountLinkMoveEndsWithItsReason(t *testing.T) {
 		end     func(*testing.T, *ferryAccountServer)
 		running bool // the round is connecting when it happens
 	}{
-		"environment stops": {func(_ *testing.T, f *ferryAccountServer) { f.accountMoves.stop() }, true},
-		"workbench closes":  {func(_ *testing.T, f *ferryAccountServer) { f.beginClose(); f.activities.Wait() }, true},
+		"environment stops": {func(t *testing.T, f *ferryAccountServer) {
+			if err := f.stopEnvironmentContext(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		"workbench closes": {func(_ *testing.T, f *ferryAccountServer) { f.beginClose(); f.activities.Wait() }, true},
 		"account deleted": {func(t *testing.T, f *ferryAccountServer) {
 			f.setAccounts(t)
 			f.stopAccountNetworkLink(routeAccountA)
