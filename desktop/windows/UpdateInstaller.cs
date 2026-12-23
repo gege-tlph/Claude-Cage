@@ -258,6 +258,8 @@ internal static class UpdateInstaller
             var detail = error.Message;
             var next = error is InstallerFailureException recorded ? recorded.Next : "重试更新";
             var recoveryIncomplete = false;
+            // Neither version was left whole in the installation folder.
+            var damaged = false;
             if (committed && plan != null && backup != null)
             {
                 progress?.Status("正在恢复 {0}", previousVersion);
@@ -268,9 +270,10 @@ internal static class UpdateInstaller
                     using var installationLock = new Mutex(false, InstallationMutex, out var ownsInstallation);
                     if (!ownsInstallation) throw new IOException("另一个安装或卸载正在进行，已保留更新备份，请等待完成后恢复。");
                     // An installer that was ended while it exchanged files
-                    // leaves either version whole from here on.
-                    await SettleInterrupted(plan.Target);
-                    EnsureInstallationComplete(plan.Target);
+                    // leaves either version whole from here on. When it cannot,
+                    // the backup still can (PrepareRestore).
+                    damaged = (await SettleInterrupted(plan.Target)).Outcome == "damaged";
+                    if (!damaged) EnsureInstallationComplete(plan.Target);
                     if (UpdateRecovery.OriginalIntact(plan.Target, backup))
                     {
                         if (!plan.UnsignedSource) Authenticode.SamePublisher(Path.Combine(plan.Target, "Cage.exe"), plan.Publisher);
@@ -292,20 +295,8 @@ internal static class UpdateInstaller
                     // may have started since the first lifecycle request.
                     if (await UpdateRecovery.StopInstalledApps(plan.Target) || appStopped) await UpdateRecovery.PrepareRollback(backup);
                     await UpdateRecovery.WaitForInstalledProcesses(plan.Target, TimeSpan.FromSeconds(30));
-                    var restored = plan.Target + ".restore-" + plan.Confirmation;
-                    var failed = plan.Target + ".failed-" + plan.Confirmation;
-                    var receipt = UpdateRecovery.Record(plan.Target);
-                    await PrepareRestore(plan.Target, backup, restored, failed);
-                    // The installation folder and its CageData stay in place,
-                    // as in NSIS: only the other top-level entries move.
-                    if (!await Detach(plan.Target, backup, failed, receipt))
+                    if (!await RestoreBackup(plan.Target, backup, plan.Confirmation, damaged))
                     {
-                        // Each failed detach put every entry back: the folder holds
-                        // the new version as installed. Finishing the receipt keeps
-                        // later installations from stopping at it (customer report,
-                        // 0.2.2); the previous App stays in the backup.
-                        await PreserveFiles("complete", "", plan.Target, receipt);
-                        UpdateRecovery.CleanupDirectory(restored);
                         detail += "。原应用无法恢复，已保留新版，程序备份保留在 " + backup;
                         Result(false, "更新未完成：" + detail);
                         backup = null;
@@ -313,20 +304,6 @@ internal static class UpdateInstaller
                         keepWindow = Finish(progress, plan.Target, "已保留 {0}", plan.Version, detail);
                         return 1;
                     }
-                    try
-                    {
-                        await PreserveFiles("move", failed, restored, receipt);
-                        await PreserveFiles("attach", restored, plan.Target, receipt);
-                    }
-                    catch
-                    {
-                        // Back to the installed version, as after a detach that failed.
-                        await SettleInterrupted(plan.Target, back: true);
-                        throw;
-                    }
-                    await UpdateRecovery.StopDetachedCandidate(backup, failed, TimeSpan.FromSeconds(30));
-                    await PreserveFiles("cleanup", failed, plan.Target, receipt);
-                    EnsureInstallationComplete(plan.Target);
                     UpdateRecovery.CleanupDirectory(backup); backup = null;
                     Result(false, UpdateFailure(detail, $"已恢复 {previousVersion}", next));
                     installationLock.Dispose();
@@ -336,16 +313,21 @@ internal static class UpdateInstaller
                 catch (Exception recovery)
                 {
                     recoveryIncomplete = true;
+                    // With the backup beside the installation and a record of
+                    // the exchange, the next start of Cage.exe goes on with it.
+                    if (UpdateRecovery.Pending(plan.Target) && Directory.Exists(RestoreFolder(plan.Target, plan.Confirmation))) damaged = false;
                     detail += "。自动恢复未完成。" + recovery.Message;
+                    if (damaged) detail += "。请从发布页下载安装包，安装到原来的文件夹";
                     if (backup != null) detail += "。程序备份保留在 " + backup;
                 }
             }
             // Nothing was moved, or everything was put back: the installation
             // opens. Otherwise Cage.exe, which is there all the time, repairs
             // it when it starts (InstallationRecovery).
-            var whole = plan != null && !UpdateRecovery.Pending(plan.Target) && UpdateRecovery.Missing(plan.Target) == null;
+            var whole = plan != null && !damaged && !UpdateRecovery.Pending(plan.Target) && UpdateRecovery.Missing(plan.Target) == null;
             var repairs = plan != null && UpdateRecovery.Pending(plan.Target) && File.Exists(Path.Combine(plan.Target, "Cage.exe"));
-            Result(false, repairs ? UpdateFailure(error.Message, "安装目录还没有恢复完", "重启电脑后打开 Cage lite，会自动恢复")
+            Result(false, damaged ? UpdateFailure(error.Message, "安装目录里的程序文件不完整", ReinstallHere)
+                : repairs ? UpdateFailure(error.Message, "安装目录还没有恢复完", "重启电脑后打开 Cage lite，会自动恢复")
                 : recoveryIncomplete ? "更新未完成：" + detail : UpdateFailure(detail, previousVersion.Length > 0 ? $"仍在用 {previousVersion}" : "", next));
             if (recoveryIncomplete && progress != null && plan != null)
             {
@@ -384,18 +366,71 @@ internal static class UpdateInstaller
         return false;
     }
 
+    private static string RestoreFolder(string target, string id) => target + ".restore-" + id;
+
+    // Puts the backup in the place of the installed version. False when that
+    // version could not be moved out of the way: it is there as installed.
+    internal static async Task<bool> RestoreBackup(string target, string backup, string id, bool damaged)
+    {
+        var restored = RestoreFolder(target, id);
+        var failed = target + ".failed-" + id;
+        var receipt = UpdateRecovery.Record(target);
+        await PrepareRestore(target, backup, restored, failed, damaged);
+        // The installation folder and its CageData stay in place, as in NSIS:
+        // only the other top-level entries move.
+        if (!await Detach(target, backup, failed, receipt))
+        {
+            // There is no whole version to stay with: the record and the copy
+            // stay for the next start of the App, which goes on with them.
+            if (damaged) throw new IOException("安装目录里的程序文件正被其他程序使用");
+            // Each failed detach put every entry back: the folder holds the
+            // new version as installed. Finishing the receipt keeps later
+            // installations from stopping at it (customer report, 0.2.2); the
+            // previous App stays in the backup.
+            await PreserveFiles("complete", "", target, receipt);
+            UpdateRecovery.CleanupDirectory(restored);
+            return false;
+        }
+        try
+        {
+            await PreserveFiles("move", failed, restored, receipt);
+            await PreserveFiles("attach", restored, target, receipt);
+        }
+        catch
+        {
+            // Back to the installed version, as after a detach that failed.
+            await SettleInterrupted(target, back: true);
+            throw;
+        }
+        await UpdateRecovery.StopDetachedCandidate(backup, failed, TimeSpan.FromSeconds(30));
+        await PreserveFiles("cleanup", failed, target, receipt);
+        EnsureInstallationComplete(target);
+        return true;
+    }
+
     // The previous App beside the installation, then the record of the
     // exchange. Until the record is there nothing needs the copy, and half of
     // one, as on a full disk, would only look like a rollback that runs
     // (UpdateWait.RollingBack).
-    internal static async Task PrepareRestore(string target, string backup, string restored, string failed)
+    internal static async Task PrepareRestore(string target, string backup, string restored, string failed, bool damaged)
     {
+        var recording = false;
         try
         {
             CopyTree(backup, restored);
+            // Only now, with a whole version at hand, does the record of the
+            // interrupted installation go. Without it the damaged folder would
+            // open as if nothing had happened. What is the user's and was
+            // moved aside is back in the folder after this.
+            if (damaged)
+            {
+                await SettleInterrupted(target, salvage: true);
+                EnsureInstallationComplete(target);
+            }
+            recording = true;
             await PreserveFiles("prepare", target, restored, UpdateRecovery.Record(target), failed);
         }
-        catch when (!UpdateRecovery.Pending(target))
+        catch when (!recording || !UpdateRecovery.Pending(target))
         {
             UpdateRecovery.CleanupDirectory(restored);
             throw;
@@ -465,25 +500,29 @@ internal static class UpdateInstaller
             try { await PreserveFiles("recover-rollback", "", target, receipt); }
             catch (IOException) { }
         }
-        await SettleInterrupted(target);
+        if ((await SettleInterrupted(target)).Outcome == "damaged")
+            throw new IOException(UpdateFailure("安装目录里的程序文件不完整", "", ReinstallHere));
         UpdateRecovery.EnsureNoPendingTransaction(target);
     }
 
     // Completes or undoes an installation that was interrupted while it
     // exchanged files (installation-files.ps1, settle). A program that was
     // just ended, or security software, can hold a file for some seconds.
-    // The caller holds the installation mutex.
-    internal static async Task<Settled> SettleInterrupted(string target, bool back = false, int attempts = 5)
+    // The caller holds the installation mutex. salvage: it installs a whole
+    // version right after this. When neither version is whole, the user's files
+    // go back into the folder and the record goes; otherwise both stay for the
+    // installer, and the outcome is "damaged" in either case.
+    internal static async Task<Settled> SettleInterrupted(string target, bool back = false, bool salvage = false, int attempts = 5)
     {
         for (var attempt = 1; ; attempt++)
         {
-            var settled = await Settle(target, back);
+            var settled = await Settle(target, back, salvage);
             if (settled.Outcome != "in_use" || attempt >= attempts) return settled;
             await Task.Delay(1000);
         }
     }
 
-    private static async Task<Settled> Settle(string target, bool back)
+    private static async Task<Settled> Settle(string target, bool back, bool salvage)
     {
         if (!UpdateRecovery.Pending(target)) return Settled.None;
         string[] report = [];
@@ -491,6 +530,7 @@ internal static class UpdateInstaller
         {
             var arguments = new List<string> { "-Target", target };
             if (back) { arguments.Add("-Direction"); arguments.Add("back"); }
+            if (salvage) arguments.Add("-Salvage");
             await RunInstallationFiles("settle", UpdateRecovery.Record(target), arguments, lines => report = lines);
             return Settled.Read(report) ?? Settled.None;
         }
@@ -511,6 +551,9 @@ internal static class UpdateInstaller
         if (OperatingSystem.IsWindows()) UpdateRecovery.RegisterVersion(plan.Target, new AppRegistration());
         return true;
     }
+
+    // For an installation folder that neither version is whole in.
+    private const string ReinstallHere = "从发布页下载安装包，安装到原来的文件夹（配置、项目和环境磁盘会保留）";
 
     // A failed update in the three-part wording the interface splits back
     // (ui/src/failure-text.mjs; notes/failure-text-audit-2026-11-28.md U2–U4):
