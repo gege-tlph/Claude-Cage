@@ -88,7 +88,10 @@ func (s *Server) proxyCoreWanted() bool {
 }
 
 // restartProxyCore re-applies the applied node. applyProxy closes networking
-// first and reopens it only through the full check.
+// first and reopens it only through the full check. The network closed because
+// the core stopped, and neither a pause nor the user's stop keeps it closed
+// (proxyCoreWanted), so a check that fails for a reason that can pass is
+// always made again: the closed gate no longer says the network was open.
 func (s *Server) restartProxyCore() error {
 	cfg, err := loadConfig(s.configPath)
 	if err != nil {
@@ -104,5 +107,5 @@ func (s *Server) restartProxyCore() error {
 	if running || !s.proxyCoreWanted() {
 		return nil
 	}
-	return s.applyAutomatically(p, cfg)
+	return s.applyAndRecheck(p, cfg, true)
 }

@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -88,5 +89,72 @@ func TestUnresponsiveProxyCoreIsReappliedAfterItKeepsFailing(t *testing.T) {
 	check(func(context.Context, string, managedproxy.Store) string { return "route" })
 	if s.coreRestart.armed {
 		t.Fatal("a route error armed a core restart")
+	}
+}
+
+// The health check that finds the core gone closes the network itself, so the
+// check after the core's restart is all that can bring it back. It is made
+// again after a failure that can pass, and not after a refusal, a pause or the
+// user's stop.
+func TestFailedCheckAfterACoreRestartIsRepeated(t *testing.T) {
+	for name, tc := range map[string]struct {
+		state   cage.CheckState
+		before  func(*Server) // before the restart
+		during  func(*Server) // while the network is checked
+		recheck bool
+		starts  int
+	}{
+		"times out": {state: cage.CheckUnknown, recheck: true, starts: 1},
+		"refused":   {state: cage.CheckFailed, starts: 1},
+		"paused meanwhile": {state: cage.CheckUnknown, starts: 1, during: func(s *Server) {
+			s.mu.Lock()
+			s.networkPaused = true
+			s.mu.Unlock()
+		}},
+		"stopped by the user": {state: cage.CheckUnknown, before: func(s *Server) { s.coreRestart.stopped = true }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, gate := appliedProxyHealthServer(t)
+			s.ready = true
+			validate, start, check := validateProxyCore, startProxyCore, safetyCheckAfterApply
+			t.Cleanup(func() { validateProxyCore, startProxyCore, safetyCheckAfterApply = validate, start, check })
+			validateProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+			starts := 0
+			startProxyCore = func(context.Context, string, managedproxy.Store) error { starts++; return nil }
+			safetyCheckAfterApply = func(s *Server) error {
+				if tc.during != nil {
+					tc.during(s)
+				}
+				s.publishReport(cage.SafetyReport{Checks: []cage.SafetyCheck{{ID: "proxy_transport", Critical: true, State: tc.state}}})
+				return errors.New("出口检测超时")
+			}
+			dead := func(context.Context, string, managedproxy.Store) string { return "readiness.configs" }
+			s.checkProxyHealthWith(dead)
+			if gate.Status().Mode != cage.GateClosed {
+				t.Fatal("the network stayed open without a core")
+			}
+			s.mu.Lock()
+			s.coreRestart.next = time.Now().Add(-time.Second)
+			if tc.before != nil {
+				tc.before(s)
+			}
+			s.mu.Unlock()
+			s.checkProxyHealthWith(dead)
+			job := awaitJobIdle(t, &s.jobs)
+			if starts != tc.starts || (job.Error == "") != (starts == 0) {
+				t.Fatalf("%d core starts, job error %q", starts, job.Error)
+			}
+			if starts > 0 {
+				s.checkProxyHealthWith(func(context.Context, string, managedproxy.Store) string { return "" })
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if tc.recheck != (s.recovery.RunID != "") {
+				t.Fatalf("recheck %+v, gate %q", s.recovery, gate.Status().Reason)
+			}
+			if tc.recheck && s.recovery.Epoch != gate.Status().Epoch {
+				t.Fatal("the recheck is for another closure")
+			}
+		})
 	}
 }
