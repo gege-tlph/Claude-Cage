@@ -395,6 +395,57 @@ func TestSignInsLeftByAResetCloseTheNetwork(t *testing.T) {
 	}
 }
 
+// Each try ends the browser, Claude Desktop and Claude in the environment, so
+// a clearing that keeps failing is not tried without end. Other failures in
+// between start the count again, and the user's own check still tries.
+func TestAutomaticRechecksStopWhenSignInsCannotBeCleared(t *testing.T) {
+	s, gate := openEnvironmentServer(t)
+	tried := 0
+	var failure error
+	s.accountWipeGuest = func(context.Context) error { tried++; return failure }
+	failure = errors.New("no space left on device")
+	s.op.Lock()
+	_, err := s.resetWithoutKey(context.Background(), "another-test-password")
+	s.op.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt := func(recheck func() error) {
+		t.Helper()
+		if s.recovery.RunID == "" {
+			t.Fatal("no recheck is scheduled")
+		}
+		_ = s.runNetworkRecovery(s.recovery, recheck)
+	}
+	tried = 0
+	attempt(s.runSafetyCheck)
+	attempt(s.runSafetyCheck)
+	attempt(func() error { return errors.New("出口检测超时") })
+	if s.recovery.wipeFailures != 0 {
+		t.Fatalf("%d failures counted after another one", s.recovery.wipeFailures)
+	}
+	for range guestWipeRechecks {
+		attempt(s.runSafetyCheck)
+	}
+	if s.recovery.RunID != "" || tried != guestWipeRechecks+2 {
+		t.Fatalf("still scheduled after %d tries: %+v", tried, s.recovery)
+	}
+	state := gate.Status()
+	if state.Mode != cage.GateClosed || s.loadAccountWipe() == nil || !strings.Contains(s.safety.monitorError, "尚未清除") {
+		t.Fatalf("network %s, shown %q", state.Mode, s.safety.monitorError)
+	}
+	shown := s.interruptionStatusLocked(time.Now())
+	if shown == nil || shown.Next != nil || !strings.Contains(shown.LastError, "尚未清除") {
+		t.Fatalf("the interruption shows %+v", shown)
+	}
+
+	failure = nil
+	_ = s.runManualSafetyCheck()
+	if s.loadAccountWipe() != nil {
+		t.Fatal("the user's check did not clear the sign-ins")
+	}
+}
+
 func TestSignInsLeftWhilePausedScheduleNothing(t *testing.T) {
 	s, gate := openEnvironmentServer(t)
 	pauseProxyNetwork(t, s)
