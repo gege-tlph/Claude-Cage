@@ -7,6 +7,7 @@ import { translate } from "./message-catalog.mjs";
 import { shortcutKey } from "./platform.mjs";
 import { caretPollDelay, caretPollFast, caretFreshFor } from "./caret-poll.mjs";
 import { pasteNotice } from "./paste-notice.mjs";
+import { copiedByHand, handOnScreen } from "./guest-hand.mjs";
 const source = readFileSync(
   new URL("./remote-input.js", import.meta.url),
   "utf8",
@@ -89,6 +90,7 @@ function fixture(native = false, browserComposition = false, options = {}) {
     translate,
     shortcutKey,
     pasteNotice,
+    handOnScreen,
     Promise,
     Map,
     Set,
@@ -1573,6 +1575,27 @@ test("a copy by its keys is only heard, and one by a page's own button is told",
     await f.controller.receiveCopy({ id: "tab-1", error: true, context: f.armCopy() });
     assert.equal(f.told[0][1], "error");
   } finally { f.controller.dispose(); }
+});
+
+test("the copy keys, the edit menu and a released button count as the user's hand", () => {
+  const f = fixture();
+  const ago = () => handOnScreen(performance.now() - 60_000);
+  try {
+    for (const [name, act, counts] of [
+      ["a letter", () => f.key("keydown", "a", "KeyA"), false],
+      ["the paste keys", () => f.key("keydown", "v", "KeyV", { metaKey: true }), false],
+      ["a press", () => f.container.dispatchEvent(Object.assign(new Event("mousedown"), { button: 0 })), false],
+      ["its release", () => f.container.dispatchEvent(Object.assign(new Event("mouseup"), { button: 0 })), true],
+      ["the copy keys", () => f.key("keydown", "c", "KeyC", { metaKey: true }), true],
+      ["the cut keys", () => f.key("keydown", "x", "KeyX", { ctrlKey: true }), true],
+      ["复制 in the menu", () => f.controller.edit("copy"), true],
+      ["剪切 in the menu", () => f.controller.edit("cut"), true],
+    ]) {
+      ago();
+      act();
+      assert.equal(copiedByHand(), counts, name);
+    }
+  } finally { ago(); f.controller.dispose(); }
 });
 
 test("pasted text is only heard, an attachment is told, and a failure at once", async () => {

@@ -41,6 +41,7 @@ import {
 import { api, followConnection, normalizeURL, native, nativeAvailable } from "./api";
 import { clientKeyboard, clientStorageKey, getClientContext, isRemoteClient, runtimeURL, runtimeSocketURL } from "./client-context.mjs";
 import { clipboardMemory, shareClipboard } from "./shared-clipboard.mjs";
+import { copiedByHand } from "./guest-hand.mjs";
 import { ProductName } from "./product-name.jsx";
 import { RemoteView, TerminalView, Modal, terminalAccountRequest } from "./views";
 import { usePasswordVault } from "./password-vault";
@@ -934,9 +935,9 @@ function App() {
     if (!workbenchClipboardEnabled({ ready: liveReady, native: nativeAvailable(), viewingAccountDesktop, viewingDesktopApp: appPageOpen })) return;
     const clipboard = shareClipboard({
       connect: () => new WebSocket(runtimeSocketURL("/clipboard")), native,
-      // A copy that nobody pressed for, by a program in the terminal in use, is
-      // shown: only the card tells of it.
-      onStatus: (text, tone) => setToast(text, tone === "quiet" && document.activeElement?.closest(".terminal-view") ? "success" : tone),
+      onStatus: setToast,
+      // In a terminal in use, what copies is a program: always shown.
+      byHand: () => copiedByHand() && !document.activeElement?.closest(".terminal-view"),
       setActive: active => { window.cageSharedClipboardActive = active; },
       memory: clipboardMemory(runtimeSocketURL("/clipboard")),
       isVisible: () => windowVisibleRef.current,

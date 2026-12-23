@@ -3,7 +3,8 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 // The block above the status bar, with the clipboard's own notices: a
 // stand-in guest reports a failure, then copied files, which are told, and
-// copied text, which is only read out. Nothing here reaches a running Cage.
+// text the user copied, which is only read out (whose copy it is:
+// guest-copy-notice-smoke.mjs). Nothing here reaches a running Cage.
 // With CAGE_SHOTS set to a folder, each state is saved there.
 const shots = process.env.CAGE_SHOTS || "";
 
@@ -43,7 +44,10 @@ for (const [width, height, theme, reducedMotion] of [[1280, 760, "light", "no-pr
   const notice = page.locator(".notice");
   const fail = () => guest.send(JSON.stringify({ error: "剪贴板文件无法共享，请检查文件是否仍存在及读取权限。", copy: ++copy }));
   const succeed = () => guest.send(JSON.stringify({ files: "selection-" + copy, copy: ++copy }));
-  const quiet = () => guest.send(JSON.stringify({ text: "copy " + copy, copy: ++copy }));
+  const quiet = async () => {
+    await page.evaluate(async () => (await import("/src/guest-hand.mjs")).handOnScreen());
+    guest.send(JSON.stringify({ text: "copy " + copy, copy: ++copy }));
+  };
   const done = "文件已复制到本机，可在本机粘贴";
   const heard = (text) => page.waitForFunction((text) => document.querySelector(".status-announcer")?.textContent === text, text);
   const shown = (visible) => page.evaluate((visible) => { window.cageWindowVisible = visible; window.dispatchEvent(new Event("cage-window-visibility")); }, visible);
@@ -104,7 +108,7 @@ for (const [width, height, theme, reducedMotion] of [[1280, 760, "light", "no-pr
     else assert.ok(took > 90 && took < 260 && leaving.some(([, opacity]) => opacity > 0.1 && opacity < 0.9), `it did not fade: ${JSON.stringify(leaving)}`);
 
     // Copied text can be seen where it was copied: it is only read out.
-    quiet();
+    await quiet();
     await heard("已复制到本机");
     await page.waitForTimeout(300);
     assert.equal(await notice.count(), 0, "a copy that worked shows a card");
