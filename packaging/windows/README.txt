@@ -42,8 +42,10 @@ then starts. Running the installer or the uninstaller does the same. A
 .cage-installation.json record and the ns*.tmp folders beside the application
 folder belong to this repair; do not delete them before it has finished. If a
 file is in use, Cage names it and tries again after you have closed the other
-program. An interrupted first installation has no shortcut yet: run the
-installer again.
+program. If that does not help, "Open Releases Page" in the same window leads to
+the installer: install into the folder the window names. Configuration, projects
+and environment disks are kept. An interrupted first installation has no shortcut
+yet: run the installer again.
 Stop the environment and quit Cage before running an installer manually.
 In-app updates stop the environment after your confirmation, verify the new
 installer and publisher, and restart the application after installation.

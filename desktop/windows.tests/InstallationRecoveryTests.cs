@@ -9,7 +9,8 @@ using Cage.Windows;
 // the App, the lock and its entry in Windows' list of apps are stand-ins.
 internal static class InstallationRecoveryTests
 {
-    private const string OpenedFile = "opened.txt";
+    // Written by a copy in place of opening the App.
+    private static string OpenedFile => Path.Combine(Backend.Root, "opened.txt");
     private static readonly string Lock = @"Local\Cage-recovery-test-" + Environment.ProcessId;
     private static int assertions;
 
@@ -167,12 +168,14 @@ internal static class InstallationRecoveryTests
             await HandOver(Path.Combine(root, "handover"));
             await CopyRun(Path.Combine(root, "copy"));
             await CopyFails(Path.Combine(root, "copy-fails"));
+            await CopyGoesElsewhere(Path.Combine(root, "elsewhere"));
             await CopyMeetsTheUnforeseen(Path.Combine(root, "unforeseen"));
             Texts();
             await UpdateWaitTests.RunRecovery();
         }
         finally
         {
+            if (Directory.Exists(UpdateWait.HelperFolders[1])) Directory.Delete(UpdateWait.HelperFolders[1], true);
             Environment.SetEnvironmentVariable("CLAUDE_CAGE_CONFIG", saved);
             Directory.Delete(root, true);
         }
@@ -380,7 +383,7 @@ internal static class InstallationRecoveryTests
                 await start.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
                 Check(start.ExitCode == 0, "the start did not hand over: " + await start.StandardError.ReadToEndAsync());
             }
-        var opened = Path.Combine(AppUpdater.Root, OpenedFile);
+        var opened = OpenedFile;
         var clock = Stopwatch.StartNew();
         while ((!File.Exists(opened) || UpdateWait.RunningHelper() != null) && clock.Elapsed < TimeSpan.FromSeconds(60)) await Task.Delay(100);
         Check(File.Exists(opened) && File.ReadAllText(opened) == target, "the copy did not repair the installation and open the App");
@@ -397,7 +400,65 @@ internal static class InstallationRecoveryTests
             if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) File.Copy(file, Path.Combine(folder, Path.GetFileName(file)), true);
     }
 
-    private static string[] Copies() => Directory.Exists(AppUpdater.Root) ? Directory.GetFiles(AppUpdater.Root, "helper-*.exe") : [];
+    private static string[] Copies() => UpdateWait.HelperFolders.Where(Directory.Exists).SelectMany(folder => Directory.GetFiles(folder, "helper-*.exe")).ToArray();
+
+    // Stands in for a folder that security software or its permissions keep
+    // new files out of.
+    private sealed class Closed : IDisposable
+    {
+        private static readonly System.Security.AccessControl.FileSystemAccessRule Rule = new(System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+            System.Security.AccessControl.FileSystemRights.CreateFiles, System.Security.AccessControl.AccessControlType.Deny);
+        private readonly DirectoryInfo folder;
+        public Closed(string path)
+        {
+            folder = Directory.CreateDirectory(path);
+            var access = folder.GetAccessControl();
+            access.AddAccessRule(Rule);
+            folder.SetAccessControl(access);
+        }
+        public void Dispose()
+        {
+            var access = folder.GetAccessControl();
+            access.RemoveAccessRuleSpecific(Rule);
+            folder.SetAccessControl(access);
+        }
+    }
+
+    // The copy cannot go into the updates folder: it goes among the temporary
+    // files, where starts of the App find it too. Where neither takes it, the
+    // user learns which folder it is and how to go on without it.
+    private static async Task CopyGoesElsewhere(string root)
+    {
+        await MakeStates(root, "detached");
+        var target = Path.Combine(root, "detached", "Cage");
+        var temporary = UpdateWait.HelperFolders[1];
+        Libraries(temporary);
+        File.Delete(OpenedFile);
+        using (new Closed(AppUpdater.Root))
+        {
+            using (new Closed(temporary))
+            {
+                var expected = InstallationRecovery.Explain(new Settled("not_copied", AppUpdater.Root));
+                var view = new View((reason, retry, releases) => { Check((reason, retry, releases) == expected && retry && releases, "a copy that went nowhere: " + reason); return false; });
+                Check(await InstallationRecovery.Begin(target, NewLauncher, Host(view, _ => { })) == 1 && view.Asked.Count == 1, "a copy that went nowhere was not reported");
+            }
+            using var start = Process.Start(Backend.StartInfo(NewLauncher, "begin-recovery", target))!;
+            var found = false;
+            var clock = Stopwatch.StartNew();
+            while (!found && clock.Elapsed < TimeSpan.FromSeconds(30)) found = UpdateWait.RunningHelper() is { } running && Path.GetFileName(Path.GetDirectoryName(running)) == Path.GetFileName(temporary);
+            Check(found, "a copy among the temporary files is not found by starts of the App");
+            await start.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+            Check(start.ExitCode == 0, "the start did not hand over to a copy among the temporary files: " + await start.StandardError.ReadToEndAsync());
+            while (UpdateWait.RunningHelper() != null && clock.Elapsed < TimeSpan.FromSeconds(60)) await Task.Delay(100);
+            CheckWhole(target, "old", "repaired by a copy among the temporary files");
+            Check(File.Exists(OpenedFile) && File.ReadAllText(OpenedFile) == target, "a copy among the temporary files did not open the App");
+        }
+        // The App that opens deletes it.
+        foreach (var file in Directory.GetFiles(temporary)) if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) File.Delete(file);
+        Check(Copies().Length > 0, "no copy was used");
+        for (var attempt = 0; Directory.Exists(temporary) && attempt < 20; attempt++) { UpdateWait.RemoveTemporaryHelpers(); await Task.Delay(100); }
+        Check(!Directory.Exists(temporary), "a copy that ended stays among the temporary files");
+    }
 
     public const string CopyMode = "CAGE_RECOVERY_TEST";
 
@@ -407,9 +468,9 @@ internal static class InstallationRecoveryTests
     {
         await MakeStates(root, "detached");
         var target = Path.Combine(root, "detached", "Cage");
-        Libraries(AppUpdater.Root);
+        foreach (var folder in UpdateWait.HelperFolders) Libraries(folder);
         foreach (var left in Copies()) File.Delete(left);
-        File.Delete(Path.Combine(AppUpdater.Root, OpenedFile));
+        File.Delete(OpenedFile);
         // From an earlier double click whose copy ended with its window.
         File.WriteAllText(Path.Combine(AppUpdater.Root, "helper-" + Guid.NewGuid() + ".exe"), "ended");
         var expected = InstallationRecovery.Explain(new Settled("not_started"));
@@ -428,7 +489,7 @@ internal static class InstallationRecoveryTests
                 }, target);
                 var host = Host(null, _ => { }) with { Open = () => { opened++; return view.Opened(); }, CopyLimit = TimeSpan.FromSeconds(mode == "hangs" ? 2 : 30), Unnoticed = TimeSpan.FromSeconds(mode == "hangs" ? 0.5 : 20) };
                 Check(await InstallationRecovery.Begin(target, NewLauncher, host) == 1 && asked == 3 && opened == 1, $"a copy that {mode} was reported {asked} times in {opened} windows");
-                Check(UpdateRecovery.Pending(target) && !File.Exists(Path.Combine(AppUpdater.Root, OpenedFile)), $"a copy that {mode} changed the installation");
+                Check(UpdateRecovery.Pending(target) && !File.Exists(OpenedFile), $"a copy that {mode} changed the installation");
             }
             // Whatever ended it is gone when the user tries again.
             Environment.SetEnvironmentVariable(CopyMode, "ends");
@@ -477,7 +538,7 @@ internal static class InstallationRecoveryTests
 
     // What a copy started by these tests finds in place of windows, the App
     // and the registry.
-    public static RecoveryHost CopyHost() => new(() => null, () => true, folder => File.WriteAllText(Path.Combine(AppUpdater.Root, OpenedFile), folder),
+    public static RecoveryHost CopyHost() => new(() => null, () => true, folder => File.WriteAllText(OpenedFile, folder),
         new Registration(null), @"Local\Cage-recovery-test-copy") { Message = (reason, _, _) => throw new InvalidOperationException(reason) };
 
     // The copy's own run, in this process, after a start that takes a while
@@ -528,10 +589,13 @@ internal static class InstallationRecoveryTests
                 InterfaceLanguage.UseBuiltIn();
                 Check(InterfaceLanguage.Text("恢复未完成") == title, language + " is not built in");
                 Check(InterfaceLanguage.Text("正在恢复上次中断的更新").Any(char.IsAsciiLetter) == (language == "en"), "the repair's window is not in " + language);
-                foreach (var cause in new[] { "not_started", "installing", "in_use", "disk_full", "damaged", "unreadable", "unclear", "failed" })
+                foreach (var cause in new[] { "not_started", "not_copied", "installing", "in_use", "disk_full", "damaged", "unreadable", "unclear", "failed" })
                 {
                     var (reason, retry, releases) = InstallationRecovery.Explain(new Settled(cause, @"D:\Cage\resources", 5));
                     Check((cause is "installing" or "not_started" || reason.Contains(@"D:\Cage\resources", StringComparison.Ordinal)) && (retry || releases), cause + " leaves the user without the place or a way on");
+                    // Cleared away by the user, or the way that always works.
+                    Check(releases == (cause is not ("installing" or "disk_full")), cause + " leads to the wrong way out");
+                    if (releases) Check(reason.Contains(language == "en" ? "install into" : "安装到", StringComparison.Ordinal) && reason.Contains(language == "en" ? "Configuration, projects and environment disks are kept" : "配置、项目和环境磁盘都会保留", StringComparison.Ordinal), cause + " does not say what to do or what is kept: " + reason);
                     Check(reason.Any(character => character is >= '\u4e00' and <= '\u9fff') == (language == "zh-CN"), $"{cause} in {language}: {reason}");
                     foreach (var word in new[] { ".json", "回执", "事务", "transaction" }) Check(!reason.Contains(word, StringComparison.OrdinalIgnoreCase), $"{cause} speaks of the record: {reason}");
                 }

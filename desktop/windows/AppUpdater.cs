@@ -51,7 +51,7 @@ internal sealed class AppUpdater : IDisposable
             }
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
-        RemoveFinishedHelpers();
+        RemoveFinishedHelpers(Root);
         // A whole program folder each: not on the window's thread.
         _ = Task.Run(() => RemoveOldBackups(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar), DateTime.UtcNow));
     }
@@ -74,12 +74,12 @@ internal sealed class AppUpdater : IDisposable
     // The helper that installed an update runs from a copy of the previous App
     // and cannot delete itself. Later starts remove finished copies; one that
     // still runs is locked by Windows and stays until the next start.
-    internal static void RemoveFinishedHelpers()
+    internal static void RemoveFinishedHelpers(string folder)
     {
         try
         {
-            if (!Directory.Exists(Root)) return;
-            foreach (var helper in Directory.EnumerateFiles(Root, "helper-*.exe"))
+            if (!Directory.Exists(folder)) return;
+            foreach (var helper in Directory.EnumerateFiles(folder, "helper-*.exe"))
                 try { File.Delete(helper); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

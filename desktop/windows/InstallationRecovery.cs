@@ -89,20 +89,38 @@ internal static class InstallationRecovery
         finally { view?.Dispose(); }
     }
 
-    // Null once the copy has taken over: its window is there, or it found
-    // another program at work. Otherwise nothing of the copy stays.
+    // Null once a copy has taken over: its window is there, or it found
+    // another program at work.
     private static async Task<Settled?> HandOver(string target, string executable, TimeSpan limit)
     {
         // The App deletes copies that ended when it opens, which an
         // installation that cannot be repaired never lets it do.
-        AppUpdater.RemoveFinishedHelpers();
+        AppUpdater.RemoveFinishedHelpers(AppUpdater.Root);
+        UpdateWait.RemoveTemporaryHelpers();
+        var problems = new List<Settled>();
+        foreach (var folder in UpdateWait.HelperFolders)
+        {
+            if (await StartCopy(folder, target, executable, limit) is not { } problem) return null;
+            problems.Add(problem);
+            // Another folder is no faster.
+            if (problem.Code == TimedOut) break;
+        }
+        // Room can be made; it helps in either folder.
+        return problems.Find(problem => problem.Outcome == "disk_full") ?? problems[0];
+    }
+
+    private const int TimedOut = 1460; // ERROR_TIMEOUT
+
+    // Nothing of a copy that did not take over stays.
+    private static async Task<Settled?> StartCopy(string folder, string target, string executable, TimeSpan limit)
+    {
         // This name is what starts of the App look for (UpdateWait.RunningHelper).
-        var copy = new FileInfo(Path.Combine(AppUpdater.Root, "helper-" + Guid.NewGuid() + ".exe"));
+        var copy = new FileInfo(Path.Combine(folder, "helper-" + Guid.NewGuid() + ".exe"));
         Process? helper = null;
         var taken = false;
         try
         {
-            Directory.CreateDirectory(AppUpdater.Root);
+            Directory.CreateDirectory(folder);
             File.Copy(executable, copy.FullName);
             copy.Refresh();
             if (copy.IsReadOnly) copy.IsReadOnly = false;
@@ -111,26 +129,31 @@ internal static class InstallationRecovery
             var signalName = @"Local\Cage-recovery-" + Guid.NewGuid().ToString("N");
             using var signal = new EventWaitHandle(false, EventResetMode.ManualReset, signalName);
             using var self = Process.GetCurrentProcess();
-            var start = new ProcessStartInfo(copy.FullName) { UseShellExecute = false, WorkingDirectory = AppUpdater.Root };
+            var start = new ProcessStartInfo(copy.FullName) { UseShellExecute = false, WorkingDirectory = folder };
             foreach (var argument in new[] { Argument, target, Environment.ProcessId.ToString(), self.StartTime.ToUniversalTime().Ticks.ToString(), signalName }) start.ArgumentList.Add(argument);
             // The copy finds neither a profile relative to this folder nor
             // the mark of the light client, which has one of its own.
             start.Environment["CLAUDE_CAGE_CONFIG"] = Backend.ConfigPath;
             try { helper = Process.Start(start); }
-            catch (Win32Exception error) { return new Settled("not_started", AppUpdater.Root, error.NativeErrorCode); }
-            if (helper == null) return new Settled("not_started", AppUpdater.Root);
+            catch (Win32Exception error) { return new Settled("not_started", folder, error.NativeErrorCode); }
+            if (helper == null) return new Settled("not_started", folder);
             // This start has the foreground from the double click.
             AllowSetForegroundWindow(helper.Id);
             var deadline = UpdateTiming.Awake() + limit;
             while (true)
             {
-                var ended = helper.HasExited || UpdateTiming.Awake() >= deadline;
+                var late = UpdateTiming.Awake() >= deadline;
+                var ended = helper.HasExited;
                 if (taken = signal.WaitOne(0)) return null;
-                if (ended) return new Settled("not_started", AppUpdater.Root);
+                if (ended || late) return new Settled("not_started", folder, ended ? 0 : TimedOut);
                 await Task.Delay(50);
             }
         }
-        catch (Exception error) { return Settled.From(error, AppUpdater.Root); }
+        catch (Exception error)
+        {
+            var problem = Settled.From(error, folder);
+            return problem.Outcome == "disk_full" ? problem : problem with { Outcome = "not_copied" };
+        }
         finally
         {
             if (!taken) await Discard(helper, copy);
@@ -244,7 +267,7 @@ internal static class InstallationRecovery
                 catch (Win32Exception error)
                 {
                     view = host.Open();
-                    if (!await Ask(view, host, Settled.From(error, Path.Combine(target, "Cage.exe")))) return 1;
+                    if (!await Ask(view, host, new Settled("failed", Path.Combine(target, "Cage.exe"), error.NativeErrorCode))) return 1;
                 }
             }
         }
@@ -276,7 +299,8 @@ internal static class InstallationRecovery
     // help and whether a new installation does.
     internal static (string Reason, bool Retry, bool Releases) Explain(Settled problem) => problem.Outcome switch
     {
-        "in_use" => (InterfaceLanguage.Format("{0} 正在被其他程序使用，或没有权限移动。请关闭正在使用它的程序，或重启电脑，然后重试。文件都已保留。", problem.Path), true, false),
+        "in_use" => (InterfaceLanguage.Format("{0} 正在被其他程序使用，或没有权限移动。请关闭正在使用它的程序，或重启电脑，然后重试；仍不行时，从发布页下载安装包，安装到另一个文件夹。配置、项目和环境磁盘都会保留。", problem.Path), true, true),
+        "not_copied" => (InterfaceLanguage.Format("恢复程序无法复制到 {0}，可能是没有写入权限，或被安全软件拦截。请重启电脑后重试；仍不行时，从发布页下载安装包，安装到另一个文件夹。配置、项目和环境磁盘都会保留。", problem.Path), true, true),
         "not_started" => (InterfaceLanguage.Text("恢复程序没有启动起来，可能被安全软件拦截了。请重启电脑后重试；仍不行时，从发布页下载安装包，安装到另一个文件夹。配置、项目和环境磁盘都会保留。"), true, true),
         "installing" => (InterfaceLanguage.Text("Cage lite 正在安装、更新或卸载。请等它完成，或关闭安装程序，然后重试。"), true, false),
         "disk_full" => (InterfaceLanguage.Format("{0} 所在的磁盘已满。请清理空间后重试。文件都已保留。", problem.Path), true, false),
