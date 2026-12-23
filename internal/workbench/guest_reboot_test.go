@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -118,5 +119,67 @@ func TestGuestRebootStartsTheEnvironmentAgain(t *testing.T) {
 			want = guestRebootsAtMost
 		}
 		waitStarts(want)
+	}
+}
+
+// The start after a reboot inside the environment leaves the network as the
+// user set it, in memory and in the saved record; a start the user asks for
+// ends a pause.
+func TestGuestRebootKeepsTheNetworkPause(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		paused bool
+	}{{"paused", true}, {"open", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			s := testServer(t)
+			var paused atomic.Bool
+			s.deviceReset = deviceResetHooks{startEnv: func(bool) error {
+				s.mu.Lock()
+				paused.Store(s.networkPaused)
+				s.mu.Unlock()
+				return nil
+			}}
+			s.mu.Lock()
+			s.safety.pauseVersion = 7
+			err := s.saveNetworkIntentLocked(c.paused)
+			s.mu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(when string, want bool) {
+				t.Helper()
+				s.mu.Lock()
+				now, version := s.networkPaused, s.safety.pauseVersion
+				s.mu.Unlock()
+				if now != want || version != 7 {
+					t.Fatalf("%s: paused = %v (version %d), want %v (version 7)", when, now, version, want)
+				}
+				var saved networkIntent
+				data, err := os.ReadFile(filepath.Join(s.profile, "network-intent.json"))
+				if err != nil || json.Unmarshal(data, &saved) != nil {
+					t.Fatalf("%s: saved intent: %v %s", when, err, data)
+				}
+				if saved.Paused != want || saved.PauseVersion != 7 {
+					t.Fatalf("%s: saved intent = %+v, want paused %v", when, saved, want)
+				}
+			}
+
+			writeVMEnd(t, s, vmend.Record{Time: time.Now(), Reason: vmend.GuestReset})
+			s.restartAfterGuestReboot()
+			waitDeviceResetJob(t, s)
+			if job := s.jobs.snapshot(); job.Kind != "start" || job.Error != "" {
+				t.Fatalf("job = %+v", job)
+			}
+			if paused.Load() != c.paused {
+				t.Fatalf("paused during the start = %v, want %v", paused.Load(), c.paused)
+			}
+			check("after the reboot", c.paused)
+
+			if _, err := s.submitJob("start", func() error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			waitDeviceResetJob(t, s)
+			check("after a start the user asked for", false)
+		})
 	}
 }

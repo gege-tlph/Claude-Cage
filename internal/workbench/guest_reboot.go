@@ -78,7 +78,8 @@ func (s *Server) vmEnd(running bool) *vmEndView {
 }
 
 // restartAfterGuestReboot starts the stopped environment again once after
-// each reboot inside it.
+// each reboot inside it. A pause of the network stays: the reboot does not
+// ask for the network back.
 func (s *Server) restartAfterGuestReboot() {
 	s.mu.Lock()
 	closing, ready := s.closing, s.ready
@@ -109,7 +110,7 @@ func (s *Server) restartAfterGuestReboot() {
 		diagnostics.Log("warn", "guest-reboot", fmt.Sprintf("not started again: %d reboots in %v", len(recent), guestRebootWindow))
 		return
 	}
-	_, err := s.submitJobWithInitiator(jobInitiatorDesktop, "start", func() error {
+	_, err := s.submitJobKeepingPause(jobInitiatorDesktop, "start", func() error {
 		if err := s.prepareEnvironment(); err != nil {
 			return err
 		}
