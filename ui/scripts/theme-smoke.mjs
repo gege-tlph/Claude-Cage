@@ -15,6 +15,8 @@ let imported = "",
   exported,
   cancelExport = false;
 const { browser, page, state, errors } = await createWorkbench({
+  // A holiday tints the colours checked here (holiday-egg-smoke.mjs).
+  beforeNavigate: (page, state) => { state.appearance.holidayTheme = false; },
   nativeRequest: (body) => {
     if (body.action === "importTheme") return imported;
     if (body.action === "exportTheme") {
