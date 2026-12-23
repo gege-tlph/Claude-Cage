@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -77,8 +78,16 @@ type accountWipe struct {
 	// records of earlier versions, which marked none.
 	ArchivesDone bool `json:"archives_done,omitempty"`
 	// DataDone: scope all, the environment and this computer's data are gone.
-	DataDone bool  `json:"data_done,omitempty"`
-	Created  int64 `json:"created"`
+	DataDone bool `json:"data_done,omitempty"`
+	// OldEnvironments are the environments kept aside when all data was
+	// deleted, by path below the state folder. A deletion that did not finish
+	// goes on with these alone once there is a new account: the rest is that
+	// account's by then.
+	OldEnvironments []string `json:"old_environments,omitempty"`
+	// Before is what an earlier clearing still owed, kept while For is set:
+	// it is owed again if the change this one follows never happened.
+	Before  *accountWipe `json:"before,omitempty"`
+	Created int64        `json:"created"`
 }
 
 func recordFingerprint(record *accountRecord) string {
@@ -254,7 +263,7 @@ func (s *Server) readAccountWipe() (*accountWipe, error) {
 }
 
 func (s *Server) saveAccountWipe(wipe *accountWipe) error {
-	if wipe.HostDone && !wipe.Guest && wipe.ArchivesDone && (wipe.Scope != accountWipeAll || wipe.DataDone) {
+	if wipe.HostDone && !wipe.Guest && wipe.ArchivesDone && len(wipe.OldEnvironments) == 0 && (wipe.Scope != accountWipeAll || wipe.DataDone) {
 		if err := os.Remove(s.accountWipePath()); err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -283,11 +292,11 @@ func (s *Server) accountWipeCurrent(wipe *accountWipe) bool {
 // that a reset or a deletion did not finish.
 func (s *Server) resumeAccountWipe() {
 	wipe := s.loadAccountWipe()
-	if wipe == nil {
-		return
+	if wipe != nil && !s.accountWipeCurrent(wipe) {
+		s.dropAccountWipe(wipe)
+		wipe = wipe.Before
 	}
-	if !s.accountWipeCurrent(wipe) {
-		_ = os.Remove(s.accountWipePath())
+	if wipe == nil {
 		return
 	}
 	// The change happened: what is left is owed whatever the account does next.
@@ -303,16 +312,75 @@ func (s *Server) resumeAccountWipe() {
 	_ = s.saveAccountWipe(wipe)
 }
 
+// beginAccountWipe records wipe before the change to the account it follows.
+// before is what an earlier clearing still owes (owedAccountWipe): it is taken
+// along, and stays owed by itself if the change does not happen
+// (dropAccountWipe).
+func (s *Server) beginAccountWipe(wipe, before *accountWipe) error {
+	if before != nil {
+		wipe.Before = before
+		for _, id := range before.Trusted {
+			if !slices.Contains(wipe.Trusted, id) {
+				wipe.Trusted = append(wipe.Trusted, id)
+			}
+		}
+		for _, name := range before.OldEnvironments {
+			if !slices.Contains(wipe.OldEnvironments, name) {
+				wipe.OldEnvironments = append(wipe.OldEnvironments, name)
+			}
+		}
+	}
+	return writePrivate(s.accountWipePath(), wipe)
+}
+
+// owedAccountWipe is the clearing on record that follows the account as it is
+// now, or nil.
+func (s *Server) owedAccountWipe() *accountWipe {
+	wipe, err := s.readAccountWipe()
+	if err != nil {
+		// Something is on record: owe all of it.
+		return &accountWipe{Scope: accountWipeReset, Guest: true, Created: time.Now().Unix()}
+	}
+	if wipe != nil && !s.accountWipeCurrent(wipe) {
+		wipe = wipe.Before
+	}
+	return wipe
+}
+
+// dropAccountWipe takes back a clearing recorded for a change that did not
+// happen. What an earlier one owed is on record again.
+func (s *Server) dropAccountWipe(wipe *accountWipe) {
+	var err error
+	if wipe.Before != nil {
+		err = writePrivate(s.accountWipePath(), wipe.Before)
+	} else if err = os.Remove(s.accountWipePath()); os.IsNotExist(err) {
+		err = nil
+	}
+	if err != nil {
+		diagnostics.Log("error", "account", "taking back a recorded clearing: "+diagnostics.Redact(err.Error()))
+	}
+}
+
 // resumeAccountDataRemoval runs at the backend's start, once the archives of
 // old environments are sorted out: 删除账户 with all data that did not finish
-// goes on as a job.
+// goes on as a job. With a new account by now, only the old environments of
+// then still go.
 func (s *Server) resumeAccountDataRemoval() {
 	wipe := s.loadAccountWipe()
-	if !s.accountWipeCurrent(wipe) || wipe.Scope != accountWipeAll || wipe.DataDone {
+	if !s.accountWipeCurrent(wipe) {
+		return
+	}
+	var remove func() error
+	switch owed := wipe.Scope == accountWipeAll && !wipe.DataDone; {
+	case owed && !s.account.exists():
+		remove = s.removeAccountData
+	case owed || len(wipe.OldEnvironments) > 0:
+		remove = s.removeOldEnvironments
+	default:
 		return
 	}
 	go func() {
-		if _, err := s.submitJob("account-delete", s.removeAccountData); err != nil {
+		if _, err := s.submitJob("account-delete", remove); err != nil {
 			diagnostics.Log("error", "account", "removing all data again: "+err.Error())
 		}
 	}()
@@ -654,23 +722,24 @@ func (s *Server) runPendingGuestWipe(attach func() error) error {
 // resetWithoutKey is forgot-reset, confirmed already.
 func (s *Server) resetWithoutKey(ctx context.Context, password string) (string, error) {
 	var wipe accountWipe
+	before := s.owedAccountWipe()
 	recoveryKey, err := s.account.forgotReset(password, func(old, next *accountRecord) error {
 		wipe = accountWipe{For: recordFingerprint(next), Scope: accountWipeReset, Trusted: trustedCredentialIDs(old), Guest: true, Created: time.Now().Unix()}
-		if err := writePrivate(s.accountWipePath(), &wipe); err != nil {
+		if err := s.beginAccountWipe(&wipe, before); err != nil {
 			return errors.New("新密码未能保存，原密码仍然有效")
 		}
 		return nil
 	})
 	if err != nil {
 		if wipe.For != "" {
-			_ = os.Remove(s.accountWipePath())
+			s.dropAccountWipe(&wipe)
 		}
 		return "", err
 	}
 	// The password is reset; what is left of the clearing is owed whatever
 	// the account does next (a new password changes the record), and runs
 	// again at the next start.
-	wipe.For = ""
+	wipe.For, wipe.Before = "", nil
 	if err = s.finishAccountWipe(ctx, &wipe); err != nil {
 		diagnostics.Log("error", "account", "keyless reset left sign-ins to clear: "+diagnostics.Redact(err.Error()))
 	}
@@ -681,21 +750,34 @@ func (s *Server) resetWithoutKey(ctx context.Context, password string) (string, 
 // that stops the environment and removes it with this computer's data.
 func (s *Server) deleteAccount(ctx context.Context, scope string) error {
 	var wipe accountWipe
-	err := s.account.deleteRecord(func(old *accountRecord) error {
-		wipe = accountWipe{For: accountWipeDeleted, Scope: scope, Trusted: trustedCredentialIDs(old), Guest: true, Created: time.Now().Unix()}
-		if err := writePrivate(s.accountWipePath(), &wipe); err != nil {
+	var old []string
+	if scope == accountWipeAll {
+		// Before the account goes: with their disk away the old environments
+		// would stay, and be reported as deleted.
+		var err error
+		if _, err = s.accountDataStorage(); err != nil {
+			return usererror.Fail("删除全部数据", "原因是环境存储现在无法访问（"+diagnostics.Redact(err.Error())+"），账户和数据都没有改动", "连接环境存储所在的磁盘，再删除一次", err)
+		}
+		if old, err = s.oldEnvironments(); err != nil {
+			return usererror.Fail("删除全部数据", "原因是无法读取保留的旧环境（"+diagnostics.Redact(err.Error())+"），账户和数据都没有改动", "确认 Cage lite 配置目录可以读写，再删除一次", err)
+		}
+	}
+	before := s.owedAccountWipe()
+	err := s.account.deleteRecord(func(record *accountRecord) error {
+		wipe = accountWipe{For: accountWipeDeleted, Scope: scope, Trusted: trustedCredentialIDs(record), Guest: true, OldEnvironments: old, Created: time.Now().Unix()}
+		if err := s.beginAccountWipe(&wipe, before); err != nil {
 			return errors.New("账户未能删除，请重试")
 		}
 		return nil
 	})
 	if err != nil {
 		if wipe.For != "" {
-			_ = os.Remove(s.accountWipePath())
+			s.dropAccountWipe(&wipe)
 		}
 		return err
 	}
 	// Owed even after a new account is created.
-	wipe.For = ""
+	wipe.For, wipe.Before = "", nil
 	if err = s.finishAccountWipe(ctx, &wipe); err != nil {
 		diagnostics.Log("error", "account", "account deletion left sign-ins to clear: "+diagnostics.Redact(err.Error()))
 	}
@@ -749,6 +831,10 @@ func (s *Server) removeAccountData() error {
 	if wipe == nil || wipe.Scope != accountWipeAll || wipe.DataDone {
 		return nil
 	}
+	gone, err := s.accountDataStorage()
+	if err != nil {
+		return accountDataAway(err)
+	}
 	// Signed in to Ferry: signed out first, through the relay while the core
 	// still runs, so a limited account's place is free again (audit 12-12
 	// I4). Best effort: the data goes either way.
@@ -761,9 +847,8 @@ func (s *Server) removeAccountData() error {
 	}
 	s.setMessage("正在删除环境…")
 	var failures []error
-	if containerenv.Configured(s.profile) {
-		failures = append(failures, errors.New("容器环境需在容器工具中删除"))
-	} else {
+	container := containerenv.Configured(s.profile)
+	if !container {
 		limaHome := s.deviceResetLimaHome()
 		name := cage.InstanceName(s.profile, s.environmentDir())
 		if name != "" && name != vmname.Template && !strings.ContainsAny(name, `/\`) {
@@ -777,8 +862,8 @@ func (s *Server) removeAccountData() error {
 		}
 	}
 	failures = append(failures,
-		s.removeDeviceArchives(s.operationContext()),
-		removeSetAsideGuests(filepath.Join(s.profile, "state")),
+		s.removeDeviceArchives(s.operationContext(), every),
+		removeSetAsideGuests(filepath.Join(s.profile, "state"), every),
 		s.removeSessionRecords())
 	// Copies of a damaged ferry.json may hold a session, the user and the
 	// device seed too (review 12-12 #4).
@@ -813,9 +898,80 @@ func (s *Server) removeAccountData() error {
 		failures = append(failures, err)
 	}
 	if err := errors.Join(failures...); err != nil {
-		return usererror.Fail("删除全部数据", "原因是部分数据未能删除（"+diagnostics.Redact(err.Error())+"）", "重新打开 Cage lite 后再删除一次", err)
+		return usererror.Fail("删除全部数据", "原因是部分数据未能删除（"+diagnostics.Redact(err.Error())+"）", "重新打开 Cage lite，会接着删除", err)
 	}
-	// The old environments went with the rest: none is left to mark.
-	wipe.DataDone, wipe.ArchivesDone = true, true
+	// The old environments went with the rest: none is left to mark, unless
+	// their folder was only moved away.
+	wipe.DataDone, wipe.OldEnvironments = true, nil
+	wipe.ArchivesDone = wipe.ArchivesDone || !gone
+	if err := s.saveAccountWipe(wipe); err != nil {
+		return err
+	}
+	if container {
+		// Not this application's to delete, so nothing is left to go on with.
+		return usererror.Fail("删除全部数据", "原因是容器环境需在容器工具中删除，其余数据已经删除", "在容器工具中删除该容器", nil)
+	}
+	return nil
+}
+
+// accountDataStorage is why the environment's storage cannot be reached now,
+// as with its disk away: nothing in it would be deleted. gone says that the
+// storage folder itself was deleted, which leaves nothing to delete.
+func (s *Server) accountDataStorage() (gone bool, err error) {
+	location, err := cage.GetStorageLocation(s.profile)
+	if location.Missing {
+		return true, nil
+	}
+	return false, err
+}
+
+func accountDataAway(err error) error {
+	return usererror.Fail("删除全部数据", "原因是环境存储现在无法访问（"+diagnostics.Redact(err.Error())+"），环境和旧环境都没有删除", "连接环境存储所在的磁盘，再重新打开 Cage lite", err)
+}
+
+// oldEnvironments are the environments kept aside now, by path below the
+// state folder with slashes.
+func (s *Server) oldEnvironments() ([]string, error) {
+	state := filepath.Join(s.profile, "state")
+	var names []string
+	for _, folder := range []string{filepath.Base(s.deviceResetArchivesRoot()), removedGuestsDir} {
+		entries, err := os.ReadDir(filepath.Join(state, folder))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		for _, entry := range entries {
+			names = append(names, folder+"/"+entry.Name())
+		}
+	}
+	return names, nil
+}
+
+// removeOldEnvironments is the job that goes on with a deletion of all data
+// after a new account was created: the environments kept aside at the time go,
+// and nothing else.
+func (s *Server) removeOldEnvironments() error {
+	wipe := s.loadAccountWipe()
+	if wipe == nil {
+		return nil
+	}
+	if len(wipe.OldEnvironments) > 0 {
+		if _, err := s.accountDataStorage(); err != nil {
+			return accountDataAway(err)
+		}
+		s.setMessage("正在删除旧环境…")
+		then := func(folder string) func(string) bool {
+			return func(name string) bool { return slices.Contains(wipe.OldEnvironments, folder+"/"+name) }
+		}
+		archives := s.deviceResetArchivesRoot()
+		if err := errors.Join(
+			s.removeDeviceArchives(s.operationContext(), then(filepath.Base(archives))),
+			removeSetAsideGuests(filepath.Join(s.profile, "state"), then(removedGuestsDir))); err != nil {
+			return usererror.Fail("删除旧环境", "原因是部分旧环境未能删除（"+diagnostics.Redact(err.Error())+"）", "关闭占用这些文件的程序，再重新打开 Cage lite", err)
+		}
+	}
+	wipe.DataDone, wipe.OldEnvironments = true, nil
 	return s.saveAccountWipe(wipe)
 }
+
+// every chooses all old environments.
+func every(string) bool { return true }

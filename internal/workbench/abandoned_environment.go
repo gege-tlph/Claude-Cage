@@ -67,9 +67,9 @@ func (s *Server) abandonedVMRunning(ctx context.Context, name string) (bool, err
 }
 
 // removeSetAsideGuests deletes the environments setAsideAbandonedEnvironment
-// moved, but not the system images downloaded for them (guest-media/ubuntu-*).
-// Links are removed, never followed.
-func removeSetAsideGuests(stateDir string) error {
+// moved whose folder chosen names, but not the system images downloaded for
+// them (guest-media/ubuntu-*). Links are removed, never followed.
+func removeSetAsideGuests(stateDir string, chosen func(name string) bool) error {
 	var failures []error
 	remove := func(path string) {
 		if err := host.RemoveAllWritable(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -98,10 +98,16 @@ func removeSetAsideGuests(stateDir string) error {
 		return err
 	}
 	if !info.IsDir() {
-		remove(root)
+		// A link in its place: only with all of them, which "" stands for.
+		if chosen("") {
+			remove(root)
+		}
 		return errors.Join(failures...)
 	}
 	each(root, func(guest string, entry os.DirEntry) {
+		if !chosen(entry.Name()) {
+			return
+		}
 		if !entry.IsDir() {
 			remove(guest)
 			return

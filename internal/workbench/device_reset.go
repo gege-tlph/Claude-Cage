@@ -2254,11 +2254,11 @@ func (s *Server) archivedContainerRemoval(ctx context.Context, manifest *deviceR
 	}
 }
 
-// removeDeviceArchives deletes every old environment a device reset kept,
-// whatever its state: 删除账户 with all data. One that cannot be deleted stays
-// listed and the others still go; deleting again goes on with it. Links are
-// removed, never followed.
-func (s *Server) removeDeviceArchives(ctx context.Context) error {
+// removeDeviceArchives deletes the old environments a device reset kept whose
+// folder chosen names, whatever their state: 删除账户 with all data. One that
+// cannot be deleted stays listed and the others still go; deleting again goes
+// on with it. Links are removed, never followed.
+func (s *Server) removeDeviceArchives(ctx context.Context, chosen func(name string) bool) error {
 	root := s.deviceResetArchivesRoot()
 	info, err := os.Lstat(root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -2268,6 +2268,10 @@ func (s *Server) removeDeviceArchives(ctx context.Context) error {
 		return err
 	}
 	if !info.IsDir() {
+		// A link in its place: only with all of them, which "" stands for.
+		if !chosen("") {
+			return nil
+		}
 		return host.RemoveAllWritable(root)
 	}
 	entries, err := os.ReadDir(root)
@@ -2275,7 +2279,12 @@ func (s *Server) removeDeviceArchives(ctx context.Context) error {
 		return err
 	}
 	var failures []error
+	left := false
 	for _, entry := range entries {
+		if !chosen(entry.Name()) {
+			left = true
+			continue
+		}
 		dir := filepath.Join(root, entry.Name())
 		if !entry.IsDir() || !deviceResetIDPattern.MatchString(entry.Name()) {
 			failures = append(failures, host.RemoveAllWritable(dir))
@@ -2290,7 +2299,7 @@ func (s *Server) removeDeviceArchives(ctx context.Context) error {
 		}
 		failures = append(failures, removeDeviceArchive(dir, manifest, s.archivedContainerRemoval(ctx, &manifest)))
 	}
-	if err := errors.Join(failures...); err != nil {
+	if err := errors.Join(failures...); err != nil || left {
 		return err
 	}
 	return os.Remove(root)
