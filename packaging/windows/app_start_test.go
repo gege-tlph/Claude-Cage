@@ -56,9 +56,10 @@ func TestUpdateHelperSettlesInterruptedInstaller(t *testing.T) {
 		"if (stopped != null && !await CompletedAfterStop(plan)) throw stopped;",
 		"EnsureInstallationComplete(plan.Target);",
 		"using var installationLock = new Mutex(false, InstallationMutex, out var ownsInstallation);",
-		"await SettleInterrupted(plan.Target);",
+		"damaged = (await SettleInterrupted(plan.Target)).Outcome == \"damaged\";",
 		"EnsureInstallationComplete(plan.Target);",
-		"if (UpdateRecovery.OriginalIntact(plan.Target, backup))")
+		"if (UpdateRecovery.OriginalIntact(plan.Target, backup))",
+		"await RestoreBackup(plan.Target, backup, plan.Confirmation, damaged)")
 }
 
 // The window of a failed installation stays open while its message sends the

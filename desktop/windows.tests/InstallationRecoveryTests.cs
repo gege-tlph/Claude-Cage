@@ -168,6 +168,7 @@ internal static class InstallationRecoveryTests
             await Obstacles(Path.Combine(root, "obstacles"));
             await WayOut(Path.Combine(root, "way-out"));
             await OneWindow(Path.Combine(root, "one-window"));
+            await RestoreFromBackup(Path.Combine(root, "restore"));
             await RollbackCannotStart(Path.Combine(root, "rollback"));
             await AfterTheInstallerStopped(Path.Combine(root, "helper"));
             await HandOver(Path.Combine(root, "handover"));
@@ -286,19 +287,24 @@ internal static class InstallationRecoveryTests
         File.Delete(UpdateRecovery.Record(target));
 
         // Files are missing and the previous version is gone: only a new
-        // installation helps, and nothing blocks it.
+        // installation helps. Its record stays, so that every start says so.
         target = Path.Combine(root, "attached", "Cage");
         File.Delete(Path.Combine(target, "resources", "cage.exe"));
-        File.Delete(Path.Combine(root, "attached", "nsaBEEF.tmp", "Cage.install-id"));
+        File.Delete(Path.Combine(root, "attached", "nsaBEEF.tmp", "program.txt"));
         var offered = (Retry: true, Releases: false);
         view = new View((_, retry, releases) => { offered = (retry, releases); return false; });
-        Check(await InstallationRecovery.Repair(target, Host(view, _ => opened++)) == 1 && opened == 2, "a damaged App was opened");
-        Check(offered == (false, true) && view.Asked[0].Contains(@"resources", StringComparison.Ordinal), "a damaged App does not lead to a new installation: " + string.Join(" ", view.Asked));
-        Check(!UpdateRecovery.Pending(target) && File.Exists(Path.Combine(target, "my project", "work.txt")), "a damaged App blocks its new installation or cost a project");
+        for (var start = 1; start <= 2; start++)
+        {
+            Check(await InstallationRecovery.Repair(target, Host(view, _ => opened++)) == 1 && opened == 2, "a damaged App was opened");
+            Check(view.Asked.Count == start && offered == (false, true) && view.Asked[^1].Contains(@"resources", StringComparison.Ordinal), $"start {start} of a damaged App does not lead to a new installation: " + string.Join(" ", view.Asked));
+            Check(UpdateRecovery.Pending(target) && File.Exists(Path.Combine(target, "my project", "work.txt")), "a damaged App is taken for a whole one or cost a project");
+        }
 
-        // Opened again there is no record any more, or the repair leaves no
-        // Cage.exe: the window still says what to do instead of an App that
-        // cannot open.
+        // Without a record a program can be missing as well, or the repair
+        // leaves no Cage.exe: the window still says what to do instead of an
+        // App that cannot open.
+        target = Path.Combine(root, "no-record", "Cage");
+        App(target, true);
         foreach (var gone in new[] { @"resources\cage.exe", "Cage.exe" })
         {
             File.Delete(Path.Combine(target, gone));
@@ -317,7 +323,7 @@ internal static class InstallationRecoveryTests
         await MakeStates(root, "attached", "moved", "detached", "half-attached", "half-detached");
         string Folder(string state) => Path.Combine(root, state, "Cage");
         File.Delete(Path.Combine(Folder("attached"), "resources", "cage.exe"));
-        File.Delete(Path.Combine(root, "attached", "nsaBEEF.tmp", "Cage.install-id"));
+        File.Delete(Path.Combine(root, "attached", "nsaBEEF.tmp", "program.txt"));
         File.WriteAllText(UpdateRecovery.Record(Folder("moved")), "");
         var record = UpdateRecovery.Record(Folder("detached"));
         File.WriteAllText(record, File.ReadAllText(record).Replace("nsaBEEF.tmp", @"..\\nsaBEEF.tmp"));
@@ -375,6 +381,60 @@ internal static class InstallationRecoveryTests
         }
     }
 
+    // The installer was ended, and neither the new nor the previous version is
+    // whole any more. The update helper still has its own copy of the previous
+    // one and puts it in place, with the user's files.
+    private static async Task RestoreFromBackup(string root)
+    {
+        await MakeStates(root, "half-attached", "half-detached", "moved");
+        var backup = Path.Combine(root, "previous");
+        App(backup, false);
+        string Damage(string state)
+        {
+            var folder = Path.Combine(root, state);
+            foreach (var part in new[] { "nsaBEEF.tmp", "nsaC0DE.tmp" }) File.Delete(Path.Combine(folder, part, "program.txt"));
+            return Path.Combine(folder, "Cage");
+        }
+        var id = Guid.NewGuid().ToString();
+        var target = Damage("half-attached");
+        Check((await UpdateInstaller.SettleInterrupted(target)).Outcome == "damaged" && UpdateRecovery.Pending(target), "the fixture has a whole version");
+        Check(!UpdateRecovery.OriginalIntact(target, backup), "a damaged installation counts as the previous version");
+        // Another update does not start on it, and does not promise a repair.
+        var refused = "";
+        try { await UpdateInstaller.HealPendingTransaction(target); } catch (IOException error) { refused = error.Message; }
+        Check(refused == "更新失败，原因是安装目录里的程序文件不完整。解决建议：从发布页下载安装包，安装到原来的文件夹（配置、项目和环境磁盘会保留）。", "an update of a damaged installation says: " + refused);
+        Check(await UpdateInstaller.RestoreBackup(target, backup, id, damaged: true), "the backup was not put in place");
+        CheckWhole(target, "old", "restored from the helper's backup");
+
+        // The copy cannot be made: what is there stays as it is, and the next
+        // start still leads to a new installation.
+        target = Damage("half-detached");
+        using (new FileStream(Path.Combine(backup, "resources", "cage.exe"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var stopped = false;
+            try { await UpdateInstaller.RestoreBackup(target, backup, id, damaged: true); } catch (IOException) { stopped = true; }
+            Check(stopped && !Directory.Exists(target + ".restore-" + id), "a copy that failed stayed beside a damaged installation");
+        }
+        var view = new View((_, _, _) => false);
+        Check(UpdateRecovery.Pending(target) && await InstallationRecovery.Repair(target, Host(view, _ => throw new Exception("a damaged App was opened"))) == 1 && view.Asked.Count == 1, "a damaged installation opens as if nothing had happened");
+
+        // The damaged version cannot be moved away: the next start goes on
+        // with the copy.
+        target = Damage("moved");
+        Directory.CreateDirectory(Path.Combine(target, "held"));
+        File.WriteAllText(Path.Combine(target, "held", "note.txt"), "note");
+        using (new FileStream(Path.Combine(target, "held", "note.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var stopped = false;
+            try { await UpdateInstaller.RestoreBackup(target, backup, id, damaged: true); } catch (IOException) { stopped = true; }
+            Check(stopped && UpdateRecovery.Pending(target) && Directory.Exists(target + ".restore-" + id), "the copy of the previous version was given up");
+        }
+        var opened = 0;
+        Check(await InstallationRecovery.Repair(target, Host(null, _ => opened++)) == 0 && opened == 1, "the next start did not go on with the copy");
+        CheckWhole(target, "old", "restored at the next start");
+        Check(File.ReadAllText(Path.Combine(target, "held", "note.txt")) == "note", "a file in use was lost");
+    }
+
     // The update helper gave up before it moved anything: it leaves no half
     // of a copy, which starts of the App take for a rollback that runs.
     private static async Task RollbackCannotStart(string root)
@@ -385,11 +445,11 @@ internal static class InstallationRecoveryTests
         using (new FileStream(Path.Combine(backup, "resources", "cage.exe"), FileMode.Open, FileAccess.Read, FileShare.None))
         {
             var stopped = false;
-            try { await UpdateInstaller.PrepareRestore(target, backup, restored, failed); } catch (IOException) { stopped = true; }
+            try { await UpdateInstaller.PrepareRestore(target, backup, restored, failed, false); } catch (IOException) { stopped = true; }
             Check(stopped && !Directory.Exists(restored) && !UpdateRecovery.Pending(target) && !UpdateWait.RollingBack(target), "a copy that failed stayed beside the installation");
             Check(Launcher(target) == "new" && UpdateRecovery.Missing(target) == null, "a copy that failed changed the installation");
         }
-        await UpdateInstaller.PrepareRestore(target, backup, restored, failed);
+        await UpdateInstaller.PrepareRestore(target, backup, restored, failed, false);
         Check(Launcher(restored) == "old" && UpdateRecovery.Pending(target) && UpdateWait.RollingBack(target), "the rollback was not prepared");
     }
 

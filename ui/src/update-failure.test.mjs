@@ -48,6 +48,12 @@ test("installer causes split into a card that reads in English", (t) => {
     ["更新失败，原因是上次中断的安装还没有恢复完。解决建议：退出 Cage lite，重启电脑后再打开，会自动恢复。", "the installation that was interrupted earlier isn't fully repaired yet"],
     ["更新失败，原因是 Windows 安装程序没有装完就退出了（退出码 2），安装目录还没有恢复完。解决建议：重启电脑后打开 Cage lite，会自动恢复。",
       "the Windows installer quit before finishing (exit code 2); the install folder isn't fully restored yet"],
+    // Neither version is whole: only a new installation helps.
+    ["更新失败，原因是 Windows 安装程序没有装完就退出了（退出码 2），安装目录里的程序文件不完整。解决建议：从发布页下载安装包，安装到原来的文件夹（配置、项目和环境磁盘会保留）。",
+      "the Windows installer quit before finishing (exit code 2); the install folder has missing program files"],
+    ["更新失败，原因是 Windows 安装程序 10 分钟内没有装完，安装目录里的程序文件不完整。解决建议：从发布页下载安装包，安装到原来的文件夹（配置、项目和环境磁盘会保留）。",
+      "the Windows installer didn't finish within 10 minutes; the install folder has missing program files"],
+    ["更新失败，原因是安装目录里的程序文件不完整。解决建议：从发布页下载安装包，安装到原来的文件夹（配置、项目和环境磁盘会保留）。", "the install folder has missing program files"],
   ]) {
     const failure = updateFailure(text, "failed");
     assert.deepEqual(failure.tools, ["retry-update", "diagnostics"]);
