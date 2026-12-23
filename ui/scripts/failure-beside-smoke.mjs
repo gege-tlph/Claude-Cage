@@ -1,7 +1,7 @@
 // A failure is said beside the button pressed, stays until it is tried again
 // or something is changed, and the button takes the next click at once; one
 // that is still at work, or a form that has been saved, does not. 设置 ›
-// 网络与代理: 检测出口; 时区与语言: 现在检测; 账户: 修改密码.
+// 网络与代理: 检测出口 and one node's 测速; 时区与语言: 现在检测; 账户: 修改密码.
 import assert from "node:assert/strict";
 import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
@@ -15,7 +15,7 @@ const refused = {
   body: `${failure.lead}，${failure.reason}。解决建议：${failure.next}。\n`,
 };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-let probe = { ms: 250, fail: true }, probes = 0;
+let probe = { ms: 250, fail: true }, delay = { ms: 900, fail: true }, probes = 0, tests = 0;
 const { browser, page, state, errors } = await createWorkbench({
   viewport: { width: Number(process.env.CAGE_WIDTH || 1280), height: 860 },
   beforeNavigate: async (page, state) => {
@@ -30,6 +30,14 @@ const { browser, page, state, errors } = await createWorkbench({
       const { ms, fail } = probe;
       await wait(ms);
       return fail ? route.fulfill(refused) : route.fallback();
+    });
+    // One node that does not answer (proxy.go proxyDelay, delayFailureCode).
+    await page.route("**/api/proxy/delay", async (route) => {
+      tests++;
+      const { ms, fail } = delay;
+      await wait(ms);
+      return fail ? route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", headers: { "X-Cage-Proxy-Delay": "timeout" }, body: "测试节点延迟失败，原因是 5 秒内没有应答\n" })
+        : route.fulfill({ json: { delay: 168, target: "https://www.gstatic.com/generate_204" } });
     });
   },
 });
@@ -115,6 +123,34 @@ try {
     await page.locator(".settings-submit-bar").getByRole("button", { name: "放弃修改", exact: true }).click();
   });
 
+  await nav("网络与代理").click();
+  const row = content.locator(".proxy-node").filter({ hasText: "巴黎 01" }), test = row.getByRole("button", { name: "测速 巴黎 01", exact: true });
+  const spins = () => row.locator('.status-icon[data-state="busy"]').count();
+  await check("one node's 测速, slow", async () => {
+    await test.click();
+    await wait(150);
+    assert.equal(await spins(), 0, "the spinner flashes for a quick answer");
+    await row.locator('.status-icon[data-state="busy"]').waitFor({ timeout: 700 });
+    assert.equal(await test.evaluate((element) => document.activeElement === element && !element.disabled), true, "the button at work is off");
+    assert.equal(await content.locator(".proxy-progress").count(), 0, "said at the page's end as well");
+    await press(test);
+    await row.getByText("连接超时", { exact: true }).waitFor();
+    assert.equal(tests, 1, "a second press while it runs");
+    await row.locator('.status-icon[data-state="busy"]').waitFor({ state: "detached" });
+    assert.equal(await content.getByRole("status").filter({ hasText: "巴黎 01 连接超时" }).count(), 1, "a screen reader hears the result");
+  });
+  await check("one node's 测速, quick", async () => {
+    delay = { ms: 60, fail: false };
+    await row.evaluate((element) => {
+      window.spun = 0;
+      new MutationObserver(() => { if (element.querySelector('.status-icon[data-state="busy"]')) window.spun++; }).observe(element, { subtree: true, childList: true, attributes: true });
+    });
+    await test.click();
+    await row.getByText("168 ms", { exact: true }).waitFor();
+    await wait(500);
+    assert.equal(await page.evaluate(() => window.spun), 0, "the spinner flashed");
+  });
+
   await check("a form is saved once", async () => {
     let saves = 0;
     await page.route("**/api/account/password", (route) => ++saves === 1
@@ -139,7 +175,7 @@ try {
   });
   assert.deepEqual(errors, []);
   assert.deepEqual(wrong, []);
-  console.log("PASS: failures beside their button, tried again at once; a saved form is not sent twice");
+  console.log("PASS: failures beside their button, tried again at once; one node's test in its row; a saved form is not sent twice");
 } finally {
   await browser.close();
 }
