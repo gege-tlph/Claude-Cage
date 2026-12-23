@@ -5,10 +5,15 @@ import { SafetyMessage } from "./safety-message";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { storageFormLocked } from "./storage-controls.mjs";
+import { PageWait } from "./page-wait.jsx";
+import { useWait } from "./page-wait.mjs";
 
 export function EnvironmentStorage({ status, onConfirm }) {
   const tr = useTranslation();
   const [location, setLocation] = useState(null);
+  // Why the location could not be read, until it is.
+  const [readError, setReadError] = useState(null);
+  const wait = useWait(!location && !readError);
   const [pending, setPending] = useState(null);
   const [directory, setDirectory] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -30,6 +35,7 @@ export function EnvironmentStorage({ status, onConfirm }) {
     api("/environment/storage").then((next) => {
       if (!live) return;
       setLocation(next);
+      setReadError(null);
       if (pending) {
         setPending(null);
         if (job?.id === pending.id && job.error) setError(job.error);
@@ -37,10 +43,20 @@ export function EnvironmentStorage({ status, onConfirm }) {
         else setError("操作已结束，请核对当前环境目录后重试。");
       }
     }).catch((e) => {
-      if (live) { setError(e.message); setPending(null); }
+      if (live) { setReadError(e); setPending(null); }
     });
     return () => { live = false; };
   }, [pending, job?.id, job?.running, storageJob, status.storage_recovery?.required]);
+  const readAgain = async () => {
+    try {
+      setLocation(await api("/environment/storage"));
+      setReadError(null);
+      return true;
+    } catch (e) {
+      setReadError(e);
+      return false;
+    }
+  };
 
   const choose = async () => {
     setError("");
@@ -107,7 +123,8 @@ export function EnvironmentStorage({ status, onConfirm }) {
         <button type="button" disabled={busy} onClick={reset}>{tr("重建环境")}</button>
       </div>
     </> : <>
-    <div className="setting-summary-row"><span>{tr("当前环境目录")}</span><strong>{location?.directory || (error ? tr("无法读取环境目录") : tr("正在读取…"))}</strong></div>
+    <div className="setting-summary-row"><span>{tr("当前环境目录")}</span><strong role={wait ? "status" : undefined}>{wait ? wait === "shown" ? tr("正在读取…") : "\u00a0" : location?.directory || "—"}</strong></div>
+    {!wait && <PageWait error={readError} path="/environment/storage" failed="读取环境目录失败，原因是{0}" onRetry={readAgain} />}
     {status.environment_identity_directory && status.environment_identity_directory !== status.environment_directory &&
       <p className="field-help">{tr("原工作目录中的文件保留在") + " "}<code>{status.environment_identity_directory}</code></p>}
     {location?.missing && location.error && <p role="alert" className="error-message"><SafetyMessage message={location.error} /></p>}
