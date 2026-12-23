@@ -604,7 +604,7 @@ try {
   const freshRow = nav.locator(".account-desktop-row").filter({ hasText: tr("待登录 Desktop") });
   await freshRow.waitFor();
   assert.equal(await freshRow.locator("button[aria-pressed=true]").count(), 1);
-  assert.equal(await nav.locator(".desktop-create-fields").count(), 0);
+  await nav.locator(".desktop-create-fields").waitFor({ state: "detached" });
   await mark(fresh);
   letMake();
   await page.locator("#desktop-pane-" + madeID).waitFor();
