@@ -16,44 +16,70 @@ import (
 
 const backupPrefix = "state-backup-"
 
-// formerStorage is a folder outside the profile that held the environment's
-// storage: one it was moved from, one a reset set aside, or one a move did not
-// finish writing. id is what its marker said then, "" when that is not known:
-// the folder can have been given to another environment since, or be on
-// another disk that has the same path.
-type formerStorage struct{ id, directory string }
-
-// name is how KeptStorage names a former folder: its ID, "@" and its path.
-func (f formerStorage) name() string { return f.id + "@" + f.directory }
-
-func parseFormerStorage(name string) (formerStorage, bool) {
-	id, directory, ok := strings.Cut(name, "@")
-	return formerStorage{id, directory}, ok && (id == "" || validStorageID(id)) && filepath.IsAbs(directory)
+// storageMark tells one storage folder from another at the same path: the ID in
+// its marker and the volume it was on (storageVolumeID).
+type storageMark struct {
+	ID     string `json:"id"`
+	Volume string `json:"volume,omitempty"`
 }
 
-// backupIDs are the IDs of the folders outside the profile that r.Backups
+// formerStorage is a folder outside the profile that held the environment's
+// storage: one it was moved from, one a reset set aside, or one a move did not
+// finish writing. The mark is what it had then, as far as that is known: the
+// folder can have been given to another environment since, or be on another
+// disk that has the same path.
+type formerStorage struct {
+	storageMark
+	directory string
+	// linked: a link made by hand led here, to the state folder itself.
+	linked bool
+}
+
+// name is how KeptStorage names a former folder: its mark, "@" and its path.
+func (f formerStorage) name() string {
+	mark := f.ID
+	if f.Volume != "" {
+		mark += ":" + f.Volume
+	}
+	return mark + "@" + f.directory
+}
+
+func parseFormerStorage(name string) (formerStorage, bool) {
+	mark, directory, ok := strings.Cut(name, "@")
+	id, volume, _ := strings.Cut(mark, ":")
+	return formerStorage{storageMark: storageMark{id, volume}, directory: directory}, ok && (id == "" || validStorageID(id)) && filepath.IsAbs(directory)
+}
+
+func (f formerStorage) state() string {
+	if f.linked {
+		return f.directory
+	}
+	return filepath.Join(f.directory, "state")
+}
+
+// backupMarks are the marks of the folders outside the profile that r.Backups
 // lists, by path. Records of earlier versions have none; the first such folder
 // has its ID in the name of the copy the move there left in the profile.
-func (r storageRecord) backupIDs(profile string) map[string]string {
-	ids := maps.Clone(r.BackupIDs)
-	if ids == nil {
-		ids = map[string]string{}
+func (r storageRecord) backupMarks(profile string) map[string]storageMark {
+	marks := maps.Clone(r.BackupMarks)
+	if marks == nil {
+		marks = map[string]storageMark{}
 	}
 	for i := 1; i < len(r.Backups); i++ {
 		id, first := strings.CutPrefix(filepath.Base(r.Backups[i-1]), backupPrefix)
-		if first && validStorageID(id) && ids[r.Backups[i]] == "" && !StorageContains(profile, r.Backups[i]) {
-			ids[r.Backups[i]] = id
+		if first && validStorageID(id) && marks[r.Backups[i]].ID == "" && !StorageContains(profile, r.Backups[i]) {
+			marks[r.Backups[i]] = storageMark{ID: id}
 		}
 	}
-	return ids
+	return marks
 }
 
 // former lists the folders outside the profile the storage was moved from.
 func (r storageRecord) former(profile string) []formerStorage {
 	var list []formerStorage
-	ids := r.backupIDs(profile)
+	marks := r.backupMarks(profile)
 	for _, dir := range r.Backups {
-		if f := (formerStorage{ids[dir], dir}); filepath.IsAbs(dir) && !StorageContains(profile, dir) && !slices.Contains(list, f) {
+		if f := (formerStorage{storageMark: marks[dir], directory: dir}); filepath.IsAbs(dir) && !StorageContains(profile, dir) && !slices.Contains(list, f) {
 			list = append(list, f)
 		}
 	}
@@ -65,18 +91,18 @@ func (r storageRecord) former(profile string) []formerStorage {
 func formerOfReset(profile, archive string) []formerStorage {
 	var list []formerStorage
 	if record, err := readStorageRecord(archive); err == nil && record.Directory != "" {
-		list = append(record.former(profile), formerStorage{record.ID, record.Directory})
-	} else if target, err := os.Readlink(filepath.Join(archive, "state")); err == nil && filepath.IsAbs(target) {
-		// A link made by hand, with no record of what it leads to.
-		if strings.EqualFold(filepath.Base(target), "state") {
-			target = filepath.Dir(target)
+		list = append(record.former(profile), formerStorage{storageMark: storageMark{record.ID, record.Volume}, directory: record.Directory})
+	} else if target, err := os.Readlink(filepath.Join(archive, "state")); err == nil {
+		// Made by hand, with no record of what it leads to.
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(profile, target)
 		}
-		list = append(list, formerStorage{"", target})
+		list = append(list, formerStorage{directory: target, linked: true})
 	}
 	var move storageMove
 	if data, err := os.ReadFile(filepath.Join(archive, pendingFile)); err == nil && json.Unmarshal(data, &move) == nil &&
 		validStorageID(move.Next.ID) && filepath.IsAbs(move.Next.Directory) {
-		list = append(list, formerStorage{move.Next.ID, move.Next.Directory})
+		list = append(list, formerStorage{storageMark: storageMark{move.Next.ID, move.Next.Volume}, directory: move.Next.Directory})
 	}
 	return list
 }
@@ -118,16 +144,24 @@ func KeptStorage(profile string) ([]string, error) {
 	}
 	inUse := storageInUse(profile)
 	var names []string
+	former := record.former(profile)
 	for _, entry := range entries {
 		name := entry.Name()
-		// A copy taken into use again by a link made by hand is none.
-		if (strings.HasPrefix(name, backupPrefix) || strings.HasPrefix(name, resetPrefix)) &&
-			!(entry.IsDir() && overlapsInUse(filepath.Join(profile, name), inUse)) {
+		if !strings.HasPrefix(name, backupPrefix) && !strings.HasPrefix(name, resetPrefix) {
+			continue
+		}
+		if path := filepath.Join(profile, name); !overlapsInUse(path, inUse) {
 			names = append(names, name)
+		} else if strings.HasPrefix(name, resetPrefix) {
+			// Taken into use again by a link made by hand: it is no copy, but
+			// can know of some.
+			former = append(former, slices.DeleteFunc(formerOfReset(profile, path), func(f formerStorage) bool { return f.linked })...)
 		}
 	}
-	for _, former := range record.former(profile) {
-		names = append(names, former.name())
+	for _, f := range former {
+		if name := f.name(); !slices.Contains(names, name) {
+			names = append(names, name)
+		}
 	}
 	return names, nil
 }
@@ -178,24 +212,29 @@ func RemoveKeptStorage(profile string, names []string, remove func(state string)
 		}
 	}
 
-	// Records can name one folder with several IDs, and only the last is still
-	// there: what is left shows once all of them had their turn.
 	all := slices.Clone(former)
 	for _, archive := range archives {
 		all = append(all, formerOfReset(profile, archive)...)
 	}
+	var cleared []formerStorage
 	for _, f := range all {
-		f.remove(inUse, remove)
+		if f.clear(inUse, remove) {
+			cleared = append(cleared, f)
+		}
+	}
+	// Records can name one folder with several IDs, of which it has the last.
+	isClear := func(f formerStorage) bool {
+		return slices.ContainsFunc(cleared, func(c formerStorage) bool { return c.directory == f.directory && c.Volume == f.Volume })
 	}
 	for _, f := range all {
-		if !f.gone(inUse) && !slices.ContainsFunc(left, func(dir string) bool { return sameStoragePath(dir, f.directory) }) {
+		if !isClear(f) && !slices.Contains(left, f.directory) {
 			left = append(left, f.directory)
 		}
 	}
 
 	var failures []error
 	for _, path := range copies {
-		if info, err := os.Lstat(path); err == nil && !(info.IsDir() && overlapsInUse(path, inUse)) {
+		if _, err := os.Lstat(path); err == nil && !overlapsInUse(path, inUse) {
 			failures = append(failures, remove(path))
 		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 			failures = append(failures, err)
@@ -204,30 +243,33 @@ func RemoveKeptStorage(profile string, names []string, remove func(state string)
 	for _, path := range archives {
 		info, err := os.Lstat(path)
 		switch {
-		case errors.Is(err, os.ErrNotExist):
+		case errors.Is(err, os.ErrNotExist) || overlapsInUse(path, inUse):
 		case err != nil:
 			failures = append(failures, err)
 		case !info.IsDir():
 			failures = append(failures, remove(path))
-		case !overlapsInUse(path, inUse):
-			cleared := !slices.ContainsFunc(formerOfReset(profile, path), func(f formerStorage) bool { return !f.gone(inUse) })
-			failures = append(failures, removeResetArchive(path, cleared, remove))
+		default:
+			failures = append(failures, removeResetArchive(path, !slices.ContainsFunc(formerOfReset(profile, path), func(f formerStorage) bool { return !isClear(f) }), remove))
 		}
 	}
 
-	ids := record.backupIDs(profile)
+	marks := record.backupMarks(profile)
 	backups := slices.DeleteFunc(slices.Clone(record.Backups), func(dir string) bool {
 		if StorageContains(profile, dir) {
 			_, err := os.Lstat(dir)
 			return errors.Is(err, os.ErrNotExist)
 		}
-		f := formerStorage{ids[dir], dir}
-		return slices.Contains(former, f) && f.gone(inUse)
+		f := formerStorage{storageMark: marks[dir], directory: dir}
+		return slices.Contains(former, f) && isClear(f)
 	})
 	if len(backups) != len(record.Backups) {
-		maps.DeleteFunc(ids, func(dir, _ string) bool { return !slices.Contains(backups, dir) })
-		record.Backups, record.BackupIDs = backups, ids
+		maps.DeleteFunc(marks, func(dir string, _ storageMark) bool { return !slices.Contains(backups, dir) })
+		record.Backups, record.BackupMarks = backups, marks
 		failures = append(failures, writeStorageJSON(filepath.Join(profile, locationFile), record))
+	}
+	// Last: with its marker a folder is still told after an interruption.
+	for _, f := range cleared {
+		f.release(inUse)
 	}
 	return left, errors.Join(failures...)
 }
@@ -267,39 +309,72 @@ func removeResetArchive(archive string, cleared bool, remove func(state string) 
 	return nil
 }
 
-// gone reports whether no copy is left in the folder. The storage in use there
-// is not a copy.
-func (f formerStorage) gone(inUse string) bool {
-	state := filepath.Join(f.directory, "state")
+// marked reports whether the folder is certain to be this environment's.
+func (f formerStorage) marked() bool {
+	return f.ID != "" && f.marker() == f.ID
+}
+
+// marker is the ID the folder has now, or "".
+func (f formerStorage) marker() string {
+	path := filepath.Join(f.directory, storageMarker)
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	id, err := os.ReadFile(path)
+	if err != nil || !validStorageID(string(id)) {
+		return ""
+	}
+	return string(id)
+}
+
+// away reports whether the folder, which is not there, may be on a disk that is
+// not connected, and not deleted by hand.
+func (f formerStorage) away() bool {
+	if !storageVolumeOnline(f.directory, storageVolumeContainers(runtime.GOOS)) {
+		return true
+	}
+	if f.Volume != "" {
+		return volumeOfStorage(f.directory) != f.Volume
+	}
+	// A disk that was mounted there leaves an empty folder.
+	entries, err := os.ReadDir(filepath.Dir(f.directory))
+	return err == nil && len(entries) == 0
+}
+
+var volumeOfStorage = storageVolumeID
+
+// clear deletes the copy in the folder, if that is certain to be this
+// environment's, and reports whether there is none now. The storage in use is
+// not a copy.
+func (f formerStorage) clear(inUse string, remove func(state string) error) bool {
+	state := f.state()
 	if overlapsInUse(state, inUse) {
 		return true
 	}
-	if _, err := os.Lstat(state); !errors.Is(err, os.ErrNotExist) {
-		return false
+	info, err := os.Lstat(state)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(f.directory); err == nil && f.Volume == "" {
+			return true
+		}
+		return !f.away()
 	}
-	if _, err := os.Lstat(f.directory); err == nil {
+	if f.ID != "" && f.Volume != "" && !f.marked() && f.marker() != "" && !f.away() {
+		// Emptied and given to another environment on the same disk.
 		return true
 	}
-	// Deleted by hand, or on a disk that is away: that leaves no parent folder,
-	// or an empty one it was mounted on.
-	entries, err := os.ReadDir(filepath.Dir(f.directory))
-	return storageVolumeOnline(f.directory, storageVolumeContainers(runtime.GOOS)) && (err != nil || len(entries) > 0)
+	if err != nil || !info.IsDir() || !f.marked() || stoppedStorage(state) != nil {
+		return false
+	}
+	if info, err := os.Lstat(f.directory); err != nil || !info.IsDir() {
+		return false
+	}
+	return remove(state) == nil
 }
 
-// remove deletes the copy in the folder if it is certain to be this
-// environment's.
-func (f formerStorage) remove(inUse string, remove func(state string) error) {
-	state, marker := filepath.Join(f.directory, "state"), filepath.Join(f.directory, storageMarker)
-	for path, folder := range map[string]bool{f.directory: true, state: true, marker: false} {
-		if info, err := os.Lstat(path); err != nil || folder != info.IsDir() || !folder && !info.Mode().IsRegular() {
-			return
-		}
-	}
-	id, err := os.ReadFile(marker)
-	if err != nil || f.id == "" || string(id) != f.id || overlapsInUse(state, inUse) || stoppedStorage(state) != nil {
-		return
-	}
-	if remove(state) == nil && os.Remove(marker) == nil {
+// release takes its marker from a folder without a copy, and the folder with it
+// if nothing else is there.
+func (f formerStorage) release(inUse string) {
+	if !f.linked && f.marked() && !overlapsInUse(f.state(), inUse) && os.Remove(filepath.Join(f.directory, storageMarker)) == nil {
 		_ = os.Remove(f.directory)
 	}
 }

@@ -52,3 +52,7 @@ func renameStorage(from, to string) error {
 	}
 	return syncStorageDir(filepath.Dir(to))
 }
+
+// storageVolumeID is not known here: a disk that is away is told by its mount
+// point.
+func storageVolumeID(string) string { return "" }

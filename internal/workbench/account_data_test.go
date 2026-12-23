@@ -905,10 +905,16 @@ func TestDeletingOldEnvironmentsKeepsAFinishedClearing(t *testing.T) {
 }
 
 // keptStorageForTest puts copies of the storage in the profile, as a move and
-// a reset leave them, each with an image downloaded for an old environment.
+// a reset leave them, each with images downloaded for an old environment.
 func keptStorageForTest(t *testing.T, s *Server, id string) (disks, images []string) {
 	t.Helper()
+	inUse := filepath.Join(s.profile, "state", limaDownloads)
+	writeFileForTest(t, filepath.Join(inUse, "again", "data"), "old environment")
+	writeFileForTest(t, filepath.Join(inUse, "partly", "data"), "old")
 	for _, state := range []string{filepath.Join(s.profile, "state-backup-"+strings.Repeat(id, 32)), filepath.Join(s.profile, "state-reset-20260101-00000"+id, "state")} {
+		downloads := filepath.Join(state, limaDownloads)
+		disks = append(disks, filepath.Join(downloads, "again", "data"), filepath.Join(downloads, "unfinished", ".data-1"), filepath.Join(state, "cache", "other", "file"))
+		images = append(images, filepath.Join(downloads, "only", "data"), filepath.Join(downloads, "partly", "data"))
 		disks = append(disks, filepath.Join(state, "lima", "old", "diffdisk"), filepath.Join(state, removedGuestsDir, "ubuntu-22.04-1", "lima", "base", "diffdisk"))
 		images = append(images, filepath.Join(state, "guest-media", "ubuntu-24.04", "image.qcow2"), filepath.Join(state, removedGuestsDir, "ubuntu-22.04-1", "guest-media", "ubuntu-22.04", "image.qcow2"))
 	}
@@ -957,7 +963,16 @@ func TestUnfinishedDeletionTakesOnlyTheCopiesOfTheTime(t *testing.T) {
 	}
 	kept := newOwnerForTest(t, s)
 	later, _ := keptStorageForTest(t, s, "2")
-	if job := restartedForTest(t, s, true); job.Error != "" {
+	// One more copy on record that nothing tells.
+	wipe := s.loadAccountWipe()
+	custom := filepath.Join(t.TempDir(), "CageData")
+	writeFileForTest(t, filepath.Join(custom, "state", "lima", "old", "diffdisk"), "whose")
+	wipe.OldEnvironments = append(wipe.OldEnvironments, "@"+custom)
+	if err := s.saveAccountWipe(wipe); err != nil {
+		t.Fatal(err)
+	}
+	// Not "the rest of the data": the environment is the new account's now.
+	if job := restartedForTest(t, s, true); !strings.Contains(job.Error, custom) || !strings.Contains(job.Error, "其余旧环境已经删除") {
 		t.Error(job.Error)
 	}
 	kept("after the start")
