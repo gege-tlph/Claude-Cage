@@ -260,11 +260,7 @@ func TestGuestDisplayScale(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got, err := guestDisplayScale(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != tc.want {
+			if got := guestDisplayScale(dir); got != tc.want {
 				t.Fatalf("guestDisplayScale = %q, want %q", got, tc.want)
 			}
 		})

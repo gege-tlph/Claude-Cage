@@ -29,6 +29,30 @@ func readPreferencesFile(path string) ([]byte, error) {
 	}
 }
 
+// decodePreferences reads a saved profile's settings over the defaults of a
+// new install. With damaged content it returns an error and what the run goes
+// on with.
+func decodePreferences(data []byte, defaults Preferences) (Preferences, error) {
+	saved := defaults
+	// Existing profiles without this field used manual language settings.
+	saved.AutoLanguage = false
+	// 优先流畅 is on for new installs only; a saved profile keeps its value.
+	saved.BalancedDisplay = false
+	// A profile saved before GPUDisplayRestored has it turned on once.
+	saved.GPUDisplayRestored = false
+	err := json.Unmarshal(data, &saved)
+	if err == nil {
+		return saved, nil
+	}
+	// A field of another type leaves the others read; anything else, none.
+	var field *json.UnmarshalTypeError
+	if !errors.As(err, &field) {
+		saved = defaults
+	}
+	saved.GPUDisplayRestored = true
+	return saved, err
+}
+
 // loadPreferences reads workbench.json over the defaults of a new install,
 // before any request. Without the file those defaults stay.
 //
@@ -47,23 +71,10 @@ func (s *Server) loadPreferences() {
 		s.preferencesUnread = err
 		return
 	}
-	defaults := s.preferences
-	// Existing profiles without this field used manual language settings.
-	s.preferences.AutoLanguage = false
-	// 优先流畅 is on for new installs only; a saved profile keeps its value.
-	s.preferences.BalancedDisplay = false
-	// A profile saved before GPUDisplayRestored has it turned on once.
-	s.preferences.GPUDisplayRestored = false
-	if err = json.Unmarshal(data, &s.preferences); err == nil {
+	if s.preferences, err = decodePreferences(data, s.preferences); err == nil {
 		s.restoreGPUDisplay()
 		return
 	}
-	// A field of another type leaves the others read; anything else, none.
-	var field *json.UnmarshalTypeError
-	if !errors.As(err, &field) {
-		s.preferences = defaults
-	}
-	s.preferences.GPUDisplayRestored = true
 	stamp := time.Now().Unix()
 	bad := fmt.Sprintf("%s.bad-%d", path, stamp)
 	for _, e := os.Lstat(bad); e == nil; _, e = os.Lstat(bad) {

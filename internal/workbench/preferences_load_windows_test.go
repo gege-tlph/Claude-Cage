@@ -40,6 +40,21 @@ func TestPreferencesReadWaitsForAnotherProgram(t *testing.T) {
 	}
 }
 
+// A start goes on while another program keeps workbench.json to itself.
+func TestStartWithHeldPreferences(t *testing.T) {
+	shortPreferencesRead(t)
+	remote := maintenanceRemote(t, t.TempDir(), func(s *Server) {
+		path := filepath.Join(s.profile, "workbench.json")
+		if err := os.WriteFile(path, []byte(savedSettings), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(holdFile(t, path))
+	})
+	if remote == "" {
+		t.Fatal("the start sent nothing")
+	}
+}
+
 // Serve itself, in a process of its own (TestServeKeepsHeldPreferences).
 func TestServeWithHeldPreferencesChild(t *testing.T) {
 	config := os.Getenv("SERVE_HELD_PREFERENCES")

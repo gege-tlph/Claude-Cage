@@ -393,6 +393,7 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 	mirror := s.preferences.DebianMirror
 	tls12Compat := s.preferences.InstallTLS12Compat
 	gpuDisplay := s.preferences.GPUDisplay
+	displayScale := s.preferences.displayScale()
 	s.mu.Unlock()
 	// The setting alone decides, not a variable this process inherited.
 	kept := cmd.Env[:0]
@@ -412,6 +413,7 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 		cmd.Env = append(cmd.Env, cage.InstallTLS12Env+"=1")
 	}
 	if boot {
+		cmd.Env = append(cmd.Env, cage.DisplayScaleEnv+"="+displayScale)
 		if v := resolvedGuestTheme(s.profile); v != "" {
 			cmd.Env = append(cmd.Env, cage.GuestThemeEnv+"="+v)
 		}
