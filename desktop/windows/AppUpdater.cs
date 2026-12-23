@@ -50,6 +50,8 @@ internal sealed class AppUpdater : IDisposable
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
         RemoveFinishedHelpers();
+        // A whole program folder each: not on the window's thread.
+        _ = Task.Run(() => RemoveOldBackups(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar), DateTime.UtcNow));
     }
 
     private static void KeepResult(string result)
@@ -79,6 +81,26 @@ internal sealed class AppUpdater : IDisposable
                 try { File.Delete(helper); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    // The previous App an update backed up stays behind when the update was cut
+    // off, or could not restore it and said where it is. Kept for a week, and
+    // for as long as an installation may still need it.
+    internal static void RemoveOldBackups(string target, DateTime now)
+    {
+        try
+        {
+            if (!Directory.Exists(Root)) return;
+            UpdatePolicy.PlainPath(Root);
+            // RemoveFinishedHelpers leaves only a helper that still runs.
+            if (Directory.EnumerateFiles(Root, "helper-*.exe").Any() || File.Exists(target + ".cage-installation.json") || UpdateInstaller.InstallationInProgress()) return;
+            foreach (var backup in Directory.GetDirectories(Root, "previous-*"))
+            {
+                if (!Guid.TryParseExact(Path.GetFileName(backup)["previous-".Length..], "D", out _) || (File.GetAttributes(backup) & FileAttributes.ReparsePoint) != 0) continue;
+                if (now - Directory.GetCreationTimeUtc(backup) > TimeSpan.FromDays(7)) UpdateRecovery.CleanupDirectory(backup);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { }
     }
 
     // Starting the controller now would race the stop and installation.
