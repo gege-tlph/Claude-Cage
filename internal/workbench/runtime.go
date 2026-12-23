@@ -1150,6 +1150,8 @@ func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStat
 	}
 	s.mu.Lock()
 	token, ready := s.credentials.Token, s.ready
+	// Saved again after the defaults came back: nothing more to ask for.
+	s.preferencesBad = ""
 	s.mu.Unlock()
 	s.jobs.execution().settingsSaved()
 	relaySwitched := s.bindRelaySwitched(oldPrefs, v.Preferences)

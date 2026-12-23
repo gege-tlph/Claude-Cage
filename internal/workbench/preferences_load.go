@@ -110,14 +110,18 @@ func (s *Server) preferencesHeld() error {
 }
 
 // preferencesNotice tells the home screen that this run is not on the
-// settings saved before, and where they are; nil when it is.
+// settings saved before, and where they are; nil when it is, and once the
+// settings of a run that began with damaged ones were saved (applyFrom).
 func (s *Server) preferencesNotice() *usererror.Failure {
 	if s.preferencesHeld() != nil {
 		return usererror.Notice("设置文件没有读出", "原因是 workbench.json 被其他程序占用或无法访问，本次使用默认设置，原文件没有改动", "关闭占用该文件的程序，再完全退出并重新打开 Cage lite", nil).WithLevel(usererror.LevelWarn)
 	}
-	if s.preferencesBad != "" {
-		if _, err := os.Lstat(s.preferencesBad); err == nil {
-			return usererror.Notice("设置文件已损坏", "原因是 workbench.json 的内容无法识别，原文件已保留为数据目录的 "+filepath.Base(s.preferencesBad)+"，读不出的设置已恢复默认", "在设置中核对并重新保存", nil).WithLevel(usererror.LevelWarn)
+	s.mu.Lock()
+	bad := s.preferencesBad
+	s.mu.Unlock()
+	if bad != "" {
+		if _, err := os.Lstat(bad); err == nil {
+			return usererror.Notice("设置文件已损坏", "原因是 workbench.json 的内容无法识别，原文件已保留为数据目录的 "+filepath.Base(bad)+"，读不出的设置已恢复默认", "在设置中核对并重新保存", nil).WithLevel(usererror.LevelWarn)
 		}
 	}
 	return nil
