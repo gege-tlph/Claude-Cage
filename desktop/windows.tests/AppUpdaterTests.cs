@@ -12,6 +12,7 @@ internal static class AppUpdaterTests
         var phase = Environment.GetEnvironmentVariable("CAGE_UPDATER_TEST_PHASE");
         if (phase == null) return false;
         File.AppendAllText(Path.Combine(Backend.Root, "update-requests"), operation + "\n");
+        if (File.Exists(AppUpdater.StartPlanPath)) File.AppendAllText(Path.Combine(Backend.Root, "plan-seen"), operation + "\n");
         // A download that is complete, as a full installer or with a patched
         // folder. Its installer is no signed program, so the App refuses it.
         if (operation == "download" && phase is "downloaded" or "downloaded-patch")
@@ -75,6 +76,160 @@ internal static class AppUpdaterTests
         var unsigned = Result(Environment.ProcessPath!);
         if (Authenticode.OwnSignatureFailure(Environment.ProcessPath!, unsigned, release) is PublisherNotTrustedException or SignatureDamagedException) throw new Exception($"an unsigned program (0x{unsigned:X8}) was taken for a release");
         Directory.Delete(folder, true);
+    }
+
+    // An update downloaded before this start. Its installer checks out here
+    // unless a case says otherwise; whether it is signed is tested in Run.
+    private static async Task KeptDownload(string root)
+    {
+        void Check(bool value, string message) { if (!value) throw new Exception(message); }
+        const string stopped = "{\"status\":\"stopped\"}", running = "{\"status\":\"running\"}", unknown = "{\"status\":\"error\"}";
+        var job = Path.Combine(AppUpdater.Root, "download-patch");
+        var archive = Path.Combine(job, "Cage-setup.exe");
+        var stage = Path.Combine(job, "stage");
+        var tried = Path.Combine(AppUpdater.Root, "auto-install.txt");
+        var skipped = Path.Combine(AppUpdater.Root, "patch-skip.txt");
+        var requests = Path.Combine(root, "update-requests");
+        var planSeen = Path.Combine(root, "plan-seen");
+        var phases = new ConcurrentQueue<string>();
+        int verified = 0, quits = 0, reconnected = 0;
+        string refused = "";
+        void Kept(string environment)
+        {
+            Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_ENVIRONMENT", environment);
+            foreach (var file in new[] { tried, skipped, planSeen }) File.Delete(file);
+            File.WriteAllText(requests, "");
+            phases.Clear(); verified = quits = reconnected = 0; refused = "";
+            if (Directory.Exists(job)) Directory.Delete(job, true);
+            Directory.CreateDirectory(Path.Combine(stage, "resources"));
+            File.WriteAllText(archive, "installer fixture"); File.WriteAllText(Path.Combine(job, "Cage-patch.zip"), "patch fixture");
+            File.WriteAllText(Path.Combine(stage, "Cage.exe"), "program"); File.WriteAllText(Path.Combine(stage, "resources", "cage.exe"), "backend");
+            File.WriteAllText(Path.Combine(stage, "Cage.install-files.json"), JsonSerializer.Serialize(new {
+                version = 1, files = new[] { new { path = "Cage.exe", size = 7 }, new { path = "resources/cage.exe", size = 7 } },
+            }));
+            File.WriteAllText(AppUpdater.StartPlanPath, JsonSerializer.Serialize(new {
+                Archive = archive, Digest = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(archive))), Version = "99.0.0",
+                Publisher = Authenticode.OfficialPublisherKey, UnsignedSource = true, Stage = stage,
+            }));
+        }
+        // An unsigned program updating to the release: the helper's own copy,
+        // this test program, then needs no signature.
+        AppUpdater Start() => new(s => phases.Enqueue(s.GetValueOrDefault("phase") as string ?? ""), () => quits++, () => reconnected++,
+            () => throw new IOException("unsigned fixture"), null, () => true)
+        {
+            VerifyArchive = (_, _, _, _) => { Interlocked.Increment(ref verified); if (refused.Length > 0) throw new IOException(refused); },
+        };
+        var busy = typeof(AppUpdater).GetField("cancellation", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        async Task<Dictionary<string, object?>> Settled(AppUpdater updater)
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            while (busy.GetValue(updater) != null) await Task.Delay(10, deadline.Token);
+            return updater.Handle("status");
+        }
+
+        // The environment runs: the start goes on, and the update is offered
+        // from what is here. The page, which checks an idle updater, finds it
+        // at work at once.
+        Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_PHASE", "available");
+        Kept(running);
+        using (var updater = Start())
+        {
+            Check(!await updater.InstallAtStart(), "an update was installed while the environment ran");
+            Check(phases.TryPeek(out var first) && first == "verifying", "the page of a start with a running environment finds the updater idle");
+            updater.Handle("check"); updater.Handle("install");
+            var state = await Settled(updater);
+            Check(state["phase"] as string == "ready" && state["latestVersion"] as string == "99.0.0" && verified == 1, $"a kept download beside a running environment: {state["phase"]}, verified {verified} times");
+            updater.Handle("check"); updater.Handle("install");
+            Check(updater.Handle("status")["phase"] as string == "ready" && File.ReadAllText(requests) == "", "a downloaded update was asked for again: " + File.ReadAllText(requests));
+            Check(File.Exists(AppUpdater.StartPlanPath) && File.Exists(Path.Combine(stage, "Cage.exe")) && !File.Exists(tried), "the later start lost its update or its attempt");
+            Check(!phases.Contains("installing") && !Directory.EnumerateFiles(AppUpdater.Root, "helper-*.exe").Any(), "an update was prepared while the environment ran");
+        }
+        // It does not check out: as at any start, but this was no attempt.
+        Kept(running); refused = "fixture refusal";
+        using (var updater = Start())
+        {
+            Check(!await updater.InstallAtStart(), "a refused update was installed");
+            var state = await Settled(updater);
+            Check(state["phase"] as string == "failed" && (state["message"] as string)?.StartsWith("更新失败，原因是更新安装包没有通过校验，仍在用 ") == true, "a refused update beside a running environment ended as " + state["phase"]);
+            Check(!File.Exists(AppUpdater.StartPlanPath) && !Directory.Exists(job) && File.Exists(skipped) && !File.Exists(tried), "what a refused update beside a running environment left");
+        }
+        // A folder that is not whole is never installed or offered. Both
+        // downloads stay: the next check builds it again from them.
+        foreach (var environment in new[] { stopped, running })
+            foreach (var (name, damage) in new (string, Action)[] {
+                ("folder", () => Directory.Delete(stage, true)),
+                ("file", () => File.Delete(Path.Combine(stage, "resources", "cage.exe"))),
+                ("rest of a file", () => File.WriteAllText(Path.Combine(stage, "Cage.exe"), "prog")),
+                ("file list", () => File.Delete(Path.Combine(stage, "Cage.install-files.json"))),
+                ("rest of the file list", () => File.WriteAllText(Path.Combine(stage, "Cage.install-files.json"), "{\"version\":1,\"files\":[")),
+            })
+            {
+                Kept(environment); damage();
+                using var updater = Start();
+                Check(!await updater.InstallAtStart(), $"an update without its {name} was installed");
+                var state = await Settled(updater);
+                Check(state["phase"] as string == "idle" && verified == 0 && !phases.Contains("ready"), $"an update without its {name} ended as {state["phase"]}");
+                Check(!File.Exists(AppUpdater.StartPlanPath) && File.Exists(archive) && File.Exists(Path.Combine(job, "Cage-patch.zip")) && !File.Exists(tried) && !File.Exists(skipped), $"what an update without its {name} left");
+            }
+        // A download replaces what the plan names; a check does not.
+        foreach (var operation in new[] { "check", "install" })
+        {
+            Kept(stopped);
+            using var updater = Start();
+            updater.Handle(operation);
+            await Settled(updater);
+            Check(File.Exists(planSeen) == (operation == "check") && File.Exists(AppUpdater.StartPlanPath) == (operation == "check"), $"the plan of the earlier download during and after \"{operation}\"");
+        }
+        Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_PHASE", null);
+        // Its one attempt was made: only a click installs this version, also
+        // when the plan was written before that attempt.
+        Kept(stopped); File.WriteAllText(tried, "99.0.0");
+        using (var updater = Start())
+            Check(!await updater.InstallAtStart() && verified == 0 && phases.IsEmpty && !File.Exists(AppUpdater.StartPlanPath), "a version that was tried once was installed by itself again: " + string.Join(",", phases));
+
+        if (OperatingSystem.IsWindows())
+        {
+            // The test apphost needs its files beside the helper's copy.
+            foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory)) File.Copy(file, Path.Combine(AppUpdater.Root, Path.GetFileName(file)), true);
+            Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_HELPER", "READY");
+            // Only the preparation learns that the environment runs: that was
+            // no attempt, and the later start makes it.
+            Kept(unknown);
+            Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_PREPARATION", "{\"status\":\"stop_required\"}");
+            using (var updater = Start())
+            {
+                Check(!await updater.InstallAtStart() && quits == 0, "an update was installed while the environment ran");
+                var state = await Settled(updater);
+                Check(phases.Contains("installing") && state["phase"] as string == "ready", $"an update whose preparation found the environment running ended as {state["phase"]}: {state["message"]}");
+                Check(!File.Exists(tried) && File.Exists(AppUpdater.StartPlanPath), "the environment running used up the one attempt");
+            }
+            // The same after a click, then the click that installs it: from
+            // what is here, with nothing asked for.
+            Kept(running);
+            using (var updater = Start())
+            {
+                await updater.InstallAtStart(); await Settled(updater);
+                updater.Handle("complete");
+                var state = await Settled(updater);
+                Check(state["phase"] as string == "failed" && (state["message"] as string)?.Contains("环境仍在运行") == true && reconnected == 1, $"a click while the environment ran ended as {state["phase"]}: {state["message"]}");
+                Check(!File.Exists(tried) && File.Exists(AppUpdater.StartPlanPath), "the environment running counted as a failed installation");
+                Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_PREPARATION", "{\"status\":\"prepared\"}");
+                Check(updater.Handle("install")["phase"] as string == "ready", "the update is no longer offered");
+                updater.Handle("complete");
+                state = await Settled(updater);
+                Check(quits == 1 && state["phase"] as string == "installing" && File.ReadAllText(requests) == "", $"a downloaded update could not be installed: {state["phase"]}: {state["message"]}");
+            }
+            Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_HELPER", null);
+            Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_PREPARATION", null);
+            // The helper is let go and ends by itself.
+            var helper = Directory.EnumerateFiles(AppUpdater.Root, "helper-*.exe").Single();
+            for (var wait = 0; File.Exists(helper); wait++)
+                try { File.Delete(helper); }
+                catch (UnauthorizedAccessException) when (wait < 200) { await Task.Delay(50); }
+        }
+        foreach (var file in new[] { AppUpdater.StartPlanPath, tried, skipped }) File.Delete(file);
+        Directory.Delete(job, true);
+        Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_ENVIRONMENT", null);
     }
 
     public static async Task Run()
@@ -314,17 +469,16 @@ internal static class AppUpdaterTests
             using (var afterFailure = new AppUpdater(s => phases.Enqueue(s.GetValueOrDefault("phase") as string ?? ""), () => throw new Exception("unexpected installation"), () => throw new Exception("unexpected restart"), () => "fixture-publisher"))
                 Check(!await afterFailure.InstallAtStart() && !File.Exists(startPlan) && !phases.Contains("verifying") && Directory.Exists(startJob), "a download was installed again by itself after a failed update");
             Directory.Delete(startJob, true);
-            // A running environment would refuse it after the whole program
-            // folder was backed up: nothing starts, the plan and its one
-            // attempt stay. An unknown state is left to the preparation.
+            await KeptDownload(root);
+            // An unknown state of the environment is left to the preparation.
             Directory.CreateDirectory(startJob);
-            foreach (var (answer, goesOn) in new[] { ("{\"status\":\"running\"}", false), ("{\"status\":\"error\",\"message\":\"unknown\"}", true), ("no answer", true) })
+            foreach (var answer in new[] { "{\"status\":\"error\",\"message\":\"unknown\"}", "no answer" })
             {
                 Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_ENVIRONMENT", answer);
                 File.Delete(tried); phases.Clear();
                 File.WriteAllText(startPlan, Plan("99.0.0"));
                 using var updater = new AppUpdater(s => phases.Enqueue(s.GetValueOrDefault("phase") as string ?? ""), () => throw new Exception("unexpected installation"), () => throw new Exception("unexpected restart"), () => "fixture-publisher");
-                Check(!await updater.InstallAtStart() && phases.Contains("verifying") == goesOn && File.Exists(startPlan) == !goesOn && File.Exists(tried) == goesOn && Directory.Exists(startJob) == !goesOn,
+                Check(!await updater.InstallAtStart() && phases.Contains("verifying") && !File.Exists(startPlan) && File.Exists(tried) && !Directory.Exists(startJob),
                     $"an update at start with the environment's answer {answer}: " + string.Join(",", phases));
             }
             Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_ENVIRONMENT", null);
