@@ -5,7 +5,8 @@ import { readDesktopToolbarPinned, saveDesktopToolbarPinned } from "./account-de
 
 // Each Desktop pane's title bar (方案 1), as the full-screen bars
 // of VMware and Remote Desktop behave. Pinned, it stays down over the top of
-// the screen and never goes up; it takes no row of its own. Unpinned, it
+// the screen and never goes up; it takes no row of its own, but one above the
+// screen (a failure card, a step under way) stands clear of it. Unpinned, it
 // is out of sight: when the pointer rests at the pane's top edge
 // it slides down over the top of the screen, centred, without resizing it,
 // and goes back up a moment after the pointer leaves it. An unpinned pane
@@ -151,7 +152,7 @@ function FloatingTitleBar({ name, split, className, shownFirst, pinned = false, 
       own.removeEventListener("focusout", focusOut);
     };
   }, []);
-  return <div ref={layer} className="desktop-title-float" data-shown={shown ? "" : undefined}>
+  return <div ref={layer} className="desktop-title-float" data-shown={shown ? "" : undefined} data-pinned={pinned ? "" : undefined}>
     <header ref={bar} className={className}>{children}</header>
     {split
       ? <span className="desktop-title-tag" aria-hidden="true">{name}</span>
