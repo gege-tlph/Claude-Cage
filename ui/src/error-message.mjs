@@ -49,6 +49,7 @@ export function operationName(path = "", method = "GET") {
   if (path.startsWith("/diagnostics/export")) return "导出诊断日志";
   if (path.startsWith("/diagnostics")) return "读取诊断日志";
   if (path.startsWith("/projects")) return "连接项目文件夹";
+  if (path === "/account/lock") return "锁定";
   if (path.startsWith("/account")) return "处理账户操作";
   if (path.startsWith("/claude-desktop")) return "操作 Claude Desktop";
   if (path.startsWith("/desktop-instances")) return reading ? "读取 Desktop 实例" : "操作 Desktop 实例";
