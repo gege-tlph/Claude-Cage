@@ -4,8 +4,8 @@
 // says how many lines it has; deny, × and Esc never wait. A host's notice
 // that an "always allow" could not be kept shows above the status bar, and
 // the status bar says when host mode is allowed for good: at once after
-// "always allow" in the dialog or a grant taken back on the authorization
-// page, not at the next poll.
+// "always allow" in the dialog or a grant taken back in the plugin
+// settings, not at the next poll.
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
@@ -145,11 +145,11 @@ try {
   await dialog().waitFor({ state: "hidden" });
   assert.deepEqual(answers.at(-1), { id: "forever", scope: "always" });
   await page.locator(".status-bar").getByRole("button", { name: "主机模式 · 始终允许" }).waitFor({ timeout: 3_000 });
-  // Taken back on the authorization page (read every 5 seconds while open):
+  // Taken back in the plugin settings (read every 5 seconds while open):
   // at once as well.
   await status.click();
-  await page.locator(".plugin-sidebar .plugin-market-entry", { hasText: "授权" }).click();
-  await page.locator(".plugin-grants-page").getByRole("button", { name: /^撤销 .* 的授权$/ }).first().click();
+  await page.locator(".plugin-sidebar .plugin-market-entry", { hasText: "插件设置" }).click();
+  await page.locator(".plugin-grants-card").getByRole("button", { name: /^撤销 .* 的授权$/ }).first().click();
   await page.locator(".status-bar").getByRole("button", { name: "主机模式", exact: true }).waitFor({ timeout: 2_000 });
   assert.deepEqual(errors, []);
   console.log("host approval smoke passed");

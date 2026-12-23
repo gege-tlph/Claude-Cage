@@ -48,7 +48,7 @@ type uiApprovalAsk func(ctx context.Context, req uiApprovalRequest) (desktop.Sco
 // computer and each call to a plugin's tool: in a remote desktop client
 // attached to this server, else in the Cage lite window, else in a system
 // dialog. "Always" is remembered in grants until the user takes it back on
-// the authorization page or the plugin page; one that cannot be written down
+// the plugin settings page or the plugin page; one that cannot be written down
 // allows that one call. "Deny" refuses that one call and is never
 // remembered.
 type hostApprovals struct {
@@ -384,7 +384,7 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 		return errors.New("no approval dialog could be shown on the user's computer, so nothing was run")
 	case scope == desktop.Always:
 		// Only a grant written down allows for good: it is the one the
-		// authorization page lists and takes back. One that cannot be
+		// plugin settings page lists and takes back. One that cannot be
 		// written is not given; this call is allowed once, and the window
 		// says so.
 		if err := a.remember(key, permissions); err != nil {

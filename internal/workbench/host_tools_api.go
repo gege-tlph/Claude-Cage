@@ -174,7 +174,7 @@ type hostToolsView struct {
 	// DismissedDefaults lists bundled default plugins the user uninstalled and
 	// can restore with one click.
 	DismissedDefaults []hostDefaultPluginView `json:"dismissed_defaults,omitempty"`
-	// Grants are every "always allow", for the authorization page and the
+	// Grants are every "always allow", for the plugin settings page and the
 	// plugin pages alike.
 	Grants []hostGrantView `json:"grants"`
 }
@@ -457,7 +457,7 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		Always  *bool  `json:"always"`
 		Project string `json:"project"`
 		// RevokeGrant takes back one "always allow" by its key, from the
-		// authorization page.
+		// plugin settings page.
 		RevokeGrant string `json:"revoke_grant"`
 		// Settings, with Plugin, are values to keep for the plugin, by
 		// setting id; null clears one. ConfirmGuestSecrets is the user's

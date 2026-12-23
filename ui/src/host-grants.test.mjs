@@ -26,7 +26,7 @@ test("host mode is allowed for good only by a grant in force", () => {
   assert.equal(hostModeAlways({ enabled: true, plugins: [commands], grants: [{ key: "plugin:clock", kind: "plugin", name: "clock" }] }), false);
   assert.equal(hostModeAlways({ enabled: true, plugins: [commands], grants: [{ key: "project:/p", kind: "project", name: "/p", state: "legacy" }] }), false);
   assert.equal(hostModeAlways({ enabled: true, plugins: [commands], grants: [] }), false);
-  // A host from before the authorization page: its plugin says so.
+  // A host from before the list of grants: its plugin says so.
   assert.equal(hostModeAlways({ enabled: true, plugins: [{ ...commands, always: true }] }), true);
   assert.equal(hostModeAlways({ enabled: true, plugins: [commands] }), false);
 });
@@ -52,7 +52,7 @@ test("a grant is taken back by its key, or the way an older host knows", () => {
   assert.deepEqual(grantRevoke({ kind: "plugin", name: "notes" }), { plugin: "notes", always: false });
 });
 
-test("a plugin page shows the same grants as the authorization page", () => {
+test("a plugin page shows the same grants as the plugin settings", () => {
   const hostMode = pluginGrants(grants, { name: "commands", built_in: true });
   assert.deepEqual(hostMode.own.map(grant => grant.key), ["plugin:commands", "project:/p/app"]);
   assert.equal(hostMode.inForce, true);
