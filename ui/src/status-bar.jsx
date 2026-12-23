@@ -59,8 +59,8 @@ function UDPMark() {
 // with 恢复外网 (onResume; resumeHeld: why it waits), the pause's time beside it.
 // outage: the network closed by itself: { reason, line }, why and when it is
 // checked again, at the top of the popup. No place either; the bar's item
-// stays as it is until the network opens.
-export function NetworkChip({ label, healthy, warning, paused, outage = null, pausedAt, resumeHeld, onResume, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
+// stays as it is until the network opens. stopped: there is no network.
+export function NetworkChip({ label, healthy, warning, paused, outage = null, stopped = false, pausedAt, resumeHeld, onResume, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const close = (then) => () => { setAnchor(null); then(); };
@@ -74,7 +74,7 @@ export function NetworkChip({ label, healthy, warning, paused, outage = null, pa
       <span className="status-network-state" aria-hidden={healthy ? undefined : true}>{label}</span>
       {unreachable
         ? <span className="status-network-anthropic" title={anthropicReason(anthropic, tr)}>· Anthropic {anthropicState}</span>
-        : !paused && !outage && place && <span className="status-network-place" data-fold="4" data-fold-key="location">· {place}</span>}
+        : !paused && !outage && !stopped && place && <span className="status-network-place" data-fold="4" data-fold-key="location">· {place}</span>}
       <ChevronUp size={12} className="status-network-chevron" aria-hidden="true" />
     </button>
     {anchor && <PopupMenu anchor={anchor} role="dialog" label={tr("网络")} className="status-network-menu" align="center" onClose={() => setAnchor(null)}>

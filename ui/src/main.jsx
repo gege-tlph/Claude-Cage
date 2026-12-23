@@ -55,7 +55,7 @@ import { AppearanceProvider } from "./appearance";
 import { EnvironmentShield } from "./environment-shield";
 import { closeMenus } from "./menu-placement.mjs";
 import { modalOpen } from "./modal";
-import { environmentState, trayNetwork } from "./tray-state.mjs";
+import { barNetwork, environmentState, trayNetwork } from "./tray-state.mjs";
 import { useTrayState } from "./tray-page";
 import { TailscalePanel } from "./tailscale";
 import { HostPluginsPanel, pluginPages, pluginPageTitle, useHostPlugins } from "./host-plugins";
@@ -3782,7 +3782,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork, homeVisible }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork, runtime, homeVisible }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -4078,6 +4078,7 @@ function StatusBar(p) {
   const [menuAt, setMenuAt] = useState(null);
   // The place is not private: the mask hides addresses only.
   const place = [p.status.location?.country, p.status.location?.city].filter(Boolean).join(" · ");
+  const chip = barNetwork(p.status, p.network, p.runtime);
   // The home page and its card say the rechecks of an outage. Elsewhere an
   // automatic one that failed changes nothing: the network item says it all.
   const quiet = outageRecheck(p.status, p.endedJob) && (p.homeVisible || (p.endedJob.kind === "network-recovery" && !p.endedJob.running));
@@ -4101,7 +4102,7 @@ function StatusBar(p) {
         label={tr("展开侧栏")} aria-description={markText(strongestAttention(p.attention), tr)} {...p.sidebarPeek.button}
         onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><SidebarMark kind={strongestAttention(p.attention)} /></SidebarToggle>
     )}
-    <NetworkChip label={p.running ? tr(p.network.label) : tr("网络检查")} healthy={networkHealthy(p.network, p.status.ready)} warning={p.network.warning}
+    <NetworkChip label={tr(chip.label)} stopped={chip.stopped} healthy={networkHealthy(p.network, p.status.ready)} warning={p.network.warning}
       outage={p.network.outage ? { reason: outageReason(p.status, tr), line: recheckLine(p.status, p.network, { clock12Hour: p.settings.clock_12_hour, tr }) } : null}
       paused={p.network.paused} pausedAt={p.pausedSince.time} resumeHeld={p.resumeHeld} onResume={p.resumeNetwork}
       place={place} exitLines={statusExitLines(p.status, p.privacyMask, tr)}

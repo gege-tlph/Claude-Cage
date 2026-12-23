@@ -311,6 +311,22 @@ run("closed without the backend's word, or for another job, it is as before", {}
   assert.ok(!each(await looks(), "shield").some((shield) => shield.includes("outage")), "a closure of a job's own was red");
 });
 
+for (const lang of ["zh-CN", "en"]) run(`a stopped environment is named, and not on its way up (${lang})`, { lang, width: 820, scheme: lang === "en" ? "dark" : "light" }, async ({ page, state, chip, menu, read, shot }) => {
+  const words = lang === "en" ? { stopped: "Environment stopped", check: "Network check" } : { stopped: "环境已停止", check: "网络检查" };
+  const says = () => chip.innerText().then((text) => text.replace(/\s+/g, " "));
+  Object.assign(state.status, { vm_running: false, ready: false, job: { id: "stop", kind: "stop", running: false }, safety: {} });
+  await read();
+  assert.equal(await says(), words.stopped);
+  await shot("stopped");
+  // The check is still reached from it.
+  await chip.click();
+  await menu.getByRole("button", { name: words.check, exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  state.status.job = { id: "start", kind: "start", running: true, message: "正在启动环境…", stage: "启动环境" };
+  await read();
+  assert.match(await says(), new RegExp("^" + words.check));
+});
+
 run("high contrast: the shield's and the dot's shapes tell it", { forced: true }, async ({ page, go, shot }) => {
   const looks = () => page.evaluate(() => {
     const canvas = getComputedStyle(document.body).backgroundColor, shield = document.querySelector(".status-network .environment-shield");
