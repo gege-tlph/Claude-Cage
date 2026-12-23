@@ -1178,8 +1178,8 @@ func (s *Server) runSafetyCheck() (returned error) {
 			return err
 		}
 		cfg.ExitPolicy = cfg.ExitPolicy.BindMissing(loc.exitLocation())
-		if result, message := s.checkExitLocation(cfg.ExitPolicy, loc.IP, loc); result != cage.CheckPassed {
-			return errors.New(message)
+		if err := exitVerdict(s.checkExitLocation(cfg.ExitPolicy, loc.IP, loc)); err != nil {
+			return err
 		}
 		if err := s.saveExitPolicyConfig(cfg); err != nil {
 			return err
