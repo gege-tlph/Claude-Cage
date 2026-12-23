@@ -583,8 +583,10 @@ export function AccountBrowserRows({ model, selected, showable = true, disabled 
   const { panes, pending, busy, openings } = model;
   const browsers = model.accountBrowsers || [];
   if (!browsers.length) return null;
+  // For the keyboard: the mouse has the row's actions in sight.
   const focusRowActions = (event) => {
     event.preventDefault();
+    if (event.button === 2) return;
     event.currentTarget.parentElement?.querySelector(".terminal-row-actions button:not(:disabled)")?.focus();
   };
   return <div className="account-desktop-list account-browser-list" role="group" aria-label={tr("账号浏览器")}>
@@ -637,8 +639,10 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
     setCreating(false);
     setAccountID("");
   }, [multiMode]);
+  // For the keyboard: the mouse has the row's actions in sight.
   const focusRowActions = (event) => {
     event.preventDefault();
+    if (event.button === 2) return;
     event.currentTarget.focus();
     event.currentTarget.parentElement?.querySelector(".terminal-row-actions button:not(:disabled)")?.focus();
   };

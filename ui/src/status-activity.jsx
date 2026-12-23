@@ -5,6 +5,7 @@ import { SafetyChecklistButton } from "./safety-message";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { announcement, statusMessage, unreadFailure } from "./status-message.mjs";
+import { useTypingBack } from "./typing-focus.js";
 import "./status-bar.css";
 
 // The failed job whose log has been opened, shared by every status bar (first
@@ -129,6 +130,7 @@ export function StatusActivity({ job, quiet = false, toast, toastCount = 0, runn
     return () => window.removeEventListener("cage-open-operation-log", show);
   }, []);
 
+  useTypingBack(open, anchor);
   const close = useCallback((returnFocus) => {
     setOpen(false);
     if (returnFocus) iconRef.current?.focus();

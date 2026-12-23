@@ -4,6 +4,7 @@ import { AudioOutput } from "./audio-output";
 import { useWindowVisibility } from "./window-visibility";
 import { AudioInput } from "./audio-input";
 import { useTranslation } from "./interface-language.mjs";
+import { useTypingBack } from "./typing-focus.js";
 
 function savedAudio() {
   try {
@@ -110,6 +111,9 @@ export function AudioControls({ audio }) {
   const controls = useRef(null);
   const keyboardOpened = useRef(false);
   const pressingSpeaker = useRef(false);
+  const typing = useTypingBack(open, controls);
+  // Escape and the arrow keys are the panel's while it is open.
+  useEffect(() => { if (open && typing.current) controls.current?.querySelector("button")?.focus({ preventScroll: true }); }, [open]);
   useEffect(() => {
     if (!open) return;
     const dismiss = event => {

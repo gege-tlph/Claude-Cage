@@ -12,13 +12,41 @@ const { browser, page, errors } = await createWorkbench({
 });
 try {
   const button = page.getByRole("button", { name: "收起侧栏" });
-  await button.hover();
   const hint = page.getByRole("tooltip");
+  // Passing over the icons of the sidebar asks for no name.
+  let names = 0;
+  await page.exposeFunction("hintShown", () => { names++; });
+  await page.evaluate(() => {
+    const node = document.querySelector(".icon-hint");
+    new MutationObserver(() => { if (!node.hidden) window.hintShown(); }).observe(node, { attributes: true, attributeFilter: ["hidden"] });
+  });
+  const icons = page.locator(".workspace-sidebar .icon-button:visible");
+  assert.ok(await icons.count() > 2);
+  for (let i = 0; i < await icons.count(); i++) {
+    const box = await icons.nth(i).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 3 });
+    await page.waitForTimeout(80);
+  }
+  await page.mouse.move(1200, 800);
+  await page.waitForTimeout(500);
+  assert.equal(names, 0, "passing over the icons showed their names");
+  // Resting on one does; the one beside it then says its own at once.
+  await button.hover();
+  await page.waitForTimeout(200);
+  assert.equal(await hint.isVisible(), false, "the name came before the pointer rested");
+  await hint.waitFor();
   assert.equal(await hint.textContent(), "收起侧栏");
   assert.equal(await button.getAttribute("title"), null);
+  await page.getByRole("button", { name: "添加项目", exact: true }).hover();
+  assert.equal(await hint.textContent(), "添加项目");
   await page.mouse.move(1200, 800);
+  assert.equal(await hint.isVisible(), false);
   assert.equal(await button.getAttribute("title"), "收起侧栏");
+  // A focus the page moves says nothing; one moved with the keyboard does.
   await button.focus();
+  assert.equal(await hint.isVisible(), false, "a focus set by the page showed a name");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
   assert.equal(await hint.textContent(), "收起侧栏");
   await page.keyboard.press("Escape");
   assert.equal(await hint.isVisible(), false);
@@ -62,17 +90,19 @@ try {
   assert.equal(await mainSidebar.evaluate(el => el.inert), true);
   const back = pluginSidebar.getByRole("button", { name: "返回", exact: true });
   await back.hover();
+  await hint.waitFor();
   assert.equal(await hint.textContent(), "返回（Esc）");
   await back.click();
   await pluginSidebar.waitFor({ state: "hidden" });
   await page.waitForFunction(element => document.activeElement === element, await plugins.elementHandle());
   assert.equal(await mainSidebar.evaluate((el, original) => el === original, mainSidebarElement), true);
   // The sidebar's own button lies under Back: the resting pointer did not ask for its name.
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(700);
   assert.equal(await hint.isVisible(), false, "Back must dismiss its hint when the sidebar closes");
   await page.mouse.move(1200, 800);
 
   await button.hover();
+  await hint.waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   assert.equal(await hint.isVisible(), false, "Window blur must dismiss the hint");
   await page.mouse.move(1200, 800);
@@ -93,7 +123,8 @@ try {
     dialog.showModal();
   });
   const dialogButton = page.getByRole("button", { name: "关闭测试" });
-  await dialogButton.focus();
+  await dialogButton.hover();
+  await hint.waitFor();
   assert.equal(await hint.textContent(), "关闭测试");
   assert.equal(await hint.evaluate(el => el.parentElement.tagName), "DIALOG");
   await dialogButton.evaluate(el => el.remove());
@@ -123,7 +154,8 @@ try {
 const mobile = await createWorkbench({ url: new URL("/mobile.html", process.env.CAGE_UI_URL || "http://127.0.0.1:5198").href, waitForReady: false, viewport: { width: 390, height: 844 } });
 try {
   const back = mobile.page.getByRole("link", { name: "返回工作台" });
-  await back.focus();
+  await back.waitFor();
+  for (let i = 0; i < 12 && !await back.evaluate(node => node === document.activeElement); i++) await mobile.page.keyboard.press("Tab");
   assert.equal(await mobile.page.getByRole("tooltip").textContent(), "返回工作台");
   assert.deepEqual(mobile.errors, []);
   console.log("Mobile entry: icon hint passed");
