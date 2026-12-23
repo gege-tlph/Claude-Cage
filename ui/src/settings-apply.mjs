@@ -9,6 +9,7 @@ import { followSaved } from "./settings-pending.mjs";
 // again shows 应用中 with the same changes (draftOf), and how it ends goes to
 // the page on screen, or without one to the workbench (useUnseenFailure).
 let applying = null;
+let latest = null; // the last one begun, ended or not
 let page = null;
 let unseen = null;
 const listeners = new Set();
@@ -46,8 +47,11 @@ export function showApply(ended) {
 //   { step: "settings", job, error }  the settings' job failed
 // apply is what the page shows meanwhile; its start() goes on with 保存并启动环境
 // after the page is gone. readJob reads the job the backend has now.
+// The failure an earlier apply left goes as this one begins: what stores
+// 计算资源 is no job, and only a later job would take it away otherwise.
 export async function runApply(apply, steps, readJob = async () => null) {
-  applying = apply;
+  applying = latest = apply;
+  setUnseen(null);
   let result;
   try { result = await steps(); }
   catch (error) { result = { error }; }
@@ -59,6 +63,7 @@ export async function runApply(apply, steps, readJob = async () => null) {
   // stopped has nothing to say.
   if (!result.error || result.error.jobEnded || result.error.canceled) return;
   const job = await readJob().catch(() => null);
+  if (latest !== apply) return;
   setUnseen({ ...failedStep(result.step, result.error), after: job?.id || "" });
 }
 
@@ -90,8 +95,8 @@ function failedStep(step, error) {
 }
 
 // useUnseenFailure is that failure, until a later job says something newer, as
-// a failed job's is. status is the last status read; it may still name the job
-// before the failure, which is no later one.
+// a failed job's is, or another apply begins. status is the last status read;
+// it may still name the job before the failure, which is no later one.
 export function useUnseenFailure(status) {
   const failed = useSyncExternalStore(subscribe, readUnseen, readUnseen);
   const job = status?.job?.id || "";

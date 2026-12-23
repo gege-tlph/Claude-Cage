@@ -56,6 +56,26 @@ test("with no page, a failed job speaks for itself, a stopped one says nothing, 
   assert.deepEqual(kept.failure.tools, ["restart"]);
 });
 
+test("the next apply takes away the failure an earlier one left", async () => {
+  const refused = () => runApply({}, async () => ({ step: "resources", error: new Error("磁盘空间不足") }));
+  await refused();
+  assert.equal(unseen().stage, "应用资源配置失败");
+  const steps = later();
+  const run = runApply({}, () => steps.promise);
+  assert.equal(unseen(), null, "gone as the next one begins");
+  steps.settle({ ok: true });
+  await run;
+  assert.equal(unseen(), null, "gone after it went in");
+  // A failure still asking which job came before it is no news once another
+  // apply has begun.
+  const job = later();
+  const late = runApply({}, async () => ({ step: "resources", error: new Error("磁盘空间不足") }), () => job.promise);
+  await runApply({}, async () => ({ ok: true }));
+  job.settle({ id: "j1" });
+  await late;
+  assert.equal(unseen(), null, "an older failure told late");
+});
+
 test("the draft shown during an apply keeps the user's changes over what the backend saved since", () => {
   const rule = (country) => ({ mode: "dynamic", scope: "country", country_code: country });
   const saved = { dns_url: "https://a/dns-query", timezone: "America/Los_Angeles", exit_policy: rule("US") };
