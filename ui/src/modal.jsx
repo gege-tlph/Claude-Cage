@@ -63,6 +63,10 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
     closeRef = useRef(onClose),
     offset = useRef({ x: 0, y: 0 });
   closeRef.current = onClose;
+  // A double click on what opened the dialog opens it once: its second click
+  // neither closes it nor presses a button that came under the pointer.
+  const opened = useRef(0);
+  const secondClick = (event) => event.detail > 1 && performance.now() - opened.current < 600;
   // Moves by the CSS translate property, apart from the opening animation's
   // transform.
   const place = (x, y) => {
@@ -116,6 +120,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
       const below = rect.bottom + 6;
       const top = below + box.height <= window.innerHeight - 8
         ? below : Math.max(8, rect.top - box.height - 6);
+      node.style.setProperty("--popover-from", top < rect.top ? "4px" : "-4px");
       node.style.left = `${left}px`;
       node.style.top = `${top}px`;
     };
@@ -133,6 +138,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
     };
   }, [anchor]);
   useEffect(() => {
+    opened.current = performance.now();
     const current = panel.current;
     // Before reading the focus: an open menu gives it back to its button.
     closeMenus("dialog", current);
@@ -195,7 +201,10 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
     <div
       className={`modal-scrim${anchor ? " anchored-modal-scrim" : ""}${scrimClassName ? " " + scrimClassName : ""}`}
       onMouseDown={(e) => {
-        if (scrimCloses && e.target === e.currentTarget) onClose?.();
+        if (scrimCloses && e.target === e.currentTarget && !secondClick(e)) onClose?.();
+      }}
+      onClickCapture={(e) => {
+        if (secondClick(e)) { e.preventDefault(); e.stopPropagation(); }
       }}
     >
       <section

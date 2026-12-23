@@ -4,6 +4,7 @@ import { onCloseCommand, onCloseMenus, useAnchoredPlacement } from "./menu-place
 import { StatusIcon } from "./status-icon";
 import { composingKey } from "./ime-key.mjs";
 import { isInert } from "./inert.mjs";
+import { useTypingBack } from "./typing-focus.js";
 import "./popup-menu.css";
 
 // A menu under the button that opened it, drawn like the project menu: right
@@ -17,6 +18,8 @@ export function PopupMenu({ anchor, label, onClose, className = "", role = "menu
   closeRef.current = onClose;
   // Placed again when its content changes size (a list appearing inside).
   useAnchoredPlacement(node, anchor, align);
+  // Before the effect below that takes the focus.
+  const typing = useTypingBack(true, node, anchor);
 
   useLayoutEffect(() => {
     const element = node.current;
@@ -46,6 +49,7 @@ export function PopupMenu({ anchor, label, onClose, className = "", role = "menu
       if (event.defaultPrevented || composingKey(event) || isInert(element)) return;
       if (event.key === "Tab" && element.contains(document.activeElement)) {
         // Focus goes back to the button first, so Tab continues from there.
+        typing.current = null;
         dismiss(true);
       } else if (element.contains(document.activeElement)) {
         moveFocus(element, event);

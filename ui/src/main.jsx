@@ -3899,6 +3899,8 @@ function App() {
               // Modal focuses this first field after recording the trigger
               // (pencil, menu item or F2 row) so closing can restore focus.
               disabled={rename.saving}
+              // The old name is replaced by typing a new one.
+              onFocus={(event) => event.currentTarget.select()}
               maxLength={100}
               value={rename.title}
               onChange={(event) =>

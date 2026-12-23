@@ -9,6 +9,7 @@ import { QuitPrompt, quitPromptOpen } from "./quit-prompt";
 import "./style.css";
 import "./controls.css";
 import { IconHints } from "./icon-hints.jsx";
+import { MouseHabits } from "./typing-focus.js";
 import { useTranslation } from "./interface-language.mjs";
 import { StartupSplash, StartupStage } from "./startup-splash.jsx";
 
@@ -30,6 +31,7 @@ window.cageNativeAction = (command) => {
 createRoot(document.getElementById("root")).render(
   <DiagnosticBoundary>
     <IconHints />
+    <MouseHabits />
     <StartupSplash />
     <QuitPrompt />
     <ClientRoot>
