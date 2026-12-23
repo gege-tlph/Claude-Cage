@@ -727,7 +727,21 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		job.setSetupProgress(&SetupProgress{Phase: "services", Label: "正在启动本机环境"})
 		defer job.setSetupProgress(nil)
 	}
-	s.setMessage("正在启动浏览器与共享文件…")
+	return s.bootEnvironment(rebuild)
+}
+
+// bootEnvironment boots the guest, unless it runs already, and connects its
+// browser. Each part names itself: a start that hangs shows which one it is.
+func (s *Server) bootEnvironment(rebuild bool) (err error) {
+	switch {
+	case !rebuild && s.vmRunning():
+		// Only its browser has to come back.
+		s.connectingBrowser()
+	case containerenv.Configured(s.profile):
+		s.setMessage("正在启动容器…")
+	default:
+		s.setMessage("正在启动虚拟机…")
+	}
 	s.markApplied()
 	s.displayRate.Store(0)
 	s.gpuDisplayOff.Store(false)
@@ -756,6 +770,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 			return err
 		}
 	}
+	s.connectingBrowser()
 	// The guest's outputs' service did not start at this boot (its parts
 	// could not be installed, or it failed): every display is VNC's.
 	s.gpuDisplayOff.Store(s.jobs.execution().gpuDisplayState() == "off")
@@ -774,6 +789,10 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	}
 	return browserNotReady(time.Since(waited))
 }
+
+// connectingBrowser names the last part of a start before the network check.
+func (s *Server) connectingBrowser() { s.setMessage("正在连接浏览器…") }
+
 func (s *Server) stopEnvironment() error {
 	return s.stopEnvironmentContext(s.operationContext())
 }
