@@ -106,9 +106,12 @@ internal static class InstallationRecovery
             // Another folder is no faster.
             if (problem.Code == TimedOut) break;
         }
-        // Room can be made; it helps in either folder.
-        return problems.Find(problem => problem.Outcome == "disk_full") ?? problems[0];
+        return Foremost(problems);
     }
+
+    // The one to tell of the failures in each folder: room can be made, and
+    // it helps in either.
+    internal static Settled Foremost(List<Settled> problems) => problems.Find(problem => problem.Outcome == "disk_full") ?? problems[0];
 
     private const int TimedOut = 1460; // ERROR_TIMEOUT
 
@@ -234,6 +237,14 @@ internal static class InstallationRecovery
         return null;
     }
 
+    // A repaired installation that the App could not open from, or whose start
+    // would come straight back here, is not repaired.
+    internal static Settled Openable(string target, Settled settled) =>
+        !settled.Repaired ? settled
+        : UpdateRecovery.Missing(target) is { } missing ? new Settled("damaged", missing)
+        : UpdateRecovery.Pending(target) ? new Settled("failed", UpdateRecovery.Record(target))
+        : settled;
+
     // Null when another program works on the installation.
     internal static async Task<int?> Repair(string target, RecoveryHost host, Func<Task>? shown = null)
     {
@@ -246,10 +257,7 @@ internal static class InstallationRecovery
             if (shown != null) await shown();
             while (true)
             {
-                var settled = held == null ? new Settled("installing") : await UpdateInstaller.SettleInterrupted(target);
-                // The App would not open, or come straight back here.
-                if (settled.Repaired && UpdateRecovery.Missing(target) is { } missing) settled = new Settled("damaged", missing);
-                else if (settled.Repaired && UpdateRecovery.Pending(target)) settled = new Settled("failed", UpdateRecovery.Record(target));
+                var settled = held == null ? new Settled("installing") : Openable(target, await UpdateInstaller.SettleInterrupted(target));
                 if (settled.Repaired)
                 {
                     // The installed version, as the App shows it at its start.

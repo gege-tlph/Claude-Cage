@@ -263,6 +263,14 @@ internal static class InstallationRecoveryTests
         }
         Check(Launcher(target) == "new" && UpdateRecovery.Pending(target), "the next start would not repair the installation");
 
+        // An installer that runs as administrator holds it out of reach.
+        {
+            var security = new System.Security.AccessControl.MutexSecurity();
+            security.AddAccessRule(new(System.Security.Principal.WindowsIdentity.GetCurrent().User!, System.Security.AccessControl.MutexRights.FullControl, System.Security.AccessControl.AccessControlType.Deny));
+            using var administrator = MutexAcl.Create(false, Lock, out _, security);
+            Check(await InstallationRecovery.Repair(target, Host(null, _ => opened++)) == null && opened == 1 && UpdateRecovery.Pending(target), "the repair went on beside an administrator's installer");
+        }
+
         // A second double click while one start repairs: it does not.
         using (new Mutex(false, Lock))
         {
@@ -271,6 +279,11 @@ internal static class InstallationRecoveryTests
         }
         Check(await InstallationRecovery.Repair(target, Host(null, _ => opened++)) == 0 && opened == 2, "the repair needs its window");
         CheckWhole(target, "old", "after a closed window");
+        // A record that stayed would lead the App it opens straight back here.
+        Check(InstallationRecovery.Openable(target, new Settled("previous")).Outcome == "previous" && InstallationRecovery.Openable(target, new Settled("in_use", "x")).Outcome == "in_use", "a repaired installation does not open");
+        File.WriteAllText(UpdateRecovery.Record(target), "{}");
+        Check(InstallationRecovery.Openable(target, new Settled("previous")) == new Settled("failed", UpdateRecovery.Record(target)), "the App opens with the record still there");
+        File.Delete(UpdateRecovery.Record(target));
 
         // Files are missing and the previous version is gone: only a new
         // installation helps, and nothing blocks it.
@@ -530,6 +543,7 @@ internal static class InstallationRecoveryTests
         foreach (var folder in UpdateWait.HelperFolders) Libraries(folder);
         foreach (var left in Copies()) File.Delete(left);
         File.Delete(OpenedFile);
+        Check(InstallationRecovery.Foremost([new("not_copied", "a", 5), new("disk_full", "b", 112)]).Path == "b" && InstallationRecovery.Foremost([new("not_copied", "a", 5), new("not_started", "b")]).Path == "a", "the wrong failure is told");
         // From an earlier double click whose copy ended with its window.
         File.WriteAllText(Path.Combine(AppUpdater.Root, "helper-" + Guid.NewGuid() + ".exe"), "ended");
         var expected = InstallationRecovery.Explain(new Settled("not_started"));
@@ -539,15 +553,18 @@ internal static class InstallationRecoveryTests
             {
                 Environment.SetEnvironmentVariable(CopyMode, mode);
                 var asked = 0; var opened = 0;
+                var clock = Stopwatch.StartNew();
+                var shown = TimeSpan.Zero;
                 var view = new View((reason, retry, releases) =>
                 {
+                    Check(mode != "hangs" || clock.Elapsed - shown > TimeSpan.FromSeconds(1), "nothing showed while the copy took its time");
                     Check((reason, retry, releases) == expected, $"a copy that {mode}: {reason}");
                     Check(retry && releases, $"a copy that {mode} leaves no way on");
                     Check(Copies().Length == 0 && UpdateWait.RunningHelper() == null, $"a copy that {mode} stayed: {string.Join(", ", Copies())}");
                     return ++asked < 3;
                 }, target);
-                var host = Host(null, _ => { }) with { Open = () => { opened++; return view.Opened(); }, CopyLimit = TimeSpan.FromSeconds(mode == "hangs" ? 2 : 30), Unnoticed = TimeSpan.FromSeconds(mode == "hangs" ? 0.5 : 20) };
-                Check(await InstallationRecovery.Begin(target, NewLauncher, host) == 1 && asked == 3 && opened == 1, $"a copy that {mode} was reported {asked} times in {opened} windows");
+                var host = Host(null, _ => { }) with { Open = () => { opened++; shown = clock.Elapsed; return view.Opened(); }, CopyLimit = TimeSpan.FromSeconds(mode == "hangs" ? 2 : 30), Unnoticed = TimeSpan.FromSeconds(mode == "hangs" ? 0.5 : 20) };
+                Check(await InstallationRecovery.Begin(target, NewLauncher, host).WaitAsync(TimeSpan.FromSeconds(50)) == 1 && asked == 3 && opened == 1, $"a copy that {mode} was reported {asked} times in {opened} windows");
                 Check(UpdateRecovery.Pending(target) && !File.Exists(OpenedFile), $"a copy that {mode} changed the installation");
             }
             // Whatever ended it is gone when the user tries again.
@@ -598,7 +615,7 @@ internal static class InstallationRecoveryTests
     // What a copy started by these tests finds in place of windows, the App
     // and the registry.
     public static RecoveryHost CopyHost() => new(() => null, () => true, folder => File.WriteAllText(OpenedFile, folder),
-        new Registration(null), @"Local\Cage-recovery-test-copy") { InUse = () => throw new InvalidOperationException("in use"), Message = (reason, _, _) => throw new InvalidOperationException(reason) };
+        new Registration(null), @"Local\Cage-recovery-test-copy-" + UpdateWait.InstanceKey()) { InUse = () => throw new InvalidOperationException("in use"), Message = (reason, _, _) => throw new InvalidOperationException(reason) };
 
     // The copy's own run, in this process, after a start that takes a while
     // to end: the installation is not touched before that.
