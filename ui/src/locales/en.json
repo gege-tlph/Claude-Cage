@@ -7678,6 +7678,8 @@
   "删除旧环境": "Delete old environments",
   "正在删除旧环境…": "Deleting old environments…",
   "原因是部分旧环境未能删除（{0}）": "because some old environments could not be deleted ({0})",
+  "原因是旧存储 {0} 的磁盘没有连接，或无法确认它属于这个环境，其余数据已经删除": "the disk with old storage {0} isn't connected, or it can't be confirmed to belong to this environment; everything else was deleted",
+  "连接磁盘，确认文件夹里没有需要的文件后手动删除": "Connect the disk, make sure nothing in the folder is needed, then delete it yourself",
   "关闭占用这些文件的程序，再重新打开 Cage lite": "Close the programs using these files, then reopen Cage lite",
   "系统账户验证操作无效": "Invalid system account verification action",
   "当前应用启动器需要更新，请重新安装完整的 Cage lite 应用": "This app launcher needs an update. Reinstall the full Cage lite app",
