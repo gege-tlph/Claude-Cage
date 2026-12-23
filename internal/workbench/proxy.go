@@ -530,7 +530,11 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	udpOpen := s.udpOpenLocked()
 	s.mu.Unlock()
-	jsonReply(w, map[string]any{"route": route, "route_hops": routeHops, "route_error": routeError, "sources": sources, "selected": p.Selected, "port": p.Port, "running": running, "active": active, "state": state, "state_label": label, "network_open": state == "ready", "core_available": coreErr == nil, "core_error": coreError, "version": version.Version, "revision": p.Revision, "bootstrap_dns": strings.Join(p.NodeResolvers(), "、"), "udp_blocked": !udpOpen, "ipv6_blocked": true, "local_relays": append([]int{}, p.LocalRelays...), "account_via": accountVia, "account_via_auto": accountViaAuto})
+	// restart_to_apply: a route applied now gives the environment another
+	// proxy address, so a running one restarts (applyProxy). The interface asks
+	// first; a route applied behind the same address, also after the last one
+	// went with its source, keeps it running.
+	jsonReply(w, map[string]any{"restart_to_apply": cfg.ProxyURL != p.Endpoint(), "route": route, "route_hops": routeHops, "route_error": routeError, "sources": sources, "selected": p.Selected, "port": p.Port, "running": running, "active": active, "state": state, "state_label": label, "network_open": state == "ready", "core_available": coreErr == nil, "core_error": coreError, "version": version.Version, "revision": p.Revision, "bootstrap_dns": strings.Join(p.NodeResolvers(), "、"), "udp_blocked": !udpOpen, "ipv6_blocked": true, "local_relays": append([]int{}, p.LocalRelays...), "account_via": accountVia, "account_via_auto": accountViaAuto})
 }
 func (s *Server) proxyMutation(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("action") == "import-local" && !s.requireLocalConfigAccess(w, r) {

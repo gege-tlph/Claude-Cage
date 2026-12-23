@@ -27,7 +27,7 @@ import { PopupMenu } from "./popup-menu";
 import { isLocalListener } from "./proxy-server.mjs";
 import { groupNodesByRegion, regionLabel } from "./proxy-region.mjs";
 import { measureNodes, noWorkingNode } from "./node-delays.mjs";
-import { exitRegion, nearestFirst, pickRelay } from "./relay-pick.mjs";
+import { changesRegion, exitRegion, nearestFirst, pickRelay } from "./relay-pick.mjs";
 import { ProxyYAMLInput } from "./proxy-yaml-input";
 import { LocalConfigImport, ProxyMigrationGuide } from "./local-config-import";
 import { FerryImport } from "./ferry-import.jsx";
@@ -42,7 +42,8 @@ import { usePrivacyMask } from "./privacy-mask.mjs";
 import { editableSourceNodes, isSourceFormDirty, nodeEditChanges, nodeEditOf } from "./proxy-source-form.mjs";
 import { FailureCard } from "./failure-card";
 import { failureOf } from "./failure-text.mjs";
-import { confirmRouteRemoved, autoInterface, enableClientHelloSplit, openSettingsSection, repairAfterRouteDropped, restartEnvironment, restoreFerry } from "./failure-flows.mjs";
+import { confirmRouteRemoved, autoInterface, enableClientHelloSplit, openSettingsSection, patient, repairAfterRouteDropped, restartEnvironment, restoreFerry, waitForJob } from "./failure-flows.mjs";
+import { stepFailure } from "./settings-apply.mjs";
 import { StatusIcon } from "./status-icon";
 import { Fold } from "./fold";
 import { useHeightMotion, useListMotion } from "./list-motion.mjs";
@@ -97,16 +98,26 @@ const emptyManual = {
   passphrase: "",
   hostKey: "",
 };
+
+// The route the backend has, as the editor's hops.
+const savedRouteOf = (proxy) => hopsFromProxy(proxy) || (proxy?.route?.length
+  ? proxy.route
+  : proxy?.selected
+    ? [proxy.selected]
+    : [""]);
+
 // In settings (onPending), the page commits through the settings submit bar
 // and draws the current exit with renderExit(nodeName) above the tabs; in
 // first run it keeps its own 应用代理 row.
 // availability: the workbench's state (action-availability.mjs), for the
 // latency tests (canTestLatency, as the status bar asks it).
+// applying: the route settings is applying (settings-apply.mjs), null without
+// one: a page opened meanwhile shows it as the one chosen.
 // The label of a failed delay test, from the server's fixed code.
 export const delayFailureLabel = (failure) =>
   ({ unloaded: "未加载", upstream: "连接失败", timeout: "连接超时" })[failure] || "不可用";
 
-export function ProxySettings({ status, availability = { job: status?.job, running: Boolean(status?.vm_running) }, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened }) {
+export function ProxySettings({ status, availability = { job: status?.job, running: Boolean(status?.vm_running) }, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, applying = null, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const masked = usePrivacyMask();
@@ -132,7 +143,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     [port, setPort] = useState("17896"),
     [rates, setRates] = useState({ up: 0, down: 0 });
   const [manual, setManual] = useState(emptyManual);
-  const [routeDraft, setRouteDraft] = useState(null);
+  const [routeDraft, setRouteDraft] = useState(applying);
   // The hop of a chain being chosen (proxy-route.mjs), -1 for none.
   const [activeHop, setActiveHop] = useState(-1);
   // pickCue counts the times a slot became the one being chosen: each time,
@@ -179,6 +190,8 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     loading = useRef(false),
     latest = useRef(null),
     appliedFailure = useRef(null),
+    // Why the last mutate returned false.
+    refusal = useRef(null),
     failedRefreshJob = useRef(""),
     measuring = useRef(false),
     portDirty = useRef(false);
@@ -279,14 +292,11 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     setPending(action);
     try {
       const job = await api(`/proxy/${action}`, input);
-      let current;
-      do {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        current = (await api("/status")).job;
-        if (current.id !== job.id)
-          throw new Error(tr("操作已被其他任务替代，请查看当前状态"));
-      } while (current.running);
-      portDirty.current = false;
+      const current = await waitForJob(patient(api), job.id, 500);
+      if (!current || current.canceled)
+        throw Object.assign(new Error(tr("操作已被其他任务替代，请查看当前状态")), { canceled: Boolean(current) });
+      // A port typed in 诊断 and not applied stays typed there.
+      if (input.port === Number(port)) portDirty.current = false;
       const updated = await reload();
       await onApplied();
       if (current.error) {
@@ -294,7 +304,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
           appliedFailure.current = { message: current.error };
         }
         failedRefreshJob.current = current.recovery === "proxy-route-removed" ? current.id : "";
-        throw Object.assign(new Error(current.error), { failure: current.failure });
+        throw Object.assign(new Error(current.error), { failure: current.failure, jobEnded: true });
       }
       if (alive.current) {
         setForm(null);
@@ -323,6 +333,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       }
       return true;
     } catch (e) {
+      refusal.current = e;
       if (alive.current) { setError(e.message); setFailure(failureOf(e)); }
       return false;
     } finally {
@@ -369,25 +380,45 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     return true;
   };
   const refreshSource = (input) => updateSource("refresh", input);
-  const applyRoute = async (nodeIDs) => {
+  // The port goes with a route only while none is applied: 诊断's own button
+  // changes it afterwards, and a port typed there and left is not applied by
+  // choosing a node.
+  const routePort = () => (selected && !needsMigration ? proxy.port : Number(port));
+  // Applying a route restarts the running environment when that gives it
+  // another proxy address (restart_to_apply; an older backend does not say),
+  // and when its time zone follows an exit in another country.
+  const routeRestarts = () => Boolean(status.vm_running) &&
+    (followsZone() || routePort() !== proxy.port || (proxy.restart_to_apply ?? (!proxy.active && !needsMigration)));
+  // applyRoute applies the route to its end, the restart its time zone waits
+  // for included, also after the page has gone. confirmed: settings has asked
+  // about the restart. How it ended, as settings-apply.mjs reads it.
+  const applyRoute = async (nodeIDs, { confirmed = false } = {}) => {
+    const follows = Boolean(status.vm_running) && followsZone();
     if (
-      (!proxy.active && !needsMigration || Number(port) !== proxy.port) &&
-      status.vm_running &&
+      !confirmed &&
+      routeRestarts() &&
       !(await onConfirm({
         title: "启用内置代理并重启环境？",
-        body: "首次启用或修改代理端口需要重启，当前终端会结束。后续只切换节点会保留终端进程，但网络连接会重新建立。",
+        body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
         confirm: "启用并重启",
       }))
     )
-      return;
+      return { canceled: true };
     routePhase.start();
-    const ok = await mutate("route", { ...routeBody(nodeIDs), port: Number(port) });
+    const ok = await mutate("route", { ...routeBody(nodeIDs), port: routePort() });
     routePhase.finish(ok);
-    if (ok) setActiveHop(-1);
-    if (ok && followsZone() && status.vm_running) {
-      try { await restartEnvironment(api); } catch (e) { if (alive.current) setError(e.message); return false; }
+    if (!ok) return { step: "route", error: refusal.current, shown: alive.current };
+    setActiveHop(-1);
+    if (follows) {
+      try { await restartEnvironment(patient(api)); }
+      catch (e) {
+        // Stopped meanwhile by the user: the next start reads the new zone.
+        if (e.canceled) return { canceled: true };
+        if (alive.current) { setError(e.message); setFailure(stepFailure("restart", e)); }
+        return { step: "restart", error: e, shown: alive.current };
+      }
     }
-    return ok;
+    return { ok: true };
   };
   const measure = async (ids) => {
     if (measuring.current) return;
@@ -530,11 +561,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   const saveNode = () => {
     if (nodeChange.changed && nodeChange.valid) mutate("edit-node", nodeChange.input);
   };
-  const savedRoute = hopsFromProxy(proxy) || (proxy?.route?.length
-    ? proxy.route
-    : proxy?.selected
-      ? [proxy.selected]
-      : [""]);
+  const savedRoute = savedRouteOf(proxy);
   const route = routeDraft ?? savedRoute;
   const routeChanged = routeKey(route) !== routeKey(savedRoute);
   const manualSSH = manual.type === "ssh";
@@ -566,15 +593,28 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   }, [tab, proxy, search, source]);
   // A new exit in another country with 跟随出口时区: the zone follows after a
   // restart, so the button reads 应用并重启 and the bar says so.
+  const exitCountry = status.location?.country_code;
   const followsZone = () => {
     if (!autoTimezone || !proxy) return false;
     const nodes = proxy.sources.flatMap((s) => s.nodes);
-    const before = nodes.find((n) => n.id === savedRoute.at(-1)), after = nodes.find((n) => n.id === route.at(-1));
-    return Boolean(after && exitRegion(after) && exitRegion(after) !== exitRegion(before));
+    return changesRegion(nodes.find((n) => n.id === savedRoute.at(-1)), nodes.find((n) => n.id === route.at(-1)), exitCountry);
   };
-  // The settings submit bar commits the node or chain (settings.jsx).
+  // The settings submit bar commits the node or chain (settings.jsx), and asks
+  // about a restart with whatever else it applies.
   const applyRef = useRef(null);
-  applyRef.current = () => applyRoute(route);
+  applyRef.current = () => applyRoute(route, { confirmed: true });
+  // Opened while its route was applied from a page closed since, this one
+  // reads what came of it: the route now saved is no draft, a refused one
+  // stays chosen.
+  const wasApplying = useRef(Boolean(applying));
+  useEffect(() => {
+    if (applying) { wasApplying.current = true; return; }
+    if (!wasApplying.current) return;
+    wasApplying.current = false;
+    reload().then((value) => {
+      if (alive.current) setRouteDraft((draft) => draft && routeKey(draft) === routeKey(savedRouteOf(value)) ? null : draft);
+    }, () => { /* The next read shows it. */ });
+  }, [applying]);
   useEffect(() => {
     if (!onPending) return;
     if (!proxy || !routeChanged) { onPending(null); return; }
@@ -585,9 +625,8 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       + (follows ? " · " + tr("时区跟随新出口") : "");
     const listed = proxy.sources.flatMap((s) => s.nodes.map((n) => ({ ...n, sourceID: s.id })));
     const ready = route.every((id, index) => isGroup(id) ? index < route.length - 1 && groupValid(id, route, listed) : nodes.some((n) => n.id === id && !n.blocked_reason)) && new Set(route).size === route.length;
-    const enabling = status.vm_running && (!proxy.active || Number(port) !== proxy.port);
-    onPending({ summary, ready, restart: Boolean(status.vm_running && follows) || enabling, apply: () => applyRef.current(), undo: () => editRoute({ route: savedRoute, active: -1 }) });
-  }, [onPending, proxy, routeChanged, routeKey(route), autoTimezone, status.vm_running, port]);
+    onPending({ summary, ready, route, restart: routeRestarts(), apply: () => applyRef.current(), undo: () => editRoute({ route: savedRoute, active: -1 }) });
+  }, [onPending, proxy, routeChanged, routeKey(route), autoTimezone, status.vm_running, exitCountry, port]);
   useEffect(() => () => onPending?.(null), [onPending]);
   // The tab to open: 节点 with nodes, else 外部导入 (local) or 订阅. In the
   // first-run wizard after a 从 Ferry 配置 that stopped part way (its relay

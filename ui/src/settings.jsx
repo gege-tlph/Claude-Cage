@@ -31,7 +31,8 @@ import { SafetyMessage } from "./safety-message";
 import { FailureCard } from "./failure-card";
 import { DNSField, DNSPreset, SettingsDNSCheck } from "./dns-preset";
 import { failureOf } from "./failure-text.mjs";
-import { autoInterface, reapplyNode, recheckNetwork, restoreFerry, settleJob, waitForJob } from "./failure-flows.mjs";
+import { autoInterface, patient, reapplyNode, recheckNetwork, restartEnvironment, restoreFerry, waitForJob } from "./failure-flows.mjs";
+import { applyInProgress, runApply, showApply, stepFailure } from "./settings-apply.mjs";
 import { OutboundInterfaceRow } from "./outbound-interface";
 import { SettingsSubmitBar } from "./settings-submit-bar";
 import { RouteText } from "./route-text";
@@ -73,10 +74,6 @@ const sectionGroups = [
     ["about", "关于", Info],
   ],
 ];
-// The settings job this page started and the draft it sent. The page closes
-// while the job runs (← leaves at once): opened again before it ends, the
-// page shows that draft and 应用中 again and waits for the same job.
-let savingJob = null;
 
 const RESTART_CONFIRM = {
   title: "应用设置并重启环境？",
@@ -117,8 +114,11 @@ export function SettingsPanel({
   // opened it, so coming back to the section later does not open it again.
   const [ferrySignIn, setFerrySignIn] = useState(() => (String(initialSection) === "network:ferry" ? 1 : 0));
   useEffect(() => { if (status?.storage_recovery?.required) setEnvTab("restore"); }, [status?.storage_recovery?.required]);
-  const [resumed] = useState(() => (status?.job?.running && savingJob && status.job.id === savingJob.id ? savingJob : null));
-  const [draft, setDraft] = useState(() => (resumed ? { ...resumed.draft } : { ...current })),
+  // What this page, or one closed since, is applying (settings-apply.mjs): ←
+  // and the other sections leave at once meanwhile, and the page opened again
+  // shows the draft it sent and 应用中 until it ends.
+  const [applying, setApplying] = useState(applyInProgress);
+  const [draft, setDraft] = useState(() => ({ ...(applying?.draft ?? current) })),
     [section, setSection] = useState(String(initialSection).split(":")[0]),
     [probe, setProbe] = useState(null),
     [probing, setProbing] = useState(false),
@@ -126,11 +126,11 @@ export function SettingsPanel({
     [error, setError] = useState(""),
     [failure, setFailure] = useState(null),
     [staticDraftOffer, setStaticDraftOffer] = useState(false),
-    [jobId, setJobId] = useState(() => resumed?.id || ""),
+    // 恢复并重启's job.
+    [jobId, setJobId] = useState(""),
     // A failed save put the draft back to the saved settings: what it tried,
     // for 恢复刚才的修改, and the names 已改回 lists.
-    [reverted, setReverted] = useState(null),
-    [submitting, setSubmitting] = useState(false);
+    [reverted, setReverted] = useState(null);
   // The saved settings reload after every job (main.jsx refreshSettings);
   // what the backend changed by itself follows into the draft.
   const saved = useRef(current);
@@ -144,7 +144,7 @@ export function SettingsPanel({
   // Compute resources changed on 环境与恢复 › 资源 and not yet saved (ResourceSettings).
   const [resourcePending, setResourcePending] = useState(null);
   const savePhase = usePhase();
-  useEffect(() => { if (resumed) savePhase.start(); }, []);
+  useEffect(() => { if (applying) savePhase.start(); }, []);
   // After a revert the failure and 已改回 come into view: the field that
   // went back may be far above them.
   const failureView = useRef(null);
@@ -200,7 +200,7 @@ export function SettingsPanel({
   ].some((k) => settingChanged(k, draft, current));
   // Any job, the storage recovery and a backend out of reach hold what this
   // page sends (canChangeSettings), and so does its own probe or save.
-  const busy = !canChangeSettings(availability) || probing || submitting || Boolean(jobId);
+  const busy = !canChangeSettings(availability) || probing || Boolean(applying) || Boolean(jobId);
   const offline = !reachable(availability);
   // Project folders of the other guest systems are always read directly.
   const update = (key, value) => {
@@ -227,19 +227,19 @@ export function SettingsPanel({
   };
   // ‹ leaves for the page settings was opened from.
   const close = async () => {
-    if (submitting) return;
     if (status.job?.running && jobId) {
       onClose();
       return;
     }
     // Changes waiting in the submit bar: ← stays and the bar flashes; it
-    // leaves after 放弃修改 or the apply; no dialog.
-    if (changed || proxyPending || resourcePending) {
+    // leaves after 放弃修改 or the apply; no dialog. Being applied, they no
+    // longer need this page.
+    if (!applying && (changed || proxyPending || resourcePending)) {
       setAttention((n) => n + 1);
       return;
     }
     if (
-      (!accountDirty && !proxyDirty) ||
+      (!accountDirty && (applying || !proxyDirty)) ||
       (await onConfirm({
         title: "放弃尚未保存的修改？",
         body: "设置项修改将被丢弃，并还原为修改前的设置项。",
@@ -257,11 +257,9 @@ export function SettingsPanel({
     if (carryOn === "start" && startWay === "start" && onCarryOn && !(await api("/status")).vm_running) await onCarryOn();
     onClose();
   };
-  // jobEnded: the page's own job (a save, 恢复并重启) has ended.
-  const jobEnded = (job) => {
+  // jobEnded: a save's job, or 恢复并重启's, has ended. tried is what it sent.
+  const jobEnded = (job, tried = draft) => {
     setJobId("");
-    const tried = savingJob?.id === job.id ? savingJob.draft : draft;
-    if (savingJob?.id === job.id) savingJob = null;
     if (job.error || job.canceled) {
       savePhase.finish(false);
       if (job.settings_saved) onSaved();
@@ -355,47 +353,69 @@ export function SettingsPanel({
     throw new Error(name);
   };
   const exitProbe = useAction(check), zoneProbe = useAction(check), languageProbe = useAction(check);
-  // edits: the draft to save, when applyAll rebased it on what a node's apply
-  // saved meanwhile; else the draft as shown.
-  const save = async ({ saveStaticDraft = false, confirmed = false, edits = draft } = {}) => {
-    if (busy) return;
-    if (saveStaticDraft) {
-      if (
-        !(await onConfirm({
-          title: "离线保存待验证的静态 IP 草稿？",
-          body: "仅保存静态 IP 基准，不会放行外网。待代理恢复并通过实时出口、国家与隔离检查后才允许联网。",
-          confirm: "保存待验证草稿",
-        }))
-      )
-        return;
-    } else if (
-      !confirmed &&
-      environmentChanged &&
-      status.vm_running &&
-      !(await onConfirm(RESTART_CONFIRM))
-    )
+  // applyEnded: how the apply ended, begun here or on a page closed since.
+  const applyEnded = (apply, { ok, canceled, job, step, error, shown }) => {
+    setApplying(null);
+    if (job) return jobEnded(job, apply.draft);
+    if (ok) {
+      setStaticDraftOffer(false);
+      onSaved();
+      // 完成 shows on the button; the page stays, unless a failed flow
+      // sent the user here (carryOn), which goes on and closes it.
+      const leave = () => { if (carryOn) void carryOnAfter(); else void apply.start?.(); };
+      if (!savePhase.finish(true, leave)) leave();
       return;
+    }
+    if (canceled) return savePhase.reset();
+    savePhase.finish(false);
+    if (step === "settings") revert(apply.draft);
+    if (shown || !error) return;
+    setError(error.message);
+    setFailure(step === "restart" ? stepFailure(step, error) : failureOf(error));
+  };
+  const applyEndedRef = useRef(applyEnded);
+  applyEndedRef.current = applyEnded;
+  useEffect(() => showApply((...ended) => applyEndedRef.current(...ended)), []);
+  // run applies what the submit bar shows, step by step, without this page
+  // once it is left.
+  const run = (steps) => {
     setError("");
+    setFailure(null);
     setStaticDraftOffer(false);
-    setSubmitting(true);
     savePhase.start();
+    const apply = {
+      draft, route: proxyPending?.route ?? null, summary: submitSummary, label: submitLabel, busyLabel: submitBusy,
+      start: carrying ? async () => { if (!(await patient(api)("/status")).vm_running) await onCarryOn?.(); } : null,
+    };
+    setApplying(apply);
+    return runApply(apply, () => steps(apply), async () => (await api("/status")).job);
+  };
+  // sendSettings saves apply's draft and waits for the job.
+  const sendSettings = async (apply, options) => {
     try {
-      const payload = { ...edits };
+      const payload = { ...apply.draft, ...options };
       delete payload.browser_home_url;
       delete payload.auto_dismiss_host_terminals;
-      if (saveStaticDraft) payload.save_static_draft = true;
-      const result = await api("/settings", payload);
-      savingJob = { id: result.id, draft: edits };
-      setJobId(result.id);
-      return result.id;
-    } catch (e) {
-      savePhase.finish(false);
-      setError(e.message);
-      setFailure(failureOf(e));
-      revert(edits);
-    } finally {
-      setSubmitting(false);
+      const { id } = await api("/settings", payload);
+      const job = await waitForJob(patient(api), id);
+      if (!job) throw new Error(tr("操作已被其他任务替代，请查看当前状态"));
+      if (job.error || job.canceled) return { step: "settings", job, error: Object.assign(new Error(job.error || job.message), { jobEnded: true }) };
+      return { ok: true };
+    } catch (error) {
+      return { step: "settings", error };
     }
+  };
+  const saveStaticDraft = async () => {
+    if (
+      busy ||
+      !(await onConfirm({
+        title: "离线保存待验证的静态 IP 草稿？",
+        body: "仅保存静态 IP 基准，不会放行外网。待代理恢复并通过实时出口、国家与隔离检查后才允许联网。",
+        confirm: "保存待验证草稿",
+      }))
+    )
+      return;
+    await run((apply) => sendSettings(apply, { save_static_draft: true }));
   };
   // The submit bar (settings-submit-bar.jsx): what is pending, and a button
   // named for what it does with the environment as it is.
@@ -414,76 +434,43 @@ export function SettingsPanel({
   const submitLabel = carrying ? tr("保存并启动环境") : restartNeeded || deferrable ? tr("应用并重启") : running ? tr("应用") : tr("保存");
   const submitBusy = carrying ? tr("启动中") : restartNeeded || deferrable ? tr("应用中") : tr("保存中");
   const submitSummary = pendingSummary(draft, current, proxyPending, tr, resourcePending?.names ?? []);
-  // Asked once, before anything is saved: a refusal leaves everything as it
-  // was.
-  const confirmRestart = () => onConfirm(RESTART_CONFIRM);
   // Resources first (stored, no restart), then the node or chain (it may
   // restart the environment), then the settings; a failed start then
-  // carries on (carryOnAfter). later: 下次启动生效.
+  // carries on (carryOnAfter). later: 下次启动生效. Whatever restarts the
+  // environment is asked once, before anything is sent: a refusal leaves
+  // everything as it was, the button included.
   const applyAll = async ({ later = false } = {}) => {
     if (busy) return;
     const restartAfter = deferrable && !later;
-    const confirmed = (environmentChanged && running) || restartAfter;
-    if (confirmed && !(await confirmRestart())) return;
-    const alone = !changed && !proxyPending;
-    let edits = draft;
-    if (resourcePending) {
-      if (alone) savePhase.start();
-      if (!(await resourcePending.save())) {
-        if (alone) savePhase.finish(false);
-        return;
+    if ((restartNeeded || restartAfter) && !(await onConfirm(RESTART_CONFIRM))) return;
+    await run(async (apply) => {
+      if (resourcePending) {
+        const stored = await resourcePending.save();
+        if (!stored.ok) return stored;
       }
-      if (alone && !restartAfter) {
-        // Opened from a failed start (「保存并启动环境」): start once saved.
-        const leave = () => { if (carryOn) void carryOnAfter(); };
-        if (!savePhase.finish(true, leave)) leave();
-        return;
-      }
-    }
-    if (proxyPending) {
-      if (!changed) savePhase.start();
-      const ok = await proxyPending.apply();
-      if (!ok) {
-        if (!changed) savePhase.finish(false);
-        return;
-      }
-      if (!changed && !restartAfter) {
-        const leave = () => { if (carryOn) void carryOnAfter(); };
-        if (!savePhase.finish(true, leave)) leave();
-        return;
-      }
-      // An exit in another time zone restarted the environment; the
-      // settings wait for that start to end.
-      await settleJob(api);
-      // The apply saved the new node's IP rules (they belong to the node), and
-      // this click's draft still holds the old node's: saving it would bind
-      // the old node's IPv4 to the new node (cage-ec 12-13). The settings are
-      // saved on top of what is saved now: the new node's exit_policy, and
-      // what the user did not edit as the backend left it.
-      if (changed) {
-        const saved = await api("/settings").catch(() => null);
-        if (saved) edits = { ...followSaved(draft, current, saved), exit_policy: saved.exit_policy };
-      }
-    }
-    const job = changed ? await save({ confirmed, edits }) : "";
-    if (restartAfter) {
-      if (changed && !job) return; // the save failed and says so
-      try {
-        if (job) {
-          // The restart replaces the settings job, so the page ends it here
-          // rather than waiting to see it in the status.
-          const ended = await waitForJob(api, job);
-          if (ended?.error || ended?.canceled) return; // its failure shows (job effect)
-          setJobId("");
-          onSaved();
+      if (proxyPending) {
+        const applied = await proxyPending.apply();
+        if (!applied.ok) return applied;
+        // The apply saved the new node's IP rules (they belong to the node), and
+        // this click's draft still holds the old node's: saving it would bind
+        // the old node's IPv4 to the new node (cage-ec 12-13). The settings are
+        // saved on top of what is saved now: the new node's exit_policy, and
+        // what the user did not edit as the backend left it.
+        if (changed) {
+          const saved = await api("/settings").catch(() => null);
+          if (saved) apply.draft = { ...followSaved(draft, current, saved), exit_policy: saved.exit_policy };
         }
-        await api("/environment/restart", {});
-        savePhase.finish(true);
-      } catch (e) {
-        savePhase.finish(false);
-        setError(e.message);
       }
-    }
+      if (changed) {
+        const saved = await sendSettings(apply);
+        if (!saved.ok) return saved;
+      }
+      if (restartAfter) {
+        try { await restartEnvironment(patient(api)); }
+        catch (error) { return error.canceled ? { canceled: true } : { step: "restart", error }; }
+      }
+      return { ok: true };
+    });
   };
   const undoAll = () => {
     setDraft({ ...current });
@@ -509,7 +496,7 @@ export function SettingsPanel({
     const [id, tab] = String(target).split(":");
     if (tab && id === "project") setEnvTab(tab);
     if (id !== section && accountDirty && !(await onConfirm({ title: "放弃尚未保存的修改？", body: "设置项修改将被丢弃，并还原为修改前的设置项。", confirm: "放弃修改" }))) return;
-    if (id !== section && proxyDirty && !(await onConfirm({ title: "放弃尚未应用的代理修改？", body: "设置项修改将被丢弃，并还原为修改前的设置项。", confirm: "放弃修改" }))) return;
+    if (id !== section && proxyDirty && !applying && !(await onConfirm({ title: "放弃尚未应用的代理修改？", body: "设置项修改将被丢弃，并还原为修改前的设置项。", confirm: "放弃修改" }))) return;
     // Only once the section is changing: a canceled one opens nothing later.
     if (id === "network" && tab === "ferry") setFerrySignIn((n) => n + 1);
     setSection(id);
@@ -627,6 +614,7 @@ export function SettingsPanel({
                   onTool={settingsTool}
                   onDirty={setProxyDirty}
                   onPending={setProxyPending}
+                  applying={applying?.route ?? null}
                   autoTimezone={Boolean(current.auto_timezone)}
                   renderExit={(nodeName) => (
                     <div className="settings-card settings-exit-card">
@@ -1234,7 +1222,7 @@ export function SettingsPanel({
                   <button
                     className="text-button"
                     disabled={busy}
-                    onClick={() => save({ saveStaticDraft: true })}
+                    onClick={saveStaticDraft}
                   >
                     {tr("离线保存待验证的静态 IP 草稿")}
                   </button>
@@ -1244,10 +1232,10 @@ export function SettingsPanel({
           </div>
         </div>
         <SettingsSubmitBar
-          open={Boolean(changed || proxyPending || resourcePending)}
-          summary={submitSummary}
-          label={submitLabel}
-          busyLabel={submitBusy}
+          open={Boolean(applying || changed || proxyPending || resourcePending)}
+          summary={applying?.summary ?? submitSummary}
+          label={applying?.label ?? submitLabel}
+          busyLabel={applying?.busyLabel ?? submitBusy}
           phase={savePhase.phase}
           disabled={busy || Boolean(proxyPending && !proxyPending.ready) || resourcePending?.ready === false}
           disabledReason={busy ? tr("另一个操作仍在进行") : proxyPending && !proxyPending.ready ? tr("链式代理还有待选择的节点") : resourcePending?.ready === false ? tr("计算资源超出可调范围") : ""}

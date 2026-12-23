@@ -12,6 +12,14 @@ export function exitRegion(exit) {
   return exit?.region || regionOf(exit?.name);
 }
 
+// changesRegion tells whether the exit after is in another region than the one
+// in use: before by its name, else country, where its address was seen
+// (status.location). An exit whose own name shows none changes nothing.
+export function changesRegion(before, after, country = "") {
+  const region = exitRegion(after);
+  return Boolean(region) && region !== (exitRegion(before) || country);
+}
+
 // Where a region's nodes usually are (latitude, longitude of the city most
 // airports and panels put them in), for "the nearest region" when none of a
 // relay subscription's nodes is in the exit's own.

@@ -71,11 +71,14 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
       setDraft((current) => !current || (current.automatic && data.automatic) || untouched(current) ? { ...allocationFrom(data), preallocate: current?.preallocate } : current);
     }
   }, [data]);
-  // save stores the allocation without a restart; true when stored. A value
-  // out of range is not sent: the submit bar waits (ready below) and the
-  // field says so (aria-invalid), its help text naming the range.
+  // save stores the allocation without a restart, and answers as a step of
+  // the apply (settings-apply.mjs). A value out of range is not sent: the
+  // submit bar waits (ready below) and the field says so (aria-invalid), its
+  // help text naming the range.
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const save = async () => {
-    if (outOfRange.length) return false;
+    if (outOfRange.length) return { canceled: true };
     setStarting(true);
     try {
       await api("/environment/resources", { allocation: draft });
@@ -83,8 +86,8 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
       setData(next);
       setDraft(allocationFrom(next));
       setError("");
-      return true;
-    } catch (e) { setError(e.message); return false; }
+      return { ok: true };
+    } catch (e) { setError(e.message); return { step: "resources", error: e, shown: alive.current }; }
     finally { setStarting(false); }
   };
   useEffect(() => {
