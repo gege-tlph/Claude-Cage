@@ -9,17 +9,21 @@ const midnight = (date, days = 0) => new Date(date.getFullYear(), date.getMonth(
 // The host's clock can run a little ahead of this page's (a remote client).
 const CLOCK_AHEAD = 5 * 60 * 1000;
 
-// pausedTime is when the user paused, on this computer's clock and in the
-// format the status bar's clock has (environment-clock.jsx): 「15:20」 today,
-// 「昨天 15:20」, 「12月21日 15:20」 before that. "" for a time that is
+// clockTime is a moment's hours and minutes, in the format of the status bar's
+// clock (environment-clock.jsx).
+export const clockTime = (date, clock12Hour = false) =>
+  new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: clock12Hour ? "h12" : "h23" })
+    .formatToParts(date).map(({ type, value }) => type === "dayPeriod" ? value.toUpperCase() : value).join("");
+
+// pausedTime is when the user paused, on this computer's clock: 「15:20」
+// today, 「昨天 15:20」, 「12月21日 15:20」 before that. "" for a time that is
 // missing, unreadable or still to come.
 export function pausedTime(pausedAt, { now = Date.now(), language = "zh-CN", clock12Hour = false, tr }) {
   const at = Date.parse(pausedAt || "");
   // Go writes a time never set as the year 1.
   if (!(at > 0) || at > now + CLOCK_AHEAD) return "";
   const date = new Date(at);
-  const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: clock12Hour ? "h12" : "h23" })
-    .formatToParts(date).map(({ type, value }) => type === "dayPeriod" ? value.toUpperCase() : value).join("");
+  const time = clockTime(date, clock12Hour);
   // Days of the calendar: one can have 23 or 25 hours.
   const days = Math.round((midnight(new Date(now)) - midnight(date)) / 86400000);
   if (days <= 0) return time;

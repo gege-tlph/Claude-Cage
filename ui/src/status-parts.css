@@ -35,6 +35,12 @@
    under the name where one line does not hold both (English, a date). */
 .popup-menu-item.status-resume > span { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 8px; }
 .status-resume small { color: var(--muted); font-size: 0.7857rem; font-variant-numeric: tabular-nums; }
+/* Why the network closed, and when it is checked again. */
+.status-outage { display: flex; gap: 8px; padding: 6px 10px 4px; font-size: 0.9286rem; line-height: 1.45; }
+.status-outage > svg { flex: none; margin-top: 2px; }
+.status-outage > span { min-width: 0; overflow-wrap: anywhere; }
+.status-outage strong { display: block; font-weight: 560; color: var(--strong); }
+.status-outage small { display: block; margin-top: 1px; color: var(--muted); font-size: 0.8571rem; font-variant-numeric: tabular-nums; }
 .status-network-menu .popup-menu-group { grid-template-columns: max-content minmax(0, 1fr); }
 .status-network-menu .popup-menu-group > * { grid-column: 1 / -1; }
 .status-network-menu .status-menu-row { display: grid; grid-template-columns: subgrid; column-gap: 12px; align-items: center; }

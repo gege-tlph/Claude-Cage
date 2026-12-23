@@ -155,6 +155,13 @@ code, pre, kbd, samp {
 .safety-summary.warning > svg {
   color: var(--warning);
 }
+.safety-summary.outage {
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--line));
+  background: color-mix(in srgb, var(--danger) 5%, var(--chrome));
+}
+.safety-summary.outage > svg {
+  color: var(--danger);
+}
 .safety-summary .safety-next > span {
   color: var(--muted);
 }
@@ -2705,6 +2712,10 @@ svg {
   background: var(--warning);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
 }
+.status-dot.outage {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent);
+}
 .status-dot.checking {
   background: var(--warning);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
@@ -3560,6 +3571,16 @@ svg {
 }
 .environment-shield.warning {
   color: var(--warning);
+}
+.environment-shield.outage {
+  color: var(--danger);
+}
+/* With the system's own colours the shapes tell the shields apart, and a
+   filled dot the outage from the hollow ones. */
+@media (forced-colors: active) {
+  .environment-shield, .environment-shield.healthy, .environment-shield.warning, .environment-shield.outage { color: CanvasText; }
+  .status-dot { box-sizing: border-box; border: 1px solid CanvasText; }
+  .status-dot.outage { background: CanvasText; }
 }
 .environment-summary {
   display: flex;

@@ -78,8 +78,9 @@ function LogIcon() {
 // icon opens or closes the log; the icon shows a red dot after a failure
 // until then.
 // hideMessage keeps only the icon (first run, while the install card shows
-// the progress).
-export function StatusActivity({ job, toast, toastCount = 0, running, ready, remote, hideMessage = false, exportAlways = false }) {
+// the progress). quiet: something else on screen says the job, which is then
+// neither the message nor an unread failure; it is still spoken and in the log.
+export function StatusActivity({ job, quiet = false, toast, toastCount = 0, running, ready, remote, hideMessage = false, exportAlways = false }) {
   const tr = useTranslation();
   const anchor = useRef(null), iconRef = useRef(null), textRef = useRef(null);
   const [open, setOpen] = useState(false);
@@ -88,9 +89,9 @@ export function StatusActivity({ job, toast, toastCount = 0, running, ready, rem
   const seen = useSyncExternalStore(subscribeSeen, readSeen);
   useStatusBarHeight(anchor);
 
-  const message = statusMessage({ job, running, ready, remote });
+  const message = statusMessage({ job: quiet ? null : job, running, ready, remote });
   const text = message.text ? localizeBackendMessage(message.text, tr) + (message.count ? " " + message.count : "") : "";
-  const dot = !open && unreadFailure(job, seen);
+  const dot = !open && !quiet && unreadFailure(job, seen);
 
   // Opening the log, or having it open when the job fails, reads the failure.
   useEffect(() => {
