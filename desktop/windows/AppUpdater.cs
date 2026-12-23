@@ -95,7 +95,7 @@ internal sealed class AppUpdater : IDisposable
             if (!Directory.Exists(Root)) return;
             UpdatePolicy.PlainPath(Root);
             // RemoveFinishedHelpers leaves only a helper that still runs.
-            if (Directory.EnumerateFiles(Root, "helper-*.exe").Any() || File.Exists(target + ".cage-installation.json") || UpdateInstaller.InstallationInProgress()) return;
+            if (Directory.EnumerateFiles(Root, "helper-*.exe").Any() || UpdateRecovery.Pending(target) || UpdateInstaller.InstallationInProgress()) return;
             foreach (var backup in Directory.GetDirectories(Root, "previous-*"))
             {
                 if (!Guid.TryParseExact(Path.GetFileName(backup)["previous-".Length..], "D", out _) || (File.GetAttributes(backup) & FileAttributes.ReparsePoint) != 0) continue;

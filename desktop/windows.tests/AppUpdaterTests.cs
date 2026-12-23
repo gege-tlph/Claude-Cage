@@ -273,7 +273,8 @@ internal static class AppUpdaterTests
             var week = DateTime.UtcNow.AddDays(7);
             foreach (var (blocker, now, kept) in new (string?, DateTime, bool)[] {
                 (null, week.AddMinutes(-10), true), (null, DateTime.UtcNow.AddDays(-30), true),
-                (target + ".cage-installation.json", week.AddMinutes(10), true), (Path.Combine(AppUpdater.Root, "helper-" + Guid.NewGuid() + ".exe"), week.AddMinutes(10), true),
+                (target + ".cage-installation.json", week.AddMinutes(10), true), (target + ".cage-installation.json.prepared", week.AddMinutes(10), true),
+                (Path.Combine(AppUpdater.Root, "helper-" + Guid.NewGuid() + ".exe"), week.AddMinutes(10), true),
                 (null, week.AddMinutes(10), false),
             })
             {
