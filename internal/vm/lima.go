@@ -956,6 +956,7 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 				// processor; the console shows it with either.
 				found := endOfStart(inst.Dir, console, started)
 				found.kernel = found.kernel || end.kernel
+				found.guest = guestVerdict(err, inst.Dir, console, started, found)
 				end = found
 				if end.blobCrash {
 					takeBlobCrash(inst.Dir)
@@ -978,11 +979,14 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		started, end, err := boot(inst, display)
 		// The modes given up because the firmware did not run with them.
 		var firmwareModes []string
-		failed := func(err error, inst *limatype.Instance, started time.Time) error {
+		failed := func(err error, inst *limatype.Instance, started time.Time, end startEnd) error {
 			if errors.Is(err, errNoFirmware) {
 				err = &noFirmwareError{modes: firmwareModes, err: err}
 			}
-			return vmStartError(err, inst, started)
+			if err = vmStartError(err, inst, started); err != nil && end.guest != nil && ctx.Err() == nil {
+				err = &guestError{verdict: end.guest, err: err}
+			}
+			return err
 		}
 		// Skip each failed mode, trying the remaining renderer, then
 		// software when enabled, then a start without a direct display.
@@ -1015,11 +1019,11 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		// with another processor says nothing about them.
 		tries.drop()
 		if err == nil || ctx.Err() != nil || !cpuchoice.HostCPUAttempted(inst.Dir, started) {
-			return failed(err, inst, started)
+			return failed(err, inst, started, end)
 		}
 		retry, keep := hostCPURetry(err, end, cacheDivideError(recentBootLog(filepath.Join(inst.Dir, filenames.SerialLog), started)))
 		if !retry {
-			return failed(err, inst, started)
+			return failed(err, inst, started, end)
 		}
 		// Once more with the compatible model (hostCPURetry). When that
 		// fails too the processor was not the cause, and the next start
@@ -1036,11 +1040,11 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			_ = cpuchoice.ForgetCompatibleCPU(dir)
 			return err
 		}
-		started, _, err = boot(inst, display)
+		started, end, err = boot(inst, display)
 		if err != nil || !keep {
 			_ = cpuchoice.ForgetCompatibleCPU(dir)
 		}
-		return failed(err, inst, started)
+		return failed(err, inst, started, end)
 	})
 }
 

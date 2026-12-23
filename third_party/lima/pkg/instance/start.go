@@ -105,6 +105,12 @@ func Prepare(ctx context.Context, inst *limatype.Instance, guestAgent string) (*
 	kernel := filepath.Join(inst.Dir, filenames.Kernel)
 	kernelCmdline := filepath.Join(inst.Dir, filenames.KernelCmdline)
 	initrd := filepath.Join(inst.Dir, filenames.Initrd)
+	// WSL2 has no disk file: its image stays as it is.
+	if len(inst.Config.Images) > 0 && inst.VMType != limatype.WSL2 && !osutil.FileExists(disk) {
+		if err := removeUnusedImage(imagePath); err != nil {
+			return nil, err
+		}
+	}
 	if !osutil.FileExists(imagePath) && !osutil.FileExists(disk) {
 		var ensuredImage bool
 		var targetVariant, targetArchVariant string
@@ -209,6 +215,23 @@ func Prepare(ctx context.Context, inst *limatype.Instance, guestAgent string) (*
 		GuestAgent:          guestAgent,
 		NerdctlArchiveCache: nerdctlArchiveCache,
 	}, nil
+}
+
+// removeUnusedImage removes an image that never became the disk, and what
+// interrupted copies left of it. Nothing ran from it, and it can be cut off:
+// earlier versions copied straight to its name. It is copied again from the
+// download cache.
+func removeUnusedImage(imagePath string) error {
+	leftovers, err := filepath.Glob(imagePath + ".tmp.*")
+	if err != nil {
+		return err
+	}
+	for _, path := range append(leftovers, imagePath) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("failed to remove the unused image: %w", err)
+		}
+	}
+	return nil
 }
 
 // StartWithPaths starts the hostagent in the background, which in turn will start the instance.

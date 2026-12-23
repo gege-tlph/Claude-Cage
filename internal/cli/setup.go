@@ -416,10 +416,11 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	}
 	warnDomains(e.state, e.io.Stderr)
 	// A directory without a VM definition cannot be resumed.
-	if d := filepath.Join(LimaHome(e.state), building); isDirNoYAML(d) {
-		fmt.Fprintf(e.io.Stderr, "Detected partial VM state at %s (no lima.yaml): cleaning up.\n", d)
-		if err := host.RemoveAllWritable(d); err != nil {
-			fmt.Fprintf(e.io.Stderr, "Error: could not remove %s: %v\n", d, err)
+	buildDir := filepath.Join(LimaHome(e.state), building)
+	if isDirNoYAML(buildDir) {
+		fmt.Fprintf(e.io.Stderr, "Detected partial VM state at %s (no lima.yaml): cleaning up.\n", buildDir)
+		if err := host.RemoveAllWritable(buildDir); err != nil {
+			fmt.Fprintf(e.io.Stderr, "Error: could not remove %s: %v\n", buildDir, err)
 			return 1
 		}
 	}
@@ -436,6 +437,10 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		// start this disk. Built again, as when not resuming.
 		if resume && previous.DiskFromOtherDriver() {
 			fmt.Fprintf(e.io.Stderr, "The unfinished base VM has a %s disk the %s driver cannot start: building it again.\n", previous.DiskFormat, previous.VMType)
+			resume = false
+		}
+		if resume && buildDidNotBoot(buildDir) {
+			fmt.Fprintln(e.io.Stdout, rebuildNotice)
 			resume = false
 		}
 	}
@@ -509,32 +514,55 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		fmt.Fprintln(e.io.Stdout, "Creating base VM...")
 	}
 	none := []vm.Mount{}
-	if !resume && !windowed(func(w io.Writer) error {
-		template, err := hostimage.LinuxTemplate(string(e.state))
-		if err != nil {
-			return err
-		}
-		return b.Create(ctx, building, template, vm.Settings{CPUs: cpus, MemoryGiB: memory, DiskGiB: disk, Mounts: &none, NoContainerd: true}, w)
-	}) {
-		fmt.Fprintf(e.io.Stderr, "Error: Failed to create base VM. Full log: %s\n", logPath)
-		return 1
+	create := func() bool {
+		return windowed(func(w io.Writer) error {
+			template, err := hostimage.LinuxTemplate(string(e.state))
+			if err != nil {
+				return err
+			}
+			return b.Create(ctx, building, template, vm.Settings{CPUs: cpus, MemoryGiB: memory, DiskGiB: disk, Mounts: &none, NoContainerd: true}, w)
+		})
 	}
-	(&start{app: e, ctx: ctx, name: building}).printResources(e.io.Stdout)
-
-	fmt.Fprintln(e.io.Stdout, "Starting the selected base system...")
-	var startErr error
-	if !windowed(func(w io.Writer) error {
-		startErr = e.startVM(vm.WithFirstBoot(ctx), b, building, w)
-		return startErr
-	}) {
-		ha := filepath.Join(LimaHome(e.state), building, "ha.stderr.log")
-		if errors.Is(startErr, vm.ErrStartPending) {
-			fmt.Fprintf(e.io.Stderr, "Waiting for the base VM to start. Check %s for progress before retrying.\n", ha)
+	for started := false; !started; {
+		if !resume && !create() {
+			fmt.Fprintf(e.io.Stderr, "Error: Failed to create base VM. Full log: %s\n", logPath)
 			return 1
 		}
-		fmt.Fprintf(e.io.Stderr, "Error: Failed to start base VM. Full log: %s\nLima's own log: %s\n", logPath, ha)
-		host.WindowsStartHint(e.io.Stderr, logPath, ha)
-		return 1
+		(&start{app: e, ctx: ctx, name: building}).printResources(e.io.Stdout)
+
+		fmt.Fprintln(e.io.Stdout, "Starting the selected base system...")
+		var startErr error
+		rebuild := false
+		started = windowed(func(w io.Writer) error {
+			startErr = e.startVM(vm.WithFirstBoot(ctx), b, building, w)
+			if ctx.Err() == nil {
+				rebuild = noteBuildStart(buildDir, startErr) && resume
+			}
+			if rebuild {
+				fmt.Fprintf(log, "%v\n", startErr)
+				return nil
+			}
+			return startErr
+		})
+		if rebuild {
+			// Once: what is built now is not resumed.
+			fmt.Fprintln(e.io.Stdout, rebuildNotice)
+			if !e.deleteVM(ctx, building) {
+				return 1
+			}
+			resume, started = false, false
+			continue
+		}
+		if !started {
+			ha := filepath.Join(buildDir, "ha.stderr.log")
+			if errors.Is(startErr, vm.ErrStartPending) {
+				fmt.Fprintf(e.io.Stderr, "Waiting for the base VM to start. Check %s for progress before retrying.\n", ha)
+				return 1
+			}
+			fmt.Fprintf(e.io.Stderr, "Error: Failed to start base VM. Full log: %s\nLima's own log: %s\n", logPath, ha)
+			host.WindowsStartHint(e.io.Stderr, logPath, ha)
+			return 1
+		}
 	}
 	if offline != nil && !windowed(func(w io.Writer) error { return offline.copyIn(ctx, b, building, w) }) {
 		fmt.Fprintf(e.io.Stderr, "Error: Failed to copy the installation files. Full log: %s\n", logPath)

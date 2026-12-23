@@ -4,6 +4,7 @@
 package downloader
 
 import (
+	"bytes"
 	"compress/gzip"
 	"io"
 	"net/http"
@@ -413,6 +414,21 @@ func TestDownloadCompressed(t *testing.T) {
 		return gz.Close()
 	}
 
+	// The callers take an existing local path as complete.
+	t.Run("cut off", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		dir := t.TempDir()
+		source := filepath.Join(dir, "test-file.gz")
+		var b bytes.Buffer
+		assert.NilError(t, writeGz(&b))
+		assert.NilError(t, os.WriteFile(source, b.Bytes()[:b.Len()-4], 0o644))
+		local := filepath.Join(dir, "out", "local")
+		_, err := Download(t.Context(), local, "file://"+source, WithDecompress(true))
+		assert.ErrorContains(t, err, "unexpected EOF")
+		left, err := os.ReadDir(filepath.Dir(local))
+		assert.NilError(t, err)
+		assert.Equal(t, len(left), 0, "%v", left)
+	})
 	t.Run("gzip", func(t *testing.T) { check(t, ".gz", writeGz, false) })
 	t.Run("gzip without external binary", func(t *testing.T) { check(t, ".gz", writeGz, true) })
 

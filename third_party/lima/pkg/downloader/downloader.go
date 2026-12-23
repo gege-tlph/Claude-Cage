@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -678,18 +679,53 @@ func copyLocal(ctx context.Context, dst, src, ext string, decompress bool, descr
 	if err != nil {
 		return err
 	}
-	if decompress {
-		command := decompressor(ext)
-		if command != "" {
-			return decompressLocal(ctx, command, dstPath, srcPath, ext, description)
+	return publishLocal(dstPath, func(tmp string) error {
+		if decompress {
+			if command := decompressorFor(srcPath, ext); command != "" {
+				return decompressLocal(ctx, command, tmp, srcPath, ext, description)
+			}
 		}
-		commandByMagic := decompressorByMagic(srcPath)
-		if commandByMagic != "" {
-			return decompressLocal(ctx, commandByMagic, dstPath, srcPath, ext, description)
-		}
+		// TODO: progress bar for copy
+		return fs.CopyFile(tmp, srcPath)
+	})
+}
+
+// publishLocal writes dst through a temporary file next to it, flushed to disk
+// before it takes the name. A copy that ends early, by an error, a killed
+// process or a power loss, never leaves a short file as dst: the callers take
+// an existing dst as complete.
+func publishLocal(dst string, write func(tmp string) error) error {
+	tmp := perProcessTempfile(dst)
+	defer os.Remove(tmp)
+	if err := write(tmp); err != nil {
+		return err
 	}
-	// TODO: progress bar for copy
-	return fs.CopyFile(dstPath, srcPath)
+	if err := syncFile(tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+func syncFile(path string) error {
+	// Windows flushes only a handle opened for writing. Elsewhere any does,
+	// also for a copy that kept a read-only mode.
+	flag := os.O_RDONLY
+	if runtime.GOOS == "windows" {
+		flag = os.O_RDWR
+	}
+	f, err := os.OpenFile(path, flag, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+func decompressorFor(file, ext string) string {
+	if command := decompressor(ext); command != "" {
+		return command
+	}
+	return decompressorByMagic(file)
 }
 
 func decompressor(ext string) string {
