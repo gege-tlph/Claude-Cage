@@ -1321,7 +1321,7 @@ function SettingsPage({ model, status, onConfirm }) {
           <div className="plugin-sync-summary">
             <StateChip state={{ tone: syncStatus.state === "error" ? "problem" : syncStatus.state === "syncing" || syncStatus.state === "locked" ? "waiting" : "online", label: syncLabel }} />
           </div>
-          {syncStatus.error && <p className="error-message">{syncStatus.error}</p>}
+          {syncStatus.error && <p className="error-message">{localizeBackendMessage(syncStatus.error, tr)}</p>}
           {syncStatus.skipped?.length > 0 && (
             <ul className="plugin-sync-notes">
               {syncStatus.skipped.map(item => <li key={item.name}><code>{item.name}</code><span>{localizeBackendMessage(item.reason, tr)}</span></li>)}
@@ -1337,7 +1337,7 @@ function SettingsPage({ model, status, onConfirm }) {
       {remote && bridgeStatus?.supported && (
         <section className="plugin-card">
           <h3>{tr("共享本机插件给当前远程")}</h3>
-          {bridgeStatus.error && <p className="error-message">{bridgeStatus.error}</p>}
+          {bridgeStatus.error && <p className="error-message">{localizeBackendMessage(bridgeStatus.error, tr)}</p>}
           {bridgeStatus.plugins?.length ? (
             <ul className="plugin-bridge-list">
               {bridgeStatus.plugins.map(item => (
@@ -1349,8 +1349,8 @@ function SettingsPage({ model, status, onConfirm }) {
                       {item.shared && item.running && <StateChip state={{ tone: "online", label: tr("已共享") }} />}
                     </div>
                     <p>{item.description || tr("本机插件")}</p>
-                    {item.problem && <p className="error-message">{item.problem}</p>}
-                    {item.skipped?.length > 0 && <p className="plugin-bridge-note">{tr("跳过冲突工具：{0}", item.skipped.map(s => s.name).join("、"))}</p>}
+                    {item.problem && <p className="error-message">{localizeBackendMessage(item.problem, tr)}</p>}
+                    {item.skipped?.length > 0 && <p className="plugin-bridge-note">{tr("跳过冲突工具：{0}", item.skipped.map(s => s.name).join(tr("、")))}</p>}
                   </div>
                   <label className="plugin-switch small">
                     <input role="switch" type="checkbox" checked={Boolean(item.shared)} disabled={Boolean(busy) || !view.enabled}
