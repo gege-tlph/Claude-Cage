@@ -364,9 +364,25 @@ export function AccountGate({ children }) {
   const enterTrusted = async (action) => {
     setBusy(true); setError("");
     try { await trustedLogin(action); await refresh(); }
-    catch (e) { fail(e); }
+    catch (e) {
+      // While an account is deleted it is read as locked first: signing in
+      // then fails for want of it, which is no news to the first setup.
+      const left = e.unreachable ? null : await refresh().catch(() => null);
+      if (left?.exists !== false) fail(e);
+    }
     finally { setBusy(false); }
   };
+  // An account deleted while this window is open leaves nothing it had
+  // typed, chosen or failed at to the next first setup.
+  const hadAccount = useRef(false);
+  useEffect(() => {
+    if (!account) return;
+    if (hadAccount.current && !account.exists) {
+      setSetupMode(null); setRecovering(false); setRememberLogin(null);
+      setUsername(""); setPassword(""); setConfirmation(""); setError("");
+    }
+    hadAccount.current = Boolean(account.exists);
+  }, [account]);
   useEffect(() => {
     if (account?.unlocked) { trustedAttempt.current = false; setRememberLogin(null); return; }
     if (!account || !localDesktop() || trustedAttempt.current || account.require_authentication) return;
