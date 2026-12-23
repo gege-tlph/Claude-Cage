@@ -124,7 +124,7 @@ import {
 } from "./workspace-state.mjs";
 import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
-import { networkDot, networkHealthy, networkState, isGuestLocalURL, welcomeNotice, welcomeStatus } from "./safety-state.mjs";
+import { networkDot, networkHealthy, networkState, isGuestLocalURL, outageReason, outageRecheck, recheckLine, welcomeNotice, welcomeStatus } from "./safety-state.mjs";
 import { checkedNetwork, promptPage } from "./network-pause.mjs";
 import { useNetworkResume, usePausedTime } from "./network-resume.js";
 import { HomePaused, PausedPrompt } from "./paused-network";
@@ -442,7 +442,7 @@ function App() {
   const unseenFailure = useUnseenFailure(status);
   const endedJob = unseenFailure && !busy ? unseenFailure : status?.job;
   const desktopJobFailed = Boolean(endedJob?.error && !endedJob.running && !endedJob.canceled && pageJob(endedJob));
-  const failureCard = !storageRecovery && !setupProgress && Boolean(endedJob?.error) && !desktopJobFailed;
+  const failureCard = !storageRecovery && !setupProgress && Boolean(endedJob?.error) && !desktopJobFailed && !outageRecheck(status, endedJob);
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
     if (storageRecovery) {
@@ -808,7 +808,7 @@ function App() {
   const resumeHeld = canCheckNetwork(availability) ? "" : connectionError ? "工作台连接中断" : "另一个操作仍在进行";
   const resumeNetwork = () => networkResume.run().catch((error) => notify(error.message, "error"));
   // The sidebar, the start card and the Windows tray name the same state.
-  const runtime = environmentState(status, { disconnected: Boolean(connectionError || fatal), networkMode: network.mode });
+  const runtime = environmentState(status, { disconnected: Boolean(connectionError || fatal), networkMode: network.mode, outage: network.outage });
   const runtimeLabel = tr(runtime.status);
   // Home page greeting and recent sessions (home-greeting.jsx, 12-08).
   const [recentPrefs] = useRecentSessionPrefs();
@@ -816,7 +816,8 @@ function App() {
   // environment card says it, on a row of its own that also shows the check
   // resuming it (HomePaused). homeBusy: any other job of the environment.
   const homeOnline = network.mode === "open" || network.paused || resuming;
-  const homeBusy = environmentBusy && !(resuming && status.job.kind === "safety");
+  // A recheck of a closed network is part of that state: the page keeps it.
+  const homeBusy = environmentBusy && !(resuming && status.job.kind === "safety") && !network.rechecking;
   const homeReady = Boolean(status?.vm_running && status.ready && (!busy || resuming) && homeOnline && !storageRecovery && !status.storage_missing && !connectionError);
   // The greeting stays through stopping, starting, connecting and the exit
   // check: the line under it shows that state instead of the quip, so the
@@ -830,12 +831,17 @@ function App() {
   const greeting = Boolean(status && !firstUse && !storageRecovery && !status.storage_missing && !connectionError && !setupProgress);
   const homeTransit = Boolean(status && (homeBusy || (status.vm_running && (!status.ready || !homeOnline))));
   const homeTransitTitle = !homeTransit ? "" : homeBusy
-    ? ({ stop: "正在停止环境", storage: "正在调整环境存储", project: "正在打开项目", "environment-tools": "正在更新环境工具", "environment-update": "正在更新环境组件" })[status.job.kind] || "正在准备环境"
+    ? ({ stop: "正在停止环境", safety: "正在检查网络", storage: "正在调整环境存储", project: "正在打开项目", "environment-tools": "正在更新环境工具", "environment-update": "正在更新环境组件" })[status.job.kind] || "正在准备环境"
     : !status.ready ? "环境正在连接" : "";
   const homeTransitDetail = homeTransit ? welcomeStatus(status, homeBusy, network, tr) : { message: "" };
+  // How the last recheck of an outage ended, kept while the next one runs.
+  const recheckFailure = useRef(null);
+  if (!network.outage) recheckFailure.current = null;
+  else if (!busy && outageRecheck(status, status.job)) recheckFailure.current = status.job.failure || null;
   // The welcome line names the state; its sentence is a card under the
   // environment card, unless a failure's card is there.
-  const homeNotice = status && !failureCard ? welcomeNotice(status, environmentBusy || resuming, network, tr) : null;
+  const homeNotice = status && !failureCard ? welcomeNotice(status, environmentBusy || resuming, network, tr,
+    { failure: recheckFailure.current, clock12Hour: settings?.clock_12_hour }) : null;
   // The block rises by what the recent list below it needs, only while the
   // list shows: stopped, it sits in the middle; once running and read, it
   // glides up as the rows fade in.
@@ -3599,6 +3605,8 @@ function App() {
                         ? tr("正在停止环境")
                         : status.job.kind === "storage"
                           ? tr("正在调整环境存储")
+                        : status.job.kind === "safety"
+                          ? tr("正在检查网络")
                         : status.job.kind === "project"
                           ? tr("正在打开项目")
                           : tr("正在准备环境")
@@ -3647,6 +3655,7 @@ function App() {
                             healthy={networkHealthy(network, status.ready)}
                             warning={network.warning}
                             paused={network.paused}
+                            outage={network.outage}
                             size={20}
                           />
                         </span>
@@ -3756,7 +3765,7 @@ function App() {
                     </div>
                   )}
                   {failureCard && endedJob.failure && <FailureCard failure={endedJob.failure} onTool={failureTool} busy={Boolean(connectionError)} />}
-                  {homeNotice && <FailureCard failure={homeNotice} onTool={failureTool} busy={Boolean(connectionError)} />}
+                  {homeNotice && <FailureCard failure={homeNotice} onTool={failureTool} busy={Boolean(connectionError || network.rechecking)} />}
                   {failureCard && !endedJob.failure && (() => {
                     const heading = endedJob.message ? localizeBackendMessage(endedJob.message, tr) : tr("本次操作未完成");
                     return <div className="start-error" role="alert">
@@ -3773,7 +3782,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork, homeVisible }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -4030,6 +4039,7 @@ function App() {
           onOpenPage={openBrowserPage}
           resumePhase={networkResume.phase}
           pausedNote={pausedSince.note}
+          clock12Hour={settings?.clock_12_hour}
           onCheck={networkResume.run}
         />
       )}
@@ -4068,6 +4078,9 @@ function StatusBar(p) {
   const [menuAt, setMenuAt] = useState(null);
   // The place is not private: the mask hides addresses only.
   const place = [p.status.location?.country, p.status.location?.city].filter(Boolean).join(" · ");
+  // The home page and its card say the rechecks of an outage. Elsewhere an
+  // automatic one that failed changes nothing: the network item says it all.
+  const quiet = outageRecheck(p.status, p.endedJob) && (p.homeVisible || (p.endedJob.kind === "network-recovery" && !p.endedJob.running));
   const clock = <EnvironmentClock timezone={p.settings.timezone} clock12Hour={p.settings.clock_12_hour} />;
   // One sample of each feeds the bar items, the bar's menu and the network popup.
   const latencySample = useLatencySampler({ enabled: live, revision: p.proxy?.revision, selected: p.proxy?.selected, key: liveKey });
@@ -4089,6 +4102,7 @@ function StatusBar(p) {
         onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><SidebarMark kind={strongestAttention(p.attention)} /></SidebarToggle>
     )}
     <NetworkChip label={p.running ? tr(p.network.label) : tr("网络检查")} healthy={networkHealthy(p.network, p.status.ready)} warning={p.network.warning}
+      outage={p.network.outage ? { reason: outageReason(p.status, tr), line: recheckLine(p.status, p.network, { clock12Hour: p.settings.clock_12_hour, tr }) } : null}
       paused={p.network.paused} pausedAt={p.pausedSince.time} resumeHeld={p.resumeHeld} onResume={p.resumeNetwork}
       place={place} exitLines={statusExitLines(p.status, p.privacyMask, tr)}
       timezone={p.settings.timezone} timezoneAuto={Boolean(p.settings.auto_timezone)}
@@ -4102,7 +4116,7 @@ function StatusBar(p) {
     {items.speed && <span className="status-slot" data-fold="1" data-fold-key="speed">{React.cloneElement(speed, { watch: !folded.includes("speed") })}</span>}
     {/* Messages grow toward the start from here. */}
     <span className="status-spacer">
-      <StatusActivity job={p.endedJob} toast={p.toast} toastCount={p.toastCount}
+      <StatusActivity job={p.endedJob} quiet={quiet} toast={p.toast} toastCount={p.toastCount}
         running={p.running} ready={p.status.ready} remote={isRemoteClient()} />
     </span>
     <span className="status-dynamic">

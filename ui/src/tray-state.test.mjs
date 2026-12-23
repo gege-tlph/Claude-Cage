@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createTray, environmentState, gateState, setupState, trayNetwork } from "./tray-state.mjs";
 
-const nothing = { environment: "unknown", status: "", network: "", workbench: false };
+const nothing = { environment: "unknown", status: "", network: "", outage: false, workbench: false };
 function fixture() {
   const sent = [], queue = [];
   const tray = createTray((state) => sent.push(state), (run) => queue.push(run));
@@ -16,7 +16,7 @@ test("a page that goes takes its tray state back", () => {
   flush();
   leave();
   flush();
-  assert.deepEqual(sent, [{ environment: "running", status: "运行中", network: "外网已放行", workbench: true }, nothing]);
+  assert.deepEqual(sent, [{ ...nothing, environment: "running", status: "运行中", network: "外网已放行", workbench: true }, nothing]);
 });
 
 test("one page following another is one report, with nothing left of the first", () => {
@@ -114,6 +114,17 @@ test("the tray says the network after the environment, and one name once", () =>
   assert.equal(trayNetwork(running, network("外网已暂停"), false), "");
   assert.equal(trayNetwork({ environment: "stopped", status: "已停止" }, network("环境已停止"), false), "");
   assert.equal(trayNetwork({ environment: "unknown", status: "" }, network("环境已停止"), undefined), "");
+});
+
+test("an outage of the network is the state of a running environment, also while it is checked again", () => {
+  const closed = { environment: "running", status: "外网已关闭", outage: true };
+  assert.deepEqual(state({ vm_running: true, ready: true }, { networkMode: "closed", outage: true }), closed);
+  for (const kind of ["network-recovery", "safety"])
+    assert.deepEqual(state({ vm_running: true, ready: true, job: running(kind) }, { networkMode: "checking", outage: true }), closed, kind);
+  assert.equal(trayNetwork(closed, { label: "外网已关闭" }, true), "");
+  // Without the browser, or the connection, that is said first.
+  assert.deepEqual(state({ vm_running: true }, { networkMode: "closed", outage: true }), { environment: "running", status: "浏览器待恢复" });
+  assert.deepEqual(state({ vm_running: true, ready: true }, { disconnected: true, outage: true }), { environment: "error", status: "连接中断" });
 });
 
 test("the lock screen and first run name themselves", () => {

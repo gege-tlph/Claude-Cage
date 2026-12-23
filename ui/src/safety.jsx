@@ -20,7 +20,7 @@ import { DeviceChecks } from "./device-checks";
 import { EnvironmentShield } from "./environment-shield";
 import { ActionButton } from "./action-button";
 import { checkedNetwork } from "./network-pause.mjs";
-import { dnsFailure, interruptionReason, networkDot, networkState, reportForSharing, stateCheck } from "./safety-state.mjs";
+import { dnsFailure, interruptionReason, networkDot, networkState, recheckLine, reportForSharing, stateCheck } from "./safety-state.mjs";
 import { openSettingsSection } from "./failure-flows.mjs";
 import { udpStateLabel, udpStateReason } from "./udp-state.mjs";
 import { anthropicLabel, anthropicReason } from "./anthropic-state.mjs";
@@ -53,7 +53,8 @@ const diagnostics = [
 
 const adviceCheck = (check) => !check.critical && !stateCheck(check);
 
-function InterruptionDetails({ interruption, status, tr }) {
+function InterruptionDetails({ interruption, status, network, clock12Hour, tr }) {
+  const next = recheckLine(status, network, { clock12Hour, tr });
   const formatTime = value => new Date(value).toLocaleString(activeInterfaceLanguage());
   return <>
     <p>{interruption.closed_at && <time dateTime={interruption.closed_at}>{formatTime(interruption.closed_at)} · </time>}{interruptionReason(interruption, tr)}</p>
@@ -64,8 +65,7 @@ function InterruptionDetails({ interruption, status, tr }) {
     {!interruption.reason && !interruption.last_error && status.safety?.gate?.reason &&
       <p>{localizeBackendMessage(status.safety.gate.reason, tr)}</p>}
     {status.job?.running ? <p>{localizeBackendMessage(status.job.message, tr)}</p>
-      : interruption.next ? <p>{tr("下次重检：{0}", formatTime(interruption.next))}</p>
-        : interruption.recovery_status && <p>{localizeBackendMessage(interruption.recovery_status, tr)}</p>}
+      : next && <p>{next}</p>}
   </>;
 }
 
@@ -76,6 +76,7 @@ export function SafetyPanel({
   status,
   resumePhase,
   pausedNote,
+  clock12Hour = false,
   onClose,
   onSettings,
   onOpenPage,
@@ -177,17 +178,19 @@ export function SafetyPanel({
         <div className={`safety-summary ${networkDot(network)}`}>
           {online && !dns ? (
             <ShieldCheck size={27} />
+          ) : network.outage ? (
+            <EnvironmentShield outage label={network.label} size={27} />
           ) : network.mode === "checking" ? (
             <LoaderCircle size={27} className="spin" />
           ) : network.paused ? (
-            <EnvironmentShield paused size={27} />
+            <EnvironmentShield paused label={network.label} size={27} />
           ) : (
             <ShieldAlert size={27} />
           )}
           <div>
             <h3>{tr(network.label)}</h3>
             {status.network_interruption && (network.mode === "closed" || network.mode === "checking") && !status.network_paused
-              ? <InterruptionDetails interruption={status.network_interruption} status={status} tr={tr} />
+              ? <InterruptionDetails interruption={status.network_interruption} status={status} network={network} clock12Hour={clock12Hour} tr={tr} />
               : dns ? <>
                 {/* The reason stands on its own line: capitalized in English. */}
                 {dns.reason && <p>{dns.reason.charAt(0).toUpperCase() + dns.reason.slice(1)}</p>}

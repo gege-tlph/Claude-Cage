@@ -7,8 +7,8 @@ internal static class TrayStateTests
     {
         var assertions = 0;
         void Check(bool condition, string message) { assertions++; if (!condition) throw new Exception("tray state: " + message); }
-        static TrayReport Says(string environment, bool workbench = true, string status = "状态", string network = "") =>
-            TrayReport.Parse(environment, status, network, workbench);
+        static TrayReport Says(string environment, bool workbench = true, string status = "状态", string network = "", bool outage = false) =>
+            TrayReport.Parse(environment, status, network, workbench, outage);
         static TrayState Shown(TrayReport report)
         {
             var state = new TrayState();
@@ -42,6 +42,15 @@ internal static class TrayStateTests
             Check(state.Icon(true) == (icon is "error" or "busy" ? icon : "update"), "a newer release with " + name);
             Check(Shown(Says(name, workbench: false)).EnvironmentCommand == null, "a command for a page without the workbench: " + name);
         }
+        // Its network closed by itself: the red mark, before a newer release's,
+        // with 停止环境 still offered. Only a running environment has one.
+        var outage = Shown(Says("running", status: "外网已关闭", outage: true));
+        Check(outage.Outage && outage.Icon(false) == "error" && outage.Icon(true) == "error", "the mark of an outage");
+        Check(outage.EnvironmentCommand == "stopEnvironment" && outage.Status("未连接") == "外网已关闭", "the menu during an outage");
+        outage.PageSays(Says("running"));
+        Check(!outage.Outage && outage.Icon(false) == "running", "the mark stayed after the outage");
+        foreach (var other in new[] { "stopped", "starting", "stopping", "busy", "error", "unknown" })
+            Check(!Shown(Says(other, outage: true)).Outage && Shown(Says(other, outage: true)).Icon(false) == Shown(Says(other)).Icon(false), "an outage while " + other);
         Check(Shown(Says("running", status: "运行中", network: "外网已放行")).Status("未连接") == "运行中 · 外网已放行", "network after the state");
         Check(Shown(Says("running", status: "运行中")).Status("未连接") == "运行中", "state without the network");
         Check(Shown(Says("unknown", workbench: false, status: "已锁定")).Status("未连接") == "已锁定", "the lock screen's own state");
