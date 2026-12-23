@@ -39,7 +39,7 @@ test("web copy stops before key injection after its target changes", async () =>
   }));
   assert.equal(sent, false);
 });
-function fixture({ available = true, deferFiles = false, initial = { text: "host initial" }, readError = "", delayAcks = false } = {}) {
+function fixture({ available = true, deferFiles = false, initial = { text: "host initial" }, readError = "", delayAcks = false, byHand } = {}) {
   const sent = [], writes = [], active = [], notices = [], tones = [], released = [], reads = [], reports = [];
   let revision = 1, content = initial, pauseRead, pauseWrite, pauseResult, writeError = "", nativeGeneration = 0, closes = 0, time = 0;
   const pendingAcks = [];
@@ -50,7 +50,7 @@ function fixture({ available = true, deferFiles = false, initial = { text: "host
     else queueMicrotask(() => socket.onmessage({ data: JSON.stringify({ ack: value.serial }) }));
   }, close() { closes++; this.readyState = 3; this.onclose?.(); } };
   const controller = shareClipboard({
-    connect: () => socket, interval: 60000, onStatus: (text, tone) => { notices.push(text); tones.push(tone); }, setActive: value => active.push(value),
+    connect: () => socket, interval: 60000, onStatus: (text, tone) => { notices.push(text); tones.push(tone); }, setActive: value => active.push(value), byHand,
     now: () => time, report: text => reports.push(text),
     native: async (action, value) => {
       if (action === "clipboardRevision") return revision;
@@ -193,16 +193,31 @@ test("explicit sync rejects an unavailable guest", async () => {
   finally { f.controller.dispose(); }
 });
 
-test("copied text and pictures are only heard here, files are told once they can be pasted", async () => {
-  const f = fixture();
+test("what the user copied is only heard, what a program copied is told, and so are files", async () => {
+  let hand = true;
+  const f = fixture({ byHand: () => hand });
   try {
     await settle();
-    for (const content of [{ text: "guest text" }, { png: "guest image" }, { files: "guest files" }]) {
-      f.guest(content);
-      await settle();
-    }
-    assert.deepEqual(f.notices.map((text, at) => [text, f.tones[at]]),
-      [["已复制到本机", "quiet"], ["已复制到本机", "quiet"], ["文件已复制到本机，可在本机粘贴", "success"]]);
+    const copied = async (...contents) => {
+      f.notices.length = f.tones.length = 0;
+      for (const content of contents) { f.guest(content); await settle(); }
+      return f.notices.map((text, at) => [text, f.tones[at]]);
+    };
+    const files = ["文件已复制到本机，可在本机粘贴", "success"];
+    assert.deepEqual(await copied({ text: "guest text" }, { png: "guest image" }, { files: "guest files" }), [["已复制到本机", "quiet"], ["已复制到本机", "quiet"], files]);
+    hand = false;
+    assert.deepEqual(await copied({ text: "by a program" }, { png: "its image" }, { files: "its files" }), [["已复制到本机", "success"], ["已复制到本机", "success"], files]);
+    // Whose it is shows when it comes, not when this computer has taken it.
+    hand = true;
+    let release;
+    f.writeDelay(new Promise((resolve) => { release = resolve; }));
+    const slow = copied({ text: "slow to write" });
+    await settle();
+    hand = false;
+    release();
+    await slow;
+    await settle();
+    assert.deepEqual(f.tones, ["quiet"]);
   } finally { f.controller.dispose(); }
 });
 

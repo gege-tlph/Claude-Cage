@@ -1,30 +1,47 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { nextNotice, noticeParts, noticeState, noticeTime } from "./notice-state.mjs";
+import { nextNotices, noticeParts, noticesAfter, noticeState, noticeTime } from "./notice-state.mjs";
 
 test("a failure stays longest, and a success is gone soonest", () => {
   assert.deepEqual(["fail", "done", "busy", "info"].map((state) => noticeTime(state)), [10_000, 2500, 4500, 4500]);
   assert.equal(noticeTime("info", { label: "恢复" }), 10_000, "a step back needs time to be taken");
 });
 
+const card = (state, more) => ({ state, ...more });
+// What shows after each of these was said, one after the other.
+const said = (...notices) => notices.reduce(nextNotices, { card: null, kept: null });
+
 test("a failure gives way to another failure only", () => {
-  const card = (state, more) => ({ state, ...more });
   const failed = card("fail");
   for (const state of ["done", "info", "busy"]) {
-    assert.equal(nextNotice(failed, card(state)), failed, state);
-    assert.deepEqual(nextNotice(card(state), failed), failed);
-    assert.deepEqual(nextNotice(card("busy"), card(state)), card(state));
+    assert.deepEqual(said(failed, card(state)), { card: failed, kept: null }, state);
+    assert.equal(said(card(state), failed).card, failed);
+    assert.deepEqual(said(card("busy"), card(state)).card, card(state));
   }
   const again = card("fail", { text: "again" });
-  assert.equal(nextNotice(failed, again), again);
+  assert.equal(said(failed, again).card, again);
   // On its way out it is over.
-  assert.deepEqual(nextNotice(card("fail", { leaving: true }), card("done")), card("done"));
+  assert.deepEqual(said(card("fail", { leaving: true }), card("done")).card, card("done"));
 });
 
 test("what is only heard changes no card", () => {
-  const busy = { state: "busy" };
-  assert.equal(nextNotice(busy, { state: "quiet" }), busy);
-  assert.equal(nextNotice(null, { state: "quiet" }), null);
+  const busy = card("busy");
+  assert.equal(said(busy, card("quiet")).card, busy);
+  assert.equal(said(card("quiet")).card, null);
+});
+
+test("a step back offered during a failure shows after it, the last one only", () => {
+  const failed = card("fail"), first = card("info", { action: { label: "恢复" }, text: "2" }), last = { ...first, text: "3" };
+  assert.deepEqual(noticesAfter(said(failed, first)), { card: first, kept: null });
+  assert.deepEqual(noticesAfter(said(failed, first, card("done"), last, card("busy"))), { card: last, kept: null });
+  // Another failure, and what comes while the failure fades out, put it off.
+  assert.deepEqual(noticesAfter(said(failed, first, card("fail", { text: "again" }))).card, first);
+  const fading = { ...said(failed, first), card: { ...failed, leaving: true } };
+  assert.deepEqual(nextNotices(fading, card("done")), { card: card("done"), kept: first });
+  assert.deepEqual(nextNotices(fading, last), { card: last, kept: null }, "both would be offered");
+  // Without a failure on screen it shows at once, and once.
+  assert.deepEqual(said(card("busy"), first), { card: first, kept: null });
+  assert.deepEqual(noticesAfter(said(first)), { card: null, kept: null });
 });
 
 test("the sender's tone decides, and otherwise the text does", () => {

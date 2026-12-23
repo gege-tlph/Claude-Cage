@@ -3,7 +3,8 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 // The block above the status bar, with the clipboard's own notices: a
 // stand-in guest reports a failure, then copied files, which are told, and
-// copied text, which is only read out. Nothing here reaches a running Cage.
+// text the user copied, which is only read out (whose copy it is:
+// guest-copy-notice-smoke.mjs). Nothing here reaches a running Cage.
 // With CAGE_SHOTS set to a folder, each state is saved there.
 const shots = process.env.CAGE_SHOTS || "";
 
@@ -43,7 +44,10 @@ for (const [width, height, theme, reducedMotion] of [[1280, 760, "light", "no-pr
   const notice = page.locator(".notice");
   const fail = () => guest.send(JSON.stringify({ error: "剪贴板文件无法共享，请检查文件是否仍存在及读取权限。", copy: ++copy }));
   const succeed = () => guest.send(JSON.stringify({ files: "selection-" + copy, copy: ++copy }));
-  const quiet = () => guest.send(JSON.stringify({ text: "copy " + copy, copy: ++copy }));
+  const quiet = async () => {
+    await page.evaluate(async () => (await import("/src/guest-hand.mjs")).handOnScreen());
+    guest.send(JSON.stringify({ text: "copy " + copy, copy: ++copy }));
+  };
   const done = "文件已复制到本机，可在本机粘贴";
   const heard = (text) => page.waitForFunction((text) => document.querySelector(".status-announcer")?.textContent === text, text);
   const shown = (visible) => page.evaluate((visible) => { window.cageWindowVisible = visible; window.dispatchEvent(new Event("cage-window-visibility")); }, visible);
@@ -104,7 +108,7 @@ for (const [width, height, theme, reducedMotion] of [[1280, 760, "light", "no-pr
     else assert.ok(took > 90 && took < 260 && leaving.some(([, opacity]) => opacity > 0.1 && opacity < 0.9), `it did not fade: ${JSON.stringify(leaving)}`);
 
     // Copied text can be seen where it was copied: it is only read out.
-    quiet();
+    await quiet();
     await heard("已复制到本机");
     await page.waitForTimeout(300);
     assert.equal(await notice.count(), 0, "a copy that worked shows a card");
@@ -146,5 +150,66 @@ for (const [width, height, theme, reducedMotion] of [[1280, 760, "light", "no-pr
     }), 0, "its X does not take it away at once");
     assert.deepEqual(errors, []);
     console.log(`PASS: ${width} px, ${theme}`);
+  } finally { await browser.close(); }
+}
+
+// Closing several tabs offers 恢复, on its card only: a failure on screen puts
+// the card off, and does not lose it.
+{
+  const lang = process.env.CAGE_SHOTS_LANGUAGE || "zh-CN", width = Number(process.env.CAGE_SHOTS_WIDTH) || 1280;
+  const english = lang === "en";
+  const words = { open: english ? "Open browser" : "打开浏览器", right: english ? "Close tabs to the right" : "关闭右侧标签", back: english ? "Restore" : "恢复",
+    closed: (count) => english ? `Closed ${count} tabs` : `已关闭 ${count} 个标签` };
+  const { browser, page, state, errors } = await createWorkbench({
+    viewport: { width, height: 760 },
+    beforeNavigate: async (page, state) => {
+      await page.emulateMedia({ colorScheme: process.env.CAGE_SHOTS_THEME || "light" });
+      if (english) state.language = { language: lang, active: lang, system: "zh-CN" };
+      Object.assign(state.status, { ready: true, vm_running: true, network_open: true });
+      state.tabs = ["a", "b", "c", "d"].map((id) => ({ id, kind: "web", url: `https://${id}.example.com/`, title: "page " + id }));
+      state.active = "a";
+    },
+  });
+  try {
+    const notice = page.locator(".notice"), back = notice.getByRole("button", { name: words.back, exact: true });
+    const shot = async (name) => { if (shots) await page.screenshot({ path: `${shots}/acts-notice-${name}-${english ? "en" : "zh"}-${process.env.CAGE_SHOTS_THEME || "light"}-${width}.png` }); };
+    await page.getByRole("button", { name: words.open, exact: true }).click();
+    const tab = (id) => page.locator(".browser-tab-bar").getByRole("tab", { name: "page " + id, exact: true });
+    const closeRightOf = async (id) => {
+      await tab(id).click({ button: "right" });
+      await page.getByRole("menuitem", { name: words.right, exact: true }).click();
+    };
+    await tab("d").waitFor();
+    await page.route("**/api/browser/new", (route) => route.fulfill({ status: 409, contentType: "text/plain; charset=utf-8", body: "浏览器正在更新" }), { times: 1 });
+    await page.locator(".sidebar-claude-shortcut").click();
+    await page.locator('.notice[data-state="fail"]').waitFor();
+    const failed = Date.now(), failure = await notice.innerText();
+    await notice.evaluate((card) => { card.dataset.first = ""; });
+    await closeRightOf("c");
+    await tab("d").waitFor({ state: "detached" });
+    await closeRightOf("a");
+    await tab("b").waitFor({ state: "detached" });
+    await page.waitForFunction((text) => document.querySelector(".status-announcer")?.textContent === text, words.closed(2));
+    assert.equal(await notice.innerText(), failure, "the failure is not left its time");
+    await page.mouse.move(5, 5);
+    // The failure over, the last of them has its whole time.
+    await back.waitFor({ timeout: 12000 });
+    const from = Date.now();
+    assert.ok(from - failed > 9000, `the failure stayed ${from - failed} ms`);
+    assert.ok((await notice.innerText()).startsWith(words.closed(2)), await notice.innerText());
+    assert.equal(await notice.count(), 1);
+    // It comes in as its own card: the failure's would turn from red.
+    assert.equal(await notice.getAttribute("data-first"), null, "the failure's card turned into it");
+    await page.waitForTimeout(500);
+    await shot("restore");
+    await page.waitForTimeout(8000);
+    assert.equal(await back.count(), 1, "its time ran while it could not be seen");
+    await back.click();
+    await tab("c").or(page.getByRole("tab", { name: "新标签页" })).first().waitFor({ timeout: 3000 }).catch(() => {});
+    const opened = state.requests.filter(({ path, method, body }) => path === "/browser/new" && method === "POST" && /example\.com/.test(body?.url)).map(({ body }) => body.url);
+    assert.deepEqual(opened, ["https://b.example.com/", "https://c.example.com/"]);
+    assert.equal(await notice.count(), 0, "it comes back");
+    assert.deepEqual(errors, []);
+    console.log("PASS: 恢复 waits for a failure to be over");
   } finally { await browser.close(); }
 }

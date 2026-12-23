@@ -25,6 +25,7 @@ import { BrowserDownloads } from "./browser-downloads";
 import { ProjectDialog } from "./project-dialog";
 import { sendFiles } from "./file-transfer";
 import { clipboardMemory, shareClipboard } from "./shared-clipboard.mjs";
+import { copiedByHand } from "./guest-hand.mjs";
 import { accountTextInput } from "./desktop-text-input.mjs";
 import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { installRemoteInput } from "./remote-input";
@@ -1011,6 +1012,7 @@ export function DesktopPane({
       connect: () => new WebSocket(runtimeSocketURL(base + "/clipboard")),
       native,
       onStatus: (...said) => current.current.onStatus?.(...said),
+      byHand: copiedByHand,
       setActive: (active) => { clipboardReady.current = Boolean(active); },
       memory: clipboardMemory(runtimeSocketURL(base + "/clipboard")),
       isVisible: () => clipboardVisibleRef.current,
