@@ -979,6 +979,8 @@ button.large {
   position: absolute;
   right: 20px;
   bottom: 18px;
+  max-width: calc(100% - 40px);
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -989,7 +991,15 @@ button.large {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
+.terminal-note [role="alert"] {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
 .terminal-note button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   background: transparent;
   border: 0;
   color: var(--link);

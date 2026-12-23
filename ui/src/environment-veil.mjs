@@ -7,7 +7,7 @@ import { desktopInstallJob } from "./desktop-install-job.mjs";
 
 // Jobs that end with the environment started (tray-state.mjs STARTING_JOBS),
 // and those that restart a running one.
-const STARTING_JOBS = new Set(["start", "restart", "rebuild", "setup", "guest-install", "restore", "resources"]);
+export const STARTING_JOBS = new Set(["start", "restart", "rebuild", "setup", "guest-install", "restore", "resources"]);
 // Jobs that close the network while they check it again.
 const CHECKING_JOBS = new Set(["safety", "network-recovery"]);
 
@@ -15,21 +15,23 @@ const CHECKING_JOBS = new Set(["safety", "network-recovery"]);
 // or "" when the page can show itself. status is the last status read,
 // network networkState(status). browser: the browser page, which also waits
 // for the tabs to reload after the network opens (status.browser_reloading)
-// and for a browser connection that broke while the environment ran.
+// and for a browser connection that broke while the environment ran. failed:
+// the last start left the environment without its browser, which the Desktop
+// page then says too.
 //
 //   stopping  正在停止环境
 //   stopped   环境已停止 (+ 启动环境)
 //   starting  正在启动环境
 //   checking  正在检查网络
-//   lost      浏览器连接中断 (+ 恢复浏览器), browser only
-export function environmentVeil(status, network, { browser = false, disconnected = false } = {}) {
+//   lost      浏览器连接中断 (+ 恢复浏览器), browser only unless failed
+export function environmentVeil(status, network, { browser = false, disconnected = false, failed = false } = {}) {
   if (!status || disconnected || status.storage_recovery?.required) return "";
   const job = status.job?.running ? status.job : null;
   if (job?.kind === "stop") return "stopping";
   if (!status.vm_running) return job && STARTING_JOBS.has(job.kind) ? "starting" : "stopped";
   if (job && STARTING_JOBS.has(job.kind) && (job.kind !== "start" || !status.ready)) return "starting";
   if (!status.ready) {
-    if (!browser) return "";
+    if (!browser && !(failed && !job)) return "";
     return job ? "starting" : "lost";
   }
   if (job && (CHECKING_JOBS.has(job.kind) || job.kind === "start")) return "checking";
@@ -47,11 +49,13 @@ export const VEIL_TITLES = {
 };
 
 // How a stopped environment ended by itself (status.vm_end, internal/workbench
-// guest_reboot.go), "" when it was stopped on request. tr translates.
+// guest_reboot.go), "" when it was stopped on request, or with the session of
+// Windows it ran in. tr translates.
 export function vmEndReason(end, tr) {
   if (!end) return "";
   switch (end.kind) {
-    case "reboot": return tr("环境内部重启");
+    case "host": return "";
+    case "reboot": return end.reboots ? tr("环境内部重启（10 分钟内 {0} 次）", end.reboots) : tr("环境内部重启");
     case "poweroff": return tr("环境内部关机");
     case "panic": return tr("环境内核崩溃");
     case "crash": return tr("虚拟机进程崩溃（{0}）", "0x" + Number(end.code).toString(16).toUpperCase().padStart(8, "0"));
