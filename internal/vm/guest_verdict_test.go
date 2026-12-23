@@ -31,6 +31,7 @@ func TestGuestVerdict(t *testing.T) {
 		driverEnd = `{"msg":"` + cage.HostAgentDriverEnd + `: \"exit status 1\""}` + "\n"
 	)
 	stalled := fmt.Errorf("%w for 10m0s", instance.ErrBootProgressTimeout)
+	noKernel := errors.Join(errNoKernel, errors.New("context canceled"))
 	exited := errors.New("hostagent process exited (see `ha.stderr.log`): exited before the instance was ready")
 	degraded := errors.New("degraded, status={Running:true Degraded:true Errors:[failed to satisfy the essential requirement 1 of 3 `ssh`]}")
 	download := errors.New("failed to download `https://cloud.debian.org/images/cloud/x.qcow2`: EOF")
@@ -41,6 +42,7 @@ func TestGuestVerdict(t *testing.T) {
 		want                   error
 	}{
 		{"nothing after the firmware", stalled, firmware, "", "", ErrGuestNotBooted},
+		{"no kernel in time", noKernel, firmware, "", "", ErrGuestNotBooted},
 		{"the firmware finds nothing to boot", stalled, firmware + "BdsDxe: No bootable option or device was found.\n", "", "", ErrGuestNotBooted},
 		{"the firmware goes to its shell", stalled, shell, "", "", ErrGuestNotBooted},
 		{"the boot loader finds no files", stalled, firmware + "error: unknown filesystem.\nEntering rescue mode...\ngrub rescue> ", "", "", ErrGuestNotBooted},
@@ -111,10 +113,12 @@ func TestGuestVerdictWithADisplayOrSleep(t *testing.T) {
 	}{
 		{"a display, the kernel stops", stalled, kernel, display, ErrGuestNotUsable},
 		{"a display, only the firmware", stalled, firmware, display, ErrGuestNotUsable},
+		{"a display, no kernel in time", errNoKernel, firmware, display, ErrGuestNotUsable},
 		{"a display, nothing to boot", stalled, nothing, display, ErrGuestNotBooted},
 		{"asleep, only the firmware", stalled, firmware, slept, nil},
 		{"asleep, the kernel stops", stalled, kernel, slept, nil},
 		{"asleep, SSH does not answer", degraded, kernel + "debian login: ", slept, nil},
+		{"asleep, no kernel in the time awake", errNoKernel, firmware, slept, ErrGuestNotBooted},
 		{"asleep, nothing to boot", stalled, nothing, slept, ErrGuestNotBooted},
 	} {
 		t.Run(c.name, func(t *testing.T) {

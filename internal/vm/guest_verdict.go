@@ -71,6 +71,13 @@ func guestVerdict(err error, instanceDir string, start serialStart, since time.T
 	if kernelPanicked(console) {
 		return ErrGuestNotUsable
 	}
+	if errors.Is(err, errNoKernel) {
+		// watchResumedBase leaves the host's sleep out.
+		if end.display {
+			return ErrGuestNotUsable
+		}
+		return ErrGuestNotBooted
+	}
 	if end.slept {
 		return nil
 	}

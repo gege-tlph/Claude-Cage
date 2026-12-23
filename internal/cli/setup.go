@@ -534,7 +534,11 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		var startErr error
 		rebuild := false
 		started = windowed(func(w io.Writer) error {
-			startErr = e.startVM(vm.WithFirstBoot(ctx), b, building, w)
+			startCtx := vm.WithFirstBoot(ctx)
+			if resume {
+				startCtx = resumedStart(startCtx, buildDir)
+			}
+			startErr = e.startVM(startCtx, b, building, w)
 			if ctx.Err() == nil {
 				rebuild = noteBuildStart(buildDir, startErr) && resume
 			}
