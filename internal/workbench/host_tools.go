@@ -53,6 +53,8 @@ type hostTools struct {
 	pluginProblems  map[string]string
 	missingPrograms map[string]string
 	cancel          context.CancelFunc
+	// endCalls ends the calls being served and the questions about them.
+	endCalls context.CancelCauseFunc
 	// ctx ends when these tools are closed.
 	ctx  context.Context
 	done chan struct{}
@@ -88,11 +90,16 @@ func hostPluginsOff(p Preferences) []string {
 const hostToolsConfigInterval = time.Minute
 
 func (h *hostTools) close() {
-	h.cancel()
-	<-h.done
+	// Calls end first, while the forward still carries their answers. Close
+	// waits for them only for a moment.
+	if h.endCalls != nil {
+		h.endCalls(hostbridge.ErrToolsClosed)
+	}
 	if h.bridge != nil {
 		_ = h.bridge.Close()
 	}
+	h.cancel()
+	<-h.done
 	if h.control != nil {
 		h.control.Close()
 	}
@@ -152,21 +159,30 @@ func (s *Server) ensureHostTools() error {
 	return cleanupErr
 }
 
+// hostToolsApprovals asks about the calls of tools that last as long as life.
+func (s *Server) hostToolsApprovals(life context.Context) *hostApprovals {
+	approvals := newHostApprovals()
+	approvals.life = life
+	approvals.allowAnyDir = true
+	approvals.checkProject = s.checkCLIHostProject
+	approvals.remoteAsk = s.remoteApprovals.ask
+	s.askInWindow(approvals)
+	approvals.grants = s.hostGrantStore()
+	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlManageTool] = true
+	// Preferences include the command every new terminal runs.
+	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlPreferencesTool] = true
+	return approvals
+}
+
 func (s *Server) startHostTools(serving bool) error {
 	token, err := s.hostToolsToken()
 	if err != nil {
 		return err
 	}
-	approvals := newHostApprovals()
-	approvals.allowAnyDir = true
-	approvals.checkProject = s.checkCLIHostProject
-	approvals.remoteAsk = s.remoteApprovals.ask
-	s.askInWindow(approvals)
-	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlManageTool] = true
-	// Preferences include the command every new terminal runs.
-	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlPreferencesTool] = true
 	jobs := hostbridge.NewJobs()
 	ctx, cancel := context.WithCancel(s.lifetimeContext())
+	calls, endCalls := context.WithCancelCause(ctx)
+	approvals := s.hostToolsApprovals(calls)
 	// Plugins the user installed run beside the built-in command tool. One
 	// that fails to load is left out; the rest still work.
 	s.mu.Lock()
@@ -237,7 +253,7 @@ func (s *Server) startHostTools(serving bool) error {
 		plugins = append(plugins, plugin)
 	}
 	// What each plugin declares decides whether a grant still covers it.
-	approvals.grants, approvals.permissions = s.hostGrantStore(), map[string][]string{}
+	approvals.permissions = map[string][]string{}
 	for _, plugin := range external {
 		approvals.permissions[plugin.Manifest.Name] = plugin.Manifest.Permissions
 		// A plugin that stays inside the environment, declaring nothing
@@ -246,7 +262,7 @@ func (s *Server) startHostTools(serving bool) error {
 			approvals.unasked[plugin.Manifest.Name] = true
 		}
 	}
-	tools := &hostTools{cancel: cancel, ctx: ctx, done: make(chan struct{}), control: control, plugins: external, jobs: jobs,
+	tools := &hostTools{cancel: cancel, endCalls: endCalls, ctx: ctx, done: make(chan struct{}), control: control, plugins: external, jobs: jobs,
 		problems: problems, pluginProblems: pluginProblems, missingPrograms: missingPrograms, serving: serving, awaitingUnlock: awaitingUnlock}
 	s.stopSecretPluginsOnLock(tools)
 	if !serving {
@@ -258,7 +274,7 @@ func (s *Server) startHostTools(serving bool) error {
 		diagnostics.Log("info", "host-tools", fmt.Sprintf("started pages only plugins=%d left_out=%d", len(external), len(problems)))
 		return nil
 	}
-	bridge, err := hostbridge.Start(token, plugins...)
+	bridge, err := hostbridge.StartWithin(calls, token, plugins...)
 	if err != nil {
 		close(tools.done)
 		tools.close()

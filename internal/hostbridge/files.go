@@ -373,9 +373,11 @@ func (c Command) resolveFilePath(raw string, mustExist, mustBeDir bool) (resolve
 
 func (c Command) approveFile(ctx context.Context, req FileRequest) error {
 	if c.ApproveFile != nil {
-		return c.ApproveFile(ctx, req)
+		if err := c.ApproveFile(ctx, req); err != nil {
+			return err
+		}
 	}
-	return nil
+	return stopped(ctx)
 }
 
 func looksBinary(data []byte) bool {
@@ -809,7 +811,7 @@ func (c Command) searchLocalFiles(ctx context.Context, in searchLocalFilesInput)
 	var walk func(dir string, depth int) error
 	walk = func(dir string, depth int) error {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return cutShort(ctx, ctx.Err())
 		}
 		items, readErr := readExactFolder(dir)
 		if readErr != nil {
