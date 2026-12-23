@@ -95,7 +95,12 @@ func testAccountDNS(t *testing.T, http2 bool) {
 	}
 	defer os.RemoveAll(dir)
 	var deny bool
-	listeners := nodeListeners{dir: dir, configPath: path, gate: g, verify: func(context.Context, *Egress, Config, string, exitpolicy.LookupOptions) error {
+	var kept *verifiedExit
+	listeners := nodeListeners{dir: dir, configPath: path, gate: g, verify: func(_ context.Context, _ *Egress, _ Config, _ string, _ exitpolicy.LookupOptions, last *verifiedExit) error {
+		if last == nil || kept != nil && kept != last {
+			t.Error("the checks of one listener do not share its verified exit")
+		}
+		kept = last
 		if deny {
 			return ErrGateClosed
 		}
