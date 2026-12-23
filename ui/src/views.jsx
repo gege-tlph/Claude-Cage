@@ -34,7 +34,11 @@ import { desktopTextInput } from "./desktop-text-input.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { followDisplaySize } from "./remote-display.mjs";
 import { F11, guestKeys } from "./guest-keys.mjs";
-import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
+import { RefreshCw, Clipboard, ArrowUpRight, Play, SquareTerminal } from "lucide-react";
+import { FailureTools } from "./failure-card.jsx";
+import { TOOL_CANCELED } from "./failure-flows.mjs";
+import { StatusIcon } from "./status-icon.jsx";
+import { beginWait } from "./wait-sign.mjs";
 import { PausedSession } from "./paused-session";
 import { isBrowserFailure } from "./window-failure.mjs";
 import { useAfterUnlock } from "./account-lock.js";
@@ -307,10 +311,52 @@ export const RemoteView = forwardRef(function RemoteView(
 
 const signIn = (session) => (session.terminalKind || session.kind) === "claude-login";
 
+// EndedNote is what a terminal that ended says over its last output, with the
+// one thing to do next: 继续会话 for a Claude Code session, 新建终端 for a
+// plain one. onReopen does it, and throws why it could not: the reason takes
+// the note's place, with onTool for its tools. The button takes one press at
+// a time. held: why it waits, "" when it can be pressed. A sign-in's terminal
+// has no button: what comes after it opens by itself.
+function EndedNote({ session, onReopen, onTool, held = "" }) {
+  const tr = useTranslation();
+  const claude = Boolean(session.cli_session_id);
+  const opening = useRef(false);
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState(null);
+  const press = async () => {
+    if (opening.current) return;
+    opening.current = true;
+    setError(null);
+    const waited = beginWait(setWaiting);
+    let failed = null;
+    try { await onReopen(); }
+    catch (reason) { failed = reason; }
+    await waited();
+    opening.current = false;
+    setError(failed);
+  };
+  const Icon = claude ? Play : SquareTerminal;
+  return <div className="terminal-note">
+    {error ? <span role="alert">{localizeBackendMessage(error.message, tr)}</span>
+      : <span>{session.login_notice ? localizeBackendMessage(session.login_notice, tr) : tr(claude ? "会话已结束" : "终端已结束")}</span>}
+    {error && <FailureTools tools={error.failure?.tools} busy={Boolean(held)} onTool={async (name) => {
+      const result = await onTool(name);
+      if (result !== TOOL_CANCELED) void press();
+      return result;
+    }} />}
+    {onReopen && !signIn(session) && !session.login_notice && (
+      <button type="button" disabled={Boolean(held)} title={held ? tr(held) : undefined} onClick={press}>
+        {waiting ? <StatusIcon state="busy" size={13} /> : <Icon size={13} aria-hidden="true" />}
+        {tr(claude ? "继续会话" : "新建终端")}
+      </button>
+    )}
+  </div>;
+}
+
 // stopping: the environment is stopping, which ends this terminal: nothing to
 // reconnect to. onEnded: its stream ended, for the environment to be read
-// now.
-export function TerminalView({ session, visible, focused = true, stopping = false, onEnded, onStatus, onControls, onLoginTab, onLoginFailure, onOpenPage, onContinued }) {
+// now. onReopen, onTool, held: EndedNote's.
+export function TerminalView({ session, visible, focused = true, stopping = false, onEnded, onReopen, onTool, held, onStatus, onControls, onLoginTab, onLoginFailure, onOpenPage, onContinued }) {
   const tr = useTranslation();
   const { appearance, theme, variant } = useAppearance();
   const box = useRef(),
@@ -861,7 +907,7 @@ export function TerminalView({ session, visible, focused = true, stopping = fals
         </div>
       )}
       {!connected && (stopping ? <div className="terminal-note" role="status">{tr("正在停止环境")}</div>
-        : session.closed ? <div className="terminal-note">{session.login_notice ? localizeBackendMessage(session.login_notice, tr) : tr("终端会话已结束。可点击项目右侧的终端图标新建终端。")}</div>
+        : session.closed ? <EndedNote session={session} onReopen={onReopen} onTool={onTool} held={held} />
           : (!ended || signIn(session)) && <div className="terminal-note">
             {tr("正在连接终端…")}
             <button onClick={() => reconnectNow.current?.()}>
