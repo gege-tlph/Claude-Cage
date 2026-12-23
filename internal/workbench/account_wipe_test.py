@@ -2,7 +2,9 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 import account_wipe
 
@@ -97,6 +99,40 @@ class AccountWipeTest(unittest.TestCase):
             self.skipTest("no symbolic links here")
         account_wipe.wipe(self.work, self.browser, live=False)
         self.assertTrue((outside / "Cookies").exists())
+
+    def test_plugin_application_keyrings_go_and_their_data_stays(self):
+        apps = self.work / ".local" / "share" / "desktop-apps"
+        first, second = apps / ("1" * 24), apps / ("2" * 24)
+        for app in (first, second):
+            write(app / "keyring" / "keyrings" / "login.keyring", "sealed with the old account key")
+            write(app / "input" / ".config" / "layout", "{}")
+            write(app / "launch.lock", "")
+        write(apps / "support.lock", "")
+        account_wipe.wipe(self.work, self.browser, live=False)
+        for app in (first, second):
+            self.assertFalse(os.path.lexists(app / "keyring"))
+            self.assertTrue((app / "input" / ".config" / "layout").exists())
+            self.assertTrue((app / "launch.lock").exists())
+
+    def test_an_opening_under_way_ends_before_the_services_stop(self):
+        write(self.work / ".local" / "share" / "desktop-apps" / ("1" * 24) / "launch.lock", "")
+        for holds, tries in ((2, 3), (10 ** 9, None)):  # finishes; never does
+            calls = []
+
+            def flock(_handle, _how):
+                calls.append("lock")
+                if len(calls) <= holds:
+                    raise BlockingIOError
+
+            fake = types.SimpleNamespace(LOCK_EX=2, LOCK_NB=4, flock=flock)
+            with mock.patch.dict("sys.modules", {"fcntl": fake}), mock.patch.object(account_wipe, "OPENING_WAIT", 0.5), \
+                    mock.patch.object(account_wipe.time, "sleep"), \
+                    mock.patch.object(account_wipe, "stop_services", side_effect=lambda: calls.append("stop")), \
+                    mock.patch.object(account_wipe, "stop_claude"):
+                self.assertEqual(account_wipe.wipe(self.work, self.browser)["status"], "ok")
+            self.assertEqual(calls[-1], "stop")
+            if tries is not None:
+                self.assertEqual(calls, ["lock"] * tries + ["stop"])
 
     def test_nothing_there_is_fine(self):
         self.assertEqual(account_wipe.wipe(self.work, self.browser, live=False)["removed"], 0)

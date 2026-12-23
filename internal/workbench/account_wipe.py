@@ -2,10 +2,10 @@
 after the account is deleted.
 
 Cleared: Claude Code logins (every account), Claude Desktop logins and the
-keyrings sealed with the old account key, the browser's site cookies and
-saved logins, the account browsers' login jars, and the Tailscale node's
-sign-in. Kept: conversation history, bookmarks and history, settings, the
-projects, the environment itself.
+keyrings sealed with the old account key (plugin desktop applications' too),
+the browser's site cookies and saved logins, the account browsers' login
+jars, and the Tailscale node's sign-in. Kept: conversation history,
+bookmarks and history, settings, the projects, the environment itself.
 
 Only main() names the real homes. Nothing follows a symbolic link, and every
 path stays inside the home it belongs to. Prints one JSON line.
@@ -34,6 +34,8 @@ SIGN_IN_NAMES = {
 # Inside a profile's Network folder (newer Chromium keeps cookies there).
 NETWORK_SIGN_IN = {"Cookies", "Cookies-journal", "Trust Tokens", "Trust Tokens-journal"}
 PROFILE_DEPTH = 5
+# How long an opening of a plugin desktop application may take to finish.
+OPENING_WAIT = 20
 CLAUDE_CONFIG_KEYS = ("oauthAccount", "primaryApiKey")
 
 
@@ -157,6 +159,17 @@ def clear_desktop(home: Path, removed: list):
                 clear_profiles(entry / "home" / ".config", home, removed)
 
 
+def clear_desktop_apps(home: Path, removed: list):
+    """A plugin desktop application keeps its own keyring, sealed with the
+    old account key as well: it would not start with it in place. What else
+    the application keeps stays."""
+    apps = home / ".local" / "share" / "desktop-apps"
+    if apps.is_dir() and inside(apps, home):
+        for entry in sorted(apps.iterdir()):
+            if entry.is_dir() and not entry.is_symlink():
+                remove(entry / "keyring", home, removed)
+
+
 def clear_browser(browser_home: Path, removed: list):
     clear_profiles(browser_home / "profile", browser_home, removed)
     # Account sign-in jars and phone browsers hold sign-ins only.
@@ -167,6 +180,32 @@ def clear_browser(browser_home: Path, removed: list):
 def clear_tailnet(home: Path, removed: list):
     for folder in ("tailnet", "cage-tailnet"):
         remove(home / ".config" / folder / "tailscaled.state", home, removed)
+
+
+def wait_for_openings(home: Path):
+    """An application's opener holds launch.lock until its window is ready or
+    it has failed. One under way would start after the stop below and write a
+    keyring with the old key: let it finish first, within reason."""
+    import fcntl
+    deadline = time.monotonic() + OPENING_WAIT
+    for lock in (home / ".local" / "share" / "desktop-apps").glob("*/launch.lock"):
+        if not inside(lock, home):
+            continue
+        try:
+            handle = os.open(lock, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        except OSError:
+            continue
+        try:
+            while True:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.2)
+        finally:
+            os.close(handle)
 
 
 def stop_services():
@@ -220,10 +259,12 @@ def stop_claude(home: Path):
 def wipe(work_home: Path, browser_home: Path, live: bool = True):
     removed = []
     if live:
+        wait_for_openings(work_home)
         stop_services()
         stop_claude(work_home)
     clear_claude_code(work_home, removed)
     clear_desktop(work_home, removed)
+    clear_desktop_apps(work_home, removed)
     clear_browser(browser_home, removed)
     clear_tailnet(work_home, removed)
     return {"status": "ok", "removed": len(removed)}
