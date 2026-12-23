@@ -66,12 +66,16 @@ type Job struct {
 	Steps     []JobStep `json:"steps,omitempty"`
 	ElapsedMs int64     `json:"elapsed_ms,omitempty"`
 	QuietMs   int64     `json:"quiet_ms,omitempty"`
+	// StageMs is how long the running job has said the same message: the
+	// step under way, whatever the ones before it took.
+	StageMs int64 `json:"stage_ms,omitempty"`
 	// A failed core start rolls back to this revision. Only its stopped
 	// proxy may use this job's error as the reason it is offline.
 	stoppedProxyRevision string
 	started              time.Time
 	ended                time.Time
 	outputAt             time.Time
+	stageAt              time.Time
 }
 
 var (
@@ -151,7 +155,7 @@ func (m *jobManager) submitWithInitiatorTarget(operation sync.Locker, kind, targ
 	}
 	m.cancelBy = ""
 	started := time.Now()
-	m.state = Job{ID: randomToken()[:12], Kind: kind, Target: target, Initiator: initiator, Running: true, Message: "正在准备…", Stage: jobName(kind), started: started, outputAt: started}
+	m.state = Job{ID: randomToken()[:12], Kind: kind, Target: target, Initiator: initiator, Running: true, Message: "正在准备…", Stage: jobName(kind), started: started, outputAt: started, stageAt: started}
 	m.previous = supersededJob(previous, m.state)
 	m.log.begin(m.previous, m.state)
 	execution := &jobExecution{owner: m, id: m.state.ID, ctx: ctx, pauseVersion: pauseVersion, shared: sharedJobKind(kind)}
@@ -302,9 +306,7 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 		// in three lines.
 		if failure, ok := usererror.AsFailure(err); ok && err.Error() == failure.Error() {
 			copied := *failure
-			if m.state.Stage != jobName(m.state.Kind) {
-				copied.StuckAt(m.state.Stage)
-			}
+			copied.StuckAt(stuckStep(m.state))
 			if m.decorate != nil {
 				m.decorate(&copied)
 			}
@@ -546,10 +548,19 @@ func (e *jobExecution) message(message string) {
 			e.savedAnnounced = true
 			message = "设置已保存，" + message
 		}
-		e.owner.state.Message = message
-		e.owner.state.Stage = jobStage(e.owner.state.Kind, message)
-		e.owner.log.progress(e.owner.state)
+		e.owner.sayLocked(message)
 	}
+}
+
+// sayLocked sets the running job's message, and its stage with it. The
+// step's time (StageMs) goes on through the same message said again.
+func (m *jobManager) sayLocked(message string) {
+	if message != m.state.Message {
+		m.state.stageAt = time.Now()
+	}
+	m.state.Message = message
+	m.state.Stage = jobStage(m.state.Kind, message)
+	m.log.progress(m.state)
 }
 
 func (e *jobExecution) importedProxySource(src managedproxy.Source) {

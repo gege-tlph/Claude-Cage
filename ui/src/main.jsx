@@ -17,7 +17,7 @@ import { CageLogo } from "./cage-logo.jsx";
 import { homeMood } from "./crab-motion.mjs";
 import { HolidayScene } from "./holiday-scene.jsx";
 import { HomeGreeting, HomeProgress, RecentSessions, recentLift, recentRows, useEnvironmentInstalled, useRecentSessionPrefs } from "./home-greeting.jsx";
-import { StepCount, StepEdge, openJobDetails } from "./job-steps.jsx";
+import { StepCount, StepEdge, StepTook, openJobDetails } from "./job-steps.jsx";
 import { aboutJob } from "./job-steps.mjs";
 import { installingDisplay } from "./home-progress.mjs";
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -128,10 +128,11 @@ import { networkDot, networkHealthy, networkState, isGuestLocalURL, welcomeNotic
 import { checkedNetwork, promptPage } from "./network-pause.mjs";
 import { useNetworkResume, usePausedTime } from "./network-resume.js";
 import { HomePaused, PausedPrompt } from "./paused-network";
-import { environmentVeil, VEIL_TITLES, veilDetail, vmEndReason } from "./environment-veil.mjs";
+import { STARTING_JOBS, environmentVeil, VEIL_TITLES, veilDetail, vmEndReason } from "./environment-veil.mjs";
+import { useEnvironmentTrouble } from "./environment-trouble.mjs";
 import { desktopPageJob, pageJob, sharedLockJob } from "./desktop-install-job.mjs";
 import {
-  canCheckNetwork, canNewTerminal, canOpenProject, canRecoverBrowser, canRestartNow, canSaveName, canStart,
+  canCheckNetwork, canNewTerminal, canOpenProject, canOpenSession, canRecoverBrowser, canRestartNow, canSaveName, canStart,
   canStop, canSwitchSessionAccount, canTestLatency, canUseBrowser, homeAction, startRoute, tabActions,
 } from "./action-availability.mjs";
 import { EnvironmentVeil, Veil } from "./environment-veil.jsx";
@@ -421,11 +422,18 @@ function App() {
   // screen, or the one the sidebar opened, until the user goes elsewhere.
   const veilNetwork = connectionError ? { mode: "unknown" } : networkState(status);
   const browserVeil = environmentVeil(status, veilNetwork, { browser: true, disconnected: Boolean(connectionError) });
-  const desktopVeil = environmentVeil(status, veilNetwork, { disconnected: Boolean(connectionError) });
+  // Why the environment is not there, as one card for the home, browser and
+  // Desktop pages; put away on one of them, it stays away on all.
+  const { trouble, away: troubleAway } = useEnvironmentTrouble({ status, job: status?.job, connection: getClientContext().connection_id, tr });
+  const desktopVeil = environmentVeil(status, veilNetwork, { disconnected: Boolean(connectionError), failed: Boolean(trouble) });
   const browserPageRef = useRef(false);
   const browserPage = Boolean(browserVeil) && !storageRecovery && !home && !desktopOpen &&
     browserPageRef.current && current?.kind !== "terminal";
   const showHome = storageRecovery || !desktopOpen && !browserPage && (home || !status?.vm_running || !current);
+  // An environment that went away leaves home in front for good, not over the
+  // terminal that ended with it: the start that brings it back ends there.
+  const leftForHome = Boolean(status && !status.vm_running && showHome && !home);
+  useEffect(() => { if (leftForHome) setHome(true); }, [leftForHome]);
   const setupProgress = status?.job?.setup_progress && !pageJob(status.job) && (busy || status.job.error);
   // A failed Claude Desktop install, update or opening is the Desktop page's
   // own: it shows there (claude-desktop.jsx), and home stays quiet. So is a
@@ -438,7 +446,7 @@ function App() {
   const unseenFailure = useUnseenFailure(status);
   const endedJob = unseenFailure && !busy ? unseenFailure : status?.job;
   const desktopJobFailed = Boolean(endedJob?.error && !endedJob.running && !endedJob.canceled && pageJob(endedJob));
-  const failureCard = !storageRecovery && !setupProgress && Boolean(endedJob?.error) && !desktopJobFailed;
+  const failureCard = !storageRecovery && !setupProgress && Boolean(endedJob?.error) && !desktopJobFailed && endedJob.id !== troubleAway && !trouble?.ended;
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
     if (storageRecovery) {
@@ -814,6 +822,8 @@ function App() {
   const homeOnline = network.mode === "open" || network.paused || resuming;
   const homeBusy = environmentBusy && !(resuming && status.job.kind === "safety");
   const homeReady = Boolean(status?.vm_running && status.ready && (!busy || resuming) && homeOnline && !storageRecovery && !status.storage_missing && !connectionError);
+  // The user's stop, or a restart on its way down: the terminals end with it.
+  const environmentStopping = Boolean(status?.job?.running && (status.job.kind === "stop" || status.job.stage === "停止环境"));
   // The greeting stays through stopping, starting, connecting and the exit
   // check: the line under it shows that state instead of the quip, so the
   // title does not change four times in one start. First use
@@ -831,7 +841,7 @@ function App() {
   const homeTransitDetail = homeTransit ? welcomeStatus(status, homeBusy, network, tr) : { message: "" };
   // The welcome line names the state; its sentence is a card under the
   // environment card, unless a failure's card is there.
-  const homeNotice = status && !failureCard ? welcomeNotice(status, environmentBusy || resuming, network, tr) : null;
+  const homeNotice = status && !failureCard && !trouble ? welcomeNotice(status, environmentBusy || resuming, network, tr) : null;
   // The block rises by what the recent list below it needs, only while the
   // list shows: stopped, it sits in the middle; once running and read, it
   // glides up as the rows fade in.
@@ -855,6 +865,17 @@ function App() {
   // (crab-motion.mjs): asleep while stopped, working while busy or
   // connecting, awake when ready.
   const homeEnvironment = !status ? "" : homeBusy ? "busy" : !running ? "stopped" : status.ready ? "ready" : "connecting";
+  const homeCrab = trouble ? "alarm" : homeMood(homeEnvironment);
+  // A start says its step in the line under the greeting, and its button
+  // spins: the rest of the page and the status bar do not say it again. An
+  // installation has its card for that.
+  const homeStarting = homeVisible && homeBusy && !setupProgress && STARTING_JOBS.has(status.job.kind);
+  // The page on screen under the environment's veil, with its card (trouble).
+  const veiled = !settingsOpen && Boolean(managementPage ? appPageOpen && desktopVeil : desktopOpen ? desktopVeil
+    : (browserPage || browserVisible) && browserVeil);
+  // What the page on screen says, for the status bar not to repeat.
+  const pageSays = homeStarting ? "step"
+    : homeVisible && (failureCard || setupProgress && status.job.error) || veiled && trouble && trouble.id === endedJob?.id ? "failure" : "";
   const [homeVisit, setHomeVisit] = useState(0);
   // Elsewhere the status bar names the step only, and the operation log has
   // no job to say why.
@@ -1278,6 +1299,8 @@ function App() {
       browserPageRef.current = true;
       if (!tab || !status?.ready) {
         setManagementPage(""); setDesktopOpen(false); setHome(false);
+        // An ended terminal still chosen would keep home in front.
+        if (current?.kind === "terminal") setActive(tab?.id || "");
         return undefined;
       }
     }
@@ -1407,12 +1430,15 @@ function App() {
     if (tab) showBrowserResult(tab);
     return result.id;
   };
-  const showTerminal = (result, split) => {
+  // shown: false adds it to the sidebar only, for a user who went elsewhere.
+  const showTerminal = (result, split, shown = true) => {
     // A creation/open response belonging to a previous environment must not
     // replace the current environment's terminal catalog or layout.
     if (layoutScopeRef.current !== layoutScope) return;
-    setTailnetLogin(null);
-    setManagementPage("");
+    if (shown) {
+      setTailnetLogin(null);
+      setManagementPage("");
+    }
     const tab = {
       ...result, id: "terminal:" + result.id, sessionId: result.id,
       terminalKind: result.kind, kind: "terminal",
@@ -1425,19 +1451,22 @@ function App() {
     }
     setTabs((list) => [...list.filter((t) => (!replacingScope || t.kind !== "terminal") &&
       t.id !== tab.id && (!tab.cli_session_id || t.cli_session_id !== tab.cli_session_id)), tab]);
+    if (!shown) return;
     setSelectedProject(result.workspace);
     setDesktopOpen(false);
     setHome(false);
     if (!split || replacingScope || !placeTerminal(split.target, tab.id, split.side, tab.id)) setActive(tab.id);
   };
-  const openSessionTerminal = async session => {
+  // here: asked for under the session's ended terminal (reopenEnded), which
+  // shows the wait and throws why it failed; the sidebar's row does neither.
+  const openSessionTerminal = async (session, here = null) => {
     if (session.running && !session.paused) return;
     if (sessionOpenRequest.current?.id === session.id) return;
     sessionOpenRequest.current?.controller.abort();
     const controller = new AbortController();
     const request = { id: session.id, controller };
     sessionOpenRequest.current = request;
-    setOpeningSession(session.id);
+    setOpeningSession(here ? "" : session.id);
     setSessionOpenError(null);
     const timer = setTimeout(() => controller.abort(new Error("打开会话超时，历史已保留。请重新打开；若仍失败，请在设置中导出诊断包。")), 60000);
     try {
@@ -1446,10 +1475,11 @@ function App() {
       if (sessionOpenRequest.current !== request) return;
       const terminal = terminals.find(item => item.id === view.desktop_terminal_id && item.cli_session_id === session.id);
       if (!terminal) throw new Error("终端状态已变化，请重新打开会话");
-      showTerminal(terminal);
+      showTerminal(terminal, undefined, !here || here());
       sessionsChanged();
     } catch (error) {
       if (sessionOpenRequest.current === request && error.code !== "connection_changed") {
+        if (here) throw controller.signal.aborted ? controller.signal.reason : error;
         const message = (controller.signal.aborted ? controller.signal.reason : error).message;
         // The failure's tools (更新环境工具 when Claude Code is missing) go
         // under the text; after one of them the session opens again.
@@ -1463,6 +1493,17 @@ function App() {
         setOpeningSession("");
       }
     }
+  };
+  // 继续会话 or 新建终端 under a terminal that ended (views.jsx EndedNote): the
+  // session's terminal takes its place, or a plain one opens in its project.
+  // Why it failed is thrown, to be said there. The answer comes to the front
+  // only while the user still waits for it.
+  const reopenEnded = async (tab) => {
+    const here = standing();
+    if (tab.cli_session_id) return openSessionTerminal({ id: tab.cli_session_id }, here);
+    const result = await api("/terminals", { workspace: tab.workspace, kind: "shell" });
+    showTerminal(result, undefined, here());
+    sessionsChanged();
   };
   // The home page's recent sessions: one still open in a terminal is shown
   // there, as its sidebar row does; openSessionTerminal ignores a running
@@ -2915,6 +2956,7 @@ function App() {
       busy={state === "stopped" ? !canStart(availability) : !canRecoverBrowser(availability)}
       className={page === "desktop" ? "desktop-veil" : ""}
       detail={state === "stopped" ? vmEndReason(status.vm_end, tr) : veilDetail(tr(VEIL_TITLES[state]), step)}
+      trouble={trouble} onTool={failureTool} job={environmentBusy ? status.job : null}
       onStart={() => void startHere()} onRecover={() => startEnvironment({})} />;
   };
   const sidebarButton = side => sidebarCollapsed && side !== "right" &&
@@ -3341,10 +3383,10 @@ function App() {
           />
         )}
         <div className="workbench-main">
-          {!managementPage && showHome && (sidebarCollapsed || homeBusy) && (
+          {!managementPage && showHome && (sidebarCollapsed || homeBusy && !homeStarting) && (
             <div className="home-floating-chrome">
               {sidebarButton()}
-              {homeBusy && <div className="progress-line" />}
+              {homeBusy && !homeStarting && <div className="progress-line" />}
             </div>
           )}
           {/* The workbench's own connection: a veil over every page, which
@@ -3368,7 +3410,7 @@ function App() {
               <div className="management-content">
                 {/* An application's page with the environment stopped, stopping
                     or starting: the Desktop page's veil, with 启动环境. */}
-                {appPageOpen && desktopVeil && (!status.vm_running || desktopVeil === "stopping") ? environmentVeilFor("desktop")
+                {appPageOpen && desktopVeil && (!status.vm_running || trouble || desktopVeil === "stopping") ? environmentVeilFor("desktop")
                 : appPageOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
                   plugin={openPage.plugin} app={openPage.app} icon={openPage.icon} status={status}
                   uploads={desktopFiles.uploads} downloads={desktopFiles.downloads}
@@ -3526,6 +3568,9 @@ function App() {
                         <TerminalView
                           session={{ ...tab, id: tab.sessionId, paused: !tab.closed && cliSessions.sessions.some(s => s.id === tab.cli_session_id && s.paused) }}
                           onContinued={cliSessions.continued}
+                          stopping={environmentStopping} onEnded={() => refreshStatus.current?.()}
+                          onReopen={() => reopenEnded(tab)} onTool={failureTool}
+                          held={(tab.cli_session_id ? canOpenSession : canNewTerminal)(availability) ? "" : "另一个操作仍在进行"}
                           onLoginTab={showLoginTab}
                           onLoginFailure={showBrowserFailure}
                           onOpenPage={url => openBrowserPage(url, false)}
@@ -3548,7 +3593,7 @@ function App() {
               <div className="welcome" data-environment={homeEnvironment}>
                 {greeting && <HolidayScene />}
                 <div className="welcome-content" style={homeLift ? { "--home-lift": homeLift + "px" } : undefined}>
-                  {!greeting && <CageLogo className="welcome-logo" label="Cage lite" mood={homeMood(homeEnvironment)} hello={homeVisit} />}
+                  {!greeting && <CageLogo className="welcome-logo" label="Cage lite" mood={homeCrab} hello={homeVisit} />}
                   {storageRecovery ? <>
                     <h1>{tr("环境存储需要恢复")}</h1>
                     <p className="welcome-subtitle"><SafetyMessage message={status.storage_recovery.error} /></p>
@@ -3564,10 +3609,11 @@ function App() {
                     <p className="welcome-subtitle">{tr("登录状态已保留，原环境数据无法恢复")}</p>
                     <EnvironmentStorage status={status} onConfirm={confirm} />
                   </> : <>
-                  {greeting ? <HomeGreeting key={homeVisit} name={account?.username} mood={homeMood(homeEnvironment)} arrival={homeVisit} status={homeTransit ? <>
+                  {greeting ? <HomeGreeting key={homeVisit} name={account?.username} mood={homeCrab} quiet={Boolean(failureCard || trouble)} arrival={homeVisit} status={homeTransit ? <>
                     {homeTransitTitle && tr(homeTransitTitle)}
                     {!homeDetails && !homeDisplay && homeTransitTitle && homeTransitDetail.message && " · "}
                     {!homeDetails && !homeDisplay && homeTransitDetail.message && <SafetyMessage {...homeTransitDetail} />}
+                    {homeBusy && !homeDetails && !homeDisplay && <StepTook job={status.job} />}
                   </> : null} /> : <>
                   <h1>
                     {homeBusy
@@ -3593,6 +3639,7 @@ function App() {
                   {homeTransit ? (
                     <p className="welcome-subtitle">
                       <SafetyMessage {...welcomeStatus(status, environmentBusy, network, tr)} />
+                      {homeBusy && !homeDetails && <StepTook job={status.job} />}
                     </p>
                   ) : !running && (
                     <ol className="onboarding-steps" aria-label={tr("开始使用 Cage lite")}>
@@ -3628,7 +3675,7 @@ function App() {
                         </span>
                         <span className="environment-summary-copy">
                           <strong>{tr("隔离环境")}</strong>
-                          <small className="environment-status-line">
+                          {!homeStarting && <small className="environment-status-line">
                             <i className={`status-dot ${networkDot(network)}`} />
                             {homeBusy
                               ? homeDetails && status.job.steps?.length ? <span>{localizeBackendMessage(status.job.message, tr)}<StepCount job={status.job} /></span> : runtimeLabel
@@ -3636,10 +3683,8 @@ function App() {
                                 ? tr(network.label)
                                 : setupProxy
                                   ? tr("等待配置代理")
-                                  : status.vm_end
-                                    ? `${tr("环境已停止")} · ${vmEndReason(status.vm_end, tr)}`
-                                    : tr("环境已停止")}
-                          </small>
+                                  : [tr("环境已停止"), !trouble?.ended && vmEndReason(status.vm_end, tr)].filter(Boolean).join(" · ")}
+                          </small>}
                         </span>
                       </div>
                       {homeDetails ? <button type="button" className="home-job-details" onClick={openJobDetails}>{tr("查看详情")}</button> : <button
@@ -3731,7 +3776,8 @@ function App() {
                       )}
                     </div>
                   )}
-                  {failureCard && endedJob.failure && <FailureCard failure={endedJob.failure} onTool={failureTool} busy={Boolean(connectionError)} />}
+                  {failureCard && endedJob.failure && <FailureCard failure={endedJob.failure} onTool={failureTool} busy={Boolean(connectionError)} onClose={trouble?.id === endedJob.id ? trouble.close : undefined} />}
+                  {trouble?.ended && !storageRecovery && !setupProgress && <FailureCard key={trouble.id} failure={trouble.failure} onTool={failureTool} busy={Boolean(connectionError)} onClose={trouble.close} />}
                   {homeNotice && <FailureCard failure={homeNotice} onTool={failureTool} busy={Boolean(connectionError)} />}
                   {failureCard && !endedJob.failure && (() => {
                     const heading = endedJob.message ? localizeBackendMessage(endedJob.message, tr) : tr("本次操作未完成");
@@ -3749,7 +3795,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork }} />
+          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork, pageSays }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -4079,7 +4125,7 @@ function StatusBar(p) {
     {/* Messages grow toward the start from here. */}
     <span className="status-spacer">
       <StatusActivity job={p.endedJob} toast={p.toast} toastCount={p.toastCount}
-        running={p.running} ready={p.status.ready} remote={isRemoteClient()} />
+        running={p.running} ready={p.status.ready} remote={isRemoteClient()} page={p.pageSays} />
     </span>
     <span className="status-dynamic">
       {p.sidebarCollapsed && <AppUpdateButton updates={p.appUpdates} />}

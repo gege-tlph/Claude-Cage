@@ -426,10 +426,10 @@ func TestJobProgressSaysSavedOnce(t *testing.T) {
 			e := manager.execution()
 			e.message("正在验证设置…")
 			e.settingsSaved()
-			e.message("正在启动浏览器与共享文件…")
+			e.message("正在连接浏览器…")
 			first := manager.snapshot().Message
 			e.message("正在验证代理出口…")
-			if first != "设置已保存，正在启动浏览器与共享文件…" {
+			if first != "设置已保存，正在连接浏览器…" {
 				t.Errorf("first step after saving = %q", first)
 			}
 			close(stepped)
