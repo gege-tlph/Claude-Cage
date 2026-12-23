@@ -23,6 +23,8 @@ internal sealed record RecoveryHost(Func<IRecoveryView?> Open, Func<bool> BringF
     // that made it shows a window of its own once that takes noticeable time.
     public TimeSpan CopyLimit { get; init; } = TimeSpan.FromSeconds(60);
     public TimeSpan Unnoticed { get; init; } = TimeSpan.FromSeconds(4);
+    // Another program works on the installation and shows no window.
+    public Action InUse { get; init; } = InstallationRecovery.SayInUse;
     // Asks when no window can be shown.
     public Func<string, bool, bool, bool> Message { get; init; } = InstallationRecovery.AskInMessage;
 
@@ -48,12 +50,25 @@ internal static class InstallationRecovery
 
     [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int MessageBoxW(IntPtr owner, string text, string title, uint flags);
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool WTSSendMessageW(IntPtr server, int session, string title, int titleBytes, string message, int messageBytes, uint style, int seconds, out int response, bool wait);
 
     public static bool TakeRecovered()
     {
         var recovered = Environment.GetEnvironmentVariable(RecoveredVariable) == "1";
         Environment.SetEnvironmentVariable(RecoveredVariable, null);
         return recovered;
+    }
+
+    // Shown by Windows itself, for half a minute at most: a dialog of this
+    // program would keep Cage.exe in use, and the installer would stop at it.
+    public static void SayInUse()
+    {
+        const string title = "Cage lite";
+        const int currentSession = -1;
+        const uint information = 0x40;
+        var text = InterfaceLanguage.Text("Cage lite 正在安装、更新或卸载，请等它完成或关闭安装程序后再打开。");
+        WTSSendMessageW(IntPtr.Zero, currentSession, title, title.Length * sizeof(char), text, text.Length * sizeof(char), information, 30, out _, false);
     }
 
     // Instead of the App's own start: hands over to the copy, and stays to
@@ -183,9 +198,15 @@ internal static class InstallationRecovery
             try
             {
                 if (await Repair(target, host, TakeOver) is { } exit) return exit;
-                // Another start is repairing it: its window comes forward instead.
+                // Another start is repairing it, whose window comes forward
+                // once it is open, or an installer runs.
                 await TakeOver();
-                host.BringForward();
+                var deadline = UpdateTiming.Awake() + AppStart.WindowOpens;
+                while (!host.BringForward())
+                {
+                    if (UpdateTiming.Awake() >= deadline) { host.InUse(); break; }
+                    await Task.Delay(100);
+                }
                 return 0;
             }
             // The start that made this copy has ended or is about to: whatever

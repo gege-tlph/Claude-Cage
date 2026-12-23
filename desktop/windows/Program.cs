@@ -43,6 +43,12 @@ internal static class Program
         var step = AppStart.Next(startedBy, StartProbes.Real(UpdateWait.InstallPath, UpdateWait.InstanceKey()));
         if (step == StartStep.Refused) return 3;
         if (step == StartStep.Done) return 0;
+        if (step == StartStep.InUse)
+        {
+            InterfaceLanguage.UseBuiltIn();
+            InstallationRecovery.SayInUse();
+            return 0;
+        }
         if (step == StartStep.Repair)
         {
             ApplicationConfiguration.Initialize();

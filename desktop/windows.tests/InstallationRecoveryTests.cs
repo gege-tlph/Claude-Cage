@@ -47,7 +47,7 @@ internal static class InstallationRecoveryTests
 
     private static RecoveryHost Host(View? view, Action<string> start, IAppRegistration? registration = null, string? installationLock = null) =>
         new(() => view?.Opened(), () => throw new InvalidOperationException("nothing to bring forward"), start, registration ?? new Registration(null), installationLock ?? Lock)
-        { Message = (reason, _, _) => throw new InvalidOperationException("a message instead of a window: " + reason) };
+        { InUse = () => throw new InvalidOperationException("the installation is in use"), Message = (reason, _, _) => throw new InvalidOperationException("a message instead of a window: " + reason) };
 
     // The new version's Cage.exe is this program, which has a version.
     private static string NewLauncher => Environment.ProcessPath!;
@@ -598,7 +598,7 @@ internal static class InstallationRecoveryTests
     // What a copy started by these tests finds in place of windows, the App
     // and the registry.
     public static RecoveryHost CopyHost() => new(() => null, () => true, folder => File.WriteAllText(OpenedFile, folder),
-        new Registration(null), @"Local\Cage-recovery-test-copy") { Message = (reason, _, _) => throw new InvalidOperationException(reason) };
+        new Registration(null), @"Local\Cage-recovery-test-copy") { InUse = () => throw new InvalidOperationException("in use"), Message = (reason, _, _) => throw new InvalidOperationException(reason) };
 
     // The copy's own run, in this process, after a start that takes a while
     // to end: the installation is not touched before that.
@@ -628,6 +628,14 @@ internal static class InstallationRecoveryTests
         signal.Reset();
         using (new Mutex(false, Lock)) Check(await InstallationRecovery.Run(target, "0", "0", signalName, host) == 0 && opened == 1 && forward == 1, "a second copy did not bring the first one's window forward");
         Check(signal.WaitOne(0), "the start that made a second copy was left waiting");
+        // Its window can open a moment later; an installer has none that a
+        // start could bring forward, and the user is told.
+        foreach (var opens in new[] { true, false })
+        {
+            var looks = 0; var told = 0;
+            using (new Mutex(false, Lock)) Check(await InstallationRecovery.Run(target, "0", "0", "none", host with { BringForward = () => ++looks > 5 && opens, InUse = () => told++ }) == 0, "a copy beside another program failed");
+            Check(looks > 5 && told == (opens ? 0 : 1) && opened == 1, $"beside {(opens ? "a repair" : "an installer")} the user was told {told} times after {looks} looks");
+        }
         // The App that it opens knows that it was repaired, once.
         var start = InstallationRecovery.AppStartInfo(target);
         Check(start.FileName == Path.Combine(target, "Cage.exe") && !InstallationRecovery.TakeRecovered(), "the repaired App is not the one that opens");
@@ -648,6 +656,7 @@ internal static class InstallationRecoveryTests
                 InterfaceLanguage.UseBuiltIn();
                 Check(InterfaceLanguage.Text("恢复未完成") == title, language + " is not built in");
                 Check(InterfaceLanguage.Text("正在恢复上次中断的更新").Any(char.IsAsciiLetter) == (language == "en"), "the repair's window is not in " + language);
+                Check(InterfaceLanguage.Text("Cage lite 正在安装、更新或卸载，请等它完成或关闭安装程序后再打开。").Any(character => character is >= '\u4e00' and <= '\u9fff') == (language == "zh-CN"), "a running installer is not named in " + language);
                 foreach (var cause in new[] { "not_started", "not_copied", "installing", "in_use", "disk_full", "damaged", "unreadable", "unclear", "failed" })
                 {
                     var (reason, retry, releases) = InstallationRecovery.Explain(new Settled(cause, @"D:\Cage\resources", 5));

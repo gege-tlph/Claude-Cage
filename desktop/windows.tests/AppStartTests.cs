@@ -62,7 +62,7 @@ internal static class AppStartTests
             case StartedBy.Repair: helper = Helper.None; if (!locked) window = false; break;
         }
         if (window) return (StartStep.Done, 0);
-        if (locked) return (StartStep.Done, 1.5);
+        if (locked) return (StartStep.InUse, 1.5);
         // A helper that has something under way but does not work on it.
         var given = helper != Helper.None && (rolling || pending) ? 3 : 0;
         if (pending || damaged) return (StartStep.Repair, given);
@@ -77,7 +77,7 @@ internal static class AppStartTests
         // The first of two double clicks holds the lock, then its window opens.
         Is("a window that opens after the lock", Next(StartedBy.User, Helper.Current, time => time >= 0.8, _ => true, false, true, false), StartStep.Done, 0.8);
         // Between its steps a helper lets go of the lock for a moment.
-        Is("a helper between two steps", Next(StartedBy.User, Helper.Current, _ => false, time => time >= 2.5, true, true, false), StartStep.Done, 2.5);
+        Is("a helper between two steps", Next(StartedBy.User, Helper.Current, _ => false, time => time >= 2.5, true, true, false), StartStep.InUse, 2.5);
         Is("a helper that ends its rollback now", Next(StartedBy.User, Helper.Current, _ => false, time => time < 1, true, false, false), StartStep.Open, 3.9);
         Is("a helper that gives up now", Next(StartedBy.User, Helper.Current, _ => false, time => time < 1, true, true, false), StartStep.Repair, 3.9);
         // An installer that ends now leaves nothing to wait for.
