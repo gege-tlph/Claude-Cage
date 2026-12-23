@@ -38,6 +38,14 @@ if (args is ["app-update", "check" or "download"])
     Environment.Exit(1);
 }
 
+// Whether the environment runs, as an update at start asks first.
+if (args is ["prepare-update", "--json", "--check"])
+{
+    File.AppendAllText(Path.Combine(Backend.Root, "environment-asked"), "x");
+    Console.WriteLine(Environment.GetEnvironmentVariable("CAGE_UPDATER_TEST_ENVIRONMENT") ?? "{\"status\":\"stopped\"}");
+    return;
+}
+
 // The recovery integration tests launch a copy of this executable through the
 // same subprocess/JSON boundary used by the shipped updater.
 if (args is ["prepare-update", "--json", "--stop"])

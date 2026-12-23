@@ -389,9 +389,23 @@ internal sealed class AppUpdater : IDisposable
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { kept = null; }
         if (kept == null || !UpdatePolicy.IsNewer(kept.Version, Version)) { ForgetStartPlan(); return false; }
         if (Backend.ClientOnly || PendingConfirmation() != null || prepared != null || cancellation != null) return false;
-        ForgetStartPlan();
         if (failedBefore) StopAutoInstall(kept.Version);
-        if (failedBefore || AutoInstallStopped(kept.Version)) return false;
+        if (failedBefore || AutoInstallStopped(kept.Version)) { ForgetStartPlan(); return false; }
+        // Preparing backs up the whole program folder before it learns that
+        // the environment runs: look first, and leave the plan for a later
+        // start. No answer goes on to the preparation, which asks again.
+        try
+        {
+            var (_, environment) = await Backend.Json(["prepare-update", "--json", "--check"], deadline: TimeSpan.FromSeconds(20));
+            if (environment.Text("status") == "running") return false;
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            report?.Invoke("The environment's state is unknown before an update at start: " + error.Message, false);
+        }
+        // The tray can start a check meanwhile.
+        if (prepared != null || cancellation != null) return false;
+        ForgetStartPlan();
         string? archive = null;
         var attempted = false;
         try

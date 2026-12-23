@@ -258,6 +258,20 @@ internal static class AppUpdaterTests
             using (var afterFailure = new AppUpdater(s => phases.Enqueue(s.GetValueOrDefault("phase") as string ?? ""), () => throw new Exception("unexpected installation"), () => throw new Exception("unexpected restart"), () => "fixture-publisher"))
                 Check(!await afterFailure.InstallAtStart() && !File.Exists(startPlan) && !phases.Contains("verifying") && Directory.Exists(startJob), "a download was installed again by itself after a failed update");
             Directory.Delete(startJob, true);
+            // A running environment would refuse it after the whole program
+            // folder was backed up: nothing starts, the plan and its one
+            // attempt stay. An unknown state is left to the preparation.
+            Directory.CreateDirectory(startJob);
+            foreach (var (answer, goesOn) in new[] { ("{\"status\":\"running\"}", false), ("{\"status\":\"error\",\"message\":\"unknown\"}", true), ("no answer", true) })
+            {
+                Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_ENVIRONMENT", answer);
+                File.Delete(tried); phases.Clear();
+                File.WriteAllText(startPlan, Plan("99.0.0"));
+                using var updater = new AppUpdater(s => phases.Enqueue(s.GetValueOrDefault("phase") as string ?? ""), () => throw new Exception("unexpected installation"), () => throw new Exception("unexpected restart"), () => "fixture-publisher");
+                Check(!await updater.InstallAtStart() && phases.Contains("verifying") == goesOn && File.Exists(startPlan) == !goesOn && File.Exists(tried) == goesOn && Directory.Exists(startJob) == !goesOn,
+                    $"an update at start with the environment's answer {answer}: " + string.Join(",", phases));
+            }
+            Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_ENVIRONMENT", null);
             // Every start whose page downloads the update again ends with the
             // plan for the next one (Run). A version that failed once, at any
             // step, waits for a click from then on; a newer one does not.
