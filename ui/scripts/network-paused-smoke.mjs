@@ -8,6 +8,19 @@ import { chip, checking, clock, fails, passes, paused, restart, run, runCases, S
 import { accountMenuTrigger } from "./workbench-fixture.mjs";
 
 const recents = (page) => page.locator(".home-recent li");
+// 完成 is no button to press: a click there would check again, which closes the
+// network that has just opened. Pressed for most of the time it shows (1.2 s).
+const clickDone = async (button) => {
+  const pressed = await button.evaluate(async (node) => {
+    const seen = new Set();
+    for (const end = performance.now() + 900; performance.now() < end; await new Promise((resolve) => setTimeout(resolve, 50))) {
+      seen.add(node.innerText);
+      node.click();
+    }
+    return [...seen];
+  });
+  assert.ok(pressed.includes("完成"), `pressed on ${pressed}`);
+};
 const greets = async (page) => {
   await page.locator(".home-greeting h1").waitFor();
   assert.equal(await page.locator(".home-greeting-state").count(), 0, "the state took the greeting's line");
@@ -53,6 +66,7 @@ run("home: named, resumed from the card, one request, the page stays", {}, async
   passes(state.status);
   await row.getByText("检查已通过").waitFor();
   await row.getByRole("button", { name: "完成", exact: true }).waitFor();
+  await clickDone(row.locator("button"));
   await page.waitForTimeout(500);
   await shot("home-passed");
   await row.waitFor({ state: "detached", timeout: 5000 });
@@ -151,6 +165,7 @@ run("browser: an address asks to resume, then opens", {}, async ({ page, state, 
   assert.equal(requests("/browser/navigate").length, 0);
   passes(state.status);
   await prompt.getByText("检查已通过").waitFor();
+  await prompt.locator("footer .primary").evaluate((button) => { button.click(); button.click(); });
   await page.waitForTimeout(450);
   await shot("browse-passed");
   await prompt.waitFor({ state: "detached" });
@@ -265,6 +280,7 @@ run("网络与隔离检查: 恢复外网 is its main button", {}, async ({ page,
   assert.equal(await main.evaluate((button) => getComputedStyle(button).opacity), "1");
   passes(state.status);
   await panel.locator(".safety-summary h3", { hasText: "外网已放行" }).waitFor();
+  await clickDone(main);
   await panel.getByRole("button", { name: "暂停外网", exact: true }).waitFor();
   assert.equal(checks.length, 1);
   await page.keyboard.press("Escape");
