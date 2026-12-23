@@ -6,8 +6,8 @@ keyrings sealed with the old account key (plugin desktop applications' too),
 the browser's site cookies and saved logins, the account browsers' login
 jars, the sign-ins the market's desktop applications keep in files of their
 own (Codex, Antigravity, Chrome, Firefox) and share with the vendor's command
-line, and the Tailscale node's sign-in. Kept: conversation history,
-bookmarks and history, settings, the projects, the environment itself.
+line, the GitHub command line's, and the Tailscale node's. Kept: conversation
+history, bookmarks and history, settings, the projects, the environment itself.
 The same goes for the data a quick device reset set aside: a recovery batch
 keeps everything but the sign-ins and can still be restored.
 
@@ -258,6 +258,8 @@ PLACES = (
     ("work", ".config/google-chrome", "", (clear_profiles,)),
     ("work", ".mozilla/firefox", "", (clear_firefox,)),
     ("work", ".config/mozilla/firefox", "", (clear_firefox,)),
+    # gh keeps its settings and aliases in config.yml beside it.
+    ("work", ".config/gh/hosts.yml", "", (remove,)),
     ("work", ".config/tailnet/tailscaled.state", "", (remove,)),
     ("work", ".config/cage-tailnet/tailscaled.state", "", (remove,)),
     ("browser", "profile", "browser_profile/0", (clear_profiles,)),

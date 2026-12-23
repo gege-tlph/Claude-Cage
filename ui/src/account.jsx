@@ -20,6 +20,7 @@ import {
   Download,
   Fingerprint,
   Folder,
+  GitBranch,
   Globe2,
   HardDrive,
   Info,
@@ -779,6 +780,7 @@ function FerryWelcome() {
 // sign in again with.
 const FORGOT_CLEARED = [
   [SquareTerminal, "Claude Code 登录"], [Monitor, "Claude Desktop 登录"], [AppWindow, "插件桌面应用登录"], [Globe2, "浏览器网站登录"],
+  [GitBranch, "GitHub 命令行登录"],
   [KeyRound, "密码保险箱"], [Blocks, "插件密钥"], [Network, "Tailscale 登录"], [Server, "SSH 主机凭据"],
   [Smartphone, "手机配对"], [Fingerprint, "快捷解锁"],
 ];

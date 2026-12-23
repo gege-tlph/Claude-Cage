@@ -163,7 +163,7 @@ gh auth status --hostname github.com
 
 按终端提示打开 GitHub 授权页，输入一次性代码并由本人确认授权；浏览器没有自动打开时，也可手动访问终端显示的地址。`gh auth setup-git` 让 HTTPS Git 操作使用这次登录。具体行为见 [GitHub 登录说明](https://cli.github.com/manual/gh_auth_login)和 [Git 凭据配置说明](https://cli.github.com/manual/gh_auth_setup-git)。
 
-登录保存在当前环境中，重启和更新继续保留；本机 Chrome 的登录、SSH 私钥与 Git 凭据不会自动导入。`gh` 优先使用系统凭据存储，不可用时会保存到环境内的配置文件，可用 `gh auth status` 查看存储位置。浏览器登录和命令行授权分别管理。
+登录保存在当前环境中，重启和更新继续保留，不用恢复密钥重置 Cage 密码或删除账户时会清除；本机 Chrome 的登录、SSH 私钥与 Git 凭据不会自动导入。`gh` 优先使用系统凭据存储，不可用时会保存到环境内的配置文件，可用 `gh auth status` 查看存储位置。浏览器登录和命令行授权分别管理。
 
 登录完成后，检查项目的远端地址。HTTPS 授权不会替 SSH 地址完成认证；若 `origin` 仍使用 `git@github.com:…`，可在确认仓库地址后改为 HTTPS：
 

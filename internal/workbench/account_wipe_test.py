@@ -63,6 +63,9 @@ class AccountWipeTest(unittest.TestCase):
         # Tailscale.
         write(w / ".config" / "tailnet" / "tailscaled.state")
         write(w / ".config" / "tailnet" / "settings.json", "{}")
+        # The GitHub command line.
+        write(w / ".config" / "gh" / "hosts.yml", "github.com:\n    oauth_token: x\n")
+        write(w / ".config" / "gh" / "config.yml", "git_protocol: https\n")
 
         result = account_wipe.wipe(w, b, live=False)
         self.assertEqual(result["status"], "ok")
@@ -75,14 +78,14 @@ class AccountWipeTest(unittest.TestCase):
             desktop / "code" / ".credentials.json",
             default / "Cookies", default / "Network" / "Cookies", default / "Login Data", default / "Web Data",
             default / "IndexedDB", b / "LoginProfiles", b / "phone-profiles",
-            w / ".config" / "tailnet" / "tailscaled.state",
+            w / ".config" / "tailnet" / "tailscaled.state", w / ".config" / "gh" / "hosts.yml",
         ]
         for path in gone:
             self.assertFalse(os.path.lexists(path), path)
         kept = [
             w / ".claude" / "projects" / "p" / "session.jsonl", w / ".config" / "Claude" / "claude_desktop_config.json",
             default / "Bookmarks", default / "History", default / "Preferences", b / "profile" / "Local State",
-            w / ".config" / "tailnet" / "settings.json",
+            w / ".config" / "tailnet" / "settings.json", w / ".config" / "gh" / "config.yml",
         ]
         for path in kept:
             self.assertTrue(path.exists(), path)
