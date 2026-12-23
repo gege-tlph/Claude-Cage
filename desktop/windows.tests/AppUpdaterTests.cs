@@ -272,6 +272,23 @@ internal static class AppUpdaterTests
             Environment.SetEnvironmentVariable("CAGE_UPDATE_CONFIRMATION", Guid.NewGuid().ToString());
             try { Check(!await AtStart(Plan("99.0.0")) && File.Exists(startPlan) && phases.IsEmpty, "the update helper's start touched the kept download"); }
             finally { Environment.SetEnvironmentVariable("CAGE_UPDATE_CONFIRMATION", null); }
+            // A quit asked for before the new version confirmed its update
+            // waits for the confirmation, but not for one that will not come.
+            Environment.SetEnvironmentVariable("CAGE_UPDATE_CONFIRMATION", Guid.NewGuid().ToString());
+            try
+            {
+                using var starting = new AppUpdater(_ => { }, () => { }, () => { }, () => "fixture-publisher");
+                var quit = starting.ConfirmationSettled(() => false, TimeSpan.FromSeconds(30), default);
+                await Task.Delay(300);
+                Check(!quit.IsCompleted, "a quit did not wait for the update's confirmation");
+                await starting.ConfirmationSettled(() => true, TimeSpan.FromSeconds(30), default).WaitAsync(TimeSpan.FromSeconds(5));
+                await starting.ConfirmationSettled(() => false, TimeSpan.FromMilliseconds(200), default).WaitAsync(TimeSpan.FromSeconds(5));
+                Check(starting.ConfirmationSettling, "the update was confirmed without its page");
+                starting.MarkReady();
+                await quit.WaitAsync(TimeSpan.FromSeconds(10));
+                Check(!starting.ConfirmationSettling, "a quit went on before the update helper could read the confirmation");
+            }
+            finally { Environment.SetEnvironmentVariable("CAGE_UPDATE_CONFIRMATION", null); }
             File.WriteAllText(Path.Combine(AppUpdater.Root, "last-result.json"), JsonSerializer.Serialize(new { success = false, message = "fixture failure" }));
             phases.Clear();
             using (var afterFailure = new AppUpdater(s => phases.Enqueue(s.GetValueOrDefault("phase") as string ?? ""), () => throw new Exception("unexpected installation"), () => throw new Exception("unexpected restart"), () => "fixture-publisher"))
