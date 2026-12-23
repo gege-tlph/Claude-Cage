@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 import account_wipe
+import device_reset
 
 
 def write(path: Path, text: str = "x"):
@@ -133,6 +134,94 @@ class AccountWipeTest(unittest.TestCase):
             self.assertEqual(calls[-1], "stop")
             if tries is not None:
                 self.assertEqual(calls, ["lock"] * tries + ["stop"])
+
+    def resetter(self):
+        etc = Path(self.temp.name) / "etc"
+        etc.mkdir(exist_ok=True)
+        return device_reset.DeviceResetter(self.work, self.browser, etc_dir=etc, dbus_dir=etc / "dbus", ext_root=etc / "ext", live_system=False)
+
+    def seed_environment(self, owner):
+        w, b = self.work, self.browser
+        write(w / ".claude" / ".credentials.json", owner)
+        write(w / ".claude" / "projects" / "p" / "session.jsonl", f"history of {owner}")
+        write(w / ".claude.json", json.dumps({"oauthAccount": {"emailAddress": owner}, "projects": {owner: {}}}))
+        account = w / ".local" / "share" / "workbench" / "claude-accounts" / ("a" * 24) / "config"
+        write(account / ".credentials.json", owner)
+        write(account / ".claude.json", json.dumps({"oauthAccount": owner, "theme": "dark"}))
+        write(w / ".config" / "Claude" / "Preferences", "{}")
+        write(w / ".config" / "Claude" / "Cookies", owner)
+        write(w / ".local" / "share" / "keyrings" / "login.keyring", owner)
+        desktop = w / ".local" / "share" / "desktop-profiles" / ("b" * 24)
+        write(desktop / "code" / ".credentials.json", owner)
+        write(desktop / "data" / "Preferences", "{}")
+        write(desktop / "data" / "Network" / "Cookies", owner)
+        write(desktop / "home" / ".local" / "share" / "keyrings" / "login.keyring", owner)
+        write(b / "profile" / "Default" / "Preferences", "{}")
+        write(b / "profile" / "Default" / "Cookies", owner)
+        write(b / "profile" / "Default" / "Login Data", owner)
+        write(b / "profile" / "Default" / "Bookmarks", f"bookmarks of {owner}")
+        write(b / "LoginProfiles" / "acct" / "cookies.json", owner)
+        write(b / "phone-profiles" / "p" / "Cookies", owner)
+
+    def holding(self, needle):
+        return sorted(path.relative_to(self.temp.name).as_posix() for path in Path(self.temp.name).rglob("*")
+                      if path.is_file() and needle in path.read_text(encoding="utf-8", errors="replace"))
+
+    def test_recovery_batches_lose_their_sign_ins_and_still_restore(self):
+        resetter = self.resetter()
+        items = ["browser_profile", "claude_code", "claude_desktop"]
+        self.seed_environment("first-owner")
+        first = resetter.reset({"items": items})["batch_id"]
+        self.seed_environment("second-owner")
+        second = resetter.reset({"items": items})["batch_id"]
+        # What a restore replaced is a batch of its own.
+        self.seed_environment("third-owner")
+        replaced = resetter.restore(second)["replaced_batch_id"]
+        self.assertEqual(account_wipe.wipe(self.work, self.browser, live=False)["status"], "ok")
+        for owner in ("first-owner", "second-owner", "third-owner"):
+            left = self.holding(owner)
+            # History, bookmarks and the configuration's project list only.
+            self.assertEqual(len(left), 3, left)
+            self.assertTrue(any(path.endswith("session.jsonl") for path in left) and any(path.endswith("Bookmarks") for path in left), left)
+        self.assertEqual({batch["id"] for batch in resetter.list_batches()}, {first, replaced})
+
+        # The next owner signs in; a restored batch brings no old sign-in.
+        self.seed_environment("next-owner")
+        for batch in (first, replaced):
+            self.assertEqual(resetter.restore(batch)["status"], "ok")
+        config = json.loads((self.work / ".claude.json").read_text(encoding="utf-8"))
+        self.assertEqual(config, {"projects": {"third-owner": {}}})
+        self.assertEqual((self.work / ".claude" / "projects" / "p" / "session.jsonl").read_text(encoding="utf-8"), "history of third-owner")
+        self.assertEqual((self.browser / "profile" / "Default" / "Bookmarks").read_text(encoding="utf-8"), "bookmarks of third-owner")
+        self.assertFalse((self.work / ".claude" / ".credentials.json").exists())
+        # What only the next owner's data had in the way of sign-ins stays.
+        self.assertEqual((self.browser / "LoginProfiles" / "acct" / "cookies.json").read_text(encoding="utf-8"), "next-owner")
+
+    def test_a_batch_without_a_readable_manifest_is_cleared_too(self):
+        # A reset stopped between a move and its record, or a damaged one.
+        root = self.work / ".device-reset-recovery"
+        for name, manifest in (("a" * 32, None), ("b" * 32, "{"), ("c" * 32, '{"entries": [{"stored": [], "original": 1}, 5]}')):
+            write(root / name / "claude_code" / "0" / ".credentials.json", "secret")
+            write(root / name / "claude_code" / "0" / "history.jsonl", "conversation")
+            write(root / name / "browser_profile" / "1" / "acct" / "cookies.json", "secret")
+            write(root / name / "claude_desktop" / "4" / "login.keyring", "secret")
+            if manifest is not None:
+                write(root / name / "manifest.json", manifest)
+        write(root / "notes" / "claude_code" / "0" / ".credentials.json", "not a batch")
+        account_wipe.wipe(self.work, self.browser, live=False)
+        self.assertEqual(self.holding("secret"), [])
+        self.assertEqual(len(self.holding("conversation")), 3)
+        self.assertEqual(len(self.holding("not a batch")), 1)
+
+    def test_places_have_the_names_a_device_reset_gives_them(self):
+        homes = {"work": self.work, "browser": self.browser}
+        named = {}
+        for item, places in device_reset.target_paths(self.work, self.browser).items():
+            for index, (root, path) in enumerate(places):
+                home = "work" if root == self.work else "browser"
+                named[(home, path.relative_to(homes[home]).as_posix())] = f"{item}/{index}"
+        for home, place, name, _ in account_wipe.PLACES:
+            self.assertEqual(named.get((home, place), ""), name, place)
 
     def test_nothing_there_is_fine(self):
         self.assertEqual(account_wipe.wipe(self.work, self.browser, live=False)["removed"], 0)
