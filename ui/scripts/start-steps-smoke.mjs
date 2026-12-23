@@ -3,6 +3,7 @@
 // step has taken and 操作日志. On the home page nothing else says the same:
 // no line along the top, no 启动中 in the card, no sweep in the status bar.
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
 import { run, runCases } from "./environment-run-fixture.mjs";
 
 const line = (page) => page.locator(".home-greeting-state");
@@ -78,5 +79,49 @@ run("a step of a minute and a half says its time, on home and on the veil", {}, 
   await gone(page.locator(".step-took"), "the time of the step before");
   await shows(page.locator(".environment-veil").getByText("正在连接浏览器…"), "the next step");
 });
+
+// The longest steps there are (device_reset.go, environment_versions.go): the
+// time and its button are on the line under them, in every language, and
+// nothing is cut off or can be scrolled sideways.
+const LONG = ["正在从本地缓存镜像重建全新环境，可能需要数分钟…", "正在环境内停止客户端、轮换系统标识并清理所选数据…", "正在读取当前环境身份并生成新硬件与系统指纹…"];
+const english = JSON.parse(await fs.readFile(new URL("../src/locales/en.json", import.meta.url), "utf8"));
+// greeted: a computer without a chosen proxy has the plain title instead.
+const long = (lang, width, scheme, greeted = true) =>
+  run(`the time of a long step has the line under it, ${lang} ${width} ${scheme}${greeted ? "" : " without a greeting"}`, { lang, width, scheme,
+    prepare: (page) => greeted || page.route("**/api/proxy", (route) => route.fulfill({ json: { active: false, sources: [] } })) }, async (it) => {
+    const { page, env, home, shows, shot } = it, words = (text) => lang === "en" ? english[text] : text;
+    const line = page.locator(greeted ? ".home-greeting-state" : ".welcome-subtitle");
+    env.begin("device-reset", "启动环境");
+    await page.waitForFunction(() => document.querySelector('.welcome[data-environment="busy"]'));
+    for (const [at, message] of LONG.entries()) {
+      env.say(message, "启动环境", 100000);
+      await shows(line.getByText(words(message)), message);
+      await shows(home.locator(".step-took"), "its time");
+      // The page's own arrival first.
+      await page.waitForTimeout(700);
+      const { took, step, card, sideways } = await page.evaluate(() => {
+        const box = (node) => { const { left, right, top, bottom } = node.getBoundingClientRect(); return { left, right, top, bottom }; };
+        const text = document.createRange(), took = document.querySelector(".welcome .step-took"), state = took.parentElement;
+        text.setStart(state, 0);
+        text.setEndBefore(took);
+        const inside = document.createRange();
+        inside.selectNodeContents(took);
+        const sideways = [];
+        for (let node = took; node; node = node.parentElement) if (node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).overflowX !== "visible") sideways.push(node.className);
+        return { took: box(inside), step: box(text), card: box(document.querySelector(".start-project-box")), sideways };
+      });
+      const where = `${message} ${JSON.stringify({ took, step, card })}`;
+      assert.deepEqual(sideways, [], "it can be scrolled sideways: " + message);
+      assert.ok(took.right <= width && took.left >= card.left, "outside the column: " + where);
+      assert.ok(took.top >= step.bottom - 1, "not under the step: " + where);
+      assert.ok(took.bottom <= card.top - 3, "on the card: " + where);
+      assert.ok(Math.abs((took.left + took.right) - (step.left + step.right)) <= 4, "not centred under it: " + where);
+      if (!at) await shot(greeted ? "long-step" : "long-step-plain");
+    }
+  });
+for (const lang of ["zh-CN", "en"]) {
+  long(lang, 820, "light"); long(lang, 820, "dark"); long(lang, 1280, "light");
+  long(lang, 820, "light", false);
+}
 
 await runCases("start steps");
