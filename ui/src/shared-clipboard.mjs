@@ -102,7 +102,8 @@ export function clipboardMemory(target) {
 
 // One connection owns clipboard synchronization for the workbench window,
 // including while its remote canvas is hidden or the window is unfocused.
-export function shareClipboard({ connect, native, onStatus, setActive, memory = {}, interval = 300, schedule = setTimeout, isVisible = () => true, now = Date.now, report = message => reportDiagnostic("frontend", message) }) {
+// byHand: whether a guest copy that comes now is the user's (guest-hand.mjs).
+export function shareClipboard({ connect, native, onStatus, setActive, byHand = () => false, memory = {}, interval = 300, schedule = setTimeout, isVisible = () => true, now = Date.now, report = message => reportDiagnostic("frontend", message) }) {
   let socket, timer, retry, disposed = false, revision, generation = 0, guestReady = false, guestSession, failures = 0;
   let visible = Boolean(isVisible());
   let polling, writes = Promise.resolve(), serial = 0, errorShown = false, acknowledgedRevision;
@@ -502,7 +503,7 @@ export function shareClipboard({ connect, native, onStatus, setActive, memory = 
     // This copy crossed host content that is still on its way. It wins on
     // both sides: the guest does not use that content. An older guest does,
     // after making this copy, so it gets the copy back.
-    const copy = { content, encoded, attempts: 0, release, crossed: acknowledgements.size > 0 && !supports("copies") };
+    const copy = { content, encoded, attempts: 0, release, byHand: byHand(), crossed: acknowledgements.size > 0 && !supports("copies") };
     replaceGuestCopy(copy);
     writeGuestCopy(copy);
   };
@@ -532,11 +533,12 @@ export function shareClipboard({ connect, native, onStatus, setActive, memory = 
           if (result.superseded) continue;
           // Also when a newer guest copy follows: this is what the host holds.
           revision = result.revision; hostContent = copy.encoded;
-          // Text and pictures are heard only: what copied them shows it. Files take
-          // a while to come over: they are told once they can be pasted.
+          // Text and pictures the user copied are heard only: they know of it.
+          // Files take a while to come over: they are told once they can be
+          // pasted.
           if (copy === guestCopy) {
             if (copy.content.files) onStatus("文件已复制到本机，可在本机粘贴", "success");
-            else onStatus("已复制到本机", "quiet");
+            else onStatus("已复制到本机", copy.byHand ? "quiet" : "success");
           }
         }
         if (copy !== guestCopy) return;

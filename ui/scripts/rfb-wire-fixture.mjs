@@ -36,7 +36,9 @@ export async function startDisplay(upstream, { frameInterval = 50, sharedClipboa
     proxy.on("error", () => { res.writeHead(502); res.end(); });
   });
   server.on("upgrade", (req, socket) => {
-    const shared = sharedClipboard && new URL(req.url,upstream).pathname === "/api/clipboard";
+    // The environment's clipboard, by the workbench's own connection or a
+    // Desktop panel's.
+    const shared = sharedClipboard && /^\/api\/(desktop-instances\/[^/]+\/)?clipboard$/.test(new URL(req.url, upstream).pathname);
     const terminal = sharedClipboard && /^\/api\/terminals\/[^/]+\/stream$/.test(new URL(req.url, upstream).pathname);
     const pathname = new URL(req.url, upstream).pathname;
     const accountScreen = accountScreens && /^\/api\/(desktop-instances\/[^/]+|desktop-apps\/[^/]+\/[^/]+)\/vnc$/.test(pathname);
