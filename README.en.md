@@ -110,7 +110,7 @@ Cage lite runs a Debian 13 virtual machine (the "environment") in QEMU on Window
 - Proxy credentials stay in Windows' private configuration and are not passed into the environment. Claude sign-ins, browser profiles and SSH keys on Windows are not imported.
 - SSH for workbench terminals disables the escape character, local commands, ProxyCommand/ProxyJump, agent and X11 forwarding, and password sign-in.
 - The workbench API listens on the loopback address only and checks Host, Origin and the session, so web pages cannot call management operations directly.
-- Configuration, proxy and environment data live in `%USERPROFILE%\.claude-cage` by default and are kept when the app is uninstalled.
+- Configuration, proxy and environment data live in `%USERPROFILE%\.claude-cage` by default and are kept when the app is uninstalled. The publisher certificate trusted during installation stays too; when it is no longer needed, remove it in PowerShell: `Remove-Item Cert:\CurrentUser\Root\C907D4C6B1C3806D5BF839C232977ACD79A8C1D5`.
 - Virtual machine or browser vulnerabilities, an administrator changing settings on Windows, and running a shared project's scripts on Windows are outside what this isolation can prevent.
 
 ## Plugins
