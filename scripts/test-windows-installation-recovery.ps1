@@ -7,7 +7,8 @@ param([string[]]$Only)
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'The interrupted installation tests need Windows.' }
 $packaging = Join-Path $PSScriptRoot '../packaging/windows'
-$root = Join-Path ([IO.Path]::GetTempPath()) ('cage-recovery-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
+# Windows PowerShell 5.1 takes square brackets in some paths for a pattern.
+$root = Join-Path ([IO.Path]::GetTempPath()) ('cage-recovery [恢复 测试] ' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $checks = 0
 $runs = 0
 function Check([bool]$Value, [string]$Message) {
@@ -162,7 +163,10 @@ function New-Computer([string]$Kind) {
         # Made after the copy: a copy would follow it.
         Copy-Folder $folder $templates[$Kind]
     } else { Copy-Folder $templates[$Kind] $folder }
-    if (!$computer.first) { New-Item -ItemType Junction -Path "$($computer.target)\CageData" -Target "$folder\elsewhere" | Out-Null }
+    if (!$computer.first) {
+        & "$env:SystemRoot\System32\cmd.exe" /d /c mklink /J "$($computer.target)\CageData" "$folder\elsewhere" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Could not make the CageData link.' }
+    }
     return $computer
 }
 function New-Template($Computer, [string]$Kind) {
@@ -391,7 +395,9 @@ function Test-States {
 
     # The staged folder cannot be deleted once it is empty: that is no failure.
     $computer = New-Computer 'update'; Start-Transaction $computer 'move'
-    $worker = Start-Process cmd.exe -ArgumentList '/c', 'ping -n 60 127.0.0.1 >nul' -WorkingDirectory $computer.stage -WindowStyle Hidden -PassThru
+    $start = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', '/c ping -n 60 127.0.0.1 >nul'
+    $start.WorkingDirectory = $computer.stage; $start.UseShellExecute = $false; $start.CreateNoWindow = $true
+    $worker = [Diagnostics.Process]::Start($start)
     try {
         $deadline = [DateTime]::UtcNow.AddSeconds(10)
         while (!@(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($worker.Id) AND Name = 'PING.EXE'").Count -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
@@ -526,7 +532,7 @@ try {
             $null = Invoke-Interrupted $again { Invoke-Settle $computer }
             $state += ", settling before change $again"
             if (!$computer.first -and $kind -notlike 'legacy*') { Check-Launcher $computer $state }
-            $pending = @(Get-Item -Path ($computer.receipt + '*') | Where-Object { $_.Name -match '\.json(\.prepared)?$' }).Count -gt 0
+            $pending = (Test-Path -LiteralPath $computer.receipt) -or (Test-Path -LiteralPath ($computer.receipt + '.prepared'))
             Invoke-Settle $computer
             Check-Repaired $computer $kind $state $pending
             if ($at % 6 -eq 0) {

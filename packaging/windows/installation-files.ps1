@@ -420,6 +420,9 @@ function Test-HasExistingContent([string]$Path) {
     } catch {
         return $true
     }
+    # Windows PowerShell 5.1 finds nothing and reports no error for a path
+    # that does not exist and has a square bracket in it.
+    if (!$item) { return $false }
     if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $true }
     try { return @(Get-ChildItem -LiteralPath $Path -Force -ErrorAction Stop).Count -gt 0 }
     catch { return $true }
@@ -864,9 +867,10 @@ function Confirm-RolledBackInstallation($record, [string]$parent) {
         if (!$sibling -or !([IO.Path]::IsPathRooted($sibling)) -or (Split-Path ([IO.Path]::GetFullPath($sibling)) -Parent) -ne $parent) {
             throw '回执中的暂存或备份目录无效。请保留回执。'
         }
-        try { $null = Get-Item -LiteralPath $sibling -Force -ErrorAction Stop }
+        $present = $null
+        try { $present = Get-Item -LiteralPath $sibling -Force -ErrorAction Stop }
         catch [Management.Automation.ItemNotFoundException] { continue }
-        throw '暂存或备份目录仍存在，请先核对其中的文件。'
+        if ($present) { throw '暂存或备份目录仍存在，请先核对其中的文件。' }
     }
     $checked = @{}
     foreach ($entry in $record.files) {
