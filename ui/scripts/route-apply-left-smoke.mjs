@@ -1,6 +1,7 @@
 // 设置's 应用并重启 with the page left before it ends (route-apply-fixture.mjs):
 //   the page opened again shows the user's changes over what the backend
-//   saved meanwhile, and nothing the user did not change waits afterwards.
+//   saved meanwhile, and nothing the user did not change waits afterwards;
+//   a failure left on home goes with the next apply.
 import assert from "node:assert/strict";
 import { open, runScenes, until } from "./route-apply-fixture.mjs";
 
@@ -78,6 +79,34 @@ const scenes = {
       await b.close();
     }
   },
+  // A failure left on home goes with the next apply, also one without a job.
+  async "applied again after a failure"() {
+    const b = await open({ refuse: { "/environment/resources": "磁盘空间不足" } });
+    const later = async () => {
+      await b.openResources();
+      await b.cpus().fill("6");
+      await b.bar.getByRole("button", { name: "下次启动生效", exact: true }).click();
+    };
+    let answer;
+    b.answer = new Promise((resolve) => { answer = resolve; });
+    await later();
+    await until(() => b.posts().length === 1, "sent");
+    await b.leave();
+    await b.left();
+    answer();
+    await b.page.locator(".failure-card", { hasText: "应用资源配置失败" }).waitFor({ timeout: 9000 });
+    await b.page.locator(".status-message.is-fail", { hasText: "应用资源配置失败" }).waitFor();
+    delete b.refuse["/environment/resources"];
+    await later();
+    await until(() => b.allocation.cpus === 6, "saved");
+    await b.shut();
+    await b.leave();
+    await b.left();
+    await b.page.waitForTimeout(600);
+    assert.equal(await b.page.locator(".failure-card").count(), 0, "the failure of an apply done since");
+    assert.equal(await b.page.locator(".status-message.is-fail").count(), 0, "its line in the status bar");
+    await b.close();
+  },
 };
 
-await runScenes(scenes, "route apply left: a page opened again shows only the user's own changes.");
+await runScenes(scenes, "route apply left: a page opened again shows only the user's own changes, the next apply takes an old failure away.");
