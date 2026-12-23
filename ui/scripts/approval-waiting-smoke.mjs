@@ -2,12 +2,13 @@
 // window is told which questions wait and is never asked to come forward; a
 // mark on the taskbar or the tray says so (desktop/windows/WaitingQuestions.cs).
 // Every end of a question takes it back at once: an answer, the caller giving
-// up, the time running out, the lock. macOS and Linux still bring the window
-// forward.
+// up, the time running out, the lock. A question that ran out of time marks its
+// session in the sidebar until the session is looked at. macOS and Linux still
+// bring the window forward. CAGE_SMOKE_SHOTS: a folder for pictures.
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
-const workspace = "/Users/me/Projects/site";
+const workspace = "/Users/me/Projects/site", shots = process.env.CAGE_SMOKE_SHOTS;
 const terminal = (id, title) => ({ id, kind: "claude", workspace, title });
 
 async function open(platform) {
@@ -64,11 +65,13 @@ async function open(platform) {
 
 const windows = await open("Win32");
 try {
-  const { page, state, told, answers, ask, resolved, front, dialog } = windows;
+  const { page, state, told, answers, emit, ask, resolved, front, dialog } = windows;
   const waits = async (ids, message) => {
     const until = Date.now() + 2000;
     while (JSON.stringify(told.at(-1)?.ids) !== JSON.stringify(ids)) { assert.ok(Date.now() < until, `${message}: ${JSON.stringify(told.at(-1))}`); await page.waitForTimeout(10); }
   };
+  const row = title => page.locator(".sidebar-tab", { hasText: title });
+  const mark = title => row(title).locator(".sidebar-mark");
   assert.deepEqual(told, [], "the window was told of questions that do not exist");
 
   // The user is in another program. The window hears of the question once, also
@@ -85,18 +88,48 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event("cage-tray-state")));
   for (let wait = 0; told.length < 2 && wait < 100; wait++) await page.waitForTimeout(10);
   assert.deepEqual(told.map(body => body.ids), [["first"], ["first"]], "the page does not say again what waits");
-  // Answered: the mark goes at once.
+  // Answered: the mark goes at once, and the sidebar has none to show.
   await dialog.locator(".modal-footer").getByRole("button", { name: /^拒绝/ }).click();
   await waits([], "the mark outlives the answer");
   assert.deepEqual(answers.at(-1), { id: "first", scope: "deny" });
+  assert.equal(await page.locator(".sidebar-mark").count(), 0, "an answered question marked its session");
   // The caller gave up: nothing to come back to.
   await ask("canceled", { tab: "one" }); await waits(["canceled"], "a second question");
   await resolved("canceled", "canceled"); await waits([], "the mark outlives a question taken back");
+  assert.equal(await page.locator(".sidebar-mark").count(), 0, "a question taken back marked its session");
 
-  // Out of time.
-  await ask("late", { tab: "one", seconds: 1 }); await waits(["late"], "a third question");
-  await waits([], "the mark outlives the time");
-  assert.deepEqual(answers.at(-1), { id: "late", scope: "deny" });
+  // Out of time, first refused by the host, then by this window at zero. The
+  // session goes on and finishes; the mark stays what it was.
+  await ask("late", { tab: "one" }); await waits(["late"], "a third question");
+  await resolved("late", "expired"); await waits([], "the mark outlives the time");
+  await dialog.waitFor({ state: "hidden" });
+  await mark("整理发布说明").and(page.locator(".approval")).waitFor();
+  await emit("/notifications/events", "notification", { id: "one-1", kind: "turn_completed", terminal_id: "one", tab_id: "terminal:one" });
+  await emit("/notifications/events", "notification", { id: "two-1", kind: "turn_completed", terminal_id: "two", tab_id: "terminal:two" });
+  await mark("修复滚动条").and(page.locator(".done")).waitFor();
+  assert.equal(await mark("整理发布说明").getAttribute("class"), "sidebar-mark approval", "the finished session hides the question that was missed");
+  assert.equal(await mark("整理发布说明").getAttribute("aria-label"), "等待确认");
+  if (shots) await page.screenshot({ path: `${shots}/ask-missed.png` });
+  await row("修复滚动条").click(); await front(true);
+  await mark("修复滚动条").waitFor({ state: "detached" });
+  await front(false);
+  await ask("zero", { tab: "two", seconds: 1 }); await waits(["zero"], "a fourth question");
+  await waits([], "the mark outlives a refusal at zero");
+  assert.deepEqual(answers.at(-1), { id: "zero", scope: "deny" });
+  await mark("修复滚动条").and(page.locator(".approval")).waitFor();
+  // Looked at: gone. A session on screen in the active window needs none.
+  await front(true);
+  await mark("修复滚动条").waitFor({ state: "detached" });
+  await row("整理发布说明").click();
+  await mark("整理发布说明").waitFor({ state: "detached" });
+  await ask("seen", { tab: "one" }); await waits(["seen"], "a question in the active window");
+  await resolved("seen", "expired"); await waits([], "after it");
+  // Whose question it was is not known, as for Claude Desktop.
+  await front(false);
+  await ask("unknown"); await waits(["unknown"], "a question of an unknown session");
+  await resolved("unknown", "expired"); await waits([], "after it");
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator(".sidebar-mark").count(), 0, "a mark on a session that did not ask or is on screen");
 
   // Without animations the mark comes without the light.
   await page.emulateMedia({ reducedMotion: "reduce" });

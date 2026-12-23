@@ -120,11 +120,12 @@ export function HostApprovalModal({ item, waiting = 0, submitting = false, error
     const ready = setTimeout(() => setAllowReady(true), approvalAllowDelayMs);
     return () => { clearInterval(tick); clearTimeout(ready); };
   }, [item.id]);
-  // At zero the request is refused, once, as the deny button says.
+  // At zero the request is refused, once, as the deny button says. That it
+  // was the time and not the user is told apart (onRespond's second value).
   useEffect(() => {
     if (!approvalTimed(item) || expired.current || approvalRemainingSeconds(item, now) > 0) return;
     expired.current = true;
-    respond.current?.("deny");
+    respond.current?.("deny", true);
   }, [item, now]);
   const limit = durationParts(item.time_limit);
   const facts = [
@@ -189,9 +190,10 @@ function tellWaiting(ids) {
 // window on this computer's environment, from its controller. On macOS and
 // Linux the window is brought to the front for each new one. A host also says
 // there when an answer could not be kept as given ("notice"): onNotice shows it.
-// onAnswered hears each answer the host took, with its scope.
+// onAnswered hears each answer the host took, with its scope; onUnanswered
+// the terminal whose question ran out of time, when the host knows it.
 // Under the lock no question shows; one still open shows after unlocking.
-export function HostApprovalOverlay({ connectionKey, onNotice, onAnswered }) {
+export function HostApprovalOverlay({ connectionKey, onNotice, onAnswered, onUnanswered }) {
   const { place } = useContext(PageLayer);
   const locked = useAccountLocked();
   // The lock ends the controller's stream for good: a refused EventSource
@@ -206,6 +208,10 @@ export function HostApprovalOverlay({ connectionKey, onNotice, onAnswered }) {
   notice.current = onNotice;
   const answered = useRef(onAnswered);
   answered.current = onAnswered;
+  const unanswered = useRef(onUnanswered);
+  unanswered.current = onUnanswered;
+  // Refused by this window at zero; the host takes that for an answer.
+  const outOfTime = useRef(new Set());
   useEffect(() => {
     if (!nativeAvailable()) return undefined;
     const channels = approvalChannelsForContext(getClientContext(), runtimeURL);
@@ -228,6 +234,8 @@ export function HostApprovalOverlay({ connectionKey, onNotice, onAnswered }) {
         if (!payload?.id) return;
         setQueue((old) => removeApprovalFromQueue(old, payload.id));
         setSubmitting((current) => current === payload.id ? "" : current);
+        const late = outOfTime.current.delete(payload.id) || payload.reason === "expired";
+        if (late && payload.tab_id) unanswered.current?.(payload.tab_id);
       });
       stream.addEventListener("notice", (event) => {
         let payload;
@@ -256,8 +264,9 @@ export function HostApprovalOverlay({ connectionKey, onNotice, onAnswered }) {
   }, []);
   const active = queue[0];
   if (!active || locked) return null;
-  const respond = async (scope) => {
+  const respond = async (scope, late = false) => {
     if (submitting === active.id) return;
+    if (late) outOfTime.current.add(active.id);
     setSubmitting(active.id);
     setError("");
     try {

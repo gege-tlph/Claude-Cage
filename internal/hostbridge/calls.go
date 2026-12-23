@@ -48,6 +48,19 @@ type callID struct{ session, request string }
 
 type callKey struct{}
 
+// toolUseMeta is where Claude Code puts the ID the model gave a tool call,
+// the one its hooks get as tool_use_id.
+const toolUseMeta = "claudecode/toolUseId"
+
+type toolUseKey struct{}
+
+// ToolUseID is the ID the model gave the tool call ctx belongs to, "" when
+// the caller did not send one.
+func ToolUseID(ctx context.Context) string {
+	id, _ := ctx.Value(toolUseKey{}).(string)
+	return id
+}
+
 // toolCall is one HTTP request being served.
 type toolCall struct {
 	ctx    context.Context
@@ -200,6 +213,9 @@ func (call *toolCall) serve(next mcp.MethodHandler) mcp.MethodHandler {
 			refused := &mcp.CallToolResult{}
 			refused.SetError(err)
 			return refused, nil
+		}
+		if id, ok := request.GetParams().GetMeta()[toolUseMeta].(string); ok {
+			ctx = context.WithValue(ctx, toolUseKey{}, id)
 		}
 		defer call.keepAlive()()
 		return next(ctx, method, request)
