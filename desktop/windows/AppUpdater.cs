@@ -172,8 +172,8 @@ internal sealed class AppUpdater : IDisposable
         Environment.SetEnvironmentVariable("CAGE_UPDATE_CONFIRMATION", null);
     }
 
-    // A release whose patch failed here updates with the full installer from
-    // then on (internal/appupdate: patch-skip.txt).
+    // A release whose patched folder or update installer did not check out
+    // here updates with the full installer from then on (internal/appupdate: patch-skip.txt).
     internal static void SkipPatch(string version)
     {
         Record(Path.Combine(Root, "patch-skip.txt"), version);

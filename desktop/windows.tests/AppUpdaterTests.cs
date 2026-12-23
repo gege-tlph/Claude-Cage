@@ -299,11 +299,13 @@ internal static class AppUpdaterTests
             {
                 helper.StartInfo.RedirectStandardInput = true;
                 helper.Start();
-                await helper.StandardInput.WriteLineAsync(JsonSerializer.Serialize(Prepared("99.0.0") with { ReportPreparationFailure = true }));
+                File.Delete(skipped);
+                await helper.StandardInput.WriteLineAsync(JsonSerializer.Serialize(Prepared("99.0.0") with { ReportPreparationFailure = true, Stage = Path.Combine(startJob, "stage") }));
                 helper.StandardInput.Close();
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 await helper.WaitForExitAsync(limit.Token);
                 Check(helper.ExitCode == 1 && File.Exists(tried) && File.ReadAllText(tried) == "99.0.0", "the update helper did not record its failure");
+                Check(!File.Exists(skipped), "a failure that says nothing about the patch gave it up");
             }
             Check(await Starts("99.0.0", 1) == "-", "a version that failed after a click was installed by itself");
             // A preparation that fails says why, and the download stays for a
