@@ -551,18 +551,24 @@ func run() int {
 		return desktopCommand(path, args[1:], os.Stdout)
 	}
 	if args[0] == "prepare-update" {
-		stop, returnJSON := false, false
+		stop, check, returnJSON := false, false, false
 		for _, argument := range args[1:] {
 			switch argument {
 			case "--stop":
 				stop = true
+			case "--check":
+				check = true
 			case "--json":
 				returnJSON = true
 			default:
 				return fail(fmt.Errorf("unknown prepare-update option: %s", argument))
 			}
 		}
-		result, err := workbench.PrepareDesktopUpdate(path, stop)
+		prepare := func() (workbench.DesktopResult, error) { return workbench.PrepareDesktopUpdate(path, stop) }
+		if check {
+			prepare = func() (workbench.DesktopResult, error) { return workbench.UpdateEnvironment(path) }
+		}
+		result, err := prepare()
 		if err != nil {
 			if returnJSON {
 				diagnostics.Log("error", "command", err.Error())
@@ -573,6 +579,8 @@ func run() int {
 		}
 		if returnJSON {
 			_ = json.NewEncoder(os.Stdout).Encode(result)
+		} else if check {
+			fmt.Println(result.Status)
 		} else if result.Status != "prepared" {
 			return fail(fmt.Errorf("%s", result.Message))
 		}
