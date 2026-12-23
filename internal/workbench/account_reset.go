@@ -868,7 +868,7 @@ func (s *Server) removeAccountData() error {
 		removeSetAsideGuests(filepath.Join(s.profile, "state"), every),
 		s.removeSessionRecords())
 	copies, err := cage.KeptStorage(s.profile)
-	left, e := cage.RemoveKeptStorage(s.profile, copies, removeKeptState)
+	left, e := cage.RemoveKeptStorage(s.profile, copies, s.removeKeptState)
 	failures = append(failures, err, e)
 	// Copies of a damaged ferry.json may hold a session, the user and the
 	// device seed too (review 12-12 #4).
@@ -919,16 +919,22 @@ func (s *Server) removeAccountData() error {
 		}
 		return usererror.Fail("删除全部数据", "原因是容器环境需在容器工具中删除，其余数据已经删除", "在容器工具中删除该容器", nil)
 	}
-	return storageLeft("删除全部数据", left)
+	return storageLeft(left, true)
 }
 
 // storageLeft names the folders with an old copy of the storage that a
-// finished deletion could not take along: no later start could either.
-func storageLeft(lead string, left []string) error {
+// finished deletion could not take along: no later start could either. all:
+// the deletion took all data, not the old environments alone.
+func storageLeft(left []string, all bool) error {
 	if len(left) == 0 {
 		return nil
 	}
-	return usererror.Fail(lead, "原因是旧存储 "+strings.Join(left, "、")+" 的磁盘没有连接、不允许删除，或那里不是这个环境的数据，其余数据已经删除", "需要清理时，先确认文件夹里是这个环境留下的旧数据，再手动删除", nil)
+	const next = "需要清理时，先确认文件夹里是这个环境留下的旧数据，再手动删除"
+	names := strings.Join(left, "、")
+	if all {
+		return usererror.Fail("删除全部数据", "原因是旧存储 "+names+" 的磁盘没有连接、不允许删除，或那里不是这个环境的数据，其余数据已经删除", next, nil)
+	}
+	return usererror.Fail("删除旧环境", "原因是旧存储 "+names+" 的磁盘没有连接、不允许删除，或那里不是这个环境的数据，其余旧环境已经删除", next, nil)
 }
 
 // accountDataStorage is why the environment's storage cannot be reached now,
@@ -983,7 +989,7 @@ func (s *Server) removeOldEnvironments() error {
 		}
 		archives := s.deviceResetArchivesRoot()
 		var err error
-		left, err = cage.RemoveKeptStorage(s.profile, wipe.OldEnvironments, removeKeptState)
+		left, err = cage.RemoveKeptStorage(s.profile, wipe.OldEnvironments, s.removeKeptState)
 		if err = errors.Join(err,
 			s.removeDeviceArchives(s.operationContext(), then(filepath.Base(archives))),
 			removeSetAsideGuests(filepath.Join(s.profile, "state"), then(removedGuestsDir))); err != nil {
@@ -999,7 +1005,7 @@ func (s *Server) removeOldEnvironments() error {
 	if err := s.saveAccountWipe(wipe); err != nil {
 		return err
 	}
-	return storageLeft("删除旧环境", left)
+	return storageLeft(left, false)
 }
 
 // every chooses all old environments.

@@ -47,8 +47,10 @@ type storageRecord struct {
 	Directory string   `json:"directory"`
 	ID        string   `json:"id"`
 	Backups   []string `json:"backups,omitempty"`
-	// BackupIDs has the IDs of the Backups outside the profile, by path.
-	BackupIDs map[string]string `json:"backup_ids,omitempty"`
+	// Volume is the one Directory is on (storageVolumeID), BackupMarks what the
+	// Backups outside the profile had, by path. Missing in earlier versions.
+	Volume      string                 `json:"volume,omitempty"`
+	BackupMarks map[string]storageMark `json:"backup_marks,omitempty"`
 }
 
 const locationFile = "environment-storage.json"
@@ -672,15 +674,8 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 		return loc, err
 	}
 	id := fmt.Sprintf("%x", token)
-	next := storageRecord{Directory: directory, ID: id, BackupIDs: previous.backupIDs(profile)}
-	for _, backup := range previous.Backups {
-		// The new folder is empty: a copy once kept there is gone.
-		if !sameStoragePath(backup, directory) {
-			next.Backups = append(next.Backups, backup)
-		} else {
-			delete(next.BackupIDs, backup)
-		}
-	}
+	next := storageRecord{Directory: directory, ID: id, Volume: volumeOfStorage(directory),
+		Backups: append([]string(nil), previous.Backups...), BackupMarks: previous.backupMarks(profile)}
 	anchorBackup := filepath.Join(profile, backupPrefix+id)
 	src := anchor
 	info, statErr := os.Lstat(anchor)
@@ -694,7 +689,7 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 		if loc.Custom {
 			backup = loc.Directory
 			src = filepath.Join(loc.Directory, "state")
-			next.BackupIDs[backup] = previous.ID
+			next.BackupMarks[backup] = storageMark{previous.ID, volumeOfStorage(loc.Directory)}
 		}
 		next.Backups = append(next.Backups, backup)
 	}

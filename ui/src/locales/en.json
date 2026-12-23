@@ -7679,6 +7679,7 @@
   "正在删除旧环境…": "Deleting old environments…",
   "原因是部分旧环境未能删除（{0}）": "because some old environments could not be deleted ({0})",
   "原因是旧存储 {0} 的磁盘没有连接、不允许删除，或那里不是这个环境的数据，其余数据已经删除": "the disk with old storage {0} isn't connected or doesn't allow deleting, or the data there isn't this environment's; everything else was deleted",
+  "原因是旧存储 {0} 的磁盘没有连接、不允许删除，或那里不是这个环境的数据，其余旧环境已经删除": "the disk with old storage {0} isn't connected or doesn't allow deleting, or the data there isn't this environment's; the other old environments were deleted",
   "原因是容器环境需在容器工具中删除，旧存储 {0} 也没有删除，其余数据已经删除": "a container environment has to be deleted in its container tool, and old storage {0} wasn't deleted either; everything else was deleted",
   "在容器工具中删除该容器；确认旧存储是这个环境留下的旧数据，再手动删除": "Delete the container in its container tool; make sure the old storage is old data of this environment, then delete it yourself",
   "需要清理时，先确认文件夹里是这个环境留下的旧数据，再手动删除": "To clean it up, first make sure the folder has old data of this environment, then delete it yourself",
