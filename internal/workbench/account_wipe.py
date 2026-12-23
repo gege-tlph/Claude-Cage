@@ -4,7 +4,9 @@ after the account is deleted.
 Cleared: Claude Code logins (every account), Claude Desktop logins and the
 keyrings sealed with the old account key (plugin desktop applications' too),
 the browser's site cookies and saved logins, the account browsers' login
-jars, and the Tailscale node's sign-in. Kept: conversation history,
+jars, the sign-ins the market's desktop applications keep in files of their
+own (Codex, Antigravity, Chrome, Firefox) and share with the vendor's command
+line, and the Tailscale node's sign-in. Kept: conversation history,
 bookmarks and history, settings, the projects, the environment itself.
 The same goes for the data a quick device reset set aside: a recovery batch
 keeps everything but the sign-ins and can still be restored.
@@ -42,6 +44,27 @@ OPENING_WAIT = 20
 # A recovery batch in ~/.device-reset-recovery (device_reset.py).
 BATCH_RE = re.compile(r"^[0-9a-f]{32}\Z")
 CLAUDE_CONFIG_KEYS = ("oauthAccount", "primaryApiKey")
+# In ~/.codex: the ChatGPT or API sign-in, those of MCP servers, and the
+# encrypted store used instead of either.
+CODEX_SIGN_IN = ("auth.json", ".credentials.json", "secrets")
+# Parts of the names of the files Antigravity and the Gemini command line keep
+# sign-ins, keys and paired remote devices in; what they write before replacing
+# such a file has its name in it too.
+GOOGLE_SIGN_IN = (
+    "oauth-token", "oauth_token", "oauth_creds", "google_accounts", "gemini-credentials",
+    "plugin-secrets", "byok-secrets", "credential-user-scope",
+    "remote_control_mesh_identity", "remote_control_host_identity",
+)
+# In a Firefox profile. It keeps session cookies with its open tabs
+# (sessionstore), and local storage by site (storage).
+FIREFOX_SIGN_IN = (
+    "cookies.sqlite", "logins.json", "logins-backup.json", "logins.db", "key4.db", "key3.db", "signons.sqlite",
+    "signedInUser.json", "credentialstate.sqlite", "webappsstore.sqlite", "sessionstore.jsonlz4", "sessionstore-backups",
+    "storage/ls-archive.sqlite", "storage/private", "storage/temporary",
+)
+# Command lines that write their sign-in back while they run.
+SIGN_IN_WRITERS = ("claude", "codex", "gemini", "agy")
+SIGN_IN_WRITER_PACKAGES = (b"@anthropic-ai/claude-code/", b"@openai/codex/", b"@google/gemini-cli/")
 
 
 def inside(path: Path, root: Path) -> bool:
@@ -161,6 +184,48 @@ def clear_desktop_apps(apps: Path, base: Path, removed: list):
                 remove(entry / "keyring", base, removed)
 
 
+def clear_codex(root: Path, base: Path, removed: list):
+    for name in CODEX_SIGN_IN:
+        remove(root / name, base, removed)
+
+
+def clear_google_files(root: Path, base: Path, removed: list):
+    """Conversations lie deeper than any sign-in and are not looked at."""
+    if not root.is_dir() or not inside(root, base):
+        return
+    for folder in list(walk_dirs(root, 1)):
+        for path in sorted(folder.iterdir()):
+            if any(part in path.name for part in GOOGLE_SIGN_IN) and not path.is_dir():
+                remove(path, base, removed)
+
+
+def clear_gemini(root: Path, base: Path, removed: list):
+    clear_google_files(root, base, removed)
+    clear_profiles(root / "antigravity-browser-profile", base, removed)
+    if root.is_dir() and inside(root, base):
+        # Which of two sign-ins Antigravity uses; it has neither now.
+        for flag in sorted(root.glob("*-unified-session")):
+            if flag.is_file():
+                remove(flag, base, removed)
+
+
+def clear_firefox(root: Path, base: Path, removed: list):
+    if not root.is_dir() or not inside(root, base):
+        return
+    for profile in list(walk_dirs(root, 1)):
+        if not any((profile / name).is_file() for name in ("prefs.js", "cookies.sqlite")):
+            continue
+        for name in FIREFOX_SIGN_IN:
+            for suffix in ("", "-wal", "-shm") if name.endswith((".sqlite", ".db")) else ("",):
+                remove(profile / (name + suffix), base, removed)
+        sites = profile / "storage" / "default"
+        if sites.is_dir() and inside(sites, base):
+            for site in sorted(sites.iterdir()):
+                # Extensions keep their settings, as in the other browsers.
+                if not site.name.startswith("moz-extension+++"):
+                    remove(site, base, removed)
+
+
 # Where sign-ins are: the home, the place in it, the name the place has in a
 # recovery batch ("" for one a device reset leaves alone) and what clears it,
 # there or in the batch.
@@ -176,6 +241,14 @@ PLACES = (
     # open them, and the Desktop would not start with them in place.
     ("work", ".local/share/keyrings", "claude_desktop/4", (remove,)),
     ("work", ".local/share/desktop-apps", "", (clear_desktop_apps,)),
+    ("work", ".codex", "", (clear_codex,)),
+    ("work", ".config/Codex", "", (clear_profiles,)),
+    ("work", ".gemini", "", (clear_gemini,)),
+    ("work", ".config/Antigravity", "", (clear_profiles,)),
+    ("work", ".config/antigravity", "", (clear_google_files,)),
+    ("work", ".config/google-chrome", "", (clear_profiles,)),
+    ("work", ".mozilla/firefox", "", (clear_firefox,)),
+    ("work", ".config/mozilla/firefox", "", (clear_firefox,)),
     ("work", ".config/tailnet/tailscaled.state", "", (remove,)),
     ("work", ".config/cage-tailnet/tailscaled.state", "", (remove,)),
     ("browser", "profile", "browser_profile/0", (clear_profiles,)),
@@ -262,8 +335,8 @@ def stop_services():
     subprocess.run(["systemctl", "stop", *units], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
 
 
-def stop_claude(home: Path):
-    """Claude Code processes of the environment user write their login back."""
+def stop_sign_in_writers(home: Path):
+    """The environment user's command lines that write their sign-in back."""
     try:
         uid = home.stat().st_uid
         names = os.listdir("/proc")
@@ -281,7 +354,7 @@ def stop_claude(home: Path):
             cmdline = (proc / "cmdline").read_bytes()
         except OSError:
             continue
-        if comm == "claude" or b"@anthropic-ai/claude-code/" in cmdline:
+        if comm in SIGN_IN_WRITERS or any(package in cmdline for package in SIGN_IN_WRITER_PACKAGES):
             pids.append(int(name))
     for pid in pids:
         try:
@@ -304,7 +377,7 @@ def wipe(work_home: Path, browser_home: Path, live: bool = True):
     if live:
         wait_for_openings(work_home)
         stop_services()
-        stop_claude(work_home)
+        stop_sign_in_writers(work_home)
     homes = {"work": work_home, "browser": browser_home}
     for home, place, _, clearers in PLACES:
         for clear in clearers:
