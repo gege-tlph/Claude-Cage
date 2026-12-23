@@ -311,8 +311,7 @@ func TestRemotePluginAutoSyncIncrementalAndDataPreservation(t *testing.T) {
 	if err := remote.hostGrantStore().grant(hostGrantPlugin+"guest-ok", []string{}); err != nil {
 		t.Fatal(err)
 	}
-	settingsPath := filepath.Join(remote.profile, "plugin-settings.json")
-	if err := os.WriteFile(settingsPath, []byte(`{"guest-ok":{"endpoint":"https://remote.internal"}}`), 0o600); err != nil {
+	if err := remote.writePluginSettings(map[string]pluginSettingsRecord{"guest-ok": {Values: map[string]string{"endpoint": "https://remote.internal"}}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -366,9 +365,8 @@ func TestRemotePluginAutoSyncIncrementalAndDataPreservation(t *testing.T) {
 	if !remote.hostGrantStore().allowed(hostGrantPlugin+"guest-ok", []string{}) {
 		t.Fatal("existing remote plugin grant was lost during sync")
 	}
-	rawSettings, _ := os.ReadFile(settingsPath)
-	if !strings.Contains(string(rawSettings), "https://remote.internal") {
-		t.Fatalf("existing remote plugin settings were overwritten: %s", rawSettings)
+	if saved := remote.readPluginSettings()["guest-ok"]; saved.Values["endpoint"] != "https://remote.internal" {
+		t.Fatalf("existing remote plugin settings were overwritten: %+v", saved)
 	}
 }
 

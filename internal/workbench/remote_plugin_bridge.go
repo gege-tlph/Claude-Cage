@@ -500,50 +500,43 @@ func (m *clientPluginBridgeManager) pluginsDir() string {
 	return filepath.Join(m.profileDir, "plugins")
 }
 
-func (m *clientPluginBridgeManager) readLocalSettings(name string) map[string]string {
-	var all map[string]map[string]string
-	data, err := os.ReadFile(filepath.Join(m.profileDir, "plugin-settings.json"))
-	if err != nil {
-		return nil
-	}
-	if json.Unmarshal(data, &all) != nil {
-		return nil
-	}
-	return all[name]
-}
+var (
+	errBridgeNeedsSecret  = errors.New("需要密钥设置的本机插件暂不支持反向共享给远程主机")
+	errBridgeSettingsRead = errors.New("读不出这个插件保存的设置，没有启动它；请检查 plugin-settings.json 的权限后重新打开共享")
+)
 
+// pluginEnv gives the variables of the plugin's saved settings, by the same
+// rules as when it runs for this computer. Secrets are not shared: a plugin
+// that requires one is refused, an optional one is left out.
 func (m *clientPluginBridgeManager) pluginEnv(manifest hostbridge.Manifest) ([]string, error) {
-	if manifest.Contributes == nil || len(manifest.Contributes.Settings) == 0 {
+	settings := pluginSettingsOf(manifest)
+	if len(settings) == 0 {
 		return nil, nil
 	}
-	saved := m.readLocalSettings(manifest.Name)
-	var env []string
-	var missing []string
-	for _, item := range manifest.Contributes.Settings {
-		if item.Type == hostbridge.SettingSecret {
-			if item.Required {
-				return nil, errors.New("需要密钥设置的本机插件暂不支持反向共享给远程主机")
-			}
-			continue
-		}
-		val := strings.TrimSpace(saved[item.ID])
-		if val == "" {
-			val = item.Default
-		}
-		if val == "" {
-			if item.Required {
-				missing = append(missing, item.Title)
-			}
-			continue
-		}
-		if hostbridge.ValidSettingValue(val) {
-			env = append(env, item.Env+"="+val)
+	if slices.ContainsFunc(settings, func(setting hostbridge.Setting) bool {
+		return setting.Required && setting.Type == hostbridge.SettingSecret
+	}) {
+		return nil, errBridgeNeedsSecret
+	}
+	saved, err := loadPluginSettings(m.profileDir)
+	if err != nil {
+		// Running on defaults could allow what the user turned off.
+		return nil, errBridgeSettingsRead
+	}
+	return pluginSettingsVars(manifest, saved[manifest.Name], nil)
+}
+
+// bridgePluginProblem says why a shared plugin did not start.
+func bridgePluginProblem(err error) error {
+	if missing, ok := errors.AsType[*hostbridge.MissingSettingsError](err); ok {
+		return errors.New(pluginSettingsMissingMessage(missing.Settings))
+	}
+	for _, known := range []error{errBridgeNeedsSecret, errBridgeSettingsRead} {
+		if errors.Is(err, known) {
+			return known
 		}
 	}
-	if len(missing) > 0 {
-		return nil, &hostbridge.MissingSettingsError{Plugin: manifest.Name, Settings: missing}
-	}
-	return env, nil
+	return err
 }
 
 func (m *clientPluginBridgeManager) localApprove(manifest hostbridge.Manifest) func(context.Context, hostbridge.ToolRequest) error {
@@ -635,6 +628,7 @@ func (m *clientPluginBridgeManager) setShared(ctx context.Context, name string, 
 		cancel()
 		if err != nil {
 			ext.Close()
+			err = bridgePluginProblem(err)
 			m.mu.Lock()
 			delete(m.shared, name)
 			m.problems[name] = err.Error()

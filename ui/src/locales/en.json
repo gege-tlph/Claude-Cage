@@ -5241,6 +5241,7 @@
   "需要密钥设置的本机插件暂不支持反向共享给远程主机": "Local plugins that need secret settings can't be shared back to a remote host yet",
   "允许远程主机「{0}」使用你这台电脑上的插件？": "Allow the remote host \"{0}\" to use a plugin on this computer?",
   "请求来源　远程主机「{0}」\n插件「{1}」\n工具　{2}\n\n{3}\n\n插件将以你的系统账户权限在当前这台电脑上运行。「始终允许」只记住远程主机对该插件的使用，可在插件页随时撤销。": "Requested by  remote host \"{0}\"\nPlugin \"{1}\"\nTool  {2}\n\n{3}\n\nThe plugin runs on this computer with your system account permissions. \"Always allow\" only remembers the remote host's use of this plugin; you can revoke it on the plugins page at any time.",
+  "读不出这个插件保存的设置，没有启动它；请检查 plugin-settings.json 的权限后重新打开共享": "Couldn't read this plugin's saved settings, so it wasn't started. Check the permissions of plugin-settings.json, then turn sharing on again",
   "此远程 Cage lite 尚不支持本机插件反向桥接": "This remote Cage lite doesn't support bridging local plugins back yet",
   "本机没有找到这个插件": "This plugin wasn't found on this computer",
   "只有本机插件需要反向桥接；环境内插件会自动同步到远程": "Only local plugins need the reverse bridge; plugins in the environment sync to the remote automatically",
