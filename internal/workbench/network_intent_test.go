@@ -2,8 +2,10 @@ package workbench
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -261,5 +263,68 @@ func TestSavingSettingsKeepsAPause(t *testing.T) {
 				t.Fatalf("a resume was recorded: %v", err)
 			}
 		})
+	}
+}
+
+// The status says since when the user keeps the network paused, also after
+// Cage started again. A pause that comes with stopping the environment has no
+// such time, and does not take that of a pause before it.
+func TestStatusTellsSinceWhenTheUserPausedTheNetwork(t *testing.T) {
+	s, _ := grantedToolUpdateServer(t)
+	s.setJobForTest(Job{})
+	since := func(s *Server) time.Time {
+		t.Helper()
+		response := httptest.NewRecorder()
+		s.status(response, httptest.NewRequest("GET", "/api/status", nil))
+		var status struct {
+			At time.Time `json:"network_paused_at"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil {
+			t.Fatal(err)
+		}
+		return status.At
+	}
+	if at := since(s); !at.IsZero() {
+		t.Fatalf("an open network is paused since %v", at)
+	}
+	if err := s.pauseNetworkNow("正在停止环境"); err != nil {
+		t.Fatal(err)
+	}
+	if at := since(s); !s.networkPaused || !at.IsZero() {
+		t.Fatalf("a stop's pause: paused = %v since %v", s.networkPaused, at)
+	}
+
+	before := time.Now().Truncate(time.Second)
+	response := httptest.NewRecorder()
+	s.pauseNetwork(response, httptest.NewRequest("POST", "/api/safety/close", nil))
+	paused := since(s)
+	if response.Code != http.StatusOK || paused.Before(before) || paused.After(time.Now()) {
+		t.Fatalf("the user's pause: %d, since %v", response.Code, paused)
+	}
+	if err := s.pauseNetworkNow("正在停止环境"); err != nil {
+		t.Fatal(err)
+	}
+	if at := since(s); !at.Equal(paused) {
+		t.Fatalf("after a stop: since %v, want %v", at, paused)
+	}
+	reloaded := reloadedIntentServer(t, s)
+	if err := reloaded.restoreNetworkIntent(); err != nil {
+		t.Fatal(err)
+	}
+	if !reloaded.networkPaused || !reloaded.networkPausedAt.Equal(paused) {
+		t.Fatalf("after Cage started again: paused = %v since %v, want %v", reloaded.networkPaused, reloaded.networkPausedAt, paused)
+	}
+
+	s.mu.Lock()
+	err := s.saveNetworkIntentLocked(false)
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pauseNetworkNow("正在停止环境"); err != nil {
+		t.Fatal(err)
+	}
+	if at := since(s); !at.IsZero() {
+		t.Fatalf("a stop's pause after the user resumed: since %v", at)
 	}
 }

@@ -342,6 +342,9 @@ func (s *Server) revokeNetwork(reason string, pause, manual bool) error {
 		s.safety.interruption = nil
 		s.recovery = networkRecovery{}
 		s.networkPaused = true
+		if manual {
+			s.networkPausedAt = time.Now().UTC().Truncate(time.Second)
+		}
 		s.safety.pauseVersion++
 		generation = s.safety.pauseVersion
 		intentErr = s.saveNetworkIntentLocked(true)

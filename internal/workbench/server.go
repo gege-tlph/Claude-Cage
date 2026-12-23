@@ -149,6 +149,7 @@ type Server struct {
 	exitProbeError                                   string
 	locationError                                    string
 	networkIntentError                               string
+	networkPausedAt                                  time.Time // of the user's own pause; zero without one
 	credentials                                      guestCredentials
 	desktopFileOwners                                map[string]string
 	terminals                                        terminalManager
@@ -1046,6 +1047,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	view["browser_reloading"] = s.browserReloads > 0
 	if outage := s.interruptionStatusLocked(time.Now()); outage != nil {
 		view["network_interruption"] = outage
+	}
+	if s.networkPaused && !s.networkPausedAt.IsZero() {
+		view["network_paused_at"] = s.networkPausedAt
 	}
 	if untrackedBuild != nil {
 		view["untracked_base_build"] = untrackedBuild
