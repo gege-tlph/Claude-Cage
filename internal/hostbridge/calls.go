@@ -59,6 +59,34 @@ type toolCall struct {
 	done bool
 }
 
+// callResponse is the response as the server writes to it. It shares it with
+// keepAlive: one request can carry several calls, and one of them can be
+// answered while another still waits.
+type callResponse struct{ call *toolCall }
+
+func (r callResponse) Header() http.Header { return r.call.w.Header() }
+
+func (r callResponse) WriteHeader(status int) {
+	r.call.mu.Lock()
+	defer r.call.mu.Unlock()
+	r.call.w.WriteHeader(status)
+}
+
+func (r callResponse) Write(data []byte) (int, error) {
+	r.call.mu.Lock()
+	defer r.call.mu.Unlock()
+	return r.call.w.Write(data)
+}
+
+func (r callResponse) FlushError() error {
+	r.call.mu.Lock()
+	defer r.call.mu.Unlock()
+	return http.NewResponseController(r.call.w).Flush()
+}
+
+// Unwrap gives http.ResponseController the rest.
+func (r callResponse) Unwrap() http.ResponseWriter { return r.call.w }
+
 // follow serves next with each request's call kept, so that what runs for it
 // can be ended.
 func (b *Bridge) follow(next http.Handler) http.Handler {
@@ -106,7 +134,7 @@ func (b *Bridge) follow(next http.Handler) http.Handler {
 			defer b.addCall(callID{session, string(message.ID)}, call)()
 		}
 		defer call.finish()
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callKey{}, call)))
+		next.ServeHTTP(callResponse{call}, r.WithContext(context.WithValue(r.Context(), callKey{}, call)))
 	})
 }
 
@@ -193,8 +221,8 @@ func (c callContext) Value(key any) any {
 
 // keepAlive writes a comment, which clients ignore, into the event stream that
 // will carry the answer, over and over until the function it returns is
-// called. The server has set the stream's headers before the call starts and
-// writes nothing else to it until the call is over.
+// called. The server has set the stream's headers before the call starts, and
+// writes each event at once, so a comment never lands inside one.
 func (call *toolCall) keepAlive() (stop func()) {
 	quit, ended := make(chan struct{}), make(chan struct{})
 	go func() {

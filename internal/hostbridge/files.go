@@ -654,14 +654,15 @@ func editableText(f *os.File, path string) (string, error) {
 	return string(raw), nil
 }
 
-// replaceContent makes text all there is in f. What is not a regular file, as
-// a device, has no length to set.
+// replaceContent makes text all there is in f. A device or a pipe has no
+// length to set; other files that are not plain ones, as a placeholder of
+// cloud storage, do.
 func replaceContent(f *os.File, text string) error {
 	info, err := f.Stat()
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
+	if info.Mode()&(os.ModeDevice|os.ModeCharDevice|os.ModeNamedPipe|os.ModeSocket) != 0 {
 		_, err = f.WriteString(text)
 		return err
 	}
