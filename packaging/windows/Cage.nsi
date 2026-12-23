@@ -83,6 +83,9 @@ Var TrustPublisher
 Var PublisherChecked
 Var InstallationMutex
 Var TransactionRecord
+; Names the folder being unpacked into until the transaction record does, so
+; that the next installation can delete what an interrupted one left.
+Var StageNote
 ; Where the App was registered before this installation.
 Var PreviousLocation
 Var UninstallManifest
@@ -114,6 +117,14 @@ Var InstallerIntegrity
 
 !insertmacro CageSettleFunctions ""
 !insertmacro CageSettleFunctions "un."
+
+; The staged payload, before anything of the installation moved.
+Function DiscardStage
+  RMDir /r "$StageDir"
+  ${IfNot} ${FileExists} "$StageDir\*.*"
+    Delete "$StageNote"
+  ${EndIf}
+FunctionEnd
 
 Function WriteInstallDiagnostic
   Push $2
@@ -192,7 +203,7 @@ Function UnpackFailed
     ${EndIf}
   ${EndIf}
   SetOutPath "$TEMP"
-  RMDir /r "$StageDir"
+  Call DiscardStage
   Pop $3
   Pop $2
   Pop $1
@@ -784,8 +795,10 @@ Section "Cage" Main
   !insertmacro InstallPhase "checking_powershell_language"
   !insertmacro RequireFullLanguagePowerShell
   StrCpy $TransactionRecord "$INSTDIR.cage-installation.json"
+  StrCpy $StageNote "$INSTDIR.cage-stage.txt"
   !insertmacro CageTransactionPending $2
   ${If} $2 == 1
+  ${OrIf} ${FileExists} "$StageNote"
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
     File /oname=installation-files.ps1 "installation-files.ps1"
@@ -829,6 +842,14 @@ Section "Cage" Main
       Abort "$(CageSetupDetail5)"
     ${EndIf}
   ${EndIf}
+  ${If} ${FileExists} "$StageNote"
+    ; An installation that stopped while it unpacked left its folder.
+    nsExec::ExecToStack '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation discard-stage -Target "$INSTDIR" -Source "$StageNote"'
+    Pop $0
+    Pop $1
+    DetailPrint "$1"
+    Delete "$StageNote"
+  ${EndIf}
   !insertmacro InstallPhase "checking_destination"
   Call CheckDestination
   ${GetParent} "$INSTDIR" $0
@@ -842,6 +863,12 @@ Section "Cage" Main
     DetailPrint "creating_staging_directory: $StageError"
     SetErrorLevel 2
     Abort "$(CageSetupStage)"
+  ${EndIf}
+  ClearErrors
+  FileOpen $1 "$StageNote" w
+  ${IfNot} ${Errors}
+    FileWriteUTF16LE $1 "$StageDir"
+    FileClose $1
   ${EndIf}
 !ifdef UPDATE_ONLY
   ; The patched folder is copied in and checked against this installer's
@@ -867,7 +894,7 @@ Section "Cage" Main
   Call WriteInstallDiagnostic
   ${If} $0 != 0
     DetailPrint "$1"
-    RMDir /r "$StageDir"
+    Call DiscardStage
     SetErrorLevel 2
     Abort "$(CageSetupUnpack)"
   ${EndIf}
@@ -877,7 +904,7 @@ Section "Cage" Main
   ClearErrors
   SetOutPath "$StageDir"
   ${If} ${Errors}
-    RMDir "$StageDir"
+    Call DiscardStage
     StrCpy $HelperExit "cannot_enter_staging_directory"
     ; The staging folder exists; only entering it failed.
     StrCpy $StageError "setoutpath"
@@ -932,7 +959,7 @@ Section "Cage" Main
       Call WriteInstallDiagnostic
       ${If} $0 != 0
         SetOutPath "$TEMP"
-        RMDir /r "$StageDir"
+        Call DiscardStage
         SetErrorLevel 2
         Abort "$(CageSetupWebViewError)"
       ${EndIf}
@@ -983,10 +1010,12 @@ Section "Cage" Main
   Call WriteInstallDiagnostic
   DetailPrint "$1"
   ${If} $0 != 0
-    RMDir /r "$StageDir"
+    Call DiscardStage
     SetErrorLevel 2
     Abort "$(CageSetupDetail7)"
   ${EndIf}
+  ; The record names the staged folder from here on.
+  Delete "$StageNote"
   ${If} $ExistingInstall == "1"
     ; Cage can be opened again while the payload unpacks. Windows lets detach
     ; rename a running image, so the old App and controller would keep running
@@ -1293,6 +1322,7 @@ Section "Uninstall"
     RMDir "$SMPROGRAMS\Cage"
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
   ${EndIf}
+  Delete "$INSTDIR.cage-stage.txt"
   !insertmacro UninstallPhase "removing_install_directory"
   RMDir "$INSTDIR"
 SectionEnd
