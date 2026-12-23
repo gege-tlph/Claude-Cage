@@ -503,7 +503,7 @@ func TestInterruptedInstallationIsRepairedFirst(t *testing.T) {
 	text := string(source)
 	install := sectionBody(t, text, `Section "Cage" Main`)
 	orderOf(t, install, "installing", "-Operation heal ", "-Operation recover-rollback ",
-		"!insertmacro CageTransactionPending $2", "Call SettleInstallation", "${If} $SettleExit != 0", `Abort "$(CageSetupDetail5)"`,
+		"!insertmacro CageTransactionPending $2", `StrCpy $SettleDirection "-Salvage"`, "Call SettleInstallation", "${If} $SettleExit != 0", `Abort "$(CageSetupDetail5)"`,
 		"-Operation discard-stage ", "Call CheckDestination", "!insertmacro CreateCageStage", `FileWriteUTF16LE $1 "$StageDir"`,
 		`File /r "${APP_DIR}\*"`, "-Operation prepare ", `Delete "$StageNote"`, "-Operation detach ")
 	orderOf(t, install, "an update's record", `${If} $ExistingInstall == "1"`, `StrCpy $2 "-Deferred"`, "-KeepInPlace CageData $2 ")
@@ -511,10 +511,10 @@ func TestInterruptedInstallationIsRepairedFirst(t *testing.T) {
 		orderOf(t, install, "going back after"+step, step, "Call FinishCancelledUpgrade", `Abort "$(`+abort+`)"`)
 	}
 	finish := functionBody(t, text, "FinishCancelledUpgrade")
-	orderOf(t, finish, "going back", `StrCpy $SettleDirection "-Direction back"`, "Call SettleInstallation", "${If} $SettleExit != 0", `/complete:$SettleExit"`, `Abort "$(CageSetupDetail2)"`)
+	orderOf(t, finish, "going back", `StrCpy $SettleDirection "-Direction back"`, "Call SettleInstallation", "${If} $SettleExit != 0", `${OrIf} $SettleOutcome == "damaged"`, `/complete:$SettleExit"`, `Abort "$(CageSetupDetail2)"`)
 
 	uninstall := sectionBody(t, text, `Section "Uninstall"`)
-	orderOf(t, uninstall, "uninstalling", "!insertmacro CageTransactionPending $2", "Call un.SettleInstallation", "${If} $SettleExit != 0",
+	orderOf(t, uninstall, "uninstalling", "!insertmacro CageTransactionPending $2", `StrCpy $SettleDirection "-Salvage"`, "Call un.SettleInstallation", "${If} $SettleExit != 0",
 		`Abort "$(CageSetupDetail14)"`, "!insertmacro CheckUninstallTarget", "-Operation uninstall ")
 	orderOf(t, functionBody(t, text, "un.onInit"), "starting the uninstaller", "!insertmacro CageTransactionPending $2", "${If} $2 != 1", "!insertmacro CheckUninstallTarget")
 

@@ -17,6 +17,10 @@ param(
     # settle: 'back' puts the previous application back although the new one
     # could be completed. A caller whose own step just failed asks for it.
     [ValidateSet('', 'back')][string]$Direction = '',
+    # settle: a complete installation, or the removal of this one, follows.
+    # When neither version can be made whole, everything personal goes back
+    # into the installation folder instead of waiting beside it.
+    [switch]$Salvage,
     # Top-level folders that stay in the installation folder during an update.
     # A VM registered on a disk inside CageData keeps its path and handles.
     [string[]]$KeepInPlace = @()
@@ -55,8 +59,19 @@ $launcherName = 'Cage.exe'
 # suffix. Versions up to 0.3.4 refuse every update at a record of the plain
 # name and cannot repair it, but their program is still whole at that point.
 $earlySuffix = '.prepared'
+# The folders that the installer unpacks into and keeps the previous
+# application in, as Windows names temporary ones.
+$temporaryName = '^ns[a-z][0-9a-f]{1,4}\.tmp$'
+# A path in a record or a file list that leaves the folder it belongs to.
+$foreignPath = '(^/|[\\:]|(^|/)\.\.?(/|$))'
 # The path being changed, for the report of a transaction that cannot settle.
 $changing = $null
+# The record that Join-Records put into the current one, and the folder of
+# Set-Aside.
+$earlier = $null
+$aside = $null
+# The installation folder, for Set-Aside: detach has the backup as its target.
+$application = [IO.Path]::GetFullPath($(if ($Operation -eq 'detach' -and $Source) { $Source } else { $Target })).TrimEnd([IO.Path]::DirectorySeparatorChar)
 
 function Read-FileManifest([string]$Path) {
     $files = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -66,7 +81,7 @@ function Read-FileManifest([string]$Path) {
         $value = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($value.version -ne 1) { throw 'Unknown installation manifest version.' }
         foreach ($entry in $value.files) {
-            if (!$entry.path -or $entry.path -match '(^/|[\\:]|(^|/)\.\.?(/|$))' -or $entry.sha256 -notmatch '^[a-fA-F0-9]{64}$' -or $files.ContainsKey($entry.path)) {
+            if (!$entry.path -or $entry.path -match $foreignPath -or $entry.sha256 -notmatch '^[a-fA-F0-9]{64}$' -or $files.ContainsKey($entry.path)) {
                 throw 'Invalid installation manifest entry.'
             }
             $files.Add($entry.path, $entry.sha256.ToLowerInvariant())
@@ -233,6 +248,31 @@ function Move-Entry([string]$From, [string]$To) {
     else { [IO.File]::Move($From, $To) }
 }
 
+# What lies where an entry of the installation belongs, made since by another
+# program or the user, goes into Cage-preserved-files.
+function Set-Aside([string]$Path) {
+    if (!$script:aside -or (Get-Item -LiteralPath (Join-Path $script:aside (Split-Path $Path -Leaf)) -Force -ErrorAction SilentlyContinue)) {
+        $script:aside = Join-Path $application ('Cage-preserved-files/late-' + [guid]::NewGuid().ToString('N'))
+        [IO.Directory]::CreateDirectory($script:aside) | Out-Null
+    }
+    Move-Entry $Path (Join-Path $script:aside (Split-Path $Path -Leaf))
+}
+
+# Moves an entry to its place in the installation folder, whatever is there.
+# A folder that stays in place is never the one that makes room.
+function Put-Entry([string]$From, [string]$To, [string[]]$Kept) {
+    $present = Get-Item -LiteralPath $To -Force -ErrorAction SilentlyContinue
+    if ($present -and (Split-Path $To -Leaf) -in $Kept) { Set-Aside $From; return }
+    if ($present -and (Split-Path $To -Leaf) -eq 'Cage-preserved-files' -and [IO.Directory]::Exists($From) -and [IO.Directory]::Exists($To)) {
+        # Both hold what was preserved, below names that are unique.
+        foreach ($entry in @(Get-ChildItem -LiteralPath $From -Force)) { Put-Entry $entry.FullName (Join-Path $To $entry.Name) }
+        [IO.Directory]::Delete($From)
+        return
+    }
+    if ($present) { Set-Aside $To }
+    Move-Entry $From $To
+}
+
 # Renames a file over another one in a single step. Security software can hold
 # a file that was just written for a moment.
 function Replace-File([string]$From, [string]$To) {
@@ -264,7 +304,7 @@ function Write-Flushed([string]$Path, [byte[]]$Bytes) {
 function Write-Record([string]$Path, $Value) {
     $script:changing = $Path
     $encoding = [Text.UTF8Encoding]::new($true)
-    [byte[]]$bytes = $encoding.GetPreamble() + $encoding.GetBytes(($Value | ConvertTo-Json -Depth 6))
+    [byte[]]$bytes = $encoding.GetPreamble() + $encoding.GetBytes(($Value | ConvertTo-Json -Depth 12))
     $temporary = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
     try {
         Write-Flushed $temporary $bytes
@@ -345,6 +385,14 @@ function Rename-Record([string]$Path) {
 }
 
 function Remove-Record {
+    if ($script:earlier) {
+        # The older one that this record took in (Join-Records) is next.
+        $done = $script:recordPath
+        Write-Record ($Receipt + $earlySuffix) $script:earlier
+        $script:earlier = $null
+        if ($done -eq $Receipt + $earlySuffix) { return }
+        $script:recordPath = $done
+    }
     $script:changing = $script:recordPath
     $stream = Open-ReadLocked $script:recordPath
     try { $hash = Stream-Hash $stream } finally { $stream.Dispose() }
@@ -374,41 +422,68 @@ function Remove-RecoveryFolders([string]$Root, [string]$Destination) {
 }
 
 # Moves the personal entries of a record between the previous application and
-# the stage and keeps each state. A run that was stopped after a move and
-# before its record is noticed by where the entry is.
+# the stage. The record says before the first of them moves that they may have
+# moved, and again after the last; in between, and after an interruption,
+# where an entry is tells. One record for each entry took a minute with some
+# hundred files in the installation folder.
 function Move-Personal($Transfer, [string]$Way, [string]$FromRoot, [string]$ToRoot, [switch]$Settling) {
     $moves = @($Transfer.moves)
-    if ($Way -eq 'restore') { [Array]::Reverse($moves) }
-    foreach ($entry in $moves) {
-        if ($Way -eq 'restore' -and $entry.state -notin @('moving','moved')) { Remove-RecoveryFolders $FromRoot $entry.destination; continue }
-        $from = Join-Path $FromRoot $(if ($Way -eq 'move') { $entry.path } else { $entry.destination })
-        $to = Join-Path $ToRoot $(if ($Way -eq 'move') { $entry.destination } else { $entry.path })
-        if (!(Get-Item -LiteralPath $from -Force -ErrorAction SilentlyContinue)) {
-            $arrived = [bool](Get-Item -LiteralPath $to -Force -ErrorAction SilentlyContinue)
-            if ($Way -eq 'restore') {
-                if (!$arrived -and !$Settling) { throw ('待恢复的个人文件无法定位，回执已保留：' + $entry.path) }
-                Remove-RecoveryFolders $FromRoot $entry.destination
-                $entry.state = if ($arrived) { 'restored' } else { 'absent' }
+    $find = { param($path) [bool](Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue) }
+    if ($Way -eq 'move') {
+        $waiting = @()
+        foreach ($entry in $moves) {
+            $there = & $find (Join-Path $FromRoot $entry.path)
+            $arrived = $entry.state -in @('moving','moved') -and (& $find (Join-Path $ToRoot $entry.destination))
+            # Both: somebody made the one here again after the other had moved.
+            if ($arrived) { $entry.state = 'moved' }
+            elseif ($there) { $waiting += $entry; $entry.state = 'moving' }
+            elseif ($entry.state -ne 'moved') { $entry.state = 'absent' }
+        }
+        if (!$waiting.Count) { if ($moves.Count) { Save-Transfer $Transfer }; return }
+        Save-Transfer $Transfer
+        foreach ($entry in $waiting) {
+            $from = Join-Path $FromRoot $entry.path
+            $to = Join-Path $ToRoot $entry.destination
+            try {
+                if ($Settling -and (& $find $to)) { Move-Entry $to (Join-Path $FromRoot ('late-' + [guid]::NewGuid().ToString('N'))) }
+                [IO.Directory]::CreateDirectory((Split-Path $to -Parent)) | Out-Null
+                $script:changing = $from
+                if (!(& $find $from)) { $entry.state = 'absent'; continue }
+                if ($entry.directory) { [IO.Directory]::Move($from, $to) } else { [IO.File]::Move($from, $to) }
+                $entry.state = 'moved'
+            } catch {
+                $failure = $_
+                foreach ($other in $waiting) { if ($other.state -eq 'moving') { $other.state = 'prepared' } }
+                $entry.state = 'failed'
                 Save-TransferIfRoom $Transfer
-            } elseif ($entry.state -eq 'prepared') { $entry.state = 'absent'; Save-Transfer $Transfer }
-            elseif ($entry.state -eq 'moving' -and $arrived) { $entry.state = 'moved'; Save-Transfer $Transfer }
-            continue
+                throw $failure
+            }
         }
-        [IO.Directory]::CreateDirectory((Split-Path $to -Parent)) | Out-Null
-        if ($Way -eq 'move') { $entry.state = 'moving'; Save-Transfer $Transfer }
-        $script:changing = $from
-        $moved = $false
-        try {
-            if ($entry.directory) { [IO.Directory]::Move($from, $to) } else { [IO.File]::Move($from, $to) }
-            $moved = $true
-            if ($Way -eq 'restore') { Remove-RecoveryFolders $FromRoot $entry.destination }
-            if ($Way -eq 'move') { $entry.state = 'moved'; Save-Transfer $Transfer }
-            else { $entry.state = 'restored'; Save-TransferIfRoom $Transfer }
-        } catch {
-            if ($Way -eq 'move' -and !$moved) { $entry.state = 'failed'; Save-Transfer $Transfer }
-            throw
-        }
+        Save-Transfer $Transfer
+        return
     }
+    $changed = $false
+    [Array]::Reverse($moves)
+    foreach ($entry in $moves) {
+        if ($entry.state -notin @('moving','moved')) { Remove-RecoveryFolders $FromRoot $entry.destination; continue }
+        $from = Join-Path $FromRoot $entry.destination
+        $to = Join-Path $ToRoot $entry.path
+        $there = & $find $to
+        $changed = $true
+        if ($there -and ($entry.state -eq 'moving' -or !(& $find $from))) { $entry.state = 'restored' }
+        elseif (!(& $find $from)) {
+            if (!$Settling) { throw ('待恢复的个人文件无法定位，回执已保留：' + $entry.path) }
+            $entry.state = 'absent'
+        } else {
+            if ($there) { Set-Aside $to }
+            [IO.Directory]::CreateDirectory((Split-Path $to -Parent)) | Out-Null
+            $script:changing = $from
+            if ($entry.directory) { [IO.Directory]::Move($from, $to) } else { [IO.File]::Move($from, $to) }
+            $entry.state = 'restored'
+        }
+        Remove-RecoveryFolders $FromRoot $entry.destination
+    }
+    if ($changed) { Save-TransferIfRoom $Transfer }
 }
 
 function Test-HasExistingContent([string]$Path) {
@@ -590,7 +665,10 @@ function Arrived-Entries([string]$Application, $Transfer) {
     }
     $personal = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in @($Transfer.moves)) {
-        if ($entry.state -in @('moving','moved')) { $null = $personal.Add(($entry.destination -split '/')[0]) }
+        # What has not left the backup did not arrive: its name in the
+        # installation folder was given again since.
+        if ($entry.state -in @('moving','moved') -and !($Transfer.backupPath -and
+            (Get-Item -LiteralPath (Join-Path $Transfer.backupPath $entry.path) -Force -ErrorAction SilentlyContinue))) { $null = $personal.Add(($entry.destination -split '/')[0]) }
     }
     foreach ($name in (Entry-Names $Application)) {
         if ($name -eq $launcherName -or $name -in (Kept-Names $Transfer) -or $stageNames.Contains($name)) { continue }
@@ -605,10 +683,11 @@ function Kept-Names($Transfer) { return @(@($Transfer.keepInPlace) + 'CageData' 
 # Puts the previous application back, from any point of the transaction: the
 # new entries return to the stage, the personal ones to the backup, the backup
 # to the installation folder, and Cage.exe last. Every step is a rename that a
-# later run finds done or not done.
+# later run finds done or not done. With -KeepStage the stage stays complete.
 function Restore-Previous([string]$Application, $Transfer, [string]$Stage, [string]$Backup, [switch]$KeepStage) {
-    # Without its backup folder an update has everything back already.
-    if (!$Transfer.backupPath -or [IO.Directory]::Exists($Backup)) {
+    # Cage.exe leaves the backup last. Once that is empty everything is back,
+    # and what has the name of a new entry is the user's.
+    if (!$Transfer.backupPath -or (Entry-Names $Backup).Count) {
         foreach ($name in @(Arrived-Entries $Application $Transfer)) {
             [IO.Directory]::CreateDirectory($Stage) | Out-Null
             Move-Entry (Join-Path $Application $name) (Join-Path $Stage $name)
@@ -616,30 +695,20 @@ function Restore-Previous([string]$Application, $Transfer, [string]$Stage, [stri
     }
     $installed = Join-Path $Application $launcherName
     $previousLauncher = $null
+    if ($Backup) { Move-Personal $Transfer 'restore' $Stage $Backup -Settling }
     if ($Backup -and [IO.Directory]::Exists($Backup)) {
         [IO.Directory]::CreateDirectory($Application) | Out-Null
-        Move-Personal $Transfer 'restore' $Stage $Backup -Settling
         $partial = Join-Path $Backup ($launcherName + '.copying')
         if (Test-Path -LiteralPath $partial) { [IO.File]::Delete($partial) }
-        $aside = $null
         foreach ($name in (Entry-Names $Backup)) {
             if ($name -eq $launcherName) { $previousLauncher = Join-Path $Backup $name; continue }
-            $original = Join-Path $Application $name
-            if (Get-Item -LiteralPath $original -Force -ErrorAction SilentlyContinue) {
-                # Another program created it since. Remove-Stage keeps it.
-                if (!$aside) { $aside = Join-Path $Stage ('late-' + [guid]::NewGuid().ToString('N')); [IO.Directory]::CreateDirectory($aside) | Out-Null }
-                Move-Entry $original (Join-Path $aside $name)
-            }
-            Move-Entry (Join-Path $Backup $name) $original
+            Put-Entry (Join-Path $Backup $name) (Join-Path $Application $name) (Kept-Names $Transfer)
         }
     }
     if ($previousLauncher) {
         $previousHash = File-Hash $previousLauncher
         $presentHash = File-Hash $installed
-        $foreign = $presentHash -and $script:recordPath -ne $Receipt -and $Transfer.launcher -and $Transfer.launcher.next -ne $presentHash
-        # Under its second name the record can outlast another installation,
-        # by a version that does not know that name: its Cage.exe stays.
-        if ($presentHash -eq $previousHash -or $foreign) { $script:changing = $previousLauncher; [IO.File]::Delete($previousLauncher) }
+        if ($presentHash -eq $previousHash) { $script:changing = $previousLauncher; [IO.File]::Delete($previousLauncher) }
         else {
             if ($script:recordPath -eq $Receipt) {
                 $Transfer | Add-Member -NotePropertyName launcher -NotePropertyValue @{previous = $previousHash; next = $presentHash} -Force
@@ -649,7 +718,7 @@ function Restore-Previous([string]$Application, $Transfer, [string]$Stage, [stri
             if ($KeepStage -and $presentHash -and [IO.Directory]::Exists($Stage)) { Copy-Launcher $installed (Join-Path $Stage $launcherName) }
             Replace-File $previousLauncher $installed
         }
-    } elseif ($Transfer.launcher -and !$Transfer.launcher.previous -and (Test-Path -LiteralPath $installed -PathType Leaf) -and
+    } elseif ($KeepStage -and $Transfer.launcher -and !$Transfer.launcher.previous -and (Test-Path -LiteralPath $installed -PathType Leaf) -and
         !(Test-Path -LiteralPath (Join-Path $Stage $launcherName)) -and (File-Hash $installed) -eq $Transfer.launcher.next) {
         # The folder had no Cage.exe before.
         [IO.Directory]::CreateDirectory($Stage) | Out-Null
@@ -663,27 +732,55 @@ function Restore-Previous([string]$Application, $Transfer, [string]$Stage, [stri
 # Anything else in it goes into the installation folder.
 function Remove-Stage([string]$Application, $Transfer) {
     $stage = $Transfer.stagePath
-    if (!(Test-HasExistingContent $stage)) { $null = Remove-EmptyFolder $stage; return }
+    if (![IO.Directory]::Exists($stage)) { return }
     $listed = Read-FileManifest (Join-Path $stage $manifestName)
-    foreach ($path in @($listed.Keys)) { try { Remove-MatchingFile $stage $path $listed[$path] } catch { } }
-    $directories = [string[]]@(Directory-Paths (@($listed.Keys) + @($Transfer.moves | ForEach-Object { $_.destination } | Where-Object { $_ })) | ForEach-Object { $_ } | Where-Object { $_ })
-    if ($directories) { Remove-EmptyDirectories $stage $directories }
-    $foreign = @(Read-Tree $stage $null | Where-Object {
-        $relative = Relative-Path $stage $_.FullName
-        $relative -ne $manifestName -and !$listed.ContainsKey($relative) -and $relative -notin $directories
-    })
-    $list = Join-Path $stage $manifestName
-    if (!$foreign.Count -and @(Get-ChildItem -LiteralPath $stage -Force).Count -eq [int](Test-Path -LiteralPath $list)) {
-        if (Test-Path -LiteralPath $list) { Remove-MatchingFile $stage $manifestName (File-Hash $list) }
-        $null = Remove-EmptyFolder $stage
-        return
+    $held = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    # Security software reads what was just unpacked, for some seconds.
+    for ($attempt = 1; $attempt -le 30; $attempt++) {
+        $paths = if ($attempt -eq 1) { @($listed.Keys) } else { @($held) }
+        $held.Clear()
+        foreach ($path in $paths) {
+            try { Remove-MatchingFile $stage $path $listed[$path] } catch { if ((Win32-Code $_) -notin @(5, 32, 33)) { throw }; $null = $held.Add($path) }
+        }
+        if (!$held.Count) { break }
+        Start-Sleep -Milliseconds 100
     }
-    if ($foreign.Count -and (Test-Path -LiteralPath (Join-Path $Application $identityName) -PathType Leaf)) {
+    $folders = Directory-Paths (@($listed.Keys) + @($Transfer.moves | ForEach-Object { $_.destination } | Where-Object { $_ }))
+    if (Test-Path -LiteralPath (Join-Path $Application $identityName) -PathType Leaf) {
         $late = Join-Path $Application ('Cage-preserved-files/late-' + [guid]::NewGuid().ToString('N'))
-        [IO.Directory]::CreateDirectory((Split-Path $late -Parent)) | Out-Null
-        try { [IO.Directory]::Move($stage, $late); Write-Host ('安装期间变化的文件已保留在 ' + $late); return } catch { }
+        $pending = [Collections.Generic.Queue[string]]::new()
+        $pending.Enqueue($stage)
+        while ($pending.Count) {
+            foreach ($entry in @(Get-ChildItem -LiteralPath $pending.Dequeue() -Force)) {
+                $relative = Relative-Path $stage $entry.FullName
+                if ($relative -eq $manifestName -or $held.Contains($relative)) { continue }
+                if ($entry.PSIsContainer -and !($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $folders.Contains($relative)) { $pending.Enqueue($entry.FullName); continue }
+                # A program file that did not reach the disk.
+                if (!$entry.PSIsContainer -and !$entry.Length -and $listed.ContainsKey($relative)) { [IO.File]::Delete($entry.FullName); continue }
+                $destination = Join-Path $late $relative
+                [IO.Directory]::CreateDirectory((Split-Path $destination -Parent)) | Out-Null
+                Move-Entry $entry.FullName $destination
+            }
+        }
+        if ([IO.Directory]::Exists($late)) { Write-Host ('安装期间变化的文件已保留在 ' + $late) }
     }
+    try { Remove-EmptyDirectories $stage ([string[]]@($folders | Where-Object { $_ })) } catch { if ((Win32-Code $_) -notin @(5, 32, 33)) { throw } }
+    if (!@(Get-ChildItem -LiteralPath $stage -Force | Where-Object Name -ne $manifestName).Count) {
+        $list = Join-Path $stage $manifestName
+        try { if (Test-Path -LiteralPath $list) { Remove-MatchingFile $stage $manifestName (File-Hash $list) } } catch { if ((Win32-Code $_) -notin @(5, 32, 33)) { throw } }
+        if (!(Test-Path -LiteralPath $list) -and (Remove-EmptyFolder $stage)) { return }
+    }
+    # Only verified program files are left, held by another program. That
+    # keeps nothing from working: the next installation deletes them, by the
+    # same note that the installer makes of the folder it unpacks into.
     Write-Host ('暂存文件夹里还有文件，已留下：' + $stage)
+    $others = @(Read-Tree $stage $null | Where-Object {
+        $relative = Relative-Path $stage $_.FullName
+        (!$_.PSIsContainer -or $_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $relative -ne $manifestName -and !$held.Contains($relative)
+    })
+    if ((Split-Path $stage -Leaf) -match $temporaryName -and !$others.Count) {
+        try { [IO.File]::WriteAllText(($Target + '.cage-stage.txt'), $stage, [Text.UnicodeEncoding]::new($false, $false)) } catch { }
+    }
 }
 
 # Why a transaction cannot settle, for Write-Report: one word that the
@@ -708,152 +805,339 @@ function Write-Report([string]$Outcome, [string]$Path, [int]$Code) {
     try { [IO.File]::WriteAllText($ReportFile, ($Outcome + "`r`n" + $Path + "`r`n" + $Code + "`r`n"), [Text.UnicodeEncoding]::new($false, $false)) } catch { }
 }
 
-# The first listed file that is missing or broken, or nothing. The user may
-# have changed any that is neither a program nor empty.
-function First-Damaged([string]$Root, $Listed) {
-    foreach ($path in $Listed.Keys) {
-        $file = Join-Path $Root $path
-        if ((File-Hash $file) -eq $Listed[$path]) { continue }
-        if (!(Test-Path -LiteralPath $file -PathType Leaf) -or $path -match '\.(exe|dll|sys)$' -or !([IO.FileInfo]$file).Length) { return $path }
-    }
-}
-
-# Whether the installation folder has every entry of the new application.
-function Test-Published($Transfer) {
-    $listed = Read-FileManifest (Join-Path $Target $manifestName)
-    if (!$listed.Count) { return $false }
-    # Only Cage.exe was exchanged when somebody removed the stage.
-    if ($Transfer.launcher -and $Transfer.launcher.previous -ne $Transfer.launcher.next -and $listed[$launcherName] -eq $Transfer.launcher.previous) { return $false }
-    $present = Entry-Names $Target
-    foreach ($path in $listed.Keys) { if (!$present.Contains(($path -split '/')[0])) { return $false } }
-    return $true
-}
-
-function Test-PreviousWhole($Transfer) {
-    if (!@($Transfer.files).Count) { return $false }
-    foreach ($entry in $Transfer.files) { if ((File-Hash (Join-Path $Transfer.backupPath $entry.path)) -ne $entry.sha256) { return $false } }
-    return $true
-}
-
 # The updater's rollback installs a copy of the previous version from
 # <installation>.restore-<id>. The version it replaces did not start, so the
 # rollback is carried on rather than undone while that copy is whole.
-function Test-Rollback([string]$Stage) {
-    $prefix = $Target + '.restore-'
+function Test-Rollback([string]$Stage) { return $Stage -and (Test-RollbackName (Split-Path $Stage -Leaf) 'restore') }
+
+function Test-RollbackName([string]$Name, [string]$Kind) {
+    $prefix = (Split-Path $Target -Leaf) + '.' + $Kind + '-'
     $id = [guid]::Empty
-    return $Stage -and $Stage.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and [guid]::TryParse($Stage.Substring($prefix.Length), [ref]$id)
+    return $Name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and [guid]::TryParse($Name.Substring($prefix.Length), [ref]$id)
 }
 
-function Test-RestoreWhole($Transfer) {
-    $stage = $Transfer.stagePath
-    $list = if (Test-Path -LiteralPath (Join-Path $stage $manifestName)) { $stage } else { $Target }
-    $listed = Read-FileManifest (Join-Path $list $manifestName)
-    if (!$listed.Count) { return $false }
-    $staged = Entry-Names $stage
-    foreach ($path in $listed.Keys) {
-        $root = if ($staged.Contains(($path -split '/')[0])) { $stage } else { $Target }
-        if ((File-Hash (Join-Path $root $path)) -ne $listed[$path]) { return $false }
+# Whether the record describes this installation. The folders lie beside each
+# other and the record: when the folder around them has another name by now, or
+# its drive another letter, they are looked for where the record is.
+function Resolve-Record($Transfer, [string]$Path) {
+    $parent = Split-Path $Target -Parent
+    $recorded = $parent
+    if ($Transfer.kind -cne 'cage-installation' -or $Transfer.version -ne 1 -or !$Transfer.stagePath) { Stop-Settling 'unclear' $Path '安装回执不属于这个安装目录，已保留。' }
+    # .NET takes these apart also when their drive does not exist.
+    $full = { param($value) if ([IO.Path]::IsPathRooted([string]$value)) { [IO.Path]::GetFullPath([string]$value).TrimEnd([IO.Path]::DirectorySeparatorChar) } }
+    if ($Transfer.installPath) {
+        $installed = & $full $Transfer.installPath
+        if (!$installed -or [IO.Path]::GetFileName($installed) -ne (Split-Path $Target -Leaf)) { Stop-Settling 'unclear' $Path '安装回执不属于这个安装目录，已保留。' }
+        $recorded = [IO.Path]::GetDirectoryName($installed)
+        $Transfer.installPath = $Target
     }
-    return $true
+    foreach ($field in @(@('stagePath', 'restore'), @('backupPath', 'failed'))) {
+        $name = $field[0]
+        if (!$Transfer.$name) { continue }
+        $folder = & $full $Transfer.$name
+        $leaf = if ($folder) { [IO.Path]::GetFileName($folder) }
+        # Beside the installation can be the user's own folders.
+        if (!$folder -or [IO.Path]::GetDirectoryName($folder) -ne $recorded -or !($leaf -match $temporaryName -or (Test-RollbackName $leaf $field[1]))) {
+            Stop-Settling 'unclear' ([string]$Transfer.$name) '安装回执记录的文件夹无效，已保留。'
+        }
+        $Transfer.$name = Join-Path $parent $leaf
+        $item = Get-Item -LiteralPath $Transfer.$name -Force -ErrorAction SilentlyContinue
+        if ($item -and (!$item.PSIsContainer -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Stop-Settling 'unclear' $Transfer.$name '安装回执记录的文件夹无效，已保留。' }
+    }
+    if ($Transfer.stagePath -eq $Transfer.backupPath) { Stop-Settling 'unclear' $Path '安装回执记录的文件夹无效，已保留。' }
+    $paths = @(@($Transfer.files) + @($Transfer.stageChanged) + @($Transfer.moves) | ForEach-Object { if ($_) { [string]$_.path } }) +
+        @(@($Transfer.moves) | ForEach-Object { if ($_) { [string]$_.destination } }) + @(@($Transfer.directories) + @($Transfer.stageEntries) | Where-Object { $_ })
+    foreach ($relative in $paths) { if (!$relative -or $relative -match $foreignPath) { Stop-Settling 'unclear' $Path '安装回执中的文件路径无效，已保留。' } }
 }
 
-function Resume-Rollback($Transfer) {
+function New-FileMap { return ,[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase) }
+
+# The files that make each of the two versions whole, as prepare found them:
+# their digests, or '' when only being there counts. A file that the user had
+# changed, or that was missing already, does not make a version damaged.
+function Previous-Files($Transfer) {
+    $files = New-FileMap
+    foreach ($entry in @($Transfer.files)) { if ($entry) { $files[$entry.path] = $entry.sha256 } }
+    foreach ($entry in @($Transfer.moves)) { if ($entry -and ($entry.program -or (!$Transfer.launcher -and $entry.path -eq $launcherName))) { $files[$entry.path] = '' } }
+    if ($Transfer.launcher) {
+        if ($Transfer.launcher.previous) { $files[$launcherName] = $Transfer.launcher.previous } else { $null = $files.Remove($launcherName) }
+    }
+    return ,$files
+}
+
+# Nothing when the list of the staged version is gone.
+function Staged-Files($Transfer) {
+    $list = Join-Path $Transfer.stagePath $manifestName
+    if (!(Test-Path -LiteralPath $list -PathType Leaf)) {
+        $list = Join-Path $Target $manifestName
+        $hash = File-Hash $list
+        $previous = @($Transfer.files | Where-Object { $_.path -eq $manifestName } | ForEach-Object { $_.sha256 })
+        # Up to 0.3.4 the record does not say which list this is. Two versions
+        # with the same list differ in nothing; without a backup folder the
+        # previous one has come back.
+        $known = if ($Transfer.stageList) { $hash -eq $Transfer.stageList } else { !$previous.Count -or $hash -ne $previous[0] -or (Test-HasExistingContent $Transfer.backupPath) }
+        if (!$hash -or !$known) { return $null }
+    }
+    $files = Read-FileManifest $list
+    if (!$files.Count) { return $null }
+    foreach ($entry in @($Transfer.stageChanged)) {
+        if (!$entry) { continue }
+        if ($entry.sha256) { $files[$entry.path] = $entry.sha256 } else { $null = $files.Remove($entry.path) }
+    }
+    if ($Transfer.launcher) {
+        # A version that nothing can start is never whole.
+        if (!$Transfer.launcher.next) { return $null }
+        $files[$launcherName] = $Transfer.launcher.next
+    } elseif (!$files.ContainsKey($launcherName)) { $files[$launcherName] = '' }
+    $files[$manifestName] = File-Hash $list
+    return ,$files
+}
+
+# Where a file of a version is now. A top-level entry is in the backup or the
+# stage until it has moved, whatever else has its name in the installation.
+function File-Places($Transfer, [string]$Path, [bool]$Staged, $Names, $Moves) {
+    $away = if ($Staged) { $Transfer.stagePath } else { $Transfer.backupPath }
+    if ($Path -eq $launcherName) { if ($away) { Join-Path $away $Path }; Join-Path $Target $Path; return }
+    $entry = if (!$Staged) { $Moves[$Path] }
+    if ($entry -and $entry.state -in @('moving','moved')) {
+        Join-Path $Transfer.backupPath $Path; Join-Path $Transfer.stagePath $entry.destination; Join-Path $Target $entry.destination
+    }
+    if ($away -and $Names.Contains(($Path -split '/')[0])) { Join-Path $away $Path } else { Join-Path $Target $Path }
+}
+
+# Reads also what another program has open for writing.
+function Content-Hash([IO.FileInfo]$File) {
+    $script:changing = $File.FullName
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            $stream = [IO.File]::Open($File.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            try { return (Stream-Hash $stream) } finally { $stream.Dispose() }
+        } catch { if ($attempt -ge 10 -or (Win32-Code $_) -notin @(5, 32, 33)) { throw } }
+        Start-Sleep -Milliseconds 100
+    }
+}
+
+# A file that Windows had not written out when the power went.
+function Test-Blank([IO.FileInfo]$File) {
+    if (!$File.Length) { return $true }
+    $stream = [IO.File]::Open($File.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+        $bytes = New-Object byte[] 4096
+        $count = $stream.Read($bytes, 0, $bytes.Length)
+        for ($index = 0; $index -lt $count; $index++) { if ($bytes[$index]) { return $false } }
+        return $true
+    } finally { $stream.Dispose() }
+}
+
+# Whether the installation folder's entry of a name is this version's, by what
+# the other two folders hold: an entry moves in one step.
+function Test-Own([string]$Name, [bool]$Staged, $Away, $Other, $OtherNames) {
+    if ($Away.Contains($Name)) { return $false }
+    # The other version's entry went to its folder, or it never had one.
+    return $Other.Contains($Name) -or !$OtherNames.Contains($Name)
+}
+
+# Whether all files of a version are there, in whichever of the three folders:
+# the first that is not, and what the others look like, for Confirm-Installed.
+# Since prepare the user may have changed a file that is no program.
+function Find-Version($Transfer, $Files, $Other, [bool]$Staged, [bool]$Tolerant) {
+    $found = @{whole = $false; missing = $launcherName; files = $Files; seen = @{}; installed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)}
+    if ($null -eq $Files) { $found.missing = $manifestName; return $found }
+    $names = Entry-Names $(if ($Staged) { $Transfer.stagePath } else { $Transfer.backupPath })
+    $otherNames = Entry-Names $(if ($Staged) { $Transfer.backupPath } else { $Transfer.stagePath })
+    $otherHad = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $listed = if ($null -ne $Other) { @($Other.Keys) }
+    foreach ($path in @($listed) + $(if ($Staged) { @($Transfer.moves | ForEach-Object { $_.path }) + @($Transfer.directories) } else { @($Transfer.stageEntries) })) { if ($path) { $null = $otherHad.Add(($path -split '/')[0]) } }
+    # With its own folder empty and its list in the installation folder, every
+    # entry of the version is there.
+    $all = !$names.Count -and $Files[$manifestName] -and (File-Hash (Join-Path $Target $manifestName)) -eq $Files[$manifestName]
+    $moves = @{}
+    foreach ($entry in @($Transfer.moves)) { if ($entry) { $moves[$entry.path] = $entry } }
+    $places = @{}
+    foreach ($path in $Files.Keys) {
+        $places[$path] = @(File-Places $Transfer $path $Staged $names $moves | ForEach-Object { [IO.FileInfo]$_ } | Where-Object { $_.Exists })
+        if ($places[$path].Count) { continue }
+        if ($Tolerant -and $path -notin @($launcherName, $identityName, 'resources/cage.exe')) { continue }
+        $found.missing = $path
+        return $found
+    }
+    foreach ($path in $Files.Keys) {
+        $match = $null
+        $top = ($path -split '/')[0]
+        foreach ($file in $places[$path]) {
+            $installed = $file.FullName -eq [IO.Path]::GetFullPath((Join-Path $Target $path))
+            $hash = Content-Hash $file
+            if ($path -eq $manifestName -and $hash -ne $Files[$path]) {
+                # Written again by a later prepare, it can still be the same list.
+                $list = Read-FileManifest $file.FullName
+                if (!$list.Count -or @($list.Keys | Where-Object { $_ -ne $launcherName -and $Files.ContainsKey($_) -and $Files[$_] -and $Files[$_] -ne $list[$_] }).Count) { continue }
+            } elseif ($hash -ne $Files[$path]) {
+                # Cage.exe is exchanged by itself, before all others.
+                $own = !$installed -or $all -or ($path -ne $launcherName -and (Test-Own $top $Staged $names $otherNames $otherHad))
+                if (!$own -and $null -ne $Other -and $Other.ContainsKey($path) -and $Other[$path] -eq $hash) { continue }
+                if ($Files[$path] -and (($path -match '\.(exe|dll|sys)$' -and !$Tolerant) -or $path -eq $identityName -or (Test-Blank $file))) { continue }
+            }
+            $match = $file
+            if ($installed) { $null = $found.installed.Add($top) }
+            break
+        }
+        if (!$match) { if ($places[$path].Count) { $found.missing = $path; return $found }; continue }
+        $found.seen[$path] = [string]$match.Length + '/' + $match.LastWriteTimeUtc.Ticks
+    }
+    $found.whole = $true
+    return $found
+}
+
+# Before anything is deleted: the version that settling chose is in the
+# installation folder, file by file.
+function Confirm-Installed($Version) {
+    foreach ($path in $Version.seen.Keys) {
+        $file = [IO.FileInfo](Join-Path $Target $path)
+        if ($file.Exists -and $Version.seen[$path] -eq ([string]$file.Length + '/' + $file.LastWriteTimeUtc.Ticks)) { continue }
+        # Written to in this moment: only a program must still be the same.
+        if ($file.Exists -and ($path -notmatch '\.(exe|dll|sys)$' -or (Content-Hash $file) -eq $Version.files[$path])) { continue }
+        Stop-Settling 'failed' $file.FullName '安装目录里的版本还不完整，相关文件夹和回执都已保留。'
+    }
+}
+
+# Completes the transaction from any point: what is left of the previous
+# version goes to the backup, the personal entries and the staged version into
+# the installation folder.
+function Complete-Staged($Transfer, $Version) {
     $stage = $Transfer.stagePath
     $backup = $Transfer.backupPath
-    [IO.Directory]::CreateDirectory($backup) | Out-Null
-    $arrived = @(Arrived-Entries $Target $Transfer)
-    Enter-Launcher $Target $stage $backup
-    Rename-Record $Receipt
-    foreach ($name in (Entry-Names $Target)) {
-        if ($name -eq $launcherName -or $name -in $arrived -or $name -in (Kept-Names $Transfer)) { continue }
-        $destination = Join-Path $backup $name
-        # Created since by another program: Clear-Previous keeps it.
-        if (Get-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue) { $destination += '.late-' + [guid]::NewGuid().ToString('N') }
-        Move-Entry (Join-Path $Target $name) $destination
+    if (Test-HasExistingContent $stage) {
+        if ($backup) {
+            [IO.Directory]::CreateDirectory($backup) | Out-Null
+            $arrived = @(Arrived-Entries $Target $Transfer) + @($Version.installed)
+            Enter-Launcher $Target $stage $backup
+            Rename-Record $Receipt
+            foreach ($name in (Entry-Names $Target)) {
+                if ($name -eq $launcherName -or $name -in $arrived -or $name -in (Kept-Names $Transfer)) { continue }
+                $destination = Join-Path $backup $name
+                # Made since by another program: Clear-Previous keeps it.
+                if (Get-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue) { $destination = Join-Path $backup ('late-' + [guid]::NewGuid().ToString('N')) }
+                Move-Entry (Join-Path $Target $name) $destination
+            }
+            Move-Personal $Transfer 'move' $backup $stage -Settling
+        }
+        [IO.Directory]::CreateDirectory($Target) | Out-Null
+        foreach ($name in (Entry-Names $stage)) { Put-Entry (Join-Path $stage $name) (Join-Path $Target $name) (Kept-Names $Transfer) }
     }
-    Move-Personal $Transfer 'move' $backup $stage
-    foreach ($name in (Entry-Names $stage)) { Move-Entry (Join-Path $stage $name) (Join-Path $Target $name) }
     $null = Remove-EmptyFolder $stage
-    Clear-Previous $Transfer $backup -Settling
+    Confirm-Installed $Version
+    if ($backup -and [IO.Directory]::Exists($backup)) { Clear-Previous $Transfer $backup -Settling } else { Remove-Record }
+}
+
+# Two records: the one with the second name is older, from a version after
+# 0.3.4, and one up to 0.3.4 has worked on the folder since. The later one
+# takes the other in, so that no name is needed twice, and brings it back when
+# it is done (Remove-Record).
+function Join-Records {
+    $early = $Receipt + $earlySuffix
+    if (!(Test-Path -LiteralPath $Receipt) -or !(Test-Path -LiteralPath $early)) { return }
+    try {
+        $later = [IO.File]::ReadAllText($Receipt, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF) | ConvertFrom-Json
+        $older = [IO.File]::ReadAllText($early, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF) | ConvertFrom-Json
+    } catch { return }
+    if (!$later -or !$older) { return }
+    $later | Add-Member -NotePropertyName earlier -NotePropertyValue $older -Force
+    Write-Record $Receipt $later
+    $script:changing = $early
+    [IO.File]::Delete($early)
 }
 
 # Completes or undoes what an interrupted transaction left, by its record and
-# by what the three folders hold. The new application is completed when all of
-# it is in the installation folder; otherwise the previous one comes back.
-# Running it again after another interruption carries on. Returns which
-# version the folder has now: previous, installed, or damaged when files of
-# it are missing and only a new installation can bring them.
+# by what the three folders hold. A rollback, and a new version that is all in
+# the installation folder, are completed; otherwise the previous version comes
+# back. Whichever it is must be whole, or it is the other one's turn. When
+# neither is, nothing changes: a new installation brings the files. Running it
+# again after another interruption carries on. Returns which version the
+# folder has now: previous, installed, or damaged.
 function Settle-Record([string]$Path) {
     $script:recordPath = $Path
     $script:changing = $Path
+    $script:earlier = $null
     $text = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
     $transfer = $null
     try { $transfer = $text.TrimStart([char]0xFEFF) | ConvertFrom-Json } catch { }
     if (!$transfer) {
         # Up to 0.3.4 a power cut could empty the record. A whole program
         # still opens; its record is set aside with the folders it named.
-        $listed = Read-FileManifest (Join-Path $Target $manifestName)
-        if (!$listed.Count -or (First-Damaged $Target $listed)) { Stop-Settling 'unreadable' $Path '安装回执无法读取，已保留。' }
+        if (!(Find-Installed).whole) { Stop-Settling 'unreadable' $Path '安装回执无法读取，已保留。' }
         Rename-Record ($Path + '.' + [guid]::NewGuid().ToString('N') + '.bak')
         return 'installed'
     }
-    $parent = Split-Path $Target -Parent
-    $full = { param($value) if ($value) { [IO.Path]::GetFullPath([string]$value).TrimEnd([IO.Path]::DirectorySeparatorChar) } }
-    if ($transfer.kind -cne 'cage-installation' -or $transfer.version -ne 1 -or !$transfer.stagePath -or
-        ($transfer.installPath -and (& $full $transfer.installPath) -ne $Target)) {
-        Stop-Settling 'unclear' $Path '安装回执不属于这个安装目录，已保留。'
-    }
-    foreach ($name in @('stagePath', 'backupPath')) {
-        if (!$transfer.$name) { continue }
-        $transfer.$name = & $full $transfer.$name
-        $item = Get-Item -LiteralPath $transfer.$name -Force -ErrorAction SilentlyContinue
-        if ((Split-Path $transfer.$name -Parent) -ne $parent -or $transfer.$name -eq $Target -or
-            ($item -and (!$item.PSIsContainer -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
-            Stop-Settling 'unclear' $transfer.$name '安装回执记录的文件夹无效，已保留。'
-        }
-    }
+    Resolve-Record $transfer $Path
+    $script:earlier = $transfer.earlier
     $early = $Path -ne $Receipt
     $rollback = Test-Rollback $transfer.stagePath
-    $staged = Test-HasExistingContent $transfer.stagePath
-    $previous = if ($transfer.backupPath) { Test-HasExistingContent $transfer.backupPath } else { $false }
+    $previousFiles = Previous-Files $transfer
+    $stagedFiles = Staged-Files $transfer
+    $openable = Test-Path -LiteralPath (Join-Path $Target $launcherName) -PathType Leaf
+    # Without a Cage.exe before there is no version to go back to, once the
+    # staged one has brought its own.
+    $nothing = !$previousFiles.ContainsKey($launcherName)
+    $forward = if ($nothing) { $openable } else { $Direction -ne 'back' -and ($rollback -or $transfer.phase -eq 'cleaning' -or (!$early -and !(Test-HasExistingContent $transfer.stagePath))) }
+    $chosen = $null
+    $missing = $null
+    # Another installation has replaced both versions since, by a version that
+    # does not know the second name of the record.
+    $outdated = $false
+    foreach ($staged in @($forward, !$forward)) {
+        if ($staged) { $version = Find-Version $transfer $stagedFiles $previousFiles $true ($rollback -and $null -eq $transfer.stageChanged) }
+        elseif ($nothing -and $openable) { $version = @{whole = $false; missing = $launcherName} }
+        else { $version = Find-Version $transfer $previousFiles $stagedFiles $false $false }
+        if ($version.whole) { $chosen = $version; break }
+        if (!$missing) { $missing = $version.missing }
+        if (!$staged -and $early -and (Find-Installed).whole) { $outdated = $true; break }
+    }
+    if ($chosen -and $staged) {
+        try {
+            Complete-Staged $transfer $chosen | Out-Null
+            if ($rollback) { return 'previous' } else { return 'installed' }
+        } catch {
+            # What the user can clear away is worth another try. Anything else
+            # leaves the version that a rollback replaces, if it still can.
+            if (!$rollback -or (Settling-Cause $_) -ne 'failed') { throw }
+            $failure = $_
+            $chosen = Find-Version $transfer $previousFiles $stagedFiles $false $false
+            if (!$chosen.whole) { throw $failure }
+            $script:settlingCause = $null
+        }
+    }
     $damaged = $null
-    $complete = $transfer.phase -eq 'cleaning'
-    if (!$complete -and !$early -and !$staged -and $previous -and $Direction -ne 'back' -and (Test-Published $transfer)) {
-        $complete = $true
-        $damaged = First-Damaged $Target (Read-FileManifest (Join-Path $Target $manifestName))
-        if ($damaged -and (Test-PreviousWhole $transfer)) { $complete = $false; $damaged = $null }
-    }
-    if ($complete -or (!$staged -and !$previous)) {
-        # Everything has arrived, or went back and only the record is left.
-        $old = @($transfer.files | Where-Object { $_.path -eq $manifestName } | ForEach-Object { $_.sha256 })
-        $list = File-Hash (Join-Path $Target $manifestName)
-        $returned = !$complete -and ($early -or $(if ($old.Count) { $list -eq $old[0] } else { !$list }))
-        if ($early -and $transfer.launcher -and $transfer.launcher.previous -and $transfer.launcher.previous -ne $transfer.launcher.next -and
-            (File-Hash (Join-Path $Target $launcherName)) -eq $transfer.launcher.next) { $damaged = $launcherName }
-        $null = Remove-EmptyFolder $transfer.stagePath
-        if ($previous) { Clear-Previous $transfer $transfer.backupPath -Settling | Out-Null }
-        else {
-            if ($transfer.backupPath) { $null = Remove-EmptyFolder $transfer.backupPath }
-            Remove-Record
+    if ($outdated) {
+        # Its Cage.exe is all that had moved.
+        if ($transfer.backupPath -and [IO.Directory]::Exists($transfer.backupPath)) {
+            Remove-MatchingFile $transfer.backupPath $launcherName ([string]$transfer.launcher.previous)
+            $null = Remove-EmptyFolder $transfer.backupPath
         }
-        if ($damaged) { $script:changing = Join-Path $Target $damaged; return 'damaged' }
-        if ($returned -ne $rollback) { return 'previous' }
-        return 'installed'
+    } elseif ($chosen) {
+        Restore-Previous $Target $transfer $transfer.stagePath $transfer.backupPath -KeepStage:$rollback
+        Confirm-Installed $chosen
+    } else {
+        $damaged = Join-Path $Target $missing.Replace('/', [IO.Path]::DirectorySeparatorChar)
+        $script:changing = $damaged
+        if (!$Salvage) { return 'damaged' }
+        Restore-Previous $Target $transfer $transfer.stagePath $transfer.backupPath -KeepStage:$rollback
+        # The next installation takes the folder for its own by this.
+        $identity = Join-Path $Target $identityName
+        if (!(Test-Path -LiteralPath $identity)) { [IO.File]::WriteAllText($identity, 'io.github.lee-xeo.claude-cage') }
     }
-    if ($rollback -and $staged -and $Direction -ne 'back' -and (Test-RestoreWhole $transfer)) {
-        try { Resume-Rollback $transfer | Out-Null; return 'previous' }
-        catch {
-            # What the user can clear away is worth another try; anything else
-            # leaves the version that was installed.
-            if ((Settling-Cause $_) -ne 'failed') { throw }
-        }
-    }
-    Restore-Previous $Target $transfer $transfer.stagePath $transfer.backupPath -KeepStage:$rollback
     if ($transfer.backupPath -and (Test-HasExistingContent $transfer.backupPath)) { Stop-Settling 'unclear' $transfer.backupPath '旧目录中仍有文件，已保留。' }
     if (!$rollback) { Remove-Stage $Target $transfer }
     Remove-Record
-    if ($rollback) { return 'installed' }
+    if ($damaged) { $script:changing = $damaged; return 'damaged' }
+    if ($rollback -and !$outdated) { return 'installed' }
     return 'previous'
+}
+
+# Whether the installation folder has a whole version by its own list.
+function Find-Installed {
+    $files = Read-FileManifest (Join-Path $Target $manifestName)
+    if (!$files.Count) { $files = $null }
+    return (Find-Version ([pscustomobject]@{stagePath = $null; backupPath = $null; moves = @(); files = @()}) $files $null $false $false)
 }
 
 # Both recovery entry points verify the same record against the chosen installation.
@@ -891,7 +1175,7 @@ function Confirm-RolledBackInstallation($record, [string]$parent) {
         if ($checked[$name] -ne $original[$name]) { throw ('原安装清单与回执不一致：' + $name) }
     }
     foreach ($relative in $record.directories) {
-        if (!$relative -or $relative -match '(^/|[\\:]|(^|/)\.\.?(/|$))') { throw '回执中的目录无效。' }
+        if (!$relative -or $relative -match $foreignPath) { throw '回执中的目录无效。' }
         $directory = $Target
         foreach ($part in $relative.Split('/')) {
             $directory = Join-Path $directory $part
@@ -996,7 +1280,9 @@ if ($Operation -eq 'prepare') {
                         continue
                     }
                 }
-                $moves.Add(@{path = $relative; destination = (Preserved-Destination $relative $programContent); directory = $false; state = 'prepared'})
+                # Changed by the user, or in an application without a list: the
+                # previous version is not whole without it.
+                $moves.Add(@{path = $relative; destination = (Preserved-Destination $relative $programContent); directory = $false; state = 'prepared'; program = ($previous.ContainsKey($relative) -or !$previous.Count)})
             } finally { $sourceStream.Dispose() }
           }
         }
@@ -1008,10 +1294,18 @@ if ($Operation -eq 'prepare') {
     $diagnosticStep = 'writing_transaction_receipt'
     $launcher = @{previous = $null; next = $null}
     if ($Source) { $launcher.previous = File-Hash (Join-Path $Source $launcherName) }
-    $launcher.next = if ($current.ContainsKey($launcherName)) { $current[$launcherName] } else { File-Hash (Join-Path $Target $launcherName) }
+    $launcher.next = if ($current.ContainsKey($launcherName) -and !$LegacyTarget) { $current[$launcherName] } else { File-Hash (Join-Path $Target $launcherName) }
     $entries = @(Entry-Names $Target | ForEach-Object { $_ })
+    # What the staged version lacks, and in the updater's copy of an installed
+    # one also what the user had changed: it is whole without that.
+    $changed = @(foreach ($path in $current.Keys) {
+        if (!(Test-Path -LiteralPath (Join-Path $Target $path) -PathType Leaf)) { @{path = $path; sha256 = $null}; continue }
+        if (!$LegacyTarget) { continue }
+        $hash = File-Hash (Join-Path $Target $path)
+        if ($hash -ne $current[$path]) { @{path = $path; sha256 = $hash} }
+    })
     $record = @{kind = 'cage-installation'; version = 1; installPath = $Source; stagePath = $Target; backupPath = $Backup; files = @($transfers); directories = $directories; moves = @($moves); keepInPlace = @($KeepInPlace)
-        stageEntries = $entries; launcher = $launcher}
+        stageEntries = $entries; stageList = (File-Hash (Join-Path $Target $manifestName)); stageChanged = $changed; launcher = $launcher}
     Write-Record $(if ($Deferred) { $Receipt + $earlySuffix } else { $Receipt }) $record
 } elseif ($Operation -in @('move','restore')) {
     $diagnosticStep = 'moving_preserved_files'
@@ -1111,10 +1405,14 @@ if ($Operation -eq 'prepare') {
     $settlingCause = $null
     $outcome = 'none'
     try {
-        foreach ($name in @($Receipt, ($Receipt + $earlySuffix))) {
-            if (!(Test-Path -LiteralPath $name)) { continue }
+        Join-Records
+        # Completing one record can bring back the older one that it took in.
+        for ($count = 0; $count -lt 4; $count++) {
+            $name = @($Receipt, ($Receipt + $earlySuffix)) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+            if (!$name) { break }
             $settled = Settle-Record $name
-            if ($outcome -eq 'none') { $outcome = $settled }
+            if ($outcome -ne 'installed' -or $settled -eq 'damaged') { $outcome = $settled }
+            if ($settled -eq 'damaged' -and !$Salvage) { break }
         }
     } catch {
         $failure = $_
@@ -1132,7 +1430,7 @@ if ($Operation -eq 'prepare') {
     $stage = [IO.File]::ReadAllText($Source, [Text.Encoding]::Unicode).Trim([char]0xFEFF, [char]0, [char]13, [char]10, ' ')
     $parent = Split-Path $Target -Parent
     $item = $null
-    if ($stage -match '\\nsa[0-9a-f]{1,4}\.tmp$' -and [IO.Path]::IsPathRooted($stage) -and [IO.Path]::GetFullPath($stage) -eq $stage -and (Split-Path $stage -Parent) -eq $parent) {
+    if ($stage -and (Split-Path $stage -Leaf) -match $temporaryName -and [IO.Path]::IsPathRooted($stage) -and [IO.Path]::GetFullPath($stage) -eq $stage -and (Split-Path $stage -Parent) -eq $parent) {
         $item = Get-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue
     }
     Remove-RecordHalves

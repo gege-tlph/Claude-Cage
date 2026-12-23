@@ -781,9 +781,13 @@ Function FinishCancelledUpgrade
   Call SettleInstallation
   StrCpy $DiagnosticArguments $2
   ${If} $SettleExit != 0
+  ${OrIf} $SettleOutcome == "damaged"
     StrCpy $HelperExit "$HelperExit/complete:$SettleExit"
     !insertmacro InstallPhase "completing_cancelled_upgrade"
-    MessageBox MB_ICONSTOP "$(CageSetupDetail2)$\r$\n$(CageSetupDetail2Fix)" /SD IDOK
+    ${If} $SettleOutcome != "damaged"
+      StrCpy $SettleAdvice "$(CageSetupDetail2Fix)"
+    ${EndIf}
+    MessageBox MB_ICONSTOP "$(CageSetupDetail2)$\r$\n$SettleAdvice" /SD IDOK
     SetErrorLevel 2
     Abort "$(CageSetupDetail2)"
   ${EndIf}
@@ -832,7 +836,7 @@ Section "Cage" Main
   ${If} $2 == 1
     ; Any other interrupted installation is completed or undone here.
     !insertmacro InstallPhase "recovering_previous_installation"
-    StrCpy $SettleDirection ""
+    StrCpy $SettleDirection "-Salvage"
     Call SettleInstallation
     StrCpy $HelperExit "$SettleExit/settle_$SettleOutcome:$SettleCode"
     Call WriteInstallDiagnostic
@@ -1281,7 +1285,7 @@ Section "Uninstall"
   StrCpy $UninstallManifest "$PLUGINSDIR\install-files.json"
   !insertmacro CageTransactionPending $2
   ${If} $2 == 1
-    StrCpy $SettleDirection ""
+    StrCpy $SettleDirection "-Salvage"
     Call un.SettleInstallation
     ${If} $SettleExit != 0
       StrCpy $HelperExit "pending_install_transaction/settle_$SettleOutcome:$SettleCode"
@@ -1292,7 +1296,9 @@ Section "Uninstall"
     ${EndIf}
     !insertmacro CheckUninstallTarget
     ; The folder can hold the other version than this uninstaller's now.
-    StrCpy $UninstallManifest "$INSTDIR\Cage.install-files.json"
+    ${If} ${FileExists} "$INSTDIR\Cage.install-files.json"
+      StrCpy $UninstallManifest "$INSTDIR\Cage.install-files.json"
+    ${EndIf}
   ${EndIf}
   ; Before its files go: cage.exe removes its own PATH entry.
   !insertmacro UninstallPhase "removing_user_path"
