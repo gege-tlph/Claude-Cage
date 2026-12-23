@@ -334,19 +334,26 @@ internal sealed class AppUpdater : IDisposable
         catch (Exception error) { failure = error.Message; }
         finally
         {
-            if (started)
+            // Whatever the cleanup meets, the failure is reported and the next
+            // update able to start.
+            try
             {
-                // A downloader that is exiting can refuse the kill; the failure
-                // below must still be reported and the next update able to start.
-                try { if (!process.HasExited) process.Kill(); }
-                catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-                // Windows can expose an exit code before the process handle signals and releases its files.
-                try { if (!process.WaitForExit(0)) await Task.Run(process.WaitForExit); }
-                catch (InvalidOperationException) { }
+                if (started)
+                {
+                    // A downloader that is exiting can refuse the kill.
+                    try { if (!process.HasExited) process.Kill(); }
+                    catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                    // Windows can expose an exit code before the process handle signals and releases its files.
+                    try { if (!process.WaitForExit(0)) await Task.Run(process.WaitForExit); }
+                    catch (InvalidOperationException) { }
+                }
+                if (archive != null) UpdateRecovery.CleanupDirectory(Path.GetDirectoryName(archive)!);
             }
-            if (archive != null) { try { Directory.Delete(Path.GetDirectoryName(archive)!, true); } catch (IOException) { } }
-            if (failure != null) Change("failed", failure, true, retryAt);
-            cancellation.Dispose(); cancellation = null;
+            finally
+            {
+                if (failure != null) Change("failed", failure, true, retryAt);
+                cancellation.Dispose(); cancellation = null;
+            }
         }
         if (prepared != null) { KeepForStart(prepared); state["officialUpgrade"] = prepared.UnsignedSource; Change("ready", "更新已下载，请保存工作并手动停止环境后安装", true); }
     }
@@ -443,7 +450,7 @@ internal sealed class AppUpdater : IDisposable
             // A download that does not check out goes, as in Run: the next
             // check downloads it again.
             report?.Invoke("Update " + kept.Version + " not installed at start: " + error.Message, true);
-            if (archive != null) { try { Directory.Delete(Path.GetDirectoryName(archive)!, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+            if (archive != null) UpdateRecovery.CleanupDirectory(Path.GetDirectoryName(archive)!);
             // As in Run: not downloaded again by itself only to fail again.
             if (attempted && kept.Stage is { Length: > 0 }) SkipPatch(kept.Version);
             else if (attempted) Record(RefusedPath, kept.Version);

@@ -203,6 +203,25 @@ internal static class AppUpdaterTests
                 Check(offered.GetValueOrDefault("downloadRefused") as bool? == !skip, "a refused " + job + " is offered as " + offered.GetValueOrDefault("downloadRefused"));
                 File.Delete(Path.Combine(AppUpdater.Root, "download-refused.txt"));
             }
+            // A refused installer that cannot be deleted: the failure is shown
+            // and the next update runs.
+            if (OperatingSystem.IsWindows())
+            {
+                Environment.SetEnvironmentVariable("CAGE_UPDATER_TEST_PHASE", "downloaded");
+                var held = Path.Combine(AppUpdater.Root, "download-resume", "Cage-setup.exe");
+                var running = typeof(AppUpdater).GetField("cancellation", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                using var updater = new AppUpdater(s => { if (s["phase"] as string == "verifying") File.SetAttributes(held, FileAttributes.ReadOnly); }, () => { }, () => { }, () => "fixture-publisher");
+                foreach (var attempt in new[] { "first", "second" })
+                {
+                    if (File.Exists(held)) File.SetAttributes(held, FileAttributes.Normal);
+                    File.WriteAllText(requests, "");
+                    updater.Handle("install");
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    while (running.GetValue(updater) != null) await Task.Delay(10, deadline.Token);
+                    Check(File.Exists(held) && updater.Handle("status")["phase"] as string == "failed" && File.ReadAllText(requests) == "download\n", $"the {attempt} download that could not be deleted ended as {updater.Handle("status")["phase"]}");
+                }
+                File.SetAttributes(held, FileAttributes.Normal); Directory.Delete(Path.GetDirectoryName(held)!, true);
+            }
             // The downloader discarded an installer with another digest.
             var discarded = await Exercise("install", "discarded", () => "fixture-publisher", "download");
             Check(discarded["phase"] as string == "failed", "a discarded download passed");
