@@ -378,7 +378,8 @@ func forgetGPUFallback(dir string) error {
 // (displayTries). A start whose firmware never ran (watchFirmware) is: a
 // display whose driver holds QEMU in its set-up stops it before the guest
 // runs. The processor watch's verdict, given once the firmware ran, never
-// counts against the display. Nor does a cause that the start names itself
+// counts against the display, nor does a boot that the guest's console says is
+// over (errBootEnded). Nor does a cause that the start names itself
 // (startCause: WHPX, guest memory), before its kernel or after it: no other
 // display changes that. A QEMU that crashed with blob memory is the exception,
 // whatever it named: WHPX ends it so when it cannot map the window of that
@@ -395,7 +396,7 @@ func gpuRetry(err error, used bool, end startEnd) bool {
 	if errors.Is(err, errNoFirmware) {
 		return true
 	}
-	if errors.Is(err, errHostCPUBoot) {
+	if errors.Is(err, errHostCPUBoot) || errors.Is(err, errBootEnded) {
 		return false
 	}
 	if end.named {

@@ -22,6 +22,8 @@ type failingStarts struct {
 	*vmtest.Fake
 	dir  string
 	errs []error
+	// starting, when set, is told how each start is made.
+	starting func(base vm.ResumedBase, resumed bool)
 }
 
 func (f *failingStarts) Create(ctx context.Context, name, template string, s vm.Settings, log io.Writer) error {
@@ -44,6 +46,9 @@ func (f *failingStarts) Delete(ctx context.Context, name string) error {
 }
 
 func (f *failingStarts) Start(ctx context.Context, name string, log io.Writer) error {
+	if f.starting != nil && name == building {
+		f.starting(vm.ResumedBaseOf(ctx))
+	}
 	err := f.Fake.Start(ctx, name, log)
 	if len(f.errs) > 0 && err == nil {
 		err, f.errs = f.errs[0], f.errs[1:]
@@ -140,6 +145,62 @@ func TestCageSetupRebuildsABaseUnusableTwice(t *testing.T) {
 	}
 	if len(b.errs) != 0 {
 		t.Fatalf("%d starts left", len(b.errs))
+	}
+}
+
+// A setup ended while it still waits for the disk leaves what it saw: the next
+// one goes straight to the start that decides. Seeing the firmware only is no
+// verdict, and does not count as a start that ended.
+func TestCageSetupRemembersAStartCutShort(t *testing.T) {
+	stopped := errors.New("hostagent process exited")
+	te, b := unfinishedBase(t, stopped, vm.ErrGuestNotUsable, vm.ErrGuestNotUsable)
+	var plain []bool
+	b.starting = func(base vm.ResumedBase, resumed bool) {
+		if !resumed {
+			t.Error("the start does not know that it goes on with an unfinished base")
+			return
+		}
+		plain = append(plain, base.Plain)
+		if !base.Plain {
+			base.FirmwareOnly()
+			if got := buildStartRecord(b.dir); got != buildFirmwareOnly {
+				t.Errorf("kept while the start goes on: %q", got)
+			}
+		}
+	}
+	for range 2 {
+		if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != 1 {
+			t.Fatalf("exit status %d: %s", code, te.out())
+		}
+		if log := te.fake.CallLog(); strings.Contains(log, "delete ") || strings.Contains(log, "create ") {
+			t.Fatalf("given up without a verdict:\n%s", log)
+		}
+	}
+	if len(plain) != 2 || plain[0] || !plain[1] {
+		t.Fatalf("starts without a direct display: %v", plain)
+	}
+
+	// A later sight of the firmware does not take back a start that counted.
+	b.starting = func(base vm.ResumedBase, _ bool) {
+		b.starting = nil
+		base.FirmwareOnly()
+	}
+	if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != 0 || !strings.Contains(te.fake.CallLog(), "create base-building") {
+		t.Fatalf("exit status %d: %s\n%s", code, te.out(), te.fake.CallLog())
+	}
+}
+
+// A base being built for the first time, and the one built in place of a dead
+// one, start as before.
+func TestCageSetupMarksOnlyResumedStarts(t *testing.T) {
+	te, b := unfinishedBase(t, vm.ErrGuestNotBooted)
+	var seen []bool
+	b.starting = func(_ vm.ResumedBase, resumed bool) { seen = append(seen, resumed) }
+	if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != 0 {
+		t.Fatalf("setup failed: %s", te.out())
+	}
+	if len(seen) != 2 || !seen[0] || seen[1] {
+		t.Fatalf("starts marked as resumed: %v", seen)
 	}
 }
 
