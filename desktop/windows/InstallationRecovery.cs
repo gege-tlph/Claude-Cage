@@ -18,6 +18,13 @@ internal interface IRecoveryView : IDisposable
 internal sealed record RecoveryHost(Func<IRecoveryView?> Open, Func<bool> BringForward, Action<string> Start, IAppRegistration Registration,
     string InstallationLock = UpdateInstaller.InstallationMutex)
 {
+    // The copy is a large file that security software reads first. The start
+    // that made it shows a window of its own once that takes noticeable time.
+    public TimeSpan CopyLimit { get; init; } = TimeSpan.FromSeconds(60);
+    public TimeSpan Unnoticed { get; init; } = TimeSpan.FromSeconds(4);
+    // Asks when no window can be shown.
+    public Func<string, bool, bool, bool> Message { get; init; } = InstallationRecovery.AskInMessage;
+
     public static RecoveryHost Real(string target)
     {
         var key = UpdateWait.InstanceKey();
@@ -63,7 +70,8 @@ internal static class InstallationRecovery
         return true;
     }
 
-    // Instead of the App's own start: hands over to the copy.
+    // Instead of the App's own start: hands over to the copy, and stays to
+    // say so when that fails, since nobody else would.
     public static async Task<int> Begin(string target, string executable, RecoveryHost host)
     {
         IRecoveryView? view = null;
@@ -71,58 +79,114 @@ internal static class InstallationRecovery
         {
             while (true)
             {
-                Settled problem;
-                try { HandOver(target, executable); return 0; }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception) { problem = Settled.From(error, AppUpdater.Root); }
+                var handOver = Task.Run(() => HandOver(target, executable, host.CopyLimit));
+                if (await Task.WhenAny(handOver, Task.Delay(host.Unnoticed)) != handOver) view ??= host.Open();
+                if (await handOver is not { } problem) return 0;
                 view ??= host.Open();
-                if (!await Ask(view, problem)) return 1;
+                if (!await Ask(view, host, problem)) return 1;
             }
         }
         finally { view?.Dispose(); }
     }
 
-    private static void HandOver(string target, string executable)
+    // Null once the copy has taken over: its window is there, or it found
+    // another program at work. Otherwise nothing of the copy stays.
+    private static async Task<Settled?> HandOver(string target, string executable, TimeSpan limit)
     {
-        Directory.CreateDirectory(AppUpdater.Root);
-        // This name is what starts of the App look for (UpdateWait.RunningHelper)
-        // and what a later start deletes.
+        // The App deletes copies that ended when it opens, which an
+        // installation that cannot be repaired never lets it do.
+        AppUpdater.RemoveFinishedHelpers();
+        // This name is what starts of the App look for (UpdateWait.RunningHelper).
         var copy = new FileInfo(Path.Combine(AppUpdater.Root, "helper-" + Guid.NewGuid() + ".exe"));
+        Process? helper = null;
+        var taken = false;
         try
         {
+            Directory.CreateDirectory(AppUpdater.Root);
             File.Copy(executable, copy.FullName);
             copy.Refresh();
             if (copy.IsReadOnly) copy.IsReadOnly = false;
+            // Not deleted by another start before it runs.
+            using var keep = new FileStream(copy.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var signalName = @"Local\Cage-recovery-" + Guid.NewGuid().ToString("N");
+            using var signal = new EventWaitHandle(false, EventResetMode.ManualReset, signalName);
             using var self = Process.GetCurrentProcess();
             var start = new ProcessStartInfo(copy.FullName) { UseShellExecute = false, WorkingDirectory = AppUpdater.Root };
-            foreach (var argument in new[] { Argument, target, Environment.ProcessId.ToString(), self.StartTime.ToUniversalTime().Ticks.ToString() }) start.ArgumentList.Add(argument);
-            // A relative profile must not follow the copy's working directory.
-            if (Environment.GetEnvironmentVariable("CLAUDE_CAGE_CONFIG") is { Length: > 0 } profile) start.Environment["CLAUDE_CAGE_CONFIG"] = Path.GetFullPath(profile);
-            using var helper = Process.Start(start) ?? throw new IOException("无法启动恢复程序");
+            foreach (var argument in new[] { Argument, target, Environment.ProcessId.ToString(), self.StartTime.ToUniversalTime().Ticks.ToString(), signalName }) start.ArgumentList.Add(argument);
+            // The copy finds neither a profile relative to this folder nor
+            // the mark of the light client, which has one of its own.
+            start.Environment["CLAUDE_CAGE_CONFIG"] = Backend.ConfigPath;
+            try { helper = Process.Start(start); }
+            catch (Win32Exception error) { return new Settled("not_started", AppUpdater.Root, error.NativeErrorCode); }
+            if (helper == null) return new Settled("not_started", AppUpdater.Root);
             // This start has the foreground from the double click.
             AllowSetForegroundWindow(helper.Id);
+            var deadline = UpdateTiming.Awake() + limit;
+            while (true)
+            {
+                var ended = helper.HasExited || UpdateTiming.Awake() >= deadline;
+                if (taken = signal.WaitOne(0)) return null;
+                if (ended) return new Settled("not_started", AppUpdater.Root);
+                await Task.Delay(50);
+            }
         }
-        catch
+        catch (Exception error) { return Settled.From(error, AppUpdater.Root); }
+        finally
         {
-            try { copy.Delete(); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            throw;
+            if (!taken) await Discard(helper, copy);
+            helper?.Dispose();
         }
     }
 
-    // In the copy, once the program that started it has let go of Cage.exe.
-    public static async Task<int> Run(string target, string parent, string started, RecoveryHost host)
+    private static async Task Discard(Process? helper, FileInfo copy)
     {
-        if (!Path.IsPathFullyQualified(target)) return 2;
-        if (int.TryParse(parent, out var id) && long.TryParse(started, out var ticks))
+        try
+        {
+            if (helper is { HasExited: false }) { helper.Kill(true); await helper.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+        }
+        catch (Exception error) when (error is InvalidOperationException or Win32Exception or TimeoutException or AggregateException) { }
+        // Security software may still read the program that just ended.
+        for (var attempt = 1; attempt <= 10; attempt++)
+            try { copy.Delete(); return; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { await Task.Delay(200); }
+    }
+
+    // In the copy. signal: tells the start that made it to end, which is what
+    // the repair waits for: that program runs from Cage.exe.
+    public static async Task<int> Run(string target, string parent, string started, string signal, RecoveryHost host)
+    {
+        async Task TakeOver()
+        {
+            try { if (EventWaitHandle.TryOpenExisting(signal, out var taken)) using (taken) taken.Set(); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException) { }
+            if (!int.TryParse(parent, out var id) || !long.TryParse(started, out var ticks)) return;
             try
             {
                 using var process = Process.GetProcessById(id);
                 if (process.StartTime.ToUniversalTime().Ticks == ticks) await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
             }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception or TimeoutException) { }
-        var exit = await Repair(target, host);
-        // Another start is repairing it: its window comes forward instead.
-        if (exit == null) host.BringForward();
-        return exit ?? 0;
+        }
+        if (!Path.IsPathFullyQualified(target)) return 2;
+        while (true)
+        {
+            Settled problem;
+            try
+            {
+                if (await Repair(target, host, TakeOver) is { } exit) return exit;
+                // Another start is repairing it: its window comes forward instead.
+                await TakeOver();
+                host.BringForward();
+                return 0;
+            }
+            // The start that made this copy has ended or is about to: whatever
+            // went wrong is said here.
+            catch (Exception error) { problem = Settled.From(error, target); }
+            await TakeOver();
+            IRecoveryView? view = null;
+            try { view = host.Open(); } catch (Exception) { }
+            using (view) if (!await Ask(view, host, problem)) return 1;
+        }
     }
 
     // Null when an installer, or another repair, holds the installation. Both
@@ -141,7 +205,7 @@ internal static class InstallationRecovery
     }
 
     // Null when another program works on the installation.
-    internal static async Task<int?> Repair(string target, RecoveryHost host)
+    internal static async Task<int?> Repair(string target, RecoveryHost host, Func<Task>? shown = null)
     {
         IRecoveryView? view = null;
         var held = Hold(host.InstallationLock);
@@ -149,6 +213,7 @@ internal static class InstallationRecovery
         try
         {
             view = host.Open();
+            if (shown != null) await shown();
             while (true)
             {
                 var settled = held == null ? new Settled("installing") : await UpdateInstaller.SettleInterrupted(target);
@@ -166,7 +231,7 @@ internal static class InstallationRecovery
                 }
                 // The way out can be the installer, which needs the lock.
                 held?.Dispose(); held = null;
-                if (!await Ask(view, settled)) return 1;
+                if (!await Ask(view, host, settled)) return 1;
                 held = Hold(host.InstallationLock);
             }
             held?.Dispose(); held = null;
@@ -179,14 +244,14 @@ internal static class InstallationRecovery
                 catch (Win32Exception error)
                 {
                     view = host.Open();
-                    if (!await Ask(view, Settled.From(error, Path.Combine(target, "Cage.exe")))) return 1;
+                    if (!await Ask(view, host, Settled.From(error, Path.Combine(target, "Cage.exe")))) return 1;
                 }
             }
         }
         finally { held?.Dispose(); view?.Dispose(); }
     }
 
-    private static async Task<bool> Ask(IRecoveryView? view, Settled problem)
+    private static async Task<bool> Ask(IRecoveryView? view, RecoveryHost host, Settled problem)
     {
         var (reason, retry, releases) = Explain(problem);
         if (view != null)
@@ -197,6 +262,11 @@ internal static class InstallationRecovery
             view.Working = true;
             return true;
         }
+        return host.Message(reason, retry, releases);
+    }
+
+    internal static bool AskInMessage(string reason, bool retry, bool releases)
+    {
         const uint retryCancel = 0x5, error = 0x10, foreground = 0x10000;
         return MessageBoxW(IntPtr.Zero, InterfaceLanguage.Text("恢复未完成") + "\n\n" + reason + (releases ? "\n" + ReleasesPage : ""), "Cage lite",
             error | foreground | (retry ? retryCancel : 0)) == 4 && retry;
@@ -207,6 +277,7 @@ internal static class InstallationRecovery
     internal static (string Reason, bool Retry, bool Releases) Explain(Settled problem) => problem.Outcome switch
     {
         "in_use" => (InterfaceLanguage.Format("{0} 正在被其他程序使用，或没有权限移动。请关闭正在使用它的程序，或重启电脑，然后重试。文件都已保留。", problem.Path), true, false),
+        "not_started" => (InterfaceLanguage.Text("恢复程序没有启动起来，可能被安全软件拦截了。请重启电脑后重试；仍不行时，从发布页下载安装包，安装到另一个文件夹。配置、项目和环境磁盘都会保留。"), true, true),
         "installing" => (InterfaceLanguage.Text("Cage lite 正在安装、更新或卸载。请等它完成，或关闭安装程序，然后重试。"), true, false),
         "disk_full" => (InterfaceLanguage.Format("{0} 所在的磁盘已满。请清理空间后重试。文件都已保留。", problem.Path), true, false),
         "damaged" => (InterfaceLanguage.Format("程序文件 {0} 缺失或损坏。请从发布页下载安装包，安装到原来的文件夹。配置、项目和环境磁盘都会保留。", problem.Path), false, true),

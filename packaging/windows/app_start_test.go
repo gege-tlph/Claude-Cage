@@ -35,7 +35,7 @@ func inOrder(t *testing.T, text string, parts ...string) {
 func TestStartRepairsBeforeItOpens(t *testing.T) {
 	program := desktopSource(t, "Program.cs")
 	inOrder(t, program,
-		"if (args is [InstallationRecovery.Argument,", "return InstallationRecovery.Run(",
+		"if (args is [InstallationRecovery.Argument,", "return InstallationRecovery.Run(interrupted, starter, started, takenOver,",
 		"var step = AppStart.Next(startedBy, StartProbes.Real(UpdateWait.InstallPath,",
 		"if (step == StartStep.Refused) return 3;",
 		"if (step == StartStep.Done) return 0;",
