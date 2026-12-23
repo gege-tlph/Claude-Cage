@@ -669,3 +669,32 @@ func TestVerifiedPatchIsUsedAgainAfterARestart(t *testing.T) {
 		t.Fatalf("err=%v, %+v", err, state)
 	}
 }
+
+// The native App does not fetch an installer again by itself that was
+// downloaded whole and had another digest; a lost connection is no such case.
+func TestOnlyADiscardedInstallerIsReportedAsDiscarded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		prepare   func(p *patchRelease)
+		discarded bool
+	}{
+		"another digest": {func(p *patchRelease) {
+			p.content[p.Archive.Name] = bytes.Repeat([]byte("x"), int(p.Archive.Size))
+		}, true},
+		"another size":    {func(p *patchRelease) { p.content[p.Archive.Name] = p.content[p.Archive.Name][:50] }, false},
+		"connection lost": {func(p *patchRelease) { p.fail[p.Archive.Name] = p.drops(50) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPatchRelease(t)
+			p.Patch = catalog.Asset{}
+			tc.prepare(p)
+			state, err := p.update(context.Background())
+			if err == nil {
+				t.Fatal("passed")
+			}
+			state.fail(err)
+			if state.Discarded != tc.discarded {
+				t.Fatalf("discarded=%v after %v", state.Discarded, err)
+			}
+		})
+	}
+}

@@ -57,13 +57,14 @@ export function useAppUpdates() {
     if (state.phase === "ready" && !quiet) setInstallationPrompt(true);
   }, [state.phase, quiet]);
   // Once per version and window: after a failed download the button waits
-  // for the user, so a lasting failure is not fetched again every check.
+  // for the user, so a lasting failure is not fetched again every check. An
+  // installer that did not check out waits in later windows too (AppUpdater).
   useEffect(() => {
-    if (state.phase !== "available" || !state.latestVersion || coolingDown) return;
+    if (state.phase !== "available" || !state.latestVersion || state.downloadRefused || coolingDown) return;
     if (autoDownloaded.current === state.latestVersion) return;
     autoDownloaded.current = state.latestVersion;
     void run("install", { auto: true });
-  }, [state.phase, state.latestVersion, coolingDown, run]);
+  }, [state.phase, state.latestVersion, state.downloadRefused, coolingDown, run]);
 
   useEffect(() => {
     if (!coolingDown) return;

@@ -64,7 +64,11 @@ type State struct {
 	SHA256         string `json:"sha256,omitempty"`
 	// StagePath is the folder patched from the installed one, beside
 	// ArchivePath, which is then the release's update installer (Windows).
-	StagePath string     `json:"stagePath,omitempty"`
+	StagePath string `json:"stagePath,omitempty"`
+	// Discarded says the whole installer was downloaded and had another
+	// digest than the release: the native App does not fetch it again by
+	// itself.
+	Discarded bool       `json:"discarded,omitempty"`
 	selected  *candidate // original catalog entry, never accepted from JSON or flags
 }
 
@@ -305,7 +309,10 @@ func (e *notFoundError) Unwrap() error { return e.error }
 
 // mismatchError is content other than what the release published: its size
 // or digest differs, and what was downloaded of it was discarded.
-type mismatchError struct{ error }
+type mismatchError struct {
+	error
+	whole bool // all of it was downloaded
+}
 
 func (e *mismatchError) Unwrap() error { return e.error }
 
@@ -590,7 +597,7 @@ func download(ctx context.Context, client *http.Client, a asset, digest, path st
 				err = restart()
 			}
 			if err == nil && resp.ContentLength > 0 && resp.ContentLength != expected {
-				err = &mismatchError{errors.New("发行包大小与发布信息不一致")}
+				err = &mismatchError{error: errors.New("发行包大小与发布信息不一致")}
 			}
 			if err != nil {
 				resp.Body.Close()
@@ -619,7 +626,7 @@ func download(ctx context.Context, client *http.Client, a asset, digest, path st
 		}
 		if offset > a.Size {
 			discard = true
-			return &mismatchError{downloadFailure("原因是下载中断或大小不符", "重试更新")}
+			return &mismatchError{error: downloadFailure("原因是下载中断或大小不符", "重试更新")}
 		}
 		var transient *transientError
 		if err != nil && !stalled && !errors.As(err, &transient) {
@@ -632,7 +639,7 @@ func download(ctx context.Context, client *http.Client, a asset, digest, path st
 	}
 	if offset != a.Size || hex.EncodeToString(hash.Sum(nil)) != digest {
 		discard = true
-		return &mismatchError{downloadFailure("原因是安装包 SHA-256 校验不符（已丢弃）", "重试更新")}
+		return &mismatchError{error: downloadFailure("原因是安装包 SHA-256 校验不符（已丢弃）", "重试更新"), whole: true}
 	}
 	if err := f.Sync(); err != nil {
 		return errors.New("无法保存更新文件")

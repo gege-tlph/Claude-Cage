@@ -47,6 +47,9 @@ If installation fails while the original program is intact, Cage reopens it
 without replacing its directory. If the new version cannot become ready, Cage
 attempts to restore the previous program and keeps the latest personal files.
 Unsigned development builds cannot install automatic updates.
+Without a trusted publisher certificate Cage only reports new versions. To
+update inside the app from then on, install the full package once and keep
+"Trust the Cage lite publisher certificate" checked.
 
 When upgrading from Windows v0.1.7 to a version containing the updater fix,
 install the full fixed package manually once. Save work, stop the environment,

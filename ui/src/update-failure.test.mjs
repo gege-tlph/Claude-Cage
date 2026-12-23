@@ -14,6 +14,9 @@ test("update failures read as warnings with a retry", () => {
   const manual = updateFailure("无法自动更新，原因是当前程序未签名或签名无法验证。下一步：从发布页下载安装包，退出 Cage lite 后安装到原位置（配置、项目和环境磁盘会保留）。", "manual");
   assert.equal(manual.level, "info");
   assert.deepEqual(manual.tools, ["releases"]);
+  const untrusted = updateFailure("无法自动更新，原因是这台电脑没有信任 Cage lite 的发布者证书。下一步：从发布页下载安装包，退出 Cage lite 后安装到原位置，安装时勾选“信任 Cage lite 发布者证书”（配置、项目和环境磁盘会保留）。", "manual");
+  assert.equal(untrusted.reason, "原因是这台电脑没有信任 Cage lite 的发布者证书");
+  assert.deepEqual(untrusted.tools, ["releases"]);
   assert.equal(updateFailure("更新未完成：原应用无法恢复。程序备份保留在 D:/backup", "failed"), null);
   const installed = updateFailure("更新失败，原因是已安装 0.4.0，不需要这次更新。解决建议：重新启动 Cage lite。", "failed");
   assert.equal(installed.reason, "原因是已安装 0.4.0，不需要这次更新");
