@@ -51,7 +51,8 @@ internal sealed class UpdateWindow : Form
     private readonly System.Windows.Forms.Timer frames = new() { Interval = 15 };
     private string statusText = "";
     private string? detail;
-    private Rectangle statusBounds;
+    private Rectangle statusBounds, reasonBounds;
+    private string reason = "";
     private double statusSince = double.NegativeInfinity;
     private bool tipShown;
     private readonly ToolTip tip = new();
@@ -115,6 +116,19 @@ internal sealed class UpdateWindow : Form
     // The full message behind the result, for whoever diagnoses it.
     public void SetDetail(string? detail) => this.detail = string.IsNullOrWhiteSpace(detail) ? null : detail;
 
+    // Below the result line: why, and what to do about it.
+    public void SetReason(string text) { reason = text; Relayout(true); }
+
+    // A failure whose cause the user has cleared away: running again.
+    public void Resume()
+    {
+        foreach (var old in actions) { Controls.Remove(old); old.Dispose(); }
+        actions.Clear();
+        result = false; hasStatus = false; statusText = ""; reason = ""; AccessibleDescription = "";
+        Closable = false;
+        UpdateTaskbar(); Relayout(true); Wake();
+    }
+
     // The step at index failed: the result line and what can be done next.
     // The first action is the rightmost, the default one.
     public void Fail(int index, string result, params (string Text, Action<Button> Click)[] next)
@@ -172,6 +186,9 @@ internal sealed class UpdateWindow : Form
 
     private int S(float value) => (int)Math.Round(value * scale);
 
+    // A path has no spaces to break at.
+    private const TextFormatFlags ReasonFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl;
+
     private void Fonts()
     {
         var family = SystemFonts.MessageBoxFont?.FontFamily.Name ?? "Segoe UI";
@@ -199,13 +216,21 @@ internal sealed class UpdateWindow : Form
         barLeft = S(TextLeft) + names + S(24);
         barRight = width - S(Pad) - S(44);
         if (barRight - barLeft < S(100)) { width += S(100) - (barRight - barLeft); barRight = width - S(Pad) - S(44); }
-        var y = steps.Count == 0 ? S(StepsTop + 12) : S(StepsTop) + steps.Count * S(RowHeight);
+        // Without steps the running bar leaves its place to the result.
+        var y = steps.Count == 0 ? S(result ? StepsTop - 12 : StepsTop + 12) : S(StepsTop) + steps.Count * S(RowHeight);
         if (hasStatus)
         {
             var line = TextRenderer.MeasureText("Ag", result ? resultFont : statusFont, Size.Empty, flags).Height + S(6);
             var left = steps.Count == 0 ? S(Pad) : S(TextLeft);
             statusBounds = new Rectangle(left, y + S(8), width - S(Pad) - left, line);
             y = statusBounds.Bottom;
+        }
+        if (reason.Length > 0)
+        {
+            var left = steps.Count == 0 ? S(Pad) : S(TextLeft);
+            var size = TextRenderer.MeasureText(reason, stepFont, new Size(width - S(Pad) - left, int.MaxValue), ReasonFlags);
+            reasonBounds = new Rectangle(left, y + S(6), width - S(Pad) - left, size.Height);
+            y = reasonBounds.Bottom;
         }
         if (actions.Count > 0)
         {
@@ -355,6 +380,8 @@ internal sealed class UpdateWindow : Form
         var flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
 
         if (productIcon != null) g.DrawIcon(productIcon, new Rectangle(S(Pad), S(HeaderTop), S(IconSize), S(IconSize)));
+        // What it was doing goes once there is a result; versions stay.
+        var subtitle = steps.Count == 0 && result ? null : this.subtitle;
         var titleHeight = TextRenderer.MeasureText("Cage lite", titleFont, Size.Empty, flags).Height;
         var subtitleHeight = subtitle == null ? 0 : TextRenderer.MeasureText(subtitle, subtitleFont, Size.Empty, flags).Height + S(2);
         var top = S(HeaderTop) + (S(IconSize) - titleHeight - subtitleHeight) / 2;
@@ -371,7 +398,8 @@ internal sealed class UpdateWindow : Form
             TextRenderer.DrawText(g, statusText, font, new Rectangle(statusBounds.X, statusBounds.Y + shift, statusBounds.Width, statusBounds.Height), shade,
                 flags | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
-        if (steps.Count == 0) { Indeterminate(g, now); return; }
+        if (reason.Length > 0) TextRenderer.DrawText(g, reason, stepFont, reasonBounds, colors.Ink, ReasonFlags);
+        if (steps.Count == 0) { if (!result) Indeterminate(g, now); return; }
         for (var i = 0; i < steps.Count; i++)
         {
             var step = steps[i];

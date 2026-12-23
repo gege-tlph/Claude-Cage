@@ -6512,6 +6512,8 @@
   "检查磁盘空间和目录权限后重试更新，或用完整安装包更新": "Check disk space and folder permissions, then retry the update, or update with the full installer",
   "原因是安装程序已退出，仍在用 {0}": "the installer quit, still using {0}",
   "原因是安装准备超时，仍在用 {0}": "preparing the install timed out, still using {0}",
+  "原因是更新过程被中断": "the update was interrupted",
+  "原因是更新过程被中断，仍在用 {0}": "the update was interrupted, still using {0}",
   "原因是 Windows 安装程序没有装完就退出了（退出码 {0}），安装目录还没有恢复完": "the Windows installer quit before finishing (exit code {0}); the install folder isn't fully restored yet",
   "原因是 Windows 安装程序 10 分钟内没有装完，安装目录还没有恢复完": "the Windows installer didn't finish within 10 minutes; the install folder isn't fully restored yet",
   "原因是 {0} 启动后 2 分钟内没有完成启动确认，安装目录还没有恢复完": "{0} didn't confirm its start within 2 minutes; the install folder isn't fully restored yet",

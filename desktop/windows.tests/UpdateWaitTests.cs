@@ -31,6 +31,14 @@ internal static class UpdateWaitTests
         }
     }
 
+    // Without the checks that open a window (Program.cs, --recovery-only).
+    public static async Task RunRecovery()
+    {
+        await HelperRecovery();
+        InstallerPhases();
+        Console.WriteLine($"Windows update helper recovery: {assertions} assertions passed.");
+    }
+
     private static async Task RunInProfile()
     {
         await InstanceMessages();
@@ -362,6 +370,13 @@ internal static class UpdateWaitTests
                 Save(failed, theme + "3-restored");
             }
             using (var waiting = new UpdateWindow("正在更新", [])) Save(waiting, theme + "4-waiting");
+            using (var repairing = new UpdateWindow("正在恢复上次中断的更新", [])) Save(repairing, theme + "5-repairing");
+            using (var blocked = new UpdateWindow("正在恢复上次中断的更新", []))
+            {
+                blocked.SetReason(InstallationRecovery.Explain(new Settled("failed", @"C:\Users\name\AppData\Local\Programs\Cage\resources", 5)).Reason);
+                blocked.Fail(0, "恢复未完成", ("重试", _ => { }), ("打开发布页", _ => { }));
+                Save(blocked, theme + "6-repair-blocked");
+            }
         }
         UpdateWindow.DarkOverride = null;
     }

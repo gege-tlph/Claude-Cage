@@ -8,7 +8,7 @@ namespace Cage.Windows;
 // does the work; the window has a thread of its own. A start of the App
 // while the update runs only brings it forward (BringForward), so that start
 // does not hold the program folder.
-internal sealed class UpdateProgress : IUpdateProgressView
+internal sealed class UpdateProgress : IUpdateProgressView, IRecoveryView
 {
     private static readonly string[] Steps = ["备份", "停止环境", "安装", "启动新版"];
 
@@ -41,7 +41,7 @@ internal sealed class UpdateProgress : IUpdateProgressView
     private readonly TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int current = -1;
 
-    private UpdateProgress(string versions, string instanceKey)
+    private UpdateProgress(string versions, string instanceKey, IReadOnlyList<string> steps)
     {
         UpdateWindow? created = null;
         Exception? failure = null;
@@ -51,7 +51,7 @@ internal sealed class UpdateProgress : IUpdateProgressView
         {
             try
             {
-                created = new UpdateWindow(versions, Steps) { Closable = false };
+                created = new UpdateWindow(versions, steps) { Closable = false };
                 created.FormClosed += (_, _) => closed.TrySetResult();
                 created.HandleCreated += (_, _) => ready.Set();
                 Application.Run(created);
@@ -69,9 +69,14 @@ internal sealed class UpdateProgress : IUpdateProgressView
     }
 
     // Null when no window can be shown: the update then runs without one.
-    public static UpdateProgress? Open(string versions, string instanceKey)
+    public static UpdateProgress? Open(string versions, string instanceKey) => Open(versions, instanceKey, Steps);
+
+    // The repair of an interrupted installation: only that it runs.
+    public static UpdateProgress? OpenRecovery(string instanceKey) => Open(InterfaceLanguage.Text("正在恢复上次中断的更新"), instanceKey, []);
+
+    private static UpdateProgress? Open(string versions, string instanceKey, IReadOnlyList<string> steps)
     {
-        try { return new UpdateProgress(versions, instanceKey); }
+        try { return new UpdateProgress(versions, instanceKey, steps); }
         catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException) { return null; }
     }
 
@@ -104,6 +109,34 @@ internal sealed class UpdateProgress : IUpdateProgressView
     }
 
     public void Raise() => Post(Restore);
+
+    // Unlike Fail, a start of the App keeps bringing this window forward: it
+    // would only meet the same obstacle.
+    public async Task<bool> Ask(string reason, bool retry, bool releases)
+    {
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Post(() =>
+        {
+            var next = new List<(string, Action<Button>)>();
+            if (retry) next.Add(("重试", _ => { window.Resume(); answer.TrySetResult(true); }));
+            if (releases) next.Add(("打开发布页", _ => OpenReleases()));
+            window.SetReason(reason);
+            window.Fail(0, InterfaceLanguage.Text("恢复未完成"), next.ToArray());
+            Restore();
+            window.Flash();
+        });
+        await Task.WhenAny(answer.Task, closed.Task);
+        return answer.Task.IsCompletedSuccessfully;
+    }
+
+    private static void OpenReleases()
+    {
+        try { Process.Start(new ProcessStartInfo(InstallationRecovery.ReleasesPage) { UseShellExecute = true })?.Dispose(); }
+        catch (System.ComponentModel.Win32Exception error)
+        {
+            MessageBox.Show(InterfaceLanguage.Format("打开发布页失败，原因是 Windows 打不开网页（错误代码 {0}）。解决建议：检查默认浏览器后重试。", error.NativeErrorCode.ToString()), "Cage lite");
+        }
+    }
 
     private static void StartApp(string target)
     {
