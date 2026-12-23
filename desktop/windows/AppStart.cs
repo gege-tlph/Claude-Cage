@@ -46,7 +46,10 @@ internal static class AppStart
         // during its rollback must not run from the folder that it moves. The
         // copy that made a repair may still be ending.
         var helper = by == StartedBy.User ? see.Helper() : null;
-        if (helper != null && (see.BringForward() || see.RollingBack() && !see.Abandoned())) return StartStep.Done;
+        // Also one without a helper: a repair that could not make its copy
+        // asks in a window of the App itself.
+        if (by == StartedBy.User && see.BringForward()) return StartStep.Done;
+        if (helper != null && see.RollingBack() && !see.Abandoned()) return StartStep.Done;
         // An installer (NSIS, or the update helper restoring) holds it.
         if (see.Locked())
         {

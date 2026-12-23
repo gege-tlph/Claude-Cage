@@ -8,7 +8,8 @@ namespace Cage.Windows;
 // and asks when something is in its way. True: try again; false: closed.
 internal interface IRecoveryView : IDisposable
 {
-    // False while it waits for an answer (ShowRequests).
+    // False while it waits for an answer (ShowRequests); true shows again
+    // that the repair runs.
     bool Working { set; }
     Task<bool> Ask(string reason, bool retry, bool releases);
 }
@@ -63,7 +64,7 @@ internal static class InstallationRecovery
         var clock = Stopwatch.StartNew();
         do
         {
-            if (!UpdateRecovery.Pending(target) || (working ?? UpdateInstaller.InstallationInProgress)()) return false;
+            if (!UpdateRecovery.Pending(target) || (working ?? (() => UpdateInstaller.InstallationInProgress()))()) return false;
             Thread.Sleep(100);
         }
         while (clock.Elapsed < watch);
@@ -274,18 +275,35 @@ internal static class InstallationRecovery
         finally { held?.Dispose(); view?.Dispose(); }
     }
 
+    // Whether to try again. An installer that starts meanwhile takes over:
+    // the window closes, since one of the App itself keeps Cage.exe in use,
+    // which the installer replaces. One that was in the way is waited for.
     private static async Task<bool> Ask(IRecoveryView? view, RecoveryHost host, Settled problem)
     {
-        var (reason, retry, releases) = Explain(problem);
-        if (view != null)
+        var waiting = problem.Outcome == "installing";
+        using var answered = new CancellationTokenSource();
+        var answer = AskUser(view, host, problem);
+        var installer = Task.Run(async () =>
         {
-            // An App that was installed into another folder opens meanwhile.
-            view.Working = false;
-            if (!await view.Ask(reason, retry, releases)) return false;
-            view.Working = true;
-            return true;
-        }
-        return host.Message(reason, retry, releases);
+            while (!answered.IsCancellationRequested && UpdateInstaller.InstallationInProgress(host.InstallationLock) == waiting) await Task.Delay(250);
+        });
+        var first = await Task.WhenAny(answer, installer);
+        answered.Cancel();
+        await installer;
+        if (first == answer) return await answer;
+        if (waiting && view != null) view.Working = true;
+        return waiting;
+    }
+
+    private static async Task<bool> AskUser(IRecoveryView? view, RecoveryHost host, Settled problem)
+    {
+        var (reason, retry, releases) = Explain(problem);
+        if (view == null) return await Task.Run(() => host.Message(reason, retry, releases));
+        // An App that was installed into another folder opens meanwhile.
+        view.Working = false;
+        if (!await view.Ask(reason, retry, releases)) return false;
+        view.Working = true;
+        return true;
     }
 
     internal static bool AskInMessage(string reason, bool retry, bool releases)

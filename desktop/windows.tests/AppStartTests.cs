@@ -49,7 +49,7 @@ internal static class AppStartTests
         (StartedBy.Update, false) => StartStep.Open,
         (_, true) => StartStep.Done,
         (StartedBy.Repair, false) => repair ? StartStep.Repair : StartStep.Open,
-        _ when helper != Helper.None && (window || rolling && !abandoned) => StartStep.Done,
+        _ when window || helper != Helper.None && rolling && !abandoned => StartStep.Done,
         _ when repair => StartStep.Repair,
         _ => helper == Helper.Legacy ? StartStep.OpenAfterUpdate : StartStep.Open,
     };
