@@ -60,6 +60,17 @@ type Bridge struct {
 	ephemeralMu sync.RWMutex
 	ephemeral   []Plugin
 	once        sync.Once
+
+	// ctx ends every call being served.
+	ctx context.Context
+	end context.CancelCauseFunc
+
+	callsMu sync.Mutex
+	calls   map[callID]*toolCall
+	// running counts the tool calls being served; idle closes when it
+	// drops to zero.
+	running int
+	idle    chan struct{}
 }
 
 // NewToken returns a random bearer token.
@@ -73,6 +84,12 @@ func NewToken() (string, error) {
 
 // Start serves the plugins on a free loopback port to clients presenting token.
 func Start(token string, plugins ...Plugin) (*Bridge, error) {
+	return StartWithin(context.Background(), token, plugins...)
+}
+
+// StartWithin is Start for tools whose calls all end, and are refused, once
+// life does. The bridge still has to be closed.
+func StartWithin(life context.Context, token string, plugins ...Plugin) (*Bridge, error) {
 	if len(token) < 32 {
 		return nil, errors.New("token is too short")
 	}
@@ -81,8 +98,9 @@ func Start(token string, plugins ...Plugin) (*Bridge, error) {
 		return nil, err
 	}
 	base := append([]Plugin(nil), plugins...)
-	b := &Bridge{token: token, listener: listener, base: base}
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+	b := &Bridge{token: token, listener: listener, base: base, calls: map[callID]*toolCall{}}
+	b.ctx, b.end = context.WithCancelCause(life)
+	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		// One server per request keeps clients from seeing each other's state.
 		server := mcp.NewServer(&mcp.Implementation{Name: "computer", Version: "1"}, &mcp.ServerOptions{
 			Capabilities: &mcp.ServerCapabilities{
@@ -99,12 +117,15 @@ func Start(token string, plugins ...Plugin) (*Bridge, error) {
 		for _, plugin := range ephemeral {
 			plugin.Register(server)
 		}
+		if call, ok := r.Context().Value(callKey{}).(*toolCall); ok {
+			server.AddReceivingMiddleware(call.serve)
+		}
 		return server
 		// Without sessions: a client that connected before this endpoint was
 		// started again carries on, instead of failing on a session that no
 		// longer exists. The tools never ask the client anything back.
 	}, &mcp.StreamableHTTPOptions{Stateless: true})
-	b.server = &http.Server{Handler: b.authorize(handler), ReadHeaderTimeout: 10 * time.Second}
+	b.server = &http.Server{Handler: b.authorize(b.follow(handler)), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = b.server.Serve(listener) }()
 	return b, nil
 }
@@ -149,10 +170,15 @@ func (b *Bridge) Addr() string { return b.listener.Addr().String() }
 // Token is the bearer token a client must present.
 func (b *Bridge) Token() string { return b.token }
 
-// Close stops the bridge and ends running tool calls.
+// Close stops the bridge and ends running tool calls. It waits a moment for
+// them to answer, so that their callers read why they ended.
 func (b *Bridge) Close() error {
 	var err error
-	b.once.Do(func() { err = b.server.Close() })
+	b.once.Do(func() {
+		b.end(ErrToolsClosed)
+		b.waitCalls(callsEndWait)
+		err = b.server.Close()
+	})
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

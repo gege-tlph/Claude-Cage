@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -75,12 +74,16 @@ type hostApprovals struct {
 	// neverAlways lists "plugin/tool" keys that must always be confirmed per
 	// call even when the plugin itself has an "always allow" grant.
 	neverAlways map[string]bool
-	// dialog keeps one question on screen at a time.
-	dialog sync.Mutex
+	// life, when set, ends when the tools asked about are closed: a question
+	// still open then goes away, and an answer to it allows nothing.
+	life context.Context
+	// dialog holds one value while a question is on screen, to keep it to
+	// one at a time.
+	dialog chan struct{}
 }
 
 func newHostApprovals() *hostApprovals {
-	return &hostApprovals{ask: desktop.AskScope, unasked: map[string]bool{}, neverAlways: map[string]bool{}}
+	return &hostApprovals{ask: desktop.AskScope, dialog: make(chan struct{}, 1), unasked: map[string]bool{}, neverAlways: map[string]bool{}}
 }
 
 // askInWindow has a asks in the Cage lite window first.
@@ -349,8 +352,19 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 	if a.uiWait != nil {
 		defer a.uiWait()()
 	}
-	a.dialog.Lock()
-	defer a.dialog.Unlock()
+	ctx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	if a.life != nil {
+		defer context.AfterFunc(a.life, func() { end(hostbridge.ErrToolsClosed) })()
+	}
+	select {
+	case a.dialog <- struct{}{}:
+		defer func() { <-a.dialog }()
+	case <-ctx.Done():
+	}
+	if ctx.Err() != nil {
+		return a.unanswered(ctx)
+	}
 	// Another call may have been answered for good while this one waited.
 	if useGrant && a.alwaysAllowed(key, permissions) {
 		return nil
@@ -368,13 +382,14 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 	if !answered && a.uiAsk != nil && ui.Kind != "" {
 		scope, answered = a.uiAsk(ctx, ui)
 	}
-	if !answered && a.ask != nil {
+	// Once the question is over no other way of asking is tried.
+	if !answered && a.ask != nil && ctx.Err() == nil {
 		scope, answered = a.ask(ctx, title, message, offerAlways)
 	}
 	// An answer that came after the wait ran out, or after the call was
 	// given up, allows nothing (upstream dda5db38).
-	if ctx.Err() != nil {
-		return errors.New("the approval request ended without an answer, so nothing was run")
+	if ctx.Err() != nil || a.life != nil && a.life.Err() != nil {
+		return a.unanswered(ctx)
 	}
 	if scope == desktop.Always && !offerAlways {
 		scope = desktop.Once
@@ -394,6 +409,14 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 		return errors.New("the user did not approve this request, so nothing was run")
 	}
 	return nil
+}
+
+// unanswered is the refusal of a call whose question ended by itself.
+func (a *hostApprovals) unanswered(ctx context.Context) error {
+	if errors.Is(context.Cause(ctx), hostbridge.ErrToolsClosed) || a.life != nil && a.life.Err() != nil {
+		return fmt.Errorf("the approval request ended without an answer, so nothing was run: %w", hostbridge.ErrToolsClosed)
+	}
+	return errors.New("the approval request ended without an answer, so nothing was run")
 }
 
 func (a *hostApprovals) alwaysAllowed(key string, permissions []string) bool {

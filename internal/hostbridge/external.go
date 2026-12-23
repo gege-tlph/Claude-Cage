@@ -635,6 +635,9 @@ func (e *External) callWithin(ctx context.Context, name string, arguments json.R
 			return nil, &RefusedError{err}
 		}
 	}
+	if err := stopped(ctx); err != nil {
+		return nil, &RefusedError{err}
+	}
 	if wait > 0 {
 		outer := ctx
 		limited, cancel := context.WithTimeout(ctx, wait)
@@ -644,9 +647,10 @@ func (e *External) callWithin(ctx context.Context, name string, arguments json.R
 		if err != nil && limited.Err() != nil && outer.Err() == nil {
 			return nil, ErrCallTimedOut
 		}
-		return result, err
+		return result, cutShort(ctx, err)
 	}
-	return e.run(ctx, name, arguments, fromView)
+	result, err := e.run(ctx, name, arguments, fromView)
+	return result, cutShort(ctx, err)
 }
 
 // run calls the tool, starting the plugin's program again once if it is gone.
@@ -669,13 +673,14 @@ func (e *External) run(ctx context.Context, name string, arguments json.RawMessa
 		return result, err
 	}
 	// The program may have exited; run it again once. Its tools must be the
-	// ones already offered, or the call is not what was approved.
+	// ones already offered, or the call is not what was approved. The start
+	// is finished even when this call is given up: later ones need it.
 	e.mu.Lock()
 	if e.session == session {
 		_ = session.Close()
 		e.session = nil
 		offered, offeredPrompts := e.tools, e.prompts
-		if restart := e.startLocked(ctx); restart != nil {
+		if restart := e.startLocked(context.WithoutCancel(ctx)); restart != nil {
 			e.mu.Unlock()
 			return nil, errors.Join(err, restart)
 		}
@@ -717,7 +722,7 @@ func (e *External) getPrompt(ctx context.Context, name string, arguments map[str
 			_ = session.Close()
 			e.session = nil
 			offered, offeredPrompts := e.tools, e.prompts
-			if restart := e.startLocked(ctx); restart != nil {
+			if restart := e.startLocked(context.WithoutCancel(ctx)); restart != nil {
 				e.mu.Unlock()
 				return nil, errors.Join(err, restart)
 			}
