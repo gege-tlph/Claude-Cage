@@ -18,14 +18,15 @@ const beside = (event) => event.button === 0 ? event.target.closest?.(buttons)
 // - A button pressed beside the terminal being typed in leaves the keyboard
 //   there: typing goes on, and an input method keeps what it is composing.
 //   Buttons reached with the keyboard keep it, as ever.
-// - A double click opens a menu once. Its second click would close it again.
+// - A double click opens a menu or a list once. Its second click would close
+//   it again.
 export function MouseHabits() {
   useEffect(() => {
     const press = (event) => {
       if (typingIn() && beside(event)) event.preventDefault();
     };
     const click = (event) => {
-      if (event.detail < 2 || !event.target.closest?.("button[aria-haspopup]")) return;
+      if (event.detail < 2 || !event.target.closest?.('button:is([aria-haspopup], [role="combobox"])')) return;
       event.preventDefault();
       event.stopPropagation();
     };
