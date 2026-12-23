@@ -6,6 +6,7 @@ package downloader
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -331,6 +332,62 @@ func TestRedownloadRemote(t *testing.T) {
 		assert.NilError(t, err)
 		assert.Equal(t, StatusUsedCache, r.Status)
 	})
+}
+
+// A cached file can be damaged after its digest was recorded: it is checked
+// while it is copied, and downloaded once more.
+func TestDownloadReplacesDamagedCache(t *testing.T) {
+	content := bytes.Repeat([]byte("0123456789abcdef"), 1<<17)
+	expected := digest.SHA512.FromBytes(content)
+	requests := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		http.ServeContent(w, r, "image.img", time.Time{}, bytes.NewReader(content))
+	}))
+	t.Cleanup(ts.Close)
+	remote := ts.URL + "/image.img"
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	shad := cacheDirectoryPath(cacheDir, remote)
+	download := func() (*Result, []byte) {
+		t.Helper()
+		local := filepath.Join(t.TempDir(), "local")
+		r, err := Download(t.Context(), local, remote, WithCacheDir(cacheDir), WithExpectedDigest(expected), WithDecompress(true))
+		assert.NilError(t, err)
+		b, err := os.ReadFile(local)
+		assert.NilError(t, err)
+		return r, b
+	}
+	check := func(status Status, wantRequests int) {
+		t.Helper()
+		r, b := download()
+		assert.Equal(t, r.Status, status)
+		assert.Assert(t, bytes.Equal(b, content), "the local file is not what the digest says")
+		assert.Equal(t, requests, wantRequests)
+	}
+	check(StatusDownloaded, 1)
+	check(StatusUsedCache, 1)
+
+	// The size stays: a power loss can leave zeros.
+	assert.NilError(t, os.WriteFile(filepath.Join(shad, "data"), make([]byte, len(content)), 0o600))
+	check(StatusDownloaded, 2)
+	check(StatusUsedCache, 2)
+
+	for i, record := range []string{"", strings.Repeat("\x00", len(expected))} {
+		assert.NilError(t, os.WriteFile(filepath.Join(shad, "sha512.digest"), []byte(record), 0o600))
+		check(StatusDownloaded, 3+i)
+	}
+	check(StatusUsedCache, 4)
+
+	// Without a connection the damaged file is not used either.
+	assert.NilError(t, os.WriteFile(filepath.Join(shad, "data"), content[:1000], 0o600))
+	ts.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	local := filepath.Join(t.TempDir(), "local")
+	_, err := Download(ctx, local, remote, WithCacheDir(cacheDir), WithExpectedDigest(expected))
+	assert.Assert(t, err != nil)
+	_, err = os.Stat(local)
+	assert.Assert(t, os.IsNotExist(err))
 }
 
 func TestDownloadLocal(t *testing.T) {
