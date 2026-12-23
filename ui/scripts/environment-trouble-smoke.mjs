@@ -72,6 +72,8 @@ run("a start that fails on home: the card, no quip, a startled crab", {}, async 
   assert.equal(await page.locator(".status-message.is-fail").count(), 0, "not again in the status bar");
   assert.equal(await card.count(), 1);
   await shot("failed-home");
+  const rows = await card.locator("button").evaluateAll((all) => new Set(all.map((node) => Math.round(node.getBoundingClientRect().top))).size);
+  assert.equal(rows, 1, "the card's buttons on one line");
 });
 
 const looking = { running: true, terminals: [{ id: "t1", title: "整理发布说明", kind: "claude", cli_session_id: SESSION }] };
