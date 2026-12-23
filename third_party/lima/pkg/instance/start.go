@@ -365,13 +365,34 @@ func StartWithPaths(ctx context.Context, inst *limatype.Instance, launchHostAgen
 		watchErrCh <- watchHostAgentEvents(ctx, inst, haStdoutPath, haStderrPath, begin, showProgress)
 	}()
 
+	return waitHostAgentEvents(watchErrCh, exited, cancel, lastEventWait)
+}
+
+// lastEventWait bounds the time the watch gets to read the events of a
+// hostagent that has exited; it polls the log several times within it.
+const lastEventWait = time.Second
+
+// waitHostAgentEvents returns how the watch of the hostagent's events ended,
+// or how the hostagent did. Its last event says why it exited, which its exit
+// status does not, so the watch may still read that one first. cancel ends
+// the watch.
+func waitHostAgentEvents(watchErrCh, exited <-chan error, cancel context.CancelFunc, wait time.Duration) error {
 	select {
 	case err := <-watchErrCh:
 		return err
-	case err := <-exited:
-		cancel()
-		<-watchErrCh
-		return err
+	case exitErr := <-exited:
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case err := <-watchErrCh:
+			if err != nil {
+				return err
+			}
+		case <-timer.C:
+			cancel()
+			<-watchErrCh
+		}
+		return exitErr
 	}
 }
 
