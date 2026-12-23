@@ -685,3 +685,195 @@ func TestArchivesOnAMissingDiskStayOnRecord(t *testing.T) {
 		t.Fatalf("record: %+v", wipe)
 	}
 }
+
+// newOwnerForTest is an account created after the deletion, with a session, an
+// old environment, an environment and projects of its own.
+func newOwnerForTest(t *testing.T, s *Server) (kept func(when string)) {
+	t.Helper()
+	if _, err := s.account.createAccount("new owner", "another-test-password", ""); err != nil {
+		t.Fatal(err)
+	}
+	session := "33333333-3333-4333-8333-333333333333"
+	sessionRecordForTest(t, s, t.TempDir(), session)
+	projects := filepath.Join(s.profile, "projects.json")
+	writeFileForTest(t, projects, `{"projects":[]}`)
+	archive := writeStagingArchive(t, s, deviceResetArchive{ID: "1212121212121212", State: archiveReady, CreatedAt: 9, RuntimeKind: "qemu", HasInstance: true}, "lima-instance")
+	guest := filepath.Join(s.profile, "state", removedGuestsDir, "ubuntu-24.04-20260601-000000", "lima", "base", "diffdisk")
+	writeFileForTest(t, guest, "set aside later")
+	disk := filepath.Join(s.deviceResetLimaHome(), s.archiveInstanceName(&deviceResetArchive{}), "diffdisk")
+	writeFileForTest(t, disk, "new environment")
+	return func(when string) {
+		t.Helper()
+		for name, path := range map[string]string{"session": mobileRecordPath(s.profile, session), "projects": projects,
+			"old environment": filepath.Join(archive, "lima-instance"), "set-aside environment": guest, "environment": disk} {
+			if !pathExists(path) {
+				t.Errorf("%s: the new account's %s is gone", when, name)
+			}
+		}
+	}
+}
+
+// restartedForTest runs what the backend's start does with a deletion that did
+// not finish, and returns the job it left, if any.
+func restartedForTest(t *testing.T, s *Server, wantJob bool) Job {
+	t.Helper()
+	before := s.jobs.snapshot().ID
+	s.resumeAccountWipe()
+	s.resumeAccountDataRemoval()
+	for end := time.Now().Add(10 * time.Second); s.jobs.snapshot().ID == before; time.Sleep(5 * time.Millisecond) {
+		if !wantJob && time.Until(end) < 9700*time.Millisecond {
+			return Job{}
+		}
+		if time.Now().After(end) {
+			t.Fatal("the deletion does not go on")
+		}
+	}
+	job := waitDeviceResetJob(t, s)
+	if !wantJob {
+		t.Fatalf("a job ran: %+v", job)
+	}
+	return job
+}
+
+// A deletion of all data that did not finish goes on at the next start. With a
+// new account by then, only the old environments of the time still go.
+func TestUnfinishedDeletionLeavesANewAccountsData(t *testing.T) {
+	s, _ := accountResetServer(t)
+	engine := &fakeArchivedContainers{present: map[string]bool{containerArchiveForTest: true}, err: errors.New("engine not running")}
+	s.deviceReset.archivedContainers = func() (archivedContainers, error) { return engine, nil }
+	old := writeStagingArchive(t, s, deviceResetArchive{ID: containerArchiveForTest, State: archiveReady, CreatedAt: 1, RuntimeKind: "container", ContainerArchiveID: containerArchiveForTest})
+	if err := deleteAllForTest(t, s); err == nil {
+		t.Fatal("reported success with an old environment left")
+	}
+	kept := newOwnerForTest(t, s)
+	if job := restartedForTest(t, s, true); job.Error == "" || !pathExists(old) {
+		t.Errorf("with the engine still away: %q, old environment there %v", job.Error, pathExists(old))
+	}
+	kept("still failing")
+	engine.err = nil
+	if job := restartedForTest(t, s, true); job.Error != "" || pathExists(old) {
+		t.Errorf("with the engine back: %q, old environment there %v", job.Error, pathExists(old))
+	}
+	kept("finished")
+	restartedForTest(t, s, false)
+	kept("afterwards")
+}
+
+// A record of an earlier version does not say which environments were kept
+// then: with a new account nothing more is deleted.
+func TestUnfinishedDeletionOfAnEarlierVersionLeavesANewAccountsData(t *testing.T) {
+	s, _ := accountResetServer(t)
+	if err := s.deleteAccount(context.Background(), accountWipeAccount); err != nil {
+		t.Fatal(err)
+	}
+	kept := newOwnerForTest(t, s)
+	if err := writePrivate(s.accountWipePath(), map[string]any{"for": "", "scope": accountWipeAll, "host_done": true, "guest": false, "created": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if job := restartedForTest(t, s, true); job.Error != "" {
+		t.Error(job.Error)
+	}
+	kept("after the start")
+	restartedForTest(t, s, false)
+}
+
+// The container itself is deleted in its container tool. The rest counts as
+// deleted, so no later start deletes anything again.
+func TestDeleteAllFinishesInAContainerEnvironment(t *testing.T) {
+	s, _ := accountResetServer(t)
+	containerProfileForTest(t, s, &fakeArchivedContainers{present: map[string]bool{}, current: true})
+	s.exe = os.Args[0]
+	t.Setenv("CAGE_TEST_STOP_CALLS", filepath.Join(t.TempDir(), "calls"))
+	if err := deleteAllForTest(t, s); err == nil || !strings.Contains(err.Error(), "容器工具") {
+		t.Fatalf("the container that stays is not mentioned: %v", err)
+	}
+	kept := newOwnerForTest(t, s)
+	restartedForTest(t, s, false)
+	kept("after the start")
+}
+
+// storageOnAnotherDiskForTest moves the state folder behind a link, as a moved
+// storage is, and returns what disconnects and connects its disk.
+func storageOnAnotherDiskForTest(t *testing.T, s *Server) (away, back func()) {
+	t.Helper()
+	drive := filepath.Join(t.TempDir(), "drive")
+	target := filepath.Join(drive, "environment", "state")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(s.profile, "state")); err != nil {
+		t.Fatal(err)
+	}
+	linkFolderForTest(t, target, filepath.Join(s.profile, "state"))
+	rename := func(from, to string) func() {
+		return func() {
+			t.Helper()
+			if err := os.Rename(from, to); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return rename(drive, drive+"-away"), rename(drive+"-away", drive)
+}
+
+// With the storage's disk away nothing would be deleted. That is refused
+// before the account goes, and a deletion already under way waits for it.
+func TestDeleteAllNeedsTheStorageDisk(t *testing.T) {
+	s, _ := accountResetServer(t)
+	away, back := storageOnAnotherDiskForTest(t, s)
+	old := writeStagingArchive(t, s, deviceResetArchive{ID: keptArchiveForTest, State: archiveReady, CreatedAt: 1, RuntimeKind: "qemu", HasInstance: true}, "lima-instance")
+	s.accountWipeGuest = func(context.Context) error { return nil }
+	away()
+	if err := s.deleteAccount(context.Background(), accountWipeAll); err == nil || !s.account.exists() || s.loadAccountWipe() != nil {
+		t.Fatalf("with the disk away: %v, account there %v, on record %+v", err, s.account.exists(), s.loadAccountWipe())
+	}
+	back()
+	if err := s.deleteAccount(context.Background(), accountWipeAll); err != nil {
+		t.Fatal(err)
+	}
+	away()
+	if err := s.removeAccountData(); err == nil {
+		t.Error("reported as deleted with the disk away")
+	}
+	if wipe := s.loadAccountWipe(); wipe == nil || wipe.DataDone {
+		t.Fatalf("counts as deleted: %+v", wipe)
+	}
+	back()
+	if err := s.removeAccountData(); err != nil || pathExists(old) || s.loadAccountWipe() != nil {
+		t.Errorf("with the disk back: %v, old environment there %v, on record %+v", err, pathExists(old), s.loadAccountWipe())
+	}
+}
+
+// A reset that fails, or stops before the account changed, leaves on record
+// what an earlier one still owes.
+func TestResetThatDoesNotHappenKeepsAnEarlierClearing(t *testing.T) {
+	s, _, id := markedArchiveForTest(t)
+	if err := s.restoreDeviceArchive(id); err != nil {
+		t.Fatal(err)
+	}
+	earlier := s.loadAccountWipe()
+	if earlier == nil || !earlier.Guest {
+		t.Fatalf("nothing owed after the restore: %+v", earlier)
+	}
+	stopped := &accountWipe{For: strings.Repeat("f", 64), Scope: accountWipeReset, Guest: true}
+	if err := s.beginAccountWipe(stopped, s.owedAccountWipe()); err != nil {
+		t.Fatal(err)
+	}
+	s.resumeAccountWipe()
+	if !guestWipeOwedForTest(t, s) {
+		t.Error("a reset that stopped halfway dropped the earlier clearing")
+	}
+	// The new record cannot replace a folder.
+	if err := os.Remove(s.account.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.account.path, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.resetWithoutKey(context.Background(), "third-test-password"); err == nil {
+		t.Fatal("the reset went through")
+	}
+	if wipe := s.loadAccountWipe(); !guestWipeOwedForTest(t, s) || wipe.Before != nil {
+		t.Errorf("a failed reset left on record: %+v", wipe)
+	}
+}
