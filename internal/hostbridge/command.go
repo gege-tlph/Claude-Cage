@@ -270,6 +270,9 @@ func (c Command) run(ctx context.Context, in commandInput) (commandOutput, error
 			return commandOutput{}, err
 		}
 	}
+	if err := checkExactPath(dir); err != nil {
+		return commandOutput{}, err
+	}
 	if in.Background {
 		return c.Jobs.start(in.Command, shell, dir, in.Stdin, in.Env, timeout)
 	}

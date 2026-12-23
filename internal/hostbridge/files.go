@@ -260,11 +260,17 @@ func (c Command) isProtected(resolved string) bool {
 
 // resolveMaybeNewPath resolves symlinks on the deepest existing ancestor so a
 // symlink inside a writable directory cannot silently redirect into a protected
-// folder when creating a new file.
+// folder when creating a new file. A link whose target is missing is refused:
+// the file would be created where the link points, not where its path says.
 func resolveMaybeNewPath(target string) (string, error) {
-	cleaned := filepath.Clean(target)
-	if resolved, err := paths.Resolve(cleaned); err == nil {
-		return resolved, nil
+	// On Windows this also drops what the system ignores at the end of a
+	// name, so the path is the one the new file gets.
+	cleaned, err := filepath.Abs(target)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := resolveExisting(cleaned); err != nil || resolved != "" {
+		return resolved, err
 	}
 	var tail []string
 	cur := cleaned
@@ -275,7 +281,11 @@ func resolveMaybeNewPath(target string) (string, error) {
 		}
 		tail = append(tail, filepath.Base(cur))
 		cur = parent
-		if resolved, err := paths.Resolve(cur); err == nil {
+		resolved, err := resolveExisting(cur)
+		if err != nil {
+			return "", err
+		}
+		if resolved != "" {
 			parts := make([]string, 0, len(tail)+1)
 			parts = append(parts, resolved)
 			for i := len(tail) - 1; i >= 0; i-- {
@@ -283,6 +293,24 @@ func resolveMaybeNewPath(target string) (string, error) {
 			}
 			return filepath.Join(parts...), nil
 		}
+	}
+}
+
+// resolveExisting is path with its links resolved, or empty when nothing is
+// at path.
+func resolveExisting(path string) (string, error) {
+	resolved, err := paths.Resolve(path)
+	if err == nil {
+		return resolved, nil
+	}
+	info, statErr := os.Lstat(path)
+	switch {
+	case statErr != nil:
+		return "", nil
+	case errors.Is(err, fs.ErrNotExist) && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0:
+		return "", fmt.Errorf("%s is a link to something that does not exist, so nothing was created", path)
+	default:
+		return "", err
 	}
 }
 
@@ -375,18 +403,23 @@ func (c Command) readLocalFile(ctx context.Context, in readLocalFileInput) (read
 	if err := c.approveFile(ctx, FileRequest{Tool: "read_local_file", Path: resolved, Project: project, Summary: summary}); err != nil {
 		return readLocalFileOutput{}, err
 	}
-	if info.Size() > maxEditFileBytes && in.StartLine <= 0 && in.EndLine <= 0 {
-		// Stream only up to maxBytes when reading huge files without line bounds.
-	}
 	maxBytes := defaultReadFileBytes
 	if in.MaxBytes > 0 {
 		maxBytes = min(in.MaxBytes, maxReadFileBytes)
 	}
-	f, err := os.Open(resolved)
+	f, err := openExact(resolved, os.O_RDONLY)
 	if err != nil {
 		return readLocalFileOutput{}, err
 	}
 	defer f.Close()
+	// What is there now is what is read: it may have been saved again
+	// while the user decided.
+	if info, err = f.Stat(); err != nil {
+		return readLocalFileOutput{}, err
+	}
+	if info.IsDir() {
+		return readLocalFileOutput{}, &changedPathError{resolved}
+	}
 
 	probe := make([]byte, binaryProbeBytes)
 	n, readErr := f.Read(probe)
@@ -465,13 +498,11 @@ func (c Command) writeLocalFile(ctx context.Context, in writeLocalFileInput) (wr
 		return writeLocalFileOutput{}, err
 	}
 	existed := false
-	mode := os.FileMode(0o644)
 	if info, statErr := os.Stat(resolved); statErr == nil {
 		if info.IsDir() {
 			return writeLocalFileOutput{}, fmt.Errorf("path is a directory: %s", resolved)
 		}
 		existed = true
-		mode = info.Mode().Perm()
 	}
 	action := "write"
 	if in.Append {
@@ -491,28 +522,39 @@ func (c Command) writeLocalFile(ctx context.Context, in writeLocalFileInput) (wr
 	}); err != nil {
 		return writeLocalFileOutput{}, err
 	}
-	if err := os.MkdirAll(filepath.Dir(resolved), 0o755); err != nil {
+	f, created, err := openToWrite(resolved, existed, in.Append)
+	if err != nil {
 		return writeLocalFileOutput{}, err
 	}
-	if in.Append {
-		f, err := os.OpenFile(resolved, os.O_CREATE|os.O_WRONLY|os.O_APPEND, mode)
-		if err != nil {
-			return writeLocalFileOutput{}, err
-		}
-		n, writeErr := f.WriteString(in.Content)
-		closeErr := f.Close()
-		if writeErr != nil {
-			return writeLocalFileOutput{}, writeErr
-		}
-		if closeErr != nil {
-			return writeLocalFileOutput{}, closeErr
-		}
-		return writeLocalFileOutput{Path: resolved, BytesWritten: n, Created: !existed}, nil
-	}
-	if err := os.WriteFile(resolved, []byte(in.Content), mode); err != nil {
+	n, writeErr := f.WriteString(in.Content)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
 		return writeLocalFileOutput{}, err
 	}
-	return writeLocalFileOutput{Path: resolved, BytesWritten: len(in.Content), Created: !existed}, nil
+	return writeLocalFileOutput{Path: resolved, BytesWritten: n, Created: created}, nil
+}
+
+// openToWrite opens the file at path for a write the user allowed: emptied,
+// or at its end to append. existed says whether the file was there when the
+// user was asked.
+func openToWrite(path string, existed, appending bool) (f *os.File, created bool, err error) {
+	if existed || appending {
+		flag := os.O_WRONLY
+		if appending {
+			flag |= os.O_APPEND
+		}
+		f, err = openExact(path, flag)
+		// Another append may have created the file since.
+		if existed || !errors.Is(err, fs.ErrNotExist) {
+			if err == nil && !appending {
+				if err = f.Truncate(0); err != nil {
+					f.Close()
+				}
+			}
+			return f, false, err
+		}
+	}
+	f, err = createExact(path, 0o644)
+	return f, true, err
 }
 
 func (c Command) editLocalFile(ctx context.Context, in editLocalFileInput) (editLocalFileOutput, error) {
@@ -571,10 +613,22 @@ func (c Command) editLocalFile(ctx context.Context, in editLocalFileInput) (edit
 	} else {
 		updated = strings.Replace(text, in.OldText, in.NewText, 1)
 	}
-	if err := os.WriteFile(resolved, []byte(updated), info.Mode().Perm()); err != nil {
+	f, err := openExact(resolved, os.O_WRONLY)
+	if err != nil {
+		return editLocalFileOutput{}, err
+	}
+	if err := errors.Join(replaceContent(f, updated), f.Close()); err != nil {
 		return editLocalFileOutput{}, err
 	}
 	return editLocalFileOutput{Path: resolved, Replacements: replacements}, nil
+}
+
+// replaceContent makes text all there is in f.
+func replaceContent(f *os.File, text string) error {
+	if _, err := f.WriteAt([]byte(text), 0); err != nil {
+		return err
+	}
+	return f.Truncate(int64(len(text)))
 }
 
 func (c Command) listLocalDir(ctx context.Context, in listLocalDirInput) (listLocalDirOutput, error) {
@@ -609,7 +663,7 @@ func (c Command) listLocalDir(ctx context.Context, in listLocalDirInput) (listLo
 
 	var walk func(dir string, depth int) error
 	walk = func(dir string, depth int) error {
-		items, readErr := os.ReadDir(dir)
+		items, readErr := readExactFolder(dir)
 		if readErr != nil {
 			if depth == 1 {
 				return readErr
@@ -719,8 +773,11 @@ func (c Command) searchLocalFiles(ctx context.Context, in searchLocalFilesInput)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		items, readErr := os.ReadDir(dir)
+		items, readErr := readExactFolder(dir)
 		if readErr != nil {
+			if depth == 1 && pathChanged(readErr) {
+				return readErr
+			}
 			return nil
 		}
 		sort.Slice(items, func(i, j int) bool { return items[i].Name() < items[j].Name() })
@@ -762,7 +819,7 @@ func (c Command) searchLocalFiles(ctx context.Context, in searchLocalFilesInput)
 			if statErr != nil || info.Size() == 0 || info.Size() > maxSearchFileBytes {
 				continue
 			}
-			raw, readErr := os.ReadFile(full)
+			raw, readErr := readExactFile(full, maxSearchFileBytes)
 			if readErr != nil || looksBinary(raw) {
 				continue
 			}
