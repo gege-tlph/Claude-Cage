@@ -22,6 +22,18 @@ test("the status bar shows the stage, then a failure, then the resting text", ()
   assert.equal(statusMessage({ job: { id: "a" }, running: false }).text, "");
 });
 
+test("what the page on screen says is not said again", () => {
+  const job = { id: "a", kind: "start", running: true, stage: "启动环境" };
+  assert.deepEqual(statusMessage({ job, page: "step" }), { text: "启动环境", tone: "", raw: "" }, "the step rests, without the sweep");
+  assert.equal(statusMessage({ job, page: "failure" }).tone, "busy");
+  const failed = { id: "a", kind: "start", error: "x", stage: "启动环境失败" };
+  assert.deepEqual(statusMessage({ job: failed, page: "failure" }), { text: "", tone: "", raw: "" });
+  assert.equal(statusMessage({ job: failed, running: true, page: "failure" }).text, "环境运行中 · 浏览器待恢复");
+  assert.equal(statusMessage({ job: failed, page: "step" }).tone, "fail");
+  // The log keeps its dot.
+  assert.equal(unreadFailure(failed, ""), true);
+});
+
 test("opening Claude Desktop says its step on the Desktop page only; its install and update here too", () => {
   const opening = { id: "d", kind: "claude-desktop-start", running: true, stage: "打开 Claude Desktop", message: "正在打开 Claude Desktop" };
   assert.deepEqual(statusMessage({ job: opening, running: true, ready: true }), { text: "", tone: "", raw: "" });

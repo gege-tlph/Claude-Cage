@@ -3085,6 +3085,7 @@
   "正在更新环境组件": "Updating environment components",
   "已完成 · 用时 {0}": "Done · took {0}",
   "已 {0} 分钟没有新进展": "No progress for {0} min",
+  "已 {0}": "{0} so far",
   "正在重新检查环境与出口，通过后自动恢复联网…": "Rechecking the environment and exit; internet access resumes when they pass…",
   "正在重启环境以加载 VM 外网络门槛…": "Restarting the environment to load the VM network gate…",
   "正在重启环境以启用显示组件…": "Restarting the environment to enable the display components…",
