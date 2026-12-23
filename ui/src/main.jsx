@@ -292,6 +292,8 @@ function App() {
     // An address asked for while the network was paused: { id: its page, url,
     // anchor: the address bar it floats under }.
     [pausedPrompt, setPausedPrompt] = useState(null),
+    // The repairs of its failure card that have not ended.
+    [promptRepairs, setPromptRepairs] = useState(0),
     [quitting, setQuitting] = useState(null);
   // The account whose settings Claude 账号管理 opens (账号出口 on a failure).
   const [accountSettings, setAccountSettings] = useState("");
@@ -1787,6 +1789,11 @@ function App() {
   // is closed or no longer on screen the prompt goes, and nothing opens.
   const pausedPage = Boolean(pausedPrompt && browserVisible && !managementPage && !settingsOpen && webPanes.some((tab) => tab.id === pausedPrompt.id));
   useEffect(() => { if (pausedPrompt && !pausedPage) setPausedPrompt(null); }, [pausedPrompt, pausedPage]);
+  const repairForPrompt = async (name) => {
+    setPromptRepairs((count) => count + 1);
+    try { return await failureTool(name); }
+    finally { setPromptRepairs((count) => count - 1); }
+  };
   const closePausedPrompt = () => {
     const field = pausedPrompt.anchor.querySelector("input");
     setPausedPrompt(null);
@@ -3954,8 +3961,8 @@ function App() {
         </Modal>
       )}
       {pausedPrompt && pausedPage && <PausedPrompt key={pausedPrompt.id + pausedPrompt.url} anchor={pausedPrompt.anchor} url={pausedPrompt.url}
-        status={status} network={network} checking={resuming} note={pausedSince.note} held={resumeHeld}
-        onResume={networkResume.run} onTool={failureTool} onClose={closePausedPrompt} onOpen={() => void openPausedAddress()} />}
+        status={status} network={network} checking={resuming} repairing={promptRepairs > 0} note={pausedSince.note} held={resumeHeld}
+        onResume={networkResume.run} onTool={repairForPrompt} onClose={closePausedPrompt} onOpen={() => void openPausedAddress()} />}
       {safetyOpen && (
         <SafetyPanel
           status={

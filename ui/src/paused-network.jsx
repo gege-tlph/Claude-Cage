@@ -6,20 +6,20 @@ import { Fold } from "./fold";
 import { Modal } from "./modal";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { useTranslation } from "./interface-language.mjs";
-import { promptState } from "./network-pause.mjs";
+import { promptState, promptTools, workingLabel } from "./network-pause.mjs";
 import "./paused-network.css";
 
 // ResumeButton is 恢复外网 where it stays on screen for the check: 检查中, then
 // 完成, in its own colour. held: why it waits, as when another operation runs.
 // name, icon: what it does at rest where the network is closed for another
-// reason.
-export function ResumeButton({ phase, held = "", name = "恢复外网", icon = <Play size={15} />, ...rest }) {
+// reason. busy: what it says for a job that is no check.
+export function ResumeButton({ phase, held = "", name = "恢复外网", icon = <Play size={15} />, busy = "检查中", ...rest }) {
   const tr = useTranslation();
-  return <ActionButton phase={phase} icon={icon} busyLabel={tr("检查中")} disabled={Boolean(held) && phase === "idle"}
+  return <ActionButton phase={phase} icon={icon} busyLabel={tr(busy)} disabled={Boolean(held) && phase === "idle"}
     title={held && phase === "idle" ? tr(held) : undefined} {...rest}>{tr(name)}</ActionButton>;
 }
 
-// The step the check is at, as its job says it.
+// The step the job is at, as it says it.
 function useStep(job) {
   const tr = useTranslation();
   return job?.running && job.message ? localizeBackendMessage(job.message, tr) : tr("正在检查…");
@@ -54,15 +54,18 @@ const OPEN_AFTER_MS = 900;
 // while the network is paused (anchor: the bar; url: what was asked for). Its
 // button has the focus: Enter resumes, and once the check has passed the
 // address opens by itself. A check that did not pass leaves its failure card
-// here with the address, and 重新检测 on it carries on the same way. Closing
-// the prompt ends only that: a check under way goes on, and opens nothing.
-// checking: this page's check runs (network-resume.js).
-export function PausedPrompt({ anchor, url, status, network, checking, note, held, onResume, onTool, onClose, onOpen }) {
+// here with the address, and 重新检测 on it, or a repair such as 重新应用,
+// carries on the same way: once its job runs, the step and the main button at
+// work take the card's place. Closing the prompt ends only that: a check
+// under way goes on, and opens nothing.
+// checking: this page's check runs (network-resume.js); repairing: a repair
+// of the failure card has not ended.
+export function PausedPrompt({ anchor, url, status, network, checking, repairing, note, held, onResume, onTool, onClose, onOpen }) {
   const tr = useTranslation();
   const step = useStep(status.job);
   const body = useRef(null);
   const [error, setError] = useState("");
-  const state = promptState({ status, network, checking });
+  const state = promptState({ status, network, checking, repairing });
   const failed = state === "failed";
   const open = useRef(onOpen);
   open.current = onOpen;
@@ -72,11 +75,16 @@ export function PausedPrompt({ anchor, url, status, network, checking, note, hel
     return () => clearTimeout(timer);
   }, [state]);
   // The button that goes on has the focus: 恢复外网, or the failure card's
-  // first, each gone with the other's state. Not from a dialog above this one.
+  // first, each gone with the other's state. One that cannot be used leaves it
+  // to 取消, so that it never falls to the page. Not from another dialog that
+  // has it, or that is above this one.
   useLayoutEffect(() => {
-    const dialog = body.current.closest(".modal"), other = document.activeElement?.closest('[aria-modal="true"]');
-    if (!other || other === dialog) dialog.querySelector(failed ? ".failure-card button" : ".modal-footer .primary")?.focus();
-  }, [failed]);
+    const dialog = body.current.closest(".modal"), focused = document.activeElement;
+    const top = focused?.closest('[aria-modal="true"]') || [...document.querySelectorAll('[aria-modal="true"]')].at(-1);
+    if (top !== dialog || (dialog.contains(focused) && !focused.disabled)) return;
+    [".failure-card button", ".modal-footer .primary", ".modal-footer button", ".close-modal"]
+      .map((button) => dialog.querySelector(`${button}:not([disabled])`)).find(Boolean)?.focus();
+  });
   // Thrown on as well: a failure card's button then shows 失败.
   const resume = async () => {
     setError("");
@@ -85,16 +93,17 @@ export function PausedPrompt({ anchor, url, status, network, checking, note, hel
   };
   const job = status.job;
   const failure = failed && (job.failure || { level: "error", lead: job.message, note: job.error });
-  // 重新检测 is always there: the address is still to be opened.
-  const card = failure && { ...failure, tools: failure.tools?.includes("recheck") ? failure.tools : ["recheck", ...(failure.tools || [])] };
-  const refused = error && state !== "checking" && state !== "passed";
-  const text = refused ? localizeBackendMessage(error, tr) : state === "checking" ? step : state === "passed" ? tr("检查已通过")
+  const card = failure && { ...failure, tools: promptTools(failure.tools) };
+  const busy = state === "checking" || state === "working";
+  const refused = error && !busy && state !== "passed";
+  const text = refused ? localizeBackendMessage(error, tr) : busy ? step : state === "passed" ? tr("检查已通过")
     : state === "paused" ? note : failed ? "" : localizeBackendMessage(status.safety?.gate?.reason || "", tr);
   const rest = state === "closed" ? { name: "重新检测", icon: <ShieldCheck size={15} /> } : {};
   return <Modal title={state === "passed" ? "外网已放行" : state === "checking" ? "正在检查" : network.label} anchor={anchor} scrimClassName="paused-prompt" onClose={onClose}
     footer={failed ? null : <>
       <button type="button" onClick={onClose}>{tr("取消")}</button>
-      <ResumeButton className="primary" phase={state === "checking" ? "busy" : state === "passed" ? "done" : "idle"} held={held} {...rest}
+      <ResumeButton className="primary" phase={busy ? "busy" : state === "passed" ? "done" : "idle"} held={held}
+        busy={state === "working" ? workingLabel(job) : undefined} {...rest}
         // Enter still held down from the address bar is not an answer.
         onKeyDown={(event) => { if (event.repeat && event.key === "Enter") event.preventDefault(); }} onClick={() => resume().catch(() => {})} />
     </>}>

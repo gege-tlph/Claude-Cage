@@ -70,14 +70,29 @@ export const checkedNetwork = (network, checking) =>
 const CHECKS = new Set(["safety", "network-recovery", "start"]);
 
 // promptState is where an address opened while the network was paused stands
-// (paused-prompt.jsx): "paused", "checking", "passed" (it opens), "failed"
-// (the check's failure) or "closed" (for any other reason). A page already
-// loading again after the grant, or a job not yet over, is still "checking":
-// the browser takes the address after them.
-export function promptState({ status, network, checking = false }) {
+// (paused-network.jsx PausedPrompt): "paused", "checking", "working" (another
+// job of the environment: a repair, or one started elsewhere), "passed" (it
+// opens), "failed" (the check's failure) or "closed" (for any other reason).
+// A page already loading again after the grant, or a job not yet over, is
+// still "checking": the browser takes the address after them. So is the time
+// between two jobs of a repair (repairing), whose next one is the check.
+export function promptState({ status, network, checking = false, repairing = false }) {
   const job = status?.job, running = Boolean(job?.running) && !pageJob(job);
   if (checking || network.mode === "checking" || (running && CHECKS.has(job.kind))) return "checking";
   if (network.mode === "open") return running || status.browser_reloading ? "checking" : "passed";
   if (network.paused) return "paused";
-  return job?.error && !running && !pageJob(job) ? "failed" : "closed";
+  if (running) return "working";
+  if (job?.error && !pageJob(job)) return "failed";
+  return repairing ? "checking" : "closed";
+}
+
+// What the main button says while a job that is no check runs.
+const WORKING = { proxy: "应用中", settings: "应用中", "proxy-update": "更新中", "proxy-network": "恢复中", stop: "停止中" };
+export const workingLabel = (job) => WORKING[job?.kind] || "正在处理…";
+
+// promptTools are the tools of a failure card on the prompt: the backend's,
+// the suggested one first, and always 重新检测, next to it: the address is
+// still to be opened.
+export function promptTools(tools = []) {
+  return tools.includes("recheck") ? tools : [...tools.slice(0, 1), "recheck", ...tools.slice(1)];
 }
