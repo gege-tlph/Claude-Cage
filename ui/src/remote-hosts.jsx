@@ -24,6 +24,7 @@ import {
 import { api, connectionFollowed, native, nativeAvailable, onConnectionFollowed } from "./api";
 import { setClientContext } from "./client-context.mjs";
 import { Modal } from "./modal";
+import { typingIn, useTypingBack } from "./typing-focus.js";
 import { applyInterfaceLanguage } from "./interface-language.mjs";
 import { HostForm } from "./remote-host-form";
 import { SSHConfigImport } from "./ssh-config-import";
@@ -413,9 +414,10 @@ function Environment({ context, refresh, unreachable, children }) {
   // The focus goes into the list with it and back to its entry after it.
   const listShown = Boolean(slot && showHosts);
   const wasShown = useRef(false);
+  useTypingBack(listShown, list);
   useEffect(() => {
     if (listShown) list.current?.focus({ preventScroll: true });
-    else if (wasShown.current && slot) document.querySelector(".ssh-navigation")?.focus({ preventScroll: true });
+    else if (wasShown.current && slot && !typingIn()) document.querySelector(".ssh-navigation")?.focus({ preventScroll: true });
     wasShown.current = listShown;
   }, [listShown, slot]);
   const openSidebar = () => {

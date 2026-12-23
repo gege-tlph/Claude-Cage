@@ -111,6 +111,7 @@ export function AudioControls({ audio }) {
   const controls = useRef(null);
   const keyboardOpened = useRef(false);
   const pressingSpeaker = useRef(false);
+  const openedAt = useRef(0);
   const typing = useTypingBack(open, controls);
   // Escape and the arrow keys are the panel's while it is open.
   useEffect(() => { if (open && typing.current) controls.current?.querySelector("button")?.focus({ preventScroll: true }); }, [open]);
@@ -134,7 +135,15 @@ export function AudioControls({ audio }) {
     onPointerLeave={() => { pressingSpeaker.current = false; }}
     onBlur={event => { if (!pressingSpeaker.current && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
     onKeyDown={event => { if (event.key === "Escape" && open) { event.stopPropagation(); setOpen(false); controls.current?.querySelector("button")?.focus(); } }}>
-    <button onPointerDown={() => { pressingSpeaker.current = true; }} onPointerCancel={() => { pressingSpeaker.current = false; }} onClick={event => { pressingSpeaker.current = false; if (open) audio.toggle(); else { keyboardOpened.current = event.detail === 0; setOpen(true); } }} disabled={!audio.enabled} aria-label={label} title={status ? `${label}（${status}）` : label} aria-expanded={open} aria-pressed={open ? silent : undefined}>
+    <button onPointerDown={() => { pressingSpeaker.current = true; }} onPointerCancel={() => { pressingSpeaker.current = false; }} onClick={event => {
+      pressingSpeaker.current = false;
+      if (!open) {
+        keyboardOpened.current = event.detail === 0;
+        openedAt.current = performance.now();
+        setOpen(true);
+      // The second click of the double click that opened it mutes nothing.
+      } else if (event.detail < 2 || performance.now() - openedAt.current > 600) audio.toggle();
+    }} disabled={!audio.enabled} aria-label={label} title={status ? `${label}（${status}）` : label} aria-expanded={open} aria-pressed={open ? silent : undefined}>
       {silent ? <VolumeX size={15} /> : <Volume2 size={15} />}
     </button>
     {open && <div className="audio-volume-panel">
