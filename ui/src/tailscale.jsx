@@ -10,6 +10,7 @@ import { HOLD_MS } from "./status-phase.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { PageWait } from "./page-wait.jsx";
 import { useWait } from "./page-wait.mjs";
+import { doneAfterAll } from "./tailscale-action.mjs";
 import "./tailscale.css";
 
 const labels = { Running: tailnetText.connected, NeedsLogin: tailnetText.needsLogin, NeedsMachineAuth: tailnetText.needsApproval, Starting: tailnetText.connecting, Stopped: tailnetText.disconnected, NotInstalled: tailnetText.notInstalled };
@@ -25,10 +26,11 @@ function DeviceIcon({ os }) { return ["android", "iOS"].includes(os) ? <Smartpho
 export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, onConfirm }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
-  const [state, setState] = useState(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  // Why an action failed ({ message, done }), until the next one, the user's
+  // 刷新, or a state that shows it was done after all (tailscale-action.mjs).
+  const [state, setState] = useState(null), [error, setError] = useState(null), [busy, setBusy] = useState(false);
   const [loginError, setLoginError] = useState("");
-  // Why the state could not be read, until it is; error is an action's, until
-  // the next one.
+  // Why the state could not be read, until it is.
   const [readError, setReadError] = useState(null);
   // The button that copied last: { id }, or { id, error } when it could not.
   const [copied, setCopied] = useState(null);
@@ -37,7 +39,11 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
   const [port, setPort] = useState("80"), [appsOpen, setAppsOpen] = useState(false);
   const [controlOpen, setControlOpen] = useState(false), [controlURL, setControlURL] = useState("");
   const lastControlURL = useRef(undefined);
-  const mounted = useRef(true), inflight = useRef(false), loginRequested = useRef(false), revision = useRef(0);
+  const latest = useRef(null);
+  latest.current = state;
+  // inflight: the read or the action under way, a promise of the state or of
+  // nothing; one at a time.
+  const mounted = useRef(true), inflight = useRef(null), loginRequested = useRef(false), revision = useRef(0);
   const ready = status.ready && !status.job?.running;
   const wait = useWait(ready && !state && !readError);
   const connected = ready && state?.backend === "Running";
@@ -57,24 +63,31 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
     try { if (await onOpenLogin(value) === false && mounted.current) setLoginError(tailnetText.loginPageFailed); }
     catch { if (mounted.current) setLoginError(tailnetText.loginPageFailed); }
   };
-  const refresh = async () => {
-    if (inflight.current || !ready) return;
-    inflight.current = true;
-    const current = ++revision.current;
+  const holdUntilDone = work => {
+    inflight.current = work;
+    void work.finally(() => { if (inflight.current === work) inflight.current = null; });
+    return work;
+  };
+  const read = async current => {
     try {
       const value = await api("/tailscale");
       if (mounted.current && current === revision.current) {
         setState(value); setReadError(null); syncControlURL(value);
+        setError(error => error?.done?.(value) ? null : error);
         if (loginRequested.current && value.auth_url) await openLogin(value);
         if (value.backend === "Running") loginRequested.current = false;
       }
       return value;
     } catch (e) { if (mounted.current && current === revision.current) setReadError(e); }
-    finally { if (current === revision.current) inflight.current = false; }
   };
+  // Asked for during another read, it answers with that one.
+  const refresh = async () => {
+    if (ready) return inflight.current || holdUntilDone(read(++revision.current));
+  };
+  const refreshByHand = () => { setError(null); setLoginError(""); void refresh(); };
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; revision.current++; inflight.current = false; loginRequested.current = false; };
+    return () => { mounted.current = false; revision.current++; inflight.current = null; loginRequested.current = false; };
   }, []);
   useEffect(() => {
     if (!ready || !windowVisible) return;
@@ -84,14 +97,15 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
   }, [ready, windowVisible]);
   const act = async (action, body = {}) => {
     if (busy) return;
-    setBusy(true); setError(""); setLoginError(""); setNotice(""); revision.current++;
-    try {
-      inflight.current = true;
-      const value = await api(`/tailscale/${action}`, body);
-      if (mounted.current) { setState(value); syncControlURL(value); if (action === "add-key") setKey(""); }
-      return value;
-    } catch (e) { if (mounted.current) setError(e.message); }
-    finally { inflight.current = false; if (mounted.current) setBusy(false); }
+    setBusy(true); setError(null); setLoginError(""); setNotice(""); revision.current++;
+    return holdUntilDone((async () => {
+      try {
+        const value = await api(`/tailscale/${action}`, body);
+        if (mounted.current) { setState(value); setReadError(null); syncControlURL(value); if (action === "add-key") setKey(""); }
+        return value;
+      } catch (e) { if (mounted.current) setError({ message: e.message, done: doneAfterAll(action, body, latest.current) }); }
+      finally { if (mounted.current) setBusy(false); }
+    })());
   };
   const login = async () => {
     loginRequested.current = true;
@@ -151,7 +165,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
   const title = !ready ? tailnetText.waitingForEnvironment : wait ? wait === "shown" && tailnetText.readingStatus
     : labels[state?.backend] || tailnetText.unconfirmedConnection;
   // A backend out of reach the workbench says itself.
-  const failed = error || (!connected && loginError) || (state && readError && !readError.unreachable && readError.message);
+  const failed = error?.message || (!connected && loginError) || (state && readError && !readError.unreachable && readError.message);
   return <div className="tailscale-panel">
       <div className={`tailscale-overview${connected && !wait ? " connected" : ""}`}>
         <div className="tailscale-state" role="status">
@@ -159,15 +173,15 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
           <div>{title && <strong>{tr(title)}</strong>}
             {connected && !wait && <span>{state.tailnet || tr(tailnetText.privateNetwork)}</span>}
           </div>
-          <button className="icon-button" aria-label={tr(tailnetText.refreshStatus)} disabled={!ready || busy} onClick={refresh}><RefreshCw size={16} /></button>
+          <button className="icon-button" aria-label={tr(tailnetText.refreshStatus)} disabled={!ready || busy} onClick={refreshByHand}><RefreshCw size={16} /></button>
         </div>
         {description && <p className="field-help">{tr(description)}</p>}
         {state?.account && connected && !wait && <p className="tailscale-account">{tr(tailnetText.accountLabel, state.account)}</p>}
         {/* The row keeps its height while the state loads, so the sections below do not jump. */}
         {ready && (state || wait) && <div className="tailscale-actions">
           {state && !wait && (!state.installed ? <button className="primary-button" disabled={busy} onClick={async () => {
-            setBusy(true); setError("");
-            try { await onInstall(); } catch (e) { setError(e.message); }
+            setBusy(true); setError(null);
+            try { await onInstall(); } catch (e) { setError({ message: e.message, done: doneAfterAll("install", {}, latest.current) }); }
             finally { if (mounted.current) setBusy(false); }
           }}>{tr(tailnetText.install)}</button> : <>
             {!connected && !["NeedsMachineAuth", "Starting"].includes(state.backend) && <button className="primary-button" disabled={busy} onClick={login}>{busy ? <LoaderCircle size={15} className="spin" /> : <ExternalLink size={15} />}{tr(state.enabled ? tailnetText.retryLogin : tailnetText.connectAndLogin)}</button>}
@@ -240,7 +254,7 @@ export function TailscalePanel({ status, onOpenLogin, onOpenBrowser, onInstall, 
               <label className="field-label" htmlFor="tailnet-service-port">{tr(tailnetText.deviceServices)}</label>
               <p className="field-help">{tr(tailnetText.servicePortDetails)}</p>
               <div className="tailscale-connect-form"><input id="tailnet-service-port" aria-label={tr(tailnetText.servicePort)} type="number" min="1" max="65535" inputMode="numeric" value={port} onChange={e => setPort(e.target.value)} /><button className="quiet-button" disabled={busy || !Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535} onClick={async () => { if (await act("open-service", { host: peer.ip, port: Number(port) })) setNotice(tailnetText.serviceReady); }}>{tr(tailnetText.createLocalAddress)}</button></div>
-              {(state.forwards || []).filter(entry => entry.host === peer.ip).map(entry => <div className="tailscale-forward" key={`${entry.host}:${entry.port}`}><span><strong>{tr(tailnetText.portNumber, entry.port)}</strong><code>{entry.address}</code>{copyFailure(entry.address)}</span><button className="icon-button" aria-label={tr(tailnetText.copyPortAddress, entry.port)} onClick={() => copy(entry.address, entry.address)}>{copyIcon(entry.address, 14)}</button><button className="quiet-button" onClick={async () => { try { if (!await onOpenBrowser(`http://${entry.address}`)) setError(tailnetText.openServiceFailed); } catch { setError(tailnetText.openServiceFailed); } }}>{tr(tailnetText.openHttp)}</button></div>)}
+              {(state.forwards || []).filter(entry => entry.host === peer.ip).map(entry => <div className="tailscale-forward" key={`${entry.host}:${entry.port}`}><span><strong>{tr(tailnetText.portNumber, entry.port)}</strong><code>{entry.address}</code>{copyFailure(entry.address)}</span><button className="icon-button" aria-label={tr(tailnetText.copyPortAddress, entry.port)} onClick={() => copy(entry.address, entry.address)}>{copyIcon(entry.address, 14)}</button><button className="quiet-button" onClick={async () => { try { if (!await onOpenBrowser(`http://${entry.address}`)) setError({ message: tailnetText.openServiceFailed }); } catch { setError({ message: tailnetText.openServiceFailed }); } }}>{tr(tailnetText.openHttp)}</button></div>)}
               <label className="field-label" htmlFor="tailnet-ssh-user"><Terminal size={14} />{tr(tailnetText.sshConnection)}</label>
               <p className="field-help">{tr(tailnetText.sshUsernameDetails)}</p>
               <div className="tailscale-connect-form"><input id="tailnet-ssh-user" value={username} onChange={e => setUsername(e.target.value)} placeholder={tr(tailnetText.sshUsername)} autoComplete="off" maxLength={128} /><button className="quiet-button" disabled={!username.trim() || !/^[a-zA-Z0-9_.@\\-]+$/.test(username.trim())} onClick={() => copy("ssh " + peer.ip, `ssh -l '${username.trim()}' ${peer.ip}`)}>{copyIcon("ssh " + peer.ip, 14)}{tr(tailnetText.copySshCommand)}</button></div>
