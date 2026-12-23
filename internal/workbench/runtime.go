@@ -1000,10 +1000,6 @@ func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStat
 	v.Config.GuestProfile = old.GuestProfile
 	s.mu.Lock()
 	oldPrefs := s.preferences
-	resumeVersion := s.safety.pauseVersion
-	if execution := s.jobs.execution(); execution.id != "" {
-		resumeVersion = execution.pauseVersion
-	}
 	wasReady := vmAlive(s.profile, s.environmentDir())
 	s.mu.Unlock()
 	if base == nil {
@@ -1063,10 +1059,9 @@ func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStat
 			}
 		}
 	}
+	// A pause stays: the environment restarts below, and its network remains
+	// closed until the user resumes it.
 	if changed {
-		if err := s.resumeNetworkIntentAt(resumeVersion); err != nil {
-			return err
-		}
 		if s.operationContext().Err() != nil {
 			return s.operationContext().Err()
 		}
