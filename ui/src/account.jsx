@@ -1212,7 +1212,7 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
   const tr = useTranslation();
   const { account, act, deviceNotice, setDeviceNotice } = useAccount();
   useEffect(() => {
-    if (deviceNotice) { onStatus(deviceNotice); setDeviceNotice(""); }
+    if (deviceNotice) { onStatus(deviceNotice, "error"); setDeviceNotice(""); }
   }, [deviceNotice]);
   const [open, setOpen] = useState(false);
   const root = useRef();

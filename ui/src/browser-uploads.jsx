@@ -66,14 +66,14 @@ export function BrowserUploads({ requests = [], onStatus }) {
     await uploadAction(request, "finish");
     if (controller.signal.aborted) return;
     close();
-    onStatus("所选文件已交给应用，请在应用中确认上传结果");
+    onStatus("所选文件已交给应用，请在应用中确认上传结果", "info");
   };
   const fail = (controller, error) => {
     if (controller.signal.aborted || !active()) return;
     close();
     // Discard the partial batch without replacing the reason it failed.
     cancelUpload(request, pendingCancels.current);
-    onStatus(tr("{0}；请重新点击上传按钮", localizeBackendMessage(error.message, tr)));
+    onStatus(tr("{0}；请重新点击上传按钮", localizeBackendMessage(error.message, tr)), "error");
   };
   const select = async (files) => {
     if (!files.length) return;

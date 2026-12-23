@@ -138,7 +138,7 @@ import { EnvironmentVeil, Veil } from "./environment-veil.jsx";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { statusExitLines } from "./status-exit.mjs";
 import { StatusActivity, StatusBarHost, operationLogOpen } from "./status-activity";
-import { Notice } from "./notice.jsx";
+import { Notice, useNotices } from "./notice.jsx";
 import { FailureCard } from "./failure-card";
 import { catalogWindow } from "./desktop-opening.mjs";
 import { isBrowserFailure } from "./window-failure.mjs";
@@ -282,10 +282,6 @@ function App() {
     [privateTabMetadata, setPrivateTabMetadata] = useState({}),
     [projectDialog, setProjectDialog] = useState(null),
     [rename, setRename] = useState(null),
-    [toast, setToastText] = useState(""),
-    [toastCount, setToastCount] = useState(0),
-    [toastTone, setToastTone] = useState(""),
-    [toastAction, setToastAction] = useState(null),
     [projectRefreshing, setProjectRefreshing] = useState(false),
     [fatal, setFatal] = useState(""),
     [connectionError, setConnectionError] = useState(""),
@@ -312,14 +308,8 @@ function App() {
   // The mask closes an open Desktop rename box (renameUnderMask).
   useEffect(() => { setRename((current) => renameUnderMask(current, privacyMask)); }, [privacyMask]);
   const shownRename = renameUnderMask(rename, privacyMask);
-  // Each notification counts: one said twice in a row shows and is heard again.
-  // tone is "error", "success", "busy" or "info"; without one the text decides.
-  const setToast = (text, tone = "", action = null) => {
-    setToastText(text);
-    setToastTone(tone);
-    setToastAction(text ? action : null);
-    if (text) setToastCount((count) => count + 1);
-  };
+  const { card: notice, spoken, notify: setToast, leave: leaveNotice, close: closeNotice } = useNotices();
+  const toast = spoken.text, toastCount = spoken.count;
   // The state keeps the chosen width. A narrow window only limits
   // what is shown, so the choice comes back when the window grows again.
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
@@ -523,7 +513,7 @@ function App() {
         if (!cancelled) {
           setToast(tabs.some(tab => [leftId, rightId].includes(tab.id) && tab.incognito)
             ? "无痕标签可与终端分屏；两个网页分屏目前仅支持普通标签。"
-            : "无法调整浏览器分屏。请确认环境组件已更新，两个网页属于同一浏览器配置，且环境里的 Chromium 为 155 或更高版本。");
+            : "无法调整浏览器分屏。请确认环境组件已更新，两个网页属于同一浏览器配置，且环境里的 Chromium 为 155 或更高版本。", "error");
           setLayout(previous => ({ active: previous.active }));
         }
       }
@@ -892,7 +882,7 @@ function App() {
     setProjectRefreshing(true);
     try {
       await api("/projects/refresh", {});
-      setToast("项目文件已刷新");
+      setToast("项目文件已刷新", "quiet");
     } catch (error) {
       setToast(error.message, "error");
     } finally {
@@ -913,7 +903,9 @@ function App() {
     if (!workbenchClipboardEnabled({ ready: liveReady, native: nativeAvailable(), viewingAccountDesktop, viewingDesktopApp: appPageOpen })) return;
     const clipboard = shareClipboard({
       connect: () => new WebSocket(runtimeSocketURL("/clipboard")), native,
-      onStatus: setToast,
+      // A copy that nobody pressed for, by a program in the terminal in use, is
+      // shown: only the card tells of it.
+      onStatus: (text, tone) => setToast(text, tone === "quiet" && document.activeElement?.closest(".terminal-view") ? "success" : tone),
       setActive: active => { window.cageSharedClipboardActive = active; },
       memory: clipboardMemory(runtimeSocketURL("/clipboard")),
       isVisible: () => windowVisibleRef.current,
@@ -1596,7 +1588,7 @@ function App() {
     } else if (gone.has(active)) await select(keep.id);
     for (const tab of closing) await closeTab(tab, undefined, true);
     const reopen = closing.map(tab => ({ kind: tab.kind, url: tab.url, workspace: tab.workspace, incognito: Boolean(tab.incognito) }));
-    notify(tr("已关闭 {0} 个标签", closing.length), "", { label: "恢复", run: () => void reopenTabs(reopen) });
+    notify(tr("已关闭 {0} 个标签", closing.length), "info", { action: { label: "恢复", run: () => void reopenTabs(reopen) } });
   };
   const reopenTabs = async (list) => {
     let last = "";
@@ -1750,7 +1742,7 @@ function App() {
       const shown = gone.find(tab => tab.id === active || split && tab.id === other?.id);
       if (shown) await leaveClosedTab(shown, new Set(gone.map(tab => tab.id)));
       setTabs(list => list.filter(tab => !(tab.closed && wasDismissed(tab))));
-      if (result.kept?.length) notify(tr("已清除 {0} 个已结束的终端；{1} 个状态已变化，留在列表里", dismissed.length, result.kept.length));
+      if (result.kept?.length) notify(tr("已清除 {0} 个已结束的终端；{1} 个状态已变化，留在列表里", dismissed.length, result.kept.length), "info");
     } catch (error) {
       notify(error.message, "error");
     }
@@ -1785,7 +1777,7 @@ function App() {
         ? tr("停止全部终端失败，原因是{0}在 {1} 秒内没有结束，其余 {2} 个已停止，标签和输出都已保留。解决建议：稍等它们结束；一直不结束时停止环境。", names, result.wait_seconds, stopped.length)
         : tr("停止全部终端失败，原因是{0}在 {1} 秒内没有结束，标签和输出都已保留。解决建议：稍等它们结束；一直不结束时停止环境。", names, result.wait_seconds), "error");
     } else if (skipped.length) {
-      notify(tr("已停止 {0} 个终端；{1} 个状态已变化，没有处理", stopped.length, skipped.length));
+      notify(tr("已停止 {0} 个终端；{1} 个状态已变化，没有处理", stopped.length, skipped.length), "info");
     }
     sessionsChanged();
     refreshStatus.current?.();
@@ -1811,7 +1803,7 @@ function App() {
       }
       if (network.mode !== "open" && !isGuestLocalURL(url)) {
         setSafetyOpen(true);
-        notify("请先完成关键检查，再访问外部网站。");
+        notify("请先完成关键检查，再访问外部网站。", "info");
         return;
       }
       await action("/browser/navigate", { id, url });
@@ -2380,7 +2372,7 @@ function App() {
       });
       if (decision === "ignore") return;
       if (decision === "busy") {
-        notify(state.tr("另一个操作仍在进行，请稍候"));
+        notify(state.tr("另一个操作仍在进行，请稍候"), "info");
         return;
       }
       desktopUpdatePromptingRef.current = true;
@@ -2853,7 +2845,7 @@ function App() {
       localStorage.setItem(clientStorageKey(key), JSON.stringify(value));
       setter(value);
     } catch {
-      notify("未能保存界面偏好，请检查本地存储空间。");
+      notify("未能保存界面偏好，请检查本地存储空间。", "error");
     }
   };
   const updateProjectAppearance = (paths, value) => {
@@ -2862,7 +2854,7 @@ function App() {
       setSavedProjectAppearance(readProjectAppearances(appearanceStorageKey));
       return true;
     } catch {
-      notify("未能保存界面偏好，请检查本地存储空间。");
+      notify("未能保存界面偏好，请检查本地存储空间。", "error");
       return false;
     }
   };
@@ -3001,7 +2993,7 @@ function App() {
   const recoverEditor = async tab => {
     if (!(await confirm({ title: "重启编辑器？", body: "编辑器里未保存的修改将丢失，请确认你的工作已保存。", confirm: "重启编辑器" }))) return;
     setRecoveringEditor(true);
-    try { await api("/browser/editor-restart", { workspace: tab.workspace || workspace }); notify("编辑器已恢复"); }
+    try { await api("/browser/editor-restart", { workspace: tab.workspace || workspace }); notify("编辑器已恢复", "success"); }
     catch (error) { notify(error.message, "error"); }
     finally { setRecoveringEditor(false); }
   };
@@ -3090,7 +3082,7 @@ function App() {
       {appDataMenu && <AppDataMenu anchor={appDataMenu.anchor} plugin={appDataMenu.page.plugin} app={appDataMenu.page.app}
         title={appDataMenu.page.title} running={Boolean(appsRunning.running[`${appDataMenu.page.plugin}/${appDataMenu.page.app.id}`])}
         onClose={() => setAppDataMenu(null)} onConfirm={confirm} onNotify={notify} />}
-      {toast && <Notice text={toast} tone={toastTone} count={toastCount} action={toastAction} onClose={() => setToast("")} />}
+      {notice && <Notice card={notice} onLeave={leaveNotice} onClose={closeNotice} />}
       {(quitting || quitDialog) && createPortal(
         // At the end of the page: never inert with it, and the last dialog
         // there. As a browser dialog, the question takes Ctrl+W and no other
@@ -4003,7 +3995,7 @@ function App() {
                     remoteControl: remote.current,
                   });
                   if (controller?.pasteText(transfer.text)) setTransfer(null);
-                  else if ((!desktopOpen && !appPageOpen) || !controller) notify(tr("粘贴连接未就绪，请重新连接画面后重试"));
+                  else if ((!desktopOpen && !appPageOpen) || !controller) notify(tr("粘贴连接未就绪，请重新连接画面后重试"), "error");
                 }}
               >
                 {tr("粘贴到 Cage lite")}
