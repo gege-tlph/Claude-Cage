@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,29 +67,58 @@ func (s *Server) abandonedVMRunning(ctx context.Context, name string) (bool, err
 	return inst.Status == vm.Running || inst.Orphaned || inst.Status == vm.Broken && inst.ConfigErr == nil, nil
 }
 
+// oldStateRemoval deletes what is left of old environments, but not the system
+// images downloaded for them (guest-media/ubuntu-*). Links are removed, never
+// followed.
+type oldStateRemoval struct{ failures []error }
+
+func (r *oldStateRemoval) remove(path string) {
+	if err := host.RemoveAllWritable(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		r.failures = append(r.failures, err)
+	}
+}
+
+// each calls visit for what is in dir, a real directory, then removes dir if
+// nothing is left in it.
+func (r *oldStateRemoval) each(dir string, visit func(path string, entry os.DirEntry)) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		r.failures = append(r.failures, err)
+		return
+	}
+	for _, entry := range entries {
+		visit(filepath.Join(dir, entry.Name()), entry)
+	}
+	_ = os.Remove(dir)
+}
+
+// state deletes a folder with the files of an environment laid out as in the
+// state folder: a copy of that, or one environment set aside in it.
+func (r *oldStateRemoval) state(dir string, entry os.DirEntry) {
+	if !entry.IsDir() {
+		r.remove(dir)
+		return
+	}
+	r.each(dir, func(path string, entry os.DirEntry) {
+		switch {
+		case entry.IsDir() && entry.Name() == removedGuestsDir:
+			r.each(path, r.state)
+		case entry.IsDir() && entry.Name() == "guest-media":
+			r.each(path, func(media string, entry os.DirEntry) {
+				if image, _ := filepath.Match("ubuntu-*", entry.Name()); !image || !entry.IsDir() {
+					r.remove(media)
+				}
+			})
+		default:
+			r.remove(path)
+		}
+	})
+}
+
 // removeSetAsideGuests deletes the environments setAsideAbandonedEnvironment
-// moved whose folder chosen names, but not the system images downloaded for
-// them (guest-media/ubuntu-*). Links are removed, never followed.
+// moved whose folder chosen names, but not the images downloaded for them.
 func removeSetAsideGuests(stateDir string, chosen func(name string) bool) error {
-	var failures []error
-	remove := func(path string) {
-		if err := host.RemoveAllWritable(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			failures = append(failures, err)
-		}
-	}
-	// each calls visit for what is in dir, a real directory, then removes dir
-	// if nothing is left in it.
-	each := func(dir string, visit func(path string, entry os.DirEntry)) {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			failures = append(failures, err)
-			return
-		}
-		for _, entry := range entries {
-			visit(filepath.Join(dir, entry.Name()), entry)
-		}
-		_ = os.Remove(dir)
-	}
+	var r oldStateRemoval
 	root := filepath.Join(stateDir, removedGuestsDir)
 	info, err := os.Lstat(root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -100,31 +130,31 @@ func removeSetAsideGuests(stateDir string, chosen func(name string) bool) error 
 	if !info.IsDir() {
 		// A link in its place: only with all of them, which "" stands for.
 		if chosen("") {
-			remove(root)
+			r.remove(root)
 		}
-		return errors.Join(failures...)
+		return errors.Join(r.failures...)
 	}
-	each(root, func(guest string, entry os.DirEntry) {
-		if !chosen(entry.Name()) {
-			return
+	r.each(root, func(path string, entry os.DirEntry) {
+		if chosen(entry.Name()) {
+			r.state(path, entry)
 		}
-		if !entry.IsDir() {
-			remove(guest)
-			return
-		}
-		each(guest, func(path string, entry os.DirEntry) {
-			if entry.Name() != "guest-media" || !entry.IsDir() {
-				remove(path)
-				return
-			}
-			each(path, func(media string, entry os.DirEntry) {
-				if image, _ := filepath.Match("ubuntu-*", entry.Name()); !image || !entry.IsDir() {
-					remove(media)
-				}
-			})
-		})
 	})
-	return errors.Join(failures...)
+	return errors.Join(r.failures...)
+}
+
+// removeKeptState deletes a copy of the state folder that a move or a reset of
+// the environment's storage kept.
+func removeKeptState(dir string) error {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var r oldStateRemoval
+	r.state(dir, fs.FileInfoToDirEntry(info))
+	return errors.Join(r.failures...)
 }
 
 // setAsideAbandonedEnvironment moves every file of an environment created

@@ -671,7 +671,7 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 	}
 	id := fmt.Sprintf("%x", token)
 	next := storageRecord{Directory: directory, ID: id, Backups: append([]string(nil), previous.Backups...)}
-	anchorBackup := filepath.Join(profile, "state-backup-"+id)
+	anchorBackup := filepath.Join(profile, backupPrefix+id)
 	src := anchor
 	info, statErr := os.Lstat(anchor)
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
@@ -847,7 +847,7 @@ func ResetStorage(profile string) (string, error) {
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == "state" || name == locationFile || name == pendingFile ||
-			strings.HasPrefix(name, "state-backup-") || strings.HasPrefix(name, ".storage-link-") {
+			strings.HasPrefix(name, backupPrefix) || strings.HasPrefix(name, ".storage-link-") {
 			if err = renameStorage(filepath.Join(profile, name), filepath.Join(archive, name)); err != nil {
 				return archive, fmt.Errorf("无法移走 %s：%w", name, err)
 			}
@@ -884,7 +884,7 @@ func recoverStorageWithRuntime(ctx context.Context, profile string, runtime Stor
 	if err != nil {
 		return err
 	}
-	old := filepath.Join(profile, "state-backup-"+next.ID)
+	old := filepath.Join(profile, backupPrefix+next.ID)
 	stage := filepath.Join(profile, ".storage-link-"+next.ID)
 	anchor := storageAnchor(profile)
 	dest := filepath.Join(next.Directory, "state")

@@ -80,9 +80,10 @@ type accountWipe struct {
 	// DataDone: scope all, the environment and this computer's data are gone.
 	DataDone bool `json:"data_done,omitempty"`
 	// OldEnvironments are the environments kept aside when all data was
-	// deleted, by path below the state folder. A deletion that did not finish
-	// goes on with these alone once there is a new account: the rest is that
-	// account's by then.
+	// deleted, by path below the state folder, and the copies of the storage
+	// moves and resets kept, by name (cage.KeptStorage). A deletion that did
+	// not finish goes on with these alone once there is a new account: the
+	// rest is that account's by then.
 	OldEnvironments []string `json:"old_environments,omitempty"`
 	// Before is what an earlier clearing still owed, kept while For is set:
 	// it is owed again if the change this one follows never happened.
@@ -788,8 +789,9 @@ func (s *Server) deleteAccount(ctx context.Context, scope string) error {
 // removes: the project list, the Claude account roster and usage, settings
 // and the proxies (Ferry included). The environment goes separately and its
 // device identity is rotated (rotateGuestIdentity), and so do the session
-// records (removeSessionRecords) and the old environments kept aside
-// (removeDeviceArchives, removeSetAsideGuests); the user's own project
+// records (removeSessionRecords), the old environments kept aside
+// (removeDeviceArchives, removeSetAsideGuests) and the copies of the storage
+// moves and resets kept (cage.RemoveKeptStorage); the user's own project
 // folders, the downloaded setup files (the image cache and the base
 // template) and the logs stay.
 var accountDataFiles = []string{
@@ -865,6 +867,8 @@ func (s *Server) removeAccountData() error {
 		s.removeDeviceArchives(s.operationContext(), every),
 		removeSetAsideGuests(filepath.Join(s.profile, "state"), every),
 		s.removeSessionRecords())
+	left, err := cage.RemoveKeptStorage(s.profile, every, removeKeptState)
+	failures = append(failures, err)
 	// Copies of a damaged ferry.json may hold a session, the user and the
 	// device seed too (review 12-12 #4).
 	paths := make([]string, 0, len(accountDataFiles))
@@ -911,7 +915,16 @@ func (s *Server) removeAccountData() error {
 		// Not this application's to delete, so nothing is left to go on with.
 		return usererror.Fail("删除全部数据", "原因是容器环境需在容器工具中删除，其余数据已经删除", "在容器工具中删除该容器", nil)
 	}
-	return nil
+	return storageLeft("删除全部数据", left)
+}
+
+// storageLeft names the folders with an old copy of the storage that a
+// finished deletion could not take along: no later start could either.
+func storageLeft(lead string, left []string) error {
+	if len(left) == 0 {
+		return nil
+	}
+	return usererror.Fail(lead, "原因是旧存储 "+strings.Join(left, "、")+" 的磁盘没有连接，或无法确认它属于这个环境，其余数据已经删除", "连接磁盘，确认文件夹里没有需要的文件后手动删除", nil)
 }
 
 // accountDataStorage is why the environment's storage cannot be reached now,
@@ -929,8 +942,8 @@ func accountDataAway(err error) error {
 	return usererror.Fail("删除全部数据", "原因是环境存储现在无法访问（"+diagnostics.Redact(err.Error())+"），环境和旧环境都没有删除", "连接环境存储所在的磁盘，再重新打开 Cage lite", err)
 }
 
-// oldEnvironments are the environments kept aside now, by path below the
-// state folder with slashes.
+// oldEnvironments are the environments and copies of the storage kept aside
+// now, as accountWipe.OldEnvironments names them.
 func (s *Server) oldEnvironments() ([]string, error) {
 	state := filepath.Join(s.profile, "state")
 	var names []string
@@ -943,7 +956,8 @@ func (s *Server) oldEnvironments() ([]string, error) {
 			names = append(names, folder+"/"+entry.Name())
 		}
 	}
-	return names, nil
+	kept, err := cage.KeptStorage(s.profile)
+	return append(names, kept...), err
 }
 
 // removeOldEnvironments is the job that goes on with a deletion of all data
@@ -954,6 +968,7 @@ func (s *Server) removeOldEnvironments() error {
 	if wipe == nil {
 		return nil
 	}
+	var left []string
 	if len(wipe.OldEnvironments) > 0 {
 		if _, err := s.accountDataStorage(); err != nil {
 			return accountDataAway(err)
@@ -963,7 +978,9 @@ func (s *Server) removeOldEnvironments() error {
 			return func(name string) bool { return slices.Contains(wipe.OldEnvironments, folder+"/"+name) }
 		}
 		archives := s.deviceResetArchivesRoot()
-		if err := errors.Join(
+		var err error
+		left, err = cage.RemoveKeptStorage(s.profile, func(name string) bool { return slices.Contains(wipe.OldEnvironments, name) }, removeKeptState)
+		if err = errors.Join(err,
 			s.removeDeviceArchives(s.operationContext(), then(filepath.Base(archives))),
 			removeSetAsideGuests(filepath.Join(s.profile, "state"), then(removedGuestsDir))); err != nil {
 			return usererror.Fail("删除旧环境", "原因是部分旧环境未能删除（"+diagnostics.Redact(err.Error())+"）", "关闭占用这些文件的程序，再重新打开 Cage lite", err)
@@ -975,7 +992,10 @@ func (s *Server) removeOldEnvironments() error {
 		return nil
 	}
 	wipe.DataDone, wipe.OldEnvironments = true, nil
-	return s.saveAccountWipe(wipe)
+	if err := s.saveAccountWipe(wipe); err != nil {
+		return err
+	}
+	return storageLeft("删除旧环境", left)
 }
 
 // every chooses all old environments.

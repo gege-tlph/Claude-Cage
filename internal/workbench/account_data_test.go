@@ -903,3 +903,88 @@ func TestDeletingOldEnvironmentsKeepsAFinishedClearing(t *testing.T) {
 		t.Errorf("still on record: %+v", wipe)
 	}
 }
+
+// keptStorageForTest puts copies of the storage in the profile, as a move and
+// a reset leave them, each with an image downloaded for an old environment.
+func keptStorageForTest(t *testing.T, s *Server, id string) (disks, images []string) {
+	t.Helper()
+	for _, state := range []string{filepath.Join(s.profile, "state-backup-"+strings.Repeat(id, 32)), filepath.Join(s.profile, "state-reset-20260101-00000"+id, "state")} {
+		disks = append(disks, filepath.Join(state, "lima", "old", "diffdisk"), filepath.Join(state, removedGuestsDir, "ubuntu-22.04-1", "lima", "base", "diffdisk"))
+		images = append(images, filepath.Join(state, "guest-media", "ubuntu-24.04", "image.qcow2"), filepath.Join(state, removedGuestsDir, "ubuntu-22.04-1", "guest-media", "ubuntu-22.04", "image.qcow2"))
+	}
+	for _, path := range slices.Concat(disks, images) {
+		writeFileForTest(t, path, "old environment")
+	}
+	return disks, images
+}
+
+func wantPathsForTest(t *testing.T, when string, there bool, paths []string) {
+	t.Helper()
+	for _, path := range paths {
+		if pathExists(path) != there {
+			t.Errorf("%s: %s there %v", when, path, !there)
+		}
+	}
+}
+
+// Deleting all data takes the copies of the storage that moves and resets
+// kept, but not the system images downloaded for an environment in them.
+func TestDeleteAllRemovesKeptCopiesOfTheStorage(t *testing.T) {
+	s, _ := accountResetServer(t)
+	disks, images := keptStorageForTest(t, s, "1")
+	outside := t.TempDir()
+	writeFileForTest(t, filepath.Join(outside, "project.txt"), "mine")
+	link := filepath.Join(s.profile, "state-backup-"+strings.Repeat("2", 32))
+	linkFolderForTest(t, outside, link)
+	if err := deleteAllForTest(t, s); err != nil {
+		t.Fatal(err)
+	}
+	wantPathsForTest(t, "after the deletion", false, append(disks, link))
+	wantPathsForTest(t, "after the deletion", true, append(images, filepath.Join(outside, "project.txt")))
+	if s.loadAccountWipe() != nil {
+		t.Errorf("still on record: %+v", s.loadAccountWipe())
+	}
+}
+
+// A deletion that did not finish takes the copies of the time once there is a
+// new account, and leaves those made since.
+func TestUnfinishedDeletionTakesOnlyTheCopiesOfTheTime(t *testing.T) {
+	s, _ := accountResetServer(t)
+	old, _ := keptStorageForTest(t, s, "1")
+	s.accountWipeGuest = func(context.Context) error { return nil }
+	if err := s.deleteAccount(context.Background(), accountWipeAll); err != nil {
+		t.Fatal(err)
+	}
+	kept := newOwnerForTest(t, s)
+	later, _ := keptStorageForTest(t, s, "2")
+	if job := restartedForTest(t, s, true); job.Error != "" {
+		t.Error(job.Error)
+	}
+	kept("after the start")
+	wantPathsForTest(t, "after the start", false, old)
+	wantPathsForTest(t, "after the start", true, later)
+	restartedForTest(t, s, false)
+}
+
+// A former storage folder that cannot be told to be this environment's is
+// named; the rest is deleted and no later start tries again.
+func TestDeleteAllNamesTheStorageItLeaves(t *testing.T) {
+	s, _ := accountResetServer(t)
+	custom := filepath.Join(t.TempDir(), "CageData")
+	disk := filepath.Join(custom, "state", "lima", "old", "diffdisk")
+	writeFileForTest(t, disk, "whose")
+	archive := filepath.Join(s.profile, "state-reset-20260101-000000")
+	writeFileForTest(t, filepath.Join(archive, "state", "lima", "old", "diffdisk"), "old environment")
+	if err := writePrivate(filepath.Join(archive, "environment-storage.json"), map[string]string{"directory": custom, "id": strings.Repeat("b", 32)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteAllForTest(t, s); err == nil || !strings.Contains(err.Error(), custom) {
+		t.Fatalf("the folder that stays is not named: %v", err)
+	}
+	wantPathsForTest(t, "after the deletion", true, []string{disk})
+	wantPathsForTest(t, "after the deletion", false, []string{filepath.Join(archive, "state")})
+	if s.loadAccountWipe() != nil {
+		t.Errorf("still on record: %+v", s.loadAccountWipe())
+	}
+	restartedForTest(t, s, false)
+}
