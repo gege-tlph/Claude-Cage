@@ -471,14 +471,23 @@ func (a *hostApprovals) endOnLock(ctx context.Context, end context.CancelCauseFu
 
 // lockState reports whether there is an account and it is locked, and a
 // context that ends the next time it is locked or signed in to. With no
-// account there is no password that whoever answers could be missing.
+// account there is no password that whoever answers could be missing. Nor is
+// there when the window went away and left the environment running, and opens
+// again without a password.
 func (a *localAccount) lockState() (until context.Context, locked bool) {
 	if a == nil {
 		return nil, false
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.epoch, a.record != nil && len(a.key) != 32
+	return a.epoch, a.record != nil && len(a.key) != 32 && !a.record.opensWithoutPassword()
+}
+
+// opensWithoutPassword reports whether this computer's window signs in by
+// itself the next time it opens.
+func (r *accountRecord) opensWithoutPassword() bool {
+	_, automatic := r.Devices["automatic"]
+	return !r.RequireAuthentication && (automatic || r.TrustedDevice != "" || r.TrustedUnlock != nil)
 }
 
 func (a *hostApprovals) alwaysAllowed(key string, permissions []string) bool {

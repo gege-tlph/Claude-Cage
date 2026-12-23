@@ -185,3 +185,43 @@ func TestQuestionsWithoutALock(t *testing.T) {
 		})
 	}
 }
+
+// Closing the window with the environment left running ends its sign-in. Where
+// the window opens again without a password, a request asks as with no window
+// open; where it needs one, it is refused as when locked.
+func TestQuestionsAfterTheWindowLeft(t *testing.T) {
+	for name, test := range map[string]struct {
+		prepare func(*accountRecord)
+		asks    bool
+	}{
+		"remembered sign-in": {func(r *accountRecord) { r.TrustedUnlock = &accountDevice{ID: "remembered"} }, true},
+		"no password":        {func(r *accountRecord) { r.TrustedDevice = "device" }, true},
+		"automatic unlock":   {func(r *accountRecord) { r.Devices = map[string]accountDevice{"automatic": {ID: "a"}} }, true},
+		"password":           {func(*accountRecord) {}, false},
+		"remembered, locked": {func(r *accountRecord) {
+			r.TrustedUnlock, r.RequireAuthentication = &accountDevice{ID: "remembered"}, true
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := testServer(t)
+			s.uiApprovals.grace = 50 * time.Millisecond
+			test.prepare(s.account.record)
+			approvals := s.hostToolsApprovals(t.Context())
+			dialogs := 0
+			approvals.ask = func(context.Context, string, string, bool) (desktop.Scope, bool) {
+				dialogs++
+				return desktop.Once, true
+			}
+			if res := windowRequest(s, "POST", "/api/account/suspend", "{}", ""); res.Code != 200 {
+				t.Fatalf("suspend: %d %s", res.Code, res.Body)
+			}
+			err := approvals.approve(t.Context(), hostbridge.CommandRequest{Command: "npm test", Dir: "/p"})
+			if test.asks && (err != nil || dialogs != 1) {
+				t.Errorf("not asked: %v, %d dialogs", err, dialogs)
+			}
+			if !test.asks && (!errors.Is(err, errAccountLocked) || dialogs != 0) {
+				t.Errorf("not refused: %v, %d dialogs", err, dialogs)
+			}
+		})
+	}
+}

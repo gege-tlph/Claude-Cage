@@ -375,3 +375,68 @@ func TestPluginCallEndsWhenTheToolsClose(t *testing.T) {
 		t.Errorf("a call allowed after the end: %v", err)
 	}
 }
+
+// napTools is a tool that takes the milliseconds it is given.
+type napTools struct{}
+
+func (napTools) Register(server *mcp.Server) {
+	server.AddTool(&mcp.Tool{Name: "nap", Description: "Waits.", InputSchema: map[string]any{"type": "object"}}, func(_ context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var in struct {
+			MS int `json:"ms"`
+		}
+		if err := json.Unmarshal(r.Params.Arguments, &in); err != nil {
+			return nil, err
+		}
+		time.Sleep(time.Duration(in.MS) * time.Millisecond)
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.Repeat("x", 300)}}}, nil
+	})
+}
+
+// One request with several calls answers them on one stream, some while others
+// still wait: every answer arrives whole.
+func TestAnswersOfOneRequestStayWhole(t *testing.T) {
+	defer func(before time.Duration) { callKeepAlive = before }(callKeepAlive)
+	callKeepAlive = time.Millisecond
+	token, _ := NewToken()
+	bridge, err := Start(token, napTools{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close()
+	const count = 40
+	calls := make([]string, count)
+	for i := range calls {
+		calls[i] = fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"nap","arguments":{"ms":%d}}}`, i+1, i*7%50)
+	}
+	for range 30 {
+		// The last protocol with several messages in one request.
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+bridge.Addr(), strings.NewReader("["+strings.Join(calls, ",")+"]"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Accept", "application/json, text/event-stream")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK {
+			t.Fatalf("status %d: %v", response.StatusCode, err)
+		}
+		answers := 0
+		for line := range strings.SplitSeq(string(body), "\n") {
+			if data, ok := strings.CutPrefix(line, "data: "); ok {
+				if !json.Valid([]byte(data)) {
+					t.Fatalf("a broken answer: %.200q", line)
+				}
+				answers++
+			}
+		}
+		if answers != count {
+			t.Fatalf("%d of %d answers", answers, count)
+		}
+	}
+}
