@@ -1233,7 +1233,7 @@ function App() {
     return result;
   };
   const newPage = () => openBrowserPage();
-  const openClaudeWeb = () => claudeWebPress.run(async () => { 
+  const openClaudeWeb = () => claudeWebPress.run(async () => {
     if (await openBrowserPage("https://claude.ai/", undefined, "打开 claude.ai 失败，原因是{0}")) await readStatus();
   });
   const showBrowserResult = result => {
