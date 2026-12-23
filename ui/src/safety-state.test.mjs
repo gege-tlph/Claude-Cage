@@ -13,6 +13,7 @@ import {
   isSafetyCheckMessage,
   outageReason,
   outageRecheck,
+  recheckResult,
   recheckLine,
   welcomeNotice,
   welcomeStatus,
@@ -261,6 +262,65 @@ test("a closure of another kind is no outage", () => {
   assert.deepEqual(networkState({ ...outage.checking, job: { kind: "safety", running: true }, network_interruption: undefined }, NOW), { mode: "checking", label: "正在检查" });
   assert.equal(networkState({ ...outage.closed, network_paused: true }, NOW).mode, "paused");
   assert.equal(networkState({ ...outage.closed, vm_running: false }, NOW).label, "环境已停止");
+});
+
+// Another network adapter: the backend closes the network and applies the node
+// in use again (proxy_interface.go applyProxyInterfaceObservation,
+// rebindProxyInterface; proxy.go applyProxy), then checks.
+const REBOUND = "物理网卡已变化，正在重新绑定代理并检查出口";
+const rebinding = { id: "net", kind: "proxy-network", running: true };
+const rebind = {
+  bound: { ...outage.closed, safety: { gate: { ...gate("closed"), reason: REBOUND } }, job: { ...rebinding, message: "正在识别物理网卡并重新绑定代理…", stage: "绑定网卡" },
+    network_interruption: { reason: REBOUND, closed_at: at(-10) } },
+};
+rebind.applied = { ...rebind.bound, job: { ...rebinding, message: "节点已应用，正在重新检查环境出口…", stage: "检查出口" }, safety: { gate: { ...gate("closed"), reason: "代理节点已变更，等待重新检查" } } };
+rebind.checking = { ...rebind.applied, safety: { gate: gate("checking") } };
+rebind.failed = { ...rebind.applied, job: { ...rebinding, running: false, message: "恢复代理连接失败", stage: "恢复代理连接失败",
+  error: "代理节点已保存，外网尚未恢复；请重新检查联网条件：恢复联网失败，原因是等待响应超时。解决建议：请重新检测；仍失败时导出诊断包。" },
+  network_interruption: { reason: REBOUND, closed_at: at(-10), last_checked_at: at(0), last_error: "恢复联网失败", next: at(15) } };
+
+test("the node in use applied again by itself is a recheck of the outage; one the user applies is not", () => {
+  const plain = { mode: "closed", label: "外网已关闭" }, tr = (source, ...values) => formatMessage(source, ...values);
+  for (const [step, status] of Object.entries(rebind)) {
+    const network = networkState(status, NOW);
+    assert.equal(network.outage, true, step);
+    assert.equal(network.label, "外网已关闭", step);
+    assert.equal(Boolean(network.rechecking), step !== "failed", step);
+    assert.equal(outageRecheck(status, status.job), true, step);
+    assert.equal(welcomeStatus(status, false, network, tr).message, step === "failed" ? "外网已关闭" : "正在检查网络", step);
+    assert.equal(welcomeNotice(status, status.job.running, network, tr).lead, "外网已关闭", step);
+    if (step === "failed") continue;
+    for (const kind of ["proxy", "proxy-update"]) {
+      const applied = { ...status, job: { ...status.job, kind } };
+      assert.equal(networkState(applied, NOW).outage, undefined, kind);
+      assert.equal(outageRecheck(applied, applied.job), false, kind);
+    }
+  }
+  // It joins the card, with the failure read from its text.
+  const card = welcomeNotice(rebind.failed, false, networkState(rebind.failed, NOW), tr, { failure: recheckResult(rebind.failed.job) });
+  assert.deepEqual([card.reason, card.next, card.tools], ["原因是等待响应超时", "请重新检测；仍失败时导出诊断包", ["recheck"]]);
+  assert.match(card.note, /^首次关闭原因：物理网卡已变化，正在重新绑定代理并检查出口 · 下次重检：\d\d:\d\d$/);
+  // A network that was closed before for another reason is not red for it.
+  const never = { ...rebind.bound, network_interruption: undefined };
+  assert.deepEqual(networkState(never, NOW), plain);
+  assert.equal(outageRecheck(never, never.job), false);
+  // One left from before a pause is over with it. One that runs while the
+  // network is paused, or for a stopped environment, speaks for itself.
+  const paused = { ...rebind.failed, network_paused: true, network_interruption: undefined };
+  assert.equal(outageRecheck(paused, paused.job), true);
+  assert.equal(outageRecheck({ ...paused, job: rebinding }, rebinding), false);
+  assert.equal(outageRecheck({ ...paused, network_paused: false, vm_running: false }, paused.job), false);
+});
+
+test("how a recheck failed is told in three parts, or in the backend's words", () => {
+  assert.equal(recheckResult({ ...recovering, running: false }), null);
+  assert.equal(recheckResult(undefined), null);
+  assert.equal(recheckResult({ error: "联网检查未通过", failure: FAILED }), FAILED);
+  assert.deepEqual(recheckResult({ error: "代理节点已保存，外网尚未恢复；请重新检查联网条件：无法确认出口国家或地区" }), { raw: "无法确认出口国家或地区" });
+  const tr = (source, ...values) => formatMessage(source, ...values), status = { ...outage.failed, network_interruption: { next: at(30) } };
+  const card = welcomeNotice(status, false, networkState(status, NOW), tr, { failure: { raw: "无法确认出口国家或地区" } });
+  assert.equal(card.raw, "无法确认出口国家或地区");
+  assert.match(card.note, /^下次重检：/);
 });
 
 test("why the network closed, and what comes next: a clock time, a recheck, or what it waits for", () => {

@@ -131,6 +131,16 @@ function localizeFailure(text, tr) {
   return out.replace(/(\d+(?:\.\d+)?) (小时|分钟|分|秒)/g, (_, n, unit) => tr(`{0} ${unit}`, n));
 }
 
+// localizeAdvice is the suggestion's translation. One read from joined text
+// (failure-text.mjs) has lost its full stop, with which the catalog knows the
+// backend's general advice (usererror.Wrap).
+function localizeAdvice(text, tr) {
+  const plain = localizeFailure(text, tr);
+  if (plain !== text) return plain;
+  const whole = localizeFailure(text + "。", tr);
+  return whole === text + "。" ? text : whole.replace(/[。.]$/, "");
+}
+
 // namedReason puts the node in place of 「所选节点」 once translated.
 function namedReason(failure, tr) {
   const reason = failure.reason ? localizeFailure(failure.reason, tr) : "";
@@ -191,7 +201,7 @@ export function FailureCard({ failure, onTool, hide = [], compact = false, label
     </p>
     {failure.note && <p className="failure-card-next">{afterLead(localizeFailure(failure.note, tr), lead)}</p>}
     {failure.next && <p className="failure-card-next">
-      <span>{tr(level === "info" ? "下一步" : "解决建议")}{tr("：")}</span>{localizeFailure(failure.next, tr)}
+      <span>{tr(level === "info" ? "下一步" : "解决建议")}{tr("：")}</span>{localizeAdvice(failure.next, tr)}
     </p>}
     {(tools.length > 0 || onClose) && <div className="failure-card-tools">
       {tools.length > 0 && <div className="failure-card-steps">

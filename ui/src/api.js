@@ -119,6 +119,9 @@ export async function api(path, body, method, headers = {}, { signal, read = fal
     return request(path, body, method, headers, signal);
   }
 }
+// A request about the environment's Claude sessions, as the parts that also
+// stand on the phone's page make it: { body }, and the options of api().
+export const cliRequest = (path, options = {}) => api("/cli" + path, options.body, undefined, {}, options);
 async function request(path, body, method, headers, signal) {
   const connection = getClientContext().connection_id;
   const options = {

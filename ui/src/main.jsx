@@ -126,7 +126,7 @@ import {
 } from "./workspace-state.mjs";
 import { SafetyPanel } from "./safety";
 import { FoldedText, SafetyChecklistButton, SafetyChecklistContext, SafetyMessage, withoutRepeatedLead } from "./safety-message";
-import { networkDot, networkHealthy, networkState, isGuestLocalURL, outageReason, outageRecheck, recheckLine, welcomeNotice, welcomeStatus } from "./safety-state.mjs";
+import { automaticRecheck, networkDot, networkHealthy, networkState, isGuestLocalURL, outageReason, outageRecheck, recheckLine, recheckResult, welcomeNotice, welcomeStatus } from "./safety-state.mjs";
 import { checkedNetwork, promptPage } from "./network-pause.mjs";
 import { useNetworkResume, usePausedTime } from "./network-resume.js";
 import { HomePaused, PausedPrompt } from "./paused-network";
@@ -888,7 +888,7 @@ function App() {
   // How the last recheck of an outage ended, kept while the next one runs.
   const recheckFailure = useRef(null);
   if (!network.outage) recheckFailure.current = null;
-  else if (!busy && outageRecheck(status, status.job)) recheckFailure.current = status.job.failure || null;
+  else if (!busy && outageRecheck(status, status.job)) recheckFailure.current = recheckResult(status.job);
   // The welcome line names the state; its sentence is a card under the
   // environment card, unless a failure's card is there.
   const homeNotice = status && !failureCard && !trouble ? welcomeNotice(status, environmentBusy || resuming, network, tr,
@@ -4232,7 +4232,7 @@ function StatusBar(p) {
   const chip = barNetwork(p.status, p.network, p.runtime);
   // The home page and its card say the rechecks of an outage. Elsewhere an
   // automatic one that failed changes nothing: the network item says it all.
-  const quiet = outageRecheck(p.status, p.endedJob) && (p.homeVisible || (p.endedJob.kind === "network-recovery" && !p.endedJob.running));
+  const quiet = outageRecheck(p.status, p.endedJob) && (p.homeVisible || (automaticRecheck(p.endedJob) && !p.endedJob.running));
   const clock = <EnvironmentClock timezone={p.settings.timezone} clock12Hour={p.settings.clock_12_hour} />;
   // One sample of each feeds the bar items, the bar's menu and the network popup.
   const latencySample = useLatencySampler({ enabled: live, revision: p.proxy?.revision, selected: p.proxy?.selected, key: liveKey });

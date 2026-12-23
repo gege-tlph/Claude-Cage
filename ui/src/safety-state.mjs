@@ -1,5 +1,6 @@
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { pageJob } from "./desktop-install-job.mjs";
+import { failureFromText } from "./failure-text.mjs";
 import { clockTime, promptTools } from "./network-pause.mjs";
 
 // Why the workbench closed networking until the checks run again, as the
@@ -89,8 +90,9 @@ export function welcomeNotice(status, busy, network, tr, { failure = null, clock
   if (isSafetyCheckMessage(first) && !tools.includes("checklist")) tools[failure ? "push" : "unshift"]("checklist");
   return {
     level: "error", lead: network.label, ...(failure && { reason: failure.reason, subject: failure.subject, next: failure.next }),
+    ...(failure?.raw && { raw: localizeBackendMessage(failure.raw, tr) }),
     // That the first reason is not known is worth saying only on its own.
-    note: [(first || !failure?.reason) && interruptionReason(status.network_interruption || {}, tr), recheckLine(status, network, { clock12Hour, tr })].filter(Boolean).join(" · "),
+    note: [(first || !(failure?.reason || failure?.raw)) && interruptionReason(status.network_interruption || {}, tr), recheckLine(status, network, { clock12Hour, tr })].filter(Boolean).join(" · "),
     tools,
   };
 }
@@ -107,7 +109,13 @@ function networkPause(status) {
 }
 
 // The jobs that check a closed network again: asked for, or by itself.
-const RECHECKS = new Set(["safety", "network-recovery"]);
+// proxy-network first applies the node in use again, for another network
+// adapter or a core that does not answer; only the backend starts it
+// (internal/workbench proxy_interface.go, proxy_core_restart.go,
+// bind_relay.go). A node the user applies is no recheck.
+const AUTOMATIC = new Set(["network-recovery", "proxy-network"]);
+const RECHECKS = new Set(["safety", ...AUTOMATIC]);
+export const automaticRecheck = (job) => AUTOMATIC.has(job?.kind);
 
 // An outage: the network closed by itself and is to open again. The backend
 // tells of one in network_interruption, which it has only for a network that
@@ -128,7 +136,21 @@ function networkOutage(status) {
 // the environment stopped.
 export function outageRecheck(status, job) {
   if (!job || !RECHECKS.has(job.kind)) return false;
-  return Boolean(networkState(status).outage) || (job.kind === "network-recovery" && (!status.vm_running || Boolean(status.network_paused)));
+  if (networkState(status).outage) return true;
+  if (job.kind === "network-recovery") return !status.vm_running || Boolean(status.network_paused);
+  // proxy-network also runs without an outage: of a stopped environment's
+  // core, or while the network is paused.
+  return job.kind === "proxy-network" && Boolean(status.network_paused) && !job.running;
+}
+
+// recheckResult is how a recheck failed, for the outage's own card
+// (welcomeNotice): in three parts, read from its text when the backend gives
+// no more, or the text as raw. null when it did not fail.
+export function recheckResult(job) {
+  if (!job?.error) return null;
+  // The node was applied before by the user: that it is saved is no news.
+  const text = job.error.replace(/^代理节点已保存，外网尚未恢复；请重新检查联网条件：/, "");
+  return job.failure || failureFromText(text) || { raw: text };
 }
 
 export function networkState(status, now = Date.now()) {

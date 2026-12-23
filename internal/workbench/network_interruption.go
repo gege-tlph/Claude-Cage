@@ -22,6 +22,11 @@ type networkInterruption struct {
 // after a controller restart cannot identify the first reason of an old closure.
 func (s *Server) observeInterruptionLocked(old *cage.GateStatus, state cage.GateStatus) string {
 	incident := s.safety.interruption
+	// Applying the node in use again, by itself, changes the revision and not
+	// the route: the outage it is to end goes on.
+	if incident != nil && incident.configuration != state.Configuration && s.reapplyingLocked() {
+		incident.configuration = state.Configuration
+	}
 	if s.networkPaused || s.closing || (incident != nil && (incident.runID != state.RunID || incident.configuration != state.Configuration)) {
 		s.safety.interruption = nil
 		return ""
@@ -40,6 +45,13 @@ func (s *Server) observeInterruptionLocked(old *cage.GateStatus, state cage.Gate
 	}
 	s.safety.interruption = incident
 	return "closed" + transitionTime(at) + " reason=" + incident.Reason
+}
+
+// reapplyingLocked: Cage applies the node in use again by itself. Nobody asks
+// for this job (proxy_interface.go, proxy_core_restart.go, bind_relay.go).
+func (s *Server) reapplyingLocked() bool {
+	job := s.jobs.snapshot()
+	return job.Running && job.Kind == "proxy-network"
 }
 
 func transitionTime(at time.Time) string {
@@ -78,5 +90,8 @@ func (s *Server) interruptionStatusLocked(now time.Time) *networkInterruption {
 	}
 	view.RecoveryStatus = recovery
 	view.Next = next
+	if view.Next == nil {
+		view.Next = s.rebindRetryLocked(now)
+	}
 	return &view
 }
