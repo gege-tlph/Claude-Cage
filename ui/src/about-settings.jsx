@@ -25,12 +25,12 @@ const appIconSet = [[appIcon64, 1], [appIcon80, 1.25], [appIcon96, 1.5], [appIco
 import { ProductName } from "./product-name.jsx";
 import { EnvironmentVersions } from "./environment-versions";
 import { DiagnosticsCard } from "./diagnostics.jsx";
+import { REPOSITORY } from "./repository.mjs";
 
-const repository = "https://github.com/gege-tlph/Claude-Cage";
 const links = [
-  ["releases", "发行说明", `${repository}/releases`],
-  ["license", "许可证", `${repository}/blob/main/LICENSE`],
-  ["third-party", "第三方许可", `${repository}/blob/main/THIRD_PARTY_LICENSES`],
+  ["releases", "发行说明", `${REPOSITORY}/releases`],
+  ["license", "许可证", `${REPOSITORY}/blob/main/LICENSE`],
+  ["third-party", "第三方许可", `${REPOSITORY}/blob/main/THIRD_PARTY_LICENSES`],
 ];
 const activePhases = new Set(["checking", "downloading", "downloaded", "verifying", "installing"]);
 

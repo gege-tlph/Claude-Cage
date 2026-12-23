@@ -48,12 +48,12 @@ var hostFailureRules = map[string][]failureRule{
 		{[]string{strings.ToLower(host.QEMUMissing) + "'qemu-"}, "找不到运行虚拟机所需的 QEMU", "请按操作日志中给出的命令，用系统的软件包管理器安装 QEMU 后重试。"},
 	},
 	"windows": {
-		{[]string{`qemu-img": executable file not found`, `qemu-img\": executable file not found`, `qemu-system-x86_64": executable file not found`, `qemu-system-x86_64\": executable file not found`, strings.ToLower(host.QEMUMissing) + "'qemu-"}, "找不到运行虚拟机所需的 QEMU 组件（如 qemu-img）", "请重新运行 Cage lite 安装程序以恢复随附的 QEMU；从 WSL 或脚本启动 Cage lite 时，确认环境变量 PATHEXT 包含 .EXE。"},
+		{[]string{`qemu-img": executable file not found`, `qemu-img\": executable file not found`, `qemu-system-x86_64": executable file not found`, `qemu-system-x86_64\": executable file not found`, strings.ToLower(host.QEMUMissing) + "'qemu-"}, "找不到运行虚拟机所需的 QEMU 组件（如 qemu-img）", "请从发布页下载安装包，安装到原位置；从 WSL 或脚本启动 Cage lite 时，确认环境变量 PATHEXT 包含 .EXE。"},
 	},
 }
 
 var failureRules = []failureRule{
-	{[]string{firmwareUnreadable}, "随包的 UEFI 固件文件损坏或无法读取", "请重新安装 Cage lite。"},
+	{[]string{firmwareUnreadable}, "随包的 UEFI 固件文件损坏或无法读取", "请从发布页下载安装包，安装到原位置。"},
 	{[]string{"base vm not found"}, "基础模板缺失，无法创建或重置环境", "请先完成环境安装；已有环境的磁盘应保留，不要删除或重置个人数据。"},
 	{[]string{"base vm setup did not complete"}, "基础模板尚未安装完成", "请继续环境安装后重试；已有环境的磁盘应保留，不要删除或重置个人数据。"},
 	{[]string{"curl: (7)", "connection refused"}, "目标服务没有接受连接", "请确认环境及所选代理已启动；文件传递时请重新打开接收文件的应用，再重试。"},
