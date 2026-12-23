@@ -10,8 +10,10 @@ import { createHash } from "node:crypto";
 // drop() closes every display connection. stats.events lists the key and
 // pointer messages with the number of the connection that sent them.
 // accountScreens: also serve the other accounts' Desktop panels
-// (/api/desktop-instances/<id>/vnc) as displays.
-export async function startDisplay(upstream, { frameInterval = 50, sharedClipboard = false, accountScreens = false } = {}) {
+// (/api/desktop-instances/<id>/vnc) and a plugin's desktop application
+// (/api/desktop-apps/<plugin>/<app>/vnc) as displays. name: the desktop's
+// name; "gpu-head-0" stands for a display the shell shows (gpu-head.mjs).
+export async function startDisplay(upstream, { frameInterval = 50, sharedClipboard = false, accountScreens = false, name: desktopName = "Cage test display" } = {}) {
   const stats = { connections: 0, closed: 0, frames: 0, clipboardConnections: 0, clipboardUpdates: [], keys: [], refused: 0, events: [] };
   let mode = "serve", flapMs = 300;
   const displaySockets = new Set();
@@ -37,7 +39,7 @@ export async function startDisplay(upstream, { frameInterval = 50, sharedClipboa
     const shared = sharedClipboard && new URL(req.url,upstream).pathname === "/api/clipboard";
     const terminal = sharedClipboard && /^\/api\/terminals\/[^/]+\/stream$/.test(new URL(req.url, upstream).pathname);
     const pathname = new URL(req.url, upstream).pathname;
-    const accountScreen = accountScreens && /^\/api\/desktop-instances\/[^/]+\/vnc$/.test(pathname);
+    const accountScreen = accountScreens && /^\/api\/(desktop-instances\/[^/]+|desktop-apps\/[^/]+\/[^/]+)\/vnc$/.test(pathname);
     if (!shared && !terminal && !accountScreen && !["/api/vnc", "/api/claude-desktop/vnc"].includes(pathname)) { socket.destroy(); return; }
     const served = shared || terminal ? "serve" : mode;
     if (served === "refuse") { stats.refused++; socket.destroy(); return; }
@@ -101,7 +103,7 @@ export async function startDisplay(upstream, { frameInterval = 50, sharedClipboa
       if (phase === 2 && rfb.length >= 1) {
         rfb = rfb.subarray(1);
         phase = 3;
-        const name = Buffer.from("Cage test display");
+        const name = Buffer.from(desktopName);
         const init = Buffer.alloc(24 + name.length);
         init.writeUInt16BE(width, 0); init.writeUInt16BE(height, 2);
         init.set([32, 24, 0, 1], 4);

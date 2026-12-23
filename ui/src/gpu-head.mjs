@@ -60,14 +60,17 @@ export function report({ head, shown, canvas, frame, holes, still = false, dpr }
 
 export const sameReport = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-// The layer over the screen that hit belongs to: its outermost positioned
-// (fixed or absolute) ancestor short of those holding the screen, whose box
-// is the layer's even where it overflows its parent; else hit itself.
-export function layerOf(hit, screen, position) {
+// The layer over the screen that hit, the element at x, y, belongs to: its
+// outermost positioned (fixed or absolute) ancestor short of those holding
+// the screen, whose box is the layer's even where it overflows its parent;
+// else hit itself. An ancestor whose own box is not at x, y only places the
+// layer (a wrapper without height, a panel its list reaches out of): its box
+// would open the picture beside the layer, or nowhere.
+export function layerOf(hit, screen, position, x, y) {
   let layer = hit;
   for (let e = hit; e && !e.contains(screen); e = e.parentElement) {
     const p = position(e);
-    if (p === "fixed" || p === "absolute") layer = e;
+    if ((p === "fixed" || p === "absolute") && inside([e.getBoundingClientRect()], x, y)) layer = e;
   }
   return layer;
 }
@@ -110,19 +113,29 @@ export function showsNothing(e, styleOf) {
   });
 }
 
-// Layers over the screen that let the pointer through, which no point's hit
-// finds: an icon's hint, the composition being typed, a tab being dragged
-// and where it would go.
-export const PASS_THROUGH = ".icon-hint, .remote-preedit, .split-ghost, .split-drop-zone, .split-drop";
+// Layers that stay over the screen for as long as it shows: a Desktop's title
+// bar, and the tab under it (its name or a handle). They are filled without
+// any see-through (claude-desktop.css) and open the picture only within their
+// outline (outlineOpening), so nothing of the canvas shows with them and they
+// need no picture of the head in it.
+export const STANDING = ".desktop-title-bar, .desktop-title-tag";
+
+// Layers looked for by name, as the points can miss them. Some let the
+// pointer through, so no hit finds them: an icon's hint, the composition
+// being typed, a tab being dragged and where it would go. The others are
+// lower than the points are apart: the standing ones.
+export const BY_NAME = `.icon-hint, .remote-preedit, .split-ghost, .split-drop-zone, .split-drop, ${STANDING}`;
 
 // Whether such a layer shows over view: laid out, not hidden, meeting it,
-// and not holding the screen. A layer fading out stays until it is hidden.
-export function showsThrough(e, view, screen, styleOf) {
+// and not holding the screen. A layer fading out stays until it is hidden. A
+// standing one counts beside the view too: a title bar slides in from above,
+// and is followed from the first frame it meets it.
+export function showsOver(e, view, screen, styleOf) {
   if (e.contains?.(screen)) return false;
   const style = styleOf(e);
   if (!style || style.display === "none" || style.visibility === "hidden") return false;
   const r = e.getBoundingClientRect();
-  return r.right > r.left && r.bottom > r.top && Boolean(intersect(r, view));
+  return r.right > r.left && r.bottom > r.top && Boolean(e.matches?.(STANDING) || intersect(r, view));
 }
 
 const inside = (rects, x, y) => rects.some((r) => x >= r.left && x < r.right && y >= r.top && y < r.bottom);
@@ -190,6 +203,32 @@ export function layerOpening(r, style) {
   return rects;
 }
 
+// The opening of a standing layer (STANDING): its border box without the
+// corners, row by row of the screen's pixels, scale of them to a CSS pixel. A
+// pixel its curve crosses by more than a tenth stays the head's: open, it
+// would show the canvas, and with it a picture taken long ago, for as long as
+// the layer stays. Its shadow is left out for the same reason. Rows as wide
+// as the one before join it. Computed lengths are px.
+export function outlineOpening(r, style, scale = 1) {
+  const [left, top, right, bottom] = [r.left, r.top, r.right, r.bottom].map((edge) => Math.round(edge * scale));
+  const width = right - left, height = bottom - top;
+  if (width <= 0 || height <= 0) return [];
+  const [tl, tr, br, bl] = ["TopLeft", "TopRight", "BottomRight", "BottomLeft"]
+    .map((corner) => scale * cornerRadius(style?.[`border${corner}Radius`], r.right - r.left, r.bottom - r.top));
+  // Radii that do not fit a side together shrink as one, as in CSS.
+  const fit = Math.min(1, width / (tl + tr), width / (bl + br), height / (tl + bl), height / (tr + br));
+  const inset = (radius, depth) => depth < radius ? Math.ceil(radius - Math.sqrt(radius * radius - (radius - depth) ** 2) - 0.1) : 0;
+  const rows = [];
+  for (let y = 0; y < height; y++) {
+    const start = left + Math.max(inset(tl * fit, y), inset(bl * fit, height - 1 - y));
+    const end = right - Math.max(inset(tr * fit, y), inset(br * fit, height - 1 - y));
+    const last = rows.at(-1);
+    if (last?.left === start && last.right === end) last.bottom++;
+    else if (end > start) rows.push({ left: start, top: top + y, right: end, bottom: top + y + 1 });
+  }
+  return rows.map((row) => ({ left: row.left / scale, top: row.top / scale, right: row.right / scale, bottom: row.bottom / scale }));
+}
+
 // The head's picture as the shell took it (takeGpuStill), drawn over the
 // whole framebuffer in noVNC's own buffer: it then scales and moves with the
 // canvas like any picture, and noVNC keeps it when the framebuffer changes
@@ -237,9 +276,9 @@ const AFTER = 150, HOLD = 1000;
 // the latest one is sent. isShown() is the screen's own state (on view,
 // picture shown). takeStill() resolves to the head's picture ({ bitmap }) or
 // null: taken when the pointer goes down on the page outside the screen (a
-// menu or a drag may follow), while layers cover the screen, and when
-// the canvas starts to move. Frames are measured only while something may
-// be moving, else every POLL ms.
+// menu or a drag may follow), while layers other than standing ones cover the
+// screen, and when the canvas starts to move. Frames are measured only while
+// something may be moving, else every POLL ms.
 export function trackGpuHead(client, container, { post, isShown, takeStill = null, paint = paintStill, doc = document, win = window }) {
   const head = gpuHead(client?._fbName);
   if (head < 0) return () => {};
@@ -272,11 +311,11 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
       // screen, and the layers under it keep their openings.
       if (blank(hit)) hit = doc.elementsFromPoint?.(x, y).find((e) => beyond(e) || !blank(e));
       if (beyond(hit)) continue;
-      const layer = layerOf(hit, screen, position);
+      const layer = layerOf(hit, screen, position, x, y);
       found.set(layer, edges(layer.getBoundingClientRect()));
     }
-    for (const e of doc.querySelectorAll?.(PASS_THROUGH) || []) {
-      if (!found.has(e) && showsThrough(e, view, screen, styleOf)) found.set(e, edges(e.getBoundingClientRect()));
+    for (const e of doc.querySelectorAll?.(BY_NAME) || []) {
+      if (!found.has(e) && showsOver(e, view, screen, styleOf)) found.set(e, edges(e.getBoundingClientRect()));
     }
     return [...found.keys()];
   };
@@ -321,6 +360,9 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     const rect = canvas?.getBoundingClientRect();
     const bounds = container.getBoundingClientRect();
     const holes = [];
+    // Whether the canvas shows with one of them: around it, under its shadow
+    // or through it.
+    let canvasShows = false;
     if (visible && rect) {
       const view = intersect(rect, bounds);
       if (view && stale && now - sampled >= RESAMPLE) {
@@ -329,7 +371,13 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
       }
       for (const layer of layers) {
         if (layer.isConnected === false) { stale = true; wake(); continue; }
-        holes.push(...layerOpening(layer.getBoundingClientRect(), styleOf(layer)));
+        const style = styleOf(layer), standing = layer.matches?.(STANDING), opacity = Number(style?.opacity ?? 1);
+        // A title bar that is up, or the tab under one that is down.
+        if (standing && opacity === 0) continue;
+        const opening = standing ? outlineOpening(layer.getBoundingClientRect(), style, win.devicePixelRatio || 1)
+          : layerOpening(layer.getBoundingClientRect(), style);
+        holes.push(...opening);
+        if (view && !(standing && opacity === 1)) canvasShows ||= opening.some((hole) => intersect(hole, view));
       }
     }
     if (rect && place && !samePlace(rect, place)) {
@@ -355,7 +403,9 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     // Guest navigation does not mutate the WebView. Keep the background
     // current even for a stationary overlay. The idle poll also measures it;
     // ask limits reads to one in flight and one per GAP. Keep resize holds.
-    if (next?.holes.length && !moving && !holding) ask(now, true);
+    // Each read copies the head's whole picture: standing layers alone, which
+    // show nothing of it, do not ask for any.
+    if (next && canvasShows && !moving && !holding) ask(now, true);
     if (!sameReport(next, last)) {
       last = next;
       send(next ?? { head, hide: true });
@@ -403,7 +453,7 @@ export function trackGpuHead(client, container, { post, isShown, takeStill = nul
     if (screen && records?.length && records.every((r) => screen.contains?.(r.target))) return;
     stale = true; wake();
   });
-  observer.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
+  observer.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open", "data-shown"] });
   const sizes = win.ResizeObserver ? new win.ResizeObserver(resized) : null;
   sizes?.observe(container);
   const listen = [[win, "resize", settling], [doc, "scroll", settling], [doc, "visibilitychange", settling],

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cornerSteps, drawsBox, gpuHead, intersect, layerOf, layerOpening, paintStill, PASS_THROUGH, report, samplePoints, sameReport, showsNothing, showsThrough, takeGpuStill, trackGpuHead } from "./gpu-head.mjs";
+import { BY_NAME, cornerSteps, drawsBox, gpuHead, intersect, layerOf, layerOpening, outlineOpening, paintStill, report, samplePoints, sameReport, showsNothing, showsOver, STANDING, takeGpuStill, trackGpuHead } from "./gpu-head.mjs";
 
 const rect = (left, top, right, bottom) => ({ left, top, right, bottom });
 
@@ -19,7 +19,7 @@ function fakeWindow(extra = {}) {
     cancelAnimationFrame: () => {},
     setInterval: (f) => { intervals.push(f); return intervals.length; },
     clearInterval: (id) => { intervals[id - 1] = null; },
-    MutationObserver: class { constructor(f) { win.mutated = f; } observe() {} disconnect() { win.mutated = null; } },
+    MutationObserver: class { constructor(f) { win.mutated = f; } observe(target, options) { win.observed = options; } disconnect() { win.mutated = null; } },
     ...events,
     ...extra,
   };
@@ -77,8 +77,8 @@ test("samples cover the rectangle's inside, edges included", () => {
 });
 
 // A minimal element tree: contains and parentElement as the DOM has them.
-function element(name, parent, position = "static") {
-  const e = { name, parentElement: parent, position, children: [] };
+function element(name, parent, position = "static", box = rect(0, 0, 100, 100)) {
+  const e = { name, parentElement: parent, position, children: [], getBoundingClientRect: () => box };
   e.contains = (other) => { for (let o = other; o; o = o.parentElement) if (o === e) return true; return false; };
   parent?.children.push(e);
   return e;
@@ -89,10 +89,27 @@ test("a layer is its outermost positioned ancestor outside the screen's path", (
   const menu = element("menu", toolbar, "absolute"), item = element("item", menu), label = element("label", item);
   const pane = element("pane", app), screen = element("screen", pane), portal = element("portal", body, "fixed"), inner = element("inner", portal, "absolute");
   const position = (e) => e.position;
-  assert.equal(layerOf(label, screen, position), menu);
-  assert.equal(layerOf(inner, screen, position), portal);
+  assert.equal(layerOf(label, screen, position, 10, 10), menu);
+  assert.equal(layerOf(inner, screen, position, 10, 10), portal);
   const plain = element("plain", toolbar);
-  assert.equal(layerOf(plain, screen, position), plain);
+  assert.equal(layerOf(plain, screen, position, 10, 10), plain);
+});
+
+test("an ancestor whose box is not where the layer shows only places it", () => {
+  const position = (e) => e.position;
+  const body = element("body"), pane = element("pane", body, "relative"), screen = element("screen", pane);
+  // A Desktop's title bar hangs in a wrapper without height.
+  const float = element("float", pane, "absolute", rect(272, 0, 1280, 0));
+  const bar = element("bar", float, "absolute", rect(653, 0, 899, 44)), pin = element("pin", bar);
+  assert.equal(layerOf(pin, screen, position, 700, 20), bar);
+  assert.equal(layerOf(bar, screen, position, 653, 0), bar);
+  const narrow = element("narrow", pane, "absolute", rect(500, 0, 500, 400)), list = element("list", narrow, "absolute", rect(500, 10, 700, 90));
+  assert.equal(layerOf(list, screen, position, 600, 50), list);
+  // A list reaching out of its panel: the panel where the panel is, the list
+  // where only the list is.
+  const panel = element("panel", body, "fixed", rect(100, 100, 400, 300)), options = element("options", panel, "absolute", rect(120, 280, 380, 420)), option = element("option", options);
+  assert.equal(layerOf(option, screen, position, 200, 290), panel);
+  assert.equal(layerOf(option, screen, position, 200, 350), options);
 });
 
 const styles = (own = {}, pseudo = {}) => (e, which) => which ? pseudo[which] : { opacity: "1", backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "none", boxShadow: "none", ...own };
@@ -333,7 +350,7 @@ test("layers the pointer goes through open the picture too", () => {
   let asked = "";
   t.doc.querySelectorAll = (selector) => { asked = selector; return [hint, hidden, zone]; };
   t.run(1000);
-  assert.equal(asked, PASS_THROUGH);
+  assert.equal(asked, BY_NAME);
   assert.deepEqual(t.posts.at(-1).holes, [{ x: 10, y: 100, w: 30, h: 30 }]);
   // It moves with no change to the page: the opening follows.
   box.current = rect(4, 120, 44, 150);
@@ -347,15 +364,19 @@ test("a layer the pointer goes through shows when laid out, visible and over the
   const screen = {};
   const at = (r, style, contains = () => false) => ({ getBoundingClientRect: () => r, contains, style });
   const styleOf = (e) => e.style;
-  assert.equal(showsThrough(at(rect(0, 100, 40, 130), { display: "block", visibility: "visible" }), view, screen, styleOf), true);
-  assert.equal(showsThrough(at(rect(0, 100, 40, 130), { display: "none" }), view, screen, styleOf), false);
-  assert.equal(showsThrough(at(rect(0, 100, 40, 130), { display: "block", visibility: "hidden" }), view, screen, styleOf), false);
-  assert.equal(showsThrough(at(rect(0, 0, 0, 0), { display: "block", visibility: "visible" }), view, screen, styleOf), false);
-  assert.equal(showsThrough(at(rect(0, 400, 40, 430), { display: "block", visibility: "visible" }), view, screen, styleOf), false);
+  assert.equal(showsOver(at(rect(0, 100, 40, 130), { display: "block", visibility: "visible" }), view, screen, styleOf), true);
+  assert.equal(showsOver(at(rect(0, 100, 40, 130), { display: "none" }), view, screen, styleOf), false);
+  assert.equal(showsOver(at(rect(0, 100, 40, 130), { display: "block", visibility: "hidden" }), view, screen, styleOf), false);
+  assert.equal(showsOver(at(rect(0, 0, 0, 0), { display: "block", visibility: "visible" }), view, screen, styleOf), false);
+  assert.equal(showsOver(at(rect(0, 400, 40, 430), { display: "block", visibility: "visible" }), view, screen, styleOf), false);
   // A drop zone fading out (opacity on its way to 0) still shows.
-  assert.equal(showsThrough(at(rect(10, 10, 410, 310), { display: "block", visibility: "visible", opacity: "0.2" }), view, screen, styleOf), true);
+  assert.equal(showsOver(at(rect(10, 10, 410, 310), { display: "block", visibility: "visible", opacity: "0.2" }), view, screen, styleOf), true);
+  // A standing one counts beside the view, a title bar still above it.
+  const bar = { ...at(rect(100, -56, 340, -12), { display: "block", visibility: "visible" }), matches: (selector) => selector === STANDING };
+  assert.equal(showsOver(bar, view, screen, styleOf), true);
+  assert.equal(showsOver({ ...bar, style: { display: "block", visibility: "hidden" } }, view, screen, styleOf), false);
   // One holding the screen is no layer over it.
-  assert.equal(showsThrough(at(rect(0, 0, 500, 400), { display: "block", visibility: "visible" }, (e) => e === screen), view, screen, styleOf), false);
+  assert.equal(showsOver(at(rect(0, 0, 500, 400), { display: "block", visibility: "visible" }, (e) => e === screen), view, screen, styleOf), false);
 });
 
 test("changes inside the screen look for no layers", () => {
@@ -701,4 +722,97 @@ test("a pill opens without a middle band; a layer that does not clip, or casts a
   assert.deepEqual(layerOpening(pill, { ...clipped, overflowX: "visible", overflowY: "visible" }), [pill]);
   assert.deepEqual(layerOpening(pill, { ...clipped, borderTopLeftRadius: "0px" }), [pill]);
   assert.deepEqual(layerOpening(pill, { ...clipped, boxShadow: "rgba(0, 0, 0, 0.2) 0px 4px 0px 0px" }), [rect(0, 0, 140, 40)]);
+});
+
+// A layer that stays over the screen (STANDING): opaque, rounded below, with
+// a shadow.
+const standing = (box, style = {}) => ({ tagName: "HEADER", childNodes: [{ nodeType: 1 }], parentElement: null, contains: () => false,
+  matches: (selector) => selector === STANDING,
+  style: { display: "flex", visibility: "visible", opacity: "1", position: "absolute", backgroundColor: "rgb(255, 255, 255)", backgroundImage: "none",
+    boxShadow: "rgba(0, 0, 0, 0.18) 0px 8px 24px 0px", overflowX: "visible", overflowY: "visible",
+    borderTopLeftRadius: "0px", borderTopRightRadius: "0px", borderBottomRightRadius: "12px", borderBottomLeftRadius: "12px", ...style },
+  getBoundingClientRect: () => box.current });
+
+test("a standing layer opens only within its outline, on the screen's own pixels", () => {
+  const style = standing({}).style, radius = 12;
+  for (const scale of [1, 1.25, 1.5, 2]) {
+    for (const r of [rect(653.5, 0, 898.6, 44), rect(100, 50, 340, 94)]) {
+      const opening = outlineOpening(r, style, scale), pixels = (v) => Math.round(v * scale);
+      const covered = (x, y) => opening.some((o) => x >= pixels(o.left) && x < pixels(o.right) && y >= pixels(o.top) && y < pixels(o.bottom));
+      const [left, top, right, bottom] = [r.left, r.top, r.right, r.bottom].map(pixels), round = radius * scale;
+      for (let y = top - 2; y < bottom + 40; y++) {
+        for (let x = left - 40; x < right + 40; x++) {
+          const within = x >= left && x < right && y >= top && y < bottom;
+          // The pixel's corner farthest from its rounded corner's centre.
+          const cx = x + 0.5 < (left + right) / 2 ? left + round : right - round, cy = bottom - round;
+          const far = Math.hypot(Math.max(0, Math.abs(x + 0.5 - cx) + 0.5), Math.max(0, y + 1 - cy));
+          const cornered = y >= cy && (x < left + round || x >= right - round);
+          if (!within || cornered && far > round + 0.15) assert.ok(!covered(x, y), `scale ${scale}: open outside the outline at ${x},${y}`);
+          else if (!cornered || far < round - 0.01) assert.ok(covered(x, y), `scale ${scale}: closed inside the outline at ${x},${y}`);
+        }
+      }
+    }
+  }
+  // Square on every side, one rectangle; no box, no opening.
+  assert.deepEqual(outlineOpening(rect(10, 10, 60, 30), {}, 1), [rect(10, 10, 60, 30)]);
+  assert.deepEqual(outlineOpening(rect(10, 0, 60, 0), style, 1), []);
+  // Radii larger than the box shrink together: a pill.
+  const pill = outlineOpening(rect(0, 0, 100, 20), { borderTopLeftRadius: "999px", borderTopRightRadius: "999px", borderBottomRightRadius: "999px", borderBottomLeftRadius: "999px" }, 1);
+  assert.equal(pill.at(0).top, 0);
+  assert.equal(pill.at(-1).bottom, 20);
+  assert.ok(pill.some((o) => o.left === 0 && o.right === 100), "the middle rows are as wide as the box");
+  assert.ok(pill[0].left > 4 && pill.at(-1).left > 4);
+});
+
+test("a title bar is followed from above the screen, and while down the shell copies no picture", async () => {
+  let taken = 0;
+  const t = setup({ takeStill: async () => ({ bitmap: { id: ++taken, close() {} } }) });
+  const box = { current: rect(100, -56, 340, -12) }, name = { current: rect(180, 0, 260, 30) };
+  const bar = standing(box, { opacity: "0" }), tag = standing(name, { borderBottomRightRadius: "8px", borderBottomLeftRadius: "8px" });
+  t.doc.querySelectorAll = () => [bar, tag];
+  const lowest = () => Math.max(0, ...t.posts.at(-1).holes.map((h) => h.y + h.h));
+  let now = 1000;
+  // At rest: the tab alone, for as long as it takes.
+  while (t.frames.length) { t.run(now += 16); await tick(); }
+  assert.equal(lowest(), 30);
+  for (let i = 0; i < 20; i++) { t.win.now = now += 250; t.intervals[0](); await tick(); }
+  assert.equal(taken, 0);
+  // It comes down: one attribute changes, and its place on every frame after.
+  bar.style.opacity = "0"; t.win.mutated([{ target: bar }]);
+  t.run(now += 16);
+  for (const [top, opacity] of [[-40, "0.3"], [-20, "0.7"], [0, "1"]]) {
+    box.current = rect(100, top, 340, top + 44); bar.style.opacity = opacity;
+    tag.style.opacity = String(1 - opacity);
+    t.run(now += 16); await tick();
+    assert.equal(lowest(), Math.max(top + 44 > 10 ? top + 44 : 0, opacity === "1" ? 0 : 30));
+  }
+  // See-through on the way, it shows the canvas: one picture for that.
+  assert.equal(taken, 1);
+  while (t.frames.length) { t.run(now += 16); await tick(); }
+  for (let i = 0; i < 20; i++) { t.win.now = now += 250; t.intervals[0](); await tick(); }
+  assert.equal(taken, 1, "a bar that stays down keeps the shell copying the picture");
+  // Only the bar is open: no shadow below it, no tab under it.
+  assert.equal(lowest(), 44);
+  assert.equal(Math.min(...t.posts.at(-1).holes.map((h) => h.x)), 100);
+  // A menu over the same picture has its background kept current, as ever.
+  t.state.layer = menu({ current: rect(100, 60, 216, 146) });
+  t.win.mutated([{ target: {} }]);
+  while (t.frames.length) { t.run(now += 16); await tick(); }
+  const during = taken;
+  for (let i = 0; i < 4; i++) { t.win.now = now += 250; t.intervals[0](); await tick(); }
+  assert.equal(taken, during + 4);
+  t.state.layer = null;
+  t.win.mutated([{ target: {} }]);
+  t.run(now += 48); await tick();
+  const after = taken;
+  while (t.frames.length) { t.run(now += 16); await tick(); }
+  for (let i = 0; i < 8; i++) { t.win.now = now += 250; t.intervals[0](); await tick(); }
+  assert.equal(taken, after);
+  t.stop();
+});
+
+test("the attribute a title bar comes down by wakes the tracker: without motion no transition does", () => {
+  const t = setup();
+  assert.ok(t.win.observed.attributeFilter.includes("data-shown"));
+  t.stop();
 });
