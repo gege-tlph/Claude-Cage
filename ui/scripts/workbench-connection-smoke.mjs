@@ -152,6 +152,35 @@ run("a short break changes nothing on the other pages", {}, async ({ page, watch
   }
 });
 
+run("a short break is not said in the account menu of a session's title bar", {}, async ({ page, state, until, answer }) => {
+  const account = { json: { session: { id: "chat", workspace, title: "账号测试", account_id: "a", account_label: "账号 A", desktop_terminal_id: "claude", revision: 1 },
+    supported: true, source_id: "source", switch_policy: "ask", candidates: [{ id: "b", label: "账号 B" }] } };
+  let down = false, refused = 0, read = 0;
+  answer((path) => {
+    const own = path === "/cli/sessions/chat/account";
+    if (own) down ? refused++ : read++;
+    return down ? GONE : own ? account : false;
+  });
+  state.terminals.push({ id: "claude", kind: "claude", title: "账号测试", workspace, cli_session_id: "chat", claude_account_id: "a", claude_account_label: "账号 A", claude_account_source: "managed" });
+  await page.locator(".workspace-sidebar").getByText("账号测试", { exact: true }).first().click();
+  await page.locator(".terminal-chrome .session-account-trigger").click();
+  const panel = page.getByRole("dialog", { name: "会话账号" });
+  await panel.getByRole("combobox", { name: "换成", exact: true }).waitFor();
+  await page.evaluate(() => {
+    window.__alerts = [];
+    new MutationObserver(() => { for (const alert of document.querySelectorAll("[role=dialog] [role=alert]")) window.__alerts.push(alert.innerText); })
+      .observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  down = true;
+  await until(() => refused, "a read in the break");
+  await page.waitForTimeout(1200);
+  down = false;
+  const before = read;
+  await until(() => read > before + 1, "the reads after the break");
+  assert.deepEqual(await page.evaluate(() => window.__alerts), []);
+  assert.equal(await panel.isVisible(), true);
+});
+
 run("a lasting break is named everywhere at once, and gone everywhere at once", {}, async ({ page, tray, veil, watch, looks, until, shot, breaks, mend }) => {
   await watch();
   const said = tray.length, first = await breaks(GONE);
@@ -294,6 +323,55 @@ run("a window out of sight counts nothing, and reads at once when it is back", {
   assert.ok(Date.now() - back > 4900);
   await until(() => tray.length > said, "the tray's report");
 });
+// The lock reads the account, the only thing it asks for: the same rule.
+for (const [lang, scheme, width, words] of [["zh-CN", "light", 1280, ["已锁定", "连接中断", "重新连接"]], ["en", "dark", 820, ["Locked", "Connection lost", "Reconnect"]]])
+  run(`the lock screen says a break only once it has lasted (${lang})`, { lang, scheme, width }, async ({ page, state, tray, until, shot, answer }) => {
+    state.account = { ...state.account, unlocked: false };
+    await page.evaluate(() => window.dispatchEvent(new Event("cage-account-locked")));
+    await page.locator(".account-lock input").first().waitFor();
+    await until(() => tray.at(-1)?.endsWith(words[0]), "the tray's report of the lock");
+    await page.evaluate(() => {
+      window.__said = [];
+      const look = () => {
+        const text = document.querySelector(".account-error")?.innerText || "";
+        if (window.__said.at(-1)?.[1] !== text) window.__said.push([Date.now(), text]);
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    const said = () => page.evaluate(() => window.__said), before = tray.length;
+    // Down from the next account read on, for ms, or until it is mended.
+    let first = 0, reads = 0;
+    const breaks = async (ms) => {
+      first = reads = 0;
+      answer((path) => {
+        if (path === "/account") { first ||= Date.now(); if (Date.now() - first >= ms) reads++; }
+        return first && Date.now() - first < ms ? GONE : false;
+      });
+      await until(() => first, "an account read");
+    };
+    for (const ms of lang === "en" ? [1000] : [1000, 3500]) {
+      await breaks(ms);
+      await until(() => reads > 1, "reads after the break");
+      assert.deepEqual((await said()).map(([, text]) => text), [""], `after a break of ${ms} ms`);
+      assert.deepEqual(tray.slice(before), [], "the tray changed");
+    }
+    await breaks(Infinity);
+    const reconnect = page.locator(".account-lock").getByRole("button", { name: words[2] });
+    await reconnect.waitFor({ timeout: 8000 });
+    const [at, text] = (await said()).at(-1);
+    assert.ok(at - first >= 5000 && at - first < 6300, `said after ${at - first} ms`);
+    assert.ok(text);
+    await until(() => tray.length > before, "the tray's report");
+    assert.deepEqual(tray.slice(before), ["error " + words[1]]);
+    await shot("lock-lost");
+    answer(() => false);
+    await reconnect.waitFor({ state: "detached" });
+    await until(() => tray.length === before + 2, "the tray's report");
+    assert.ok(tray.at(-1).endsWith(words[0]), tray.at(-1));
+    await shot("lock-back");
+  });
+
 // Two at a time, or CAGE_SMOKE_PARALLEL.
 let next = 0;
 await Promise.all(Array.from({ length: Number(process.env.CAGE_SMOKE_PARALLEL) || 2 }, async () => {

@@ -2,7 +2,9 @@
 // look on every page from the closure to the reopening. The states follow each
 // other as the backend goes through them (internal/workbench
 // network_interruption.go, network_recovery.go recoverNetwork and
-// finishNetworkRecovery, safety.go runSafetyCheck, jobs.go finishLocked).
+// finishNetworkRecovery, safety.go runSafetyCheck, jobs.go finishLocked; for
+// another network adapter proxy_interface.go applyProxyInterfaceObservation
+// and rebindProxyInterface, proxy.go applyProxy).
 // CAGE_SHOTS=<folder> saves screenshots there; ONLY=<text> runs the cases
 // whose name holds it; CAGE_SMOKE_PARALLEL: how many at a time (2).
 import assert from "node:assert/strict";
@@ -14,6 +16,7 @@ if (shots) await fs.mkdir(shots, { recursive: true });
 const workspace = "/Users/shihao/.claude-cage-workspace";
 // What the gate closes for when its lease ran out (internal/cage gate.go).
 const REASON = "检查或监测授权已到期";
+const REBOUND = "物理网卡已变化，正在重新绑定代理并检查出口";
 const LONG = "宿主出口采样失败：3 个出口检测服务均失败（无法解析服务器域名）";
 const iso = (seconds) => new Date(Date.now() + seconds * 1000).toISOString();
 const time = (value, options) => new Date(value).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", ...options });
@@ -49,6 +52,26 @@ const backend = {
     const { reason, closed_at } = status.network_interruption;
     // A check by hand that failed leaves no other on its way.
     status.network_interruption = { reason, closed_at, last_checked_at: iso(0), last_error: "本次采样超时", ...(manual ? {} : waits(status, seconds)) };
+  },
+  // Another network adapter: the gate is closed and the job queued at once.
+  // It applies the node in use again, which closes the gate twice more, and
+  // checks. The record of the closure goes on through it.
+  rebinds(status) {
+    gate(status, "closed", REBOUND);
+    const { reason = REBOUND, closed_at = iso(0), last_error, last_checked_at } = status.network_interruption || {};
+    status.network_interruption = { reason, closed_at, ...(last_error && { last_error, last_checked_at }) };
+    status.job = { id: "net-" + ++jobs, kind: "proxy-network", running: true, message: "正在准备…", stage: "恢复代理连接" };
+  },
+  binds(status) { status.job = { ...status.job, message: "正在识别物理网卡并重新绑定代理…", stage: "绑定网卡" }; },
+  applies(status) {
+    gate(status, "closed", "代理节点已变更，等待重新检查");
+    status.job = { ...status.job, message: "节点已应用，正在重新检查环境出口…", stage: "检查出口" };
+  },
+  rebindFails(status, seconds = 15) {
+    status.job = { ...status.job, running: false, message: "恢复代理连接失败", stage: "恢复代理连接失败",
+      error: "代理节点已保存，外网尚未恢复；请重新检查联网条件：恢复联网失败，原因是等待响应超时。解决建议：请重新检测；仍失败时导出诊断包。" };
+    gate(status, "closed", "等待响应超时");
+    status.network_interruption = { ...status.network_interruption, last_checked_at: iso(0), last_error: status.job.error, next: iso(seconds) };
   },
   pauses(status) {
     Object.assign(status, { network_paused: true, network_paused_at: iso(0) });
@@ -173,6 +196,66 @@ run("home: one look from the closure to the reopening", {}, async ({ page, state
   const back = (await looks()).at(-1);
   assert.deepEqual([back.chip, back.shield, back.dot, back.line, back.message], ["外网已放行 · 美国 · 洛杉矶", "environment-shield healthy", "open", "", ""]);
   assert.deepEqual(tray.at(-1), { environment: "running", status: "运行中", network: "外网已放行", outage: false, workbench: true });
+});
+
+run("another network adapter: one look through every attempt to bind the node again", {}, async ({ page, state, tray, card, watch, looks, go, read, shot }) => {
+  await watch();
+  await go("rebinds");
+  await card.waitFor();
+  const closed = tray.length;
+  assert.deepEqual(tray.at(-1), { environment: "running", status: "外网已关闭", network: "", outage: true, workbench: true });
+  await go("binds");
+  await shot("rebind");
+  await go("applies");
+  await go("checks");
+  await go("rebindFails", 15);
+  await shot("rebind-failed");
+  await go("rebinds");
+  await go("applies");
+  await go("rebindFails", 30);
+  const next = time(state.status.network_interruption.next);
+  const during = (await looks()).slice(1);
+  for (const [key, values] of Object.entries({
+    chip: ["外网已关闭"], shield: ["environment-shield outage"], dot: ["outage"], avatar: ["外网已关闭"],
+    state: ["外网已关闭"], stateDot: ["outage"], badge: ["environment-shield outage"], button: ["新建终端"], edge: [false], message: [""], unread: [false],
+    card: [during[0].card], level: ["error"], line: ["正在检查网络", "外网已关闭"],
+  })) assert.deepEqual(each(during, key), values, `${key} changed during the outage`);
+  assert.equal(tray.length, closed, "the tray changed during the outage: " + JSON.stringify(tray.slice(closed)));
+  assert.equal(during.at(-1).note, `首次关闭原因：${REBOUND} · 下次重检：${next}|解决建议：请重新检测；仍失败时导出诊断包`);
+  assert.match(await card.locator(".failure-card-lead").innerText(), /^外网已关闭，原因是等待响应超时$/);
+  // The user's own node, while the network is closed: the job of the user's.
+  Object.assign(state.status.job, { id: "own", kind: "proxy", running: true, message: "正在应用内置代理节点…", stage: "应用节点", error: "" });
+  await read();
+  const own = (await looks()).at(-1);
+  assert.deepEqual([own.shield, own.avatar, own.card], ["environment-shield", "应用中", 0]);
+  await go("opens");
+  assert.equal((await looks()).at(-1).chip, "外网已放行 · 美国 · 洛杉矶");
+  assert.equal(await card.count(), 0);
+});
+
+run("another network adapter, seen from a terminal", { lang: "en", scheme: "dark", width: 820 }, async ({ page, state, card, watch, looks, go, shot }) => {
+  // The card reads the failure from its text: all of it in English.
+  await go("rebinds");
+  await go("rebindFails", 1);
+  await card.waitFor();
+  await shot("rebind-failed");
+  assert.match(await card.innerText(), /Suggestion: /);
+  assert.doesNotMatch(await card.innerText(), /\p{Script=Han}/u);
+  await page.locator(".workspace-sidebar").getByText("终端 1", { exact: true }).first().click();
+  await page.locator(".xterm").first().waitFor();
+  await watch();
+  await go("rebinds");
+  await go("binds");
+  await shot("terminal-rebind");
+  assert.ok(await page.locator(".status-bar").evaluate((bar) => bar.scrollWidth <= bar.clientWidth), "the bar overflows");
+  await go("checks");
+  await go("rebindFails");
+  const seen = (await looks()).slice(1);
+  assert.deepEqual([each(seen, "chip"), each(seen, "shield"), each(seen, "unread")], [["Internet access closed"], ["environment-shield outage"], [false]]);
+  assert.equal(seen.at(-1).message, "", "the failed attempt stays in the bar");
+  // Over with the pause, as any recheck.
+  await go("pauses");
+  assert.equal((await looks()).at(-1).message, "", "the failed attempt came up: " + state.status.job.message);
 });
 
 run("home: 重新检测 on the card keeps the card, and answers on its button", { lang: "en", scheme: "dark", width: 820 }, async ({ page, state, card, watch, looks, go, shot }) => {

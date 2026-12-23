@@ -42,7 +42,7 @@ function setup(backend, { after = 0, watching = true } = {}) {
     }
     now = end;
   };
-  return { link, shown, sent, given, poll, pass, sleep: (ms) => { now += ms; }, timers: () => pending.length, now: () => now, times: () => sent.map(({ at }) => at) };
+  return { link, shown, sent, given, poll, pass, sleep: (ms) => { now += ms; }, wait: (run, delay) => timers.setTimeout(run, delay), timers: () => pending.length, now: () => now, times: () => sent.map(({ at }) => at) };
 }
 
 const gone = Object.assign(new Error("连接已中断"), { unreachable: true });
@@ -154,6 +154,45 @@ test("ten seconds without any answer are named, counted from the request", async
   assert.ok(sent.slice(0, -2).every(({ signal }) => signal.aborted), "requests were left open");
 });
 
+test("a backend that takes eleven seconds each time is named once, not at every read", async () => {
+  const { shown, given, poll, pass } = setup(() => ok, { after: 11000 });
+  void poll();
+  await pass(120000);
+  assert.deepEqual(shown.map(([at, message]) => [at, Boolean(message)]), [[10000, true], [11000, false]]);
+  assert.deepEqual(given.slice(0, 3).map(([at]) => at), [11000, 25000, 39000]);
+});
+
+test("a slow answer gives the next ones twice its time, sixty seconds at most, until one is quick", async () => {
+  // took: how long the answers take, one after the other; the last one stays.
+  const slow = async (took, silentFrom = Infinity) => {
+    let reads = 0;
+    const fixture = setup((at) => at >= silentFrom ? undefined : { after: took[Math.min(reads, took.length - 1)], reply: ok });
+    const said = async (ms) => { const before = fixture.shown.length; await fixture.pass(ms); return fixture.shown.slice(before).filter(([, message]) => message).map(([at]) => at); };
+    const counted = async () => { for (;;) { await fixture.link.read(); reads++; await new Promise((resolve) => fixture.wait(resolve, 3000)); } };
+    void counted();
+    return { ...fixture, said };
+  };
+  // Seven seconds are late, though in time: the next read has fourteen.
+  const late = await slow([7000, 13000, 13000]);
+  assert.deepEqual(await late.said(60000), []);
+  // Forty seconds: the next one has sixty, not eighty.
+  const long = await slow([40000, 70000]);
+  assert.deepEqual(await long.said(43000 + 69000), [10000, 43000 + 60000]);
+  // Quick once, and it is ten seconds again.
+  const mended = await slow([11000, 200, 11000]);
+  assert.deepEqual(await mended.said(11000 + 3000 + 200 + 3000 + 10500), [10000, 27200]);
+  // A backend that answers no more is named, after the time it was given.
+  const gone = await slow([11000], 14000);
+  assert.deepEqual(await gone.said(60000), [10000, 14000 + 22000]);
+});
+
+test("a request that did not get through is named after five seconds also behind a slow backend", async () => {
+  const { shown, poll, pass } = setup((at) => at < 14000 ? { after: 11000, reply: ok } : gone);
+  void poll();
+  await pass(14000 + LOST_AFTER);
+  assert.deepEqual(shown.map(([at, message]) => [at, Boolean(message)]), [[10000, true], [11000, false], [19000, true]]);
+});
+
 test("nothing is counted while the window is not seen, and the time starts over", async () => {
   const { link, shown, times, poll, pass } = setup((at) => at < 60000 ? gone : ok);
   void poll();
@@ -185,6 +224,13 @@ test("a window that comes back during a silent request asks again, with the time
   assert.equal(times().at(-1), 12000);
   await pass(30000);
   assert.deepEqual(shown.map(([at]) => at), [22000], "the time before the window came back was counted");
+  // A request held back until then does not make the backend a slow one.
+  const held = setup((at) => at === 0 ? { after: 12000, reply: ok } : undefined, { watching: false });
+  void held.poll();
+  await held.pass(11900);
+  held.link.watch(true);
+  await held.pass(30000);
+  assert.deepEqual(held.shown.map(([at]) => at), [15000 + SILENT_AFTER]);
 });
 
 test("a sleep of the computer is no break", async () => {
@@ -202,6 +248,14 @@ test("a sleep of the computer is no break", async () => {
     await pass(5000);
     assert.deepEqual(shown, []);
   }
+  // Nor does the answer that comes after it say that the backend is slow.
+  const answered = setup((at) => at === 0 ? { after: 200, reply: ok } : undefined);
+  void answered.poll();
+  await answered.pass(100);
+  answered.sleep(3600000);
+  const again = answered.now() + 3000;
+  await answered.pass(30000);
+  assert.deepEqual(answered.shown.map(([at]) => at), [again + SILENT_AFTER]);
   // A busy computer whose timers come a little late is not asleep.
   const late = setup(() => gone);
   void late.poll();

@@ -70,6 +70,8 @@ import { createSessionBootstrapper } from "./workbench-dialog-state.mjs";
 import { stepFailure } from "./error-message.mjs";
 import { lockLimitMs } from "./quit-lock.mjs";
 import { usePress } from "./use-press.js";
+import { useWindowVisibility } from "./window-visibility";
+import { workbenchConnection } from "./workbench-connection.mjs";
 
 const AccountContext = createContext(null);
 export const useAccount = () => useContext(AccountContext);
@@ -110,7 +112,14 @@ export function useProof() {
 
 export function AccountProvider({ children }) {
   const [account, setAccount] = useState(null);
+  // Why the session could not begin or be taken up again (重新连接), and why
+  // the account cannot be read any more: that by the workbench's own rule for
+  // a lost connection, so a break of a second is not said on the lock either.
   const [error, setError] = useState("");
+  const [lost, setLost] = useState("");
+  const link = useRef(null);
+  const windowVisible = useWindowVisibility();
+  useEffect(() => { link.current?.watch(windowVisible); }, [windowVisible]);
   const [deviceCheck, setDeviceCheck] = useState(null);
   const deviceKey = JSON.stringify([account?.device_binding, account?.devices?.automatic, account?.devices?.biometric]);
   const deviceSupport = deviceCheck?.key === deviceKey ? deviceCheck.value : null;
@@ -123,17 +132,12 @@ export function AccountProvider({ children }) {
   const reconnectRef = useRef(null);
   const refresh = async () => {
     const current = ++sequence.current;
-    try {
-      const value = await api("/account");
-      if (sequence.current === current) {
-        setAccount(value);
-        setError("");
-      }
-      return value;
-    } catch (e) {
-      if (sequence.current === current) setError(e.message);
-      throw e;
+    const value = await api("/account");
+    if (sequence.current === current) {
+      setAccount(value);
+      setError("");
     }
+    return value;
   };
   // 锁定 covers the workbench from the press on (AccountGate), and the lock
   // takes the cover's place once the backend has locked. An account read
@@ -205,11 +209,21 @@ export function AccountProvider({ children }) {
   useEffect(() => {
     let live = true,
       timer;
+    const connection = link.current = workbenchConnection({
+      send: (signal) => api("/account", undefined, undefined, {}, { signal }),
+      onChange: setLost,
+      watching: windowVisible,
+    });
     const poll = async () => {
+      const current = ++sequence.current;
       try {
-        await refresh();
+        const value = await connection.read();
+        if (sequence.current === current) {
+          setAccount(value);
+          setError("");
+        }
       } catch {
-        /* Keep the last state while disconnected. */
+        /* Keep the last state; the connection says why (lost). */
       }
       if (live) timer = setTimeout(poll, document.hidden ? 10000 : 2500);
     };
@@ -220,7 +234,7 @@ export function AccountProvider({ children }) {
       postSession: (token) => api("/session", { token }),
       clearHash: () => history.replaceState(null, "", location.pathname),
       onReady: () => window.dispatchEvent(new Event("cage-session-ready")),
-      startPolling: async () => { if (live) await poll(); },
+      startPolling: () => { if (live) void poll(); },
       refresh,
       onError: (message) => { if (live) setError(message); },
     });
@@ -243,7 +257,8 @@ export function AccountProvider({ children }) {
       live = false;
       sequence.current++;
       clearTimeout(timer);
-      reconnectRef.current = null;
+      connection.dispose();
+      link.current = reconnectRef.current = null;
       window.removeEventListener("cage-account-locked", locked);
     };
   }, []);
@@ -257,7 +272,7 @@ export function AccountProvider({ children }) {
     void reconnectRef.current?.();
   };
   return (
-    <AccountContext.Provider value={{ account, error, refresh, reconnect, act, lockPhase: lockPress.phase, deviceSupport, deviceAction, deviceNotice, setDeviceNotice, recovery: recovery?.binding === account?.device_binding ? recovery : null, dismissRecovery: () => setRecovery(null), recheckDevices: () => setDeviceCheck(null) }}>
+    <AccountContext.Provider value={{ account, error: lost || error, refresh, reconnect, act, lockPhase: lockPress.phase, deviceSupport, deviceAction, deviceNotice, setDeviceNotice, recovery: recovery?.binding === account?.device_binding ? recovery : null, dismissRecovery: () => setRecovery(null), recheckDevices: () => setDeviceCheck(null) }}>
       {children}
     </AccountContext.Provider>
   );

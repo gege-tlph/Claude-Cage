@@ -470,6 +470,16 @@ func proxyRebindDelay(failures int) time.Duration {
 	return min(delay, 5*time.Minute)
 }
 
+// rebindRetryLocked is when a rebind that failed is made again, nil when none
+// waits for its time: one without an uplink waits for that.
+func (s *Server) rebindRetryLocked(now time.Time) *time.Time {
+	if !s.proxyNetworkLost || s.proxyInterfaceLost || s.proxyNetworkFailures == 0 || !now.Before(s.proxyNetworkRetry) || s.jobs.snapshot().Running {
+		return nil
+	}
+	next := s.proxyNetworkRetry
+	return &next
+}
+
 func (s *Server) rebindProxyInterface() (returned error) {
 	s.invalidateProxyBindingCheck()
 	// applyProxy starts its own count at zero. A core that starts but then
@@ -502,6 +512,9 @@ func (s *Server) rebindProxyInterface() (returned error) {
 		s.proxyNetworkRetry = time.Now().Add(proxyRebindDelay(s.proxyNetworkFailures))
 		if !errors.Is(returned, context.Canceled) {
 			s.safety.monitorError = diagnostics.Redact(usererror.Display("恢复代理连接", returned, "连接恢复后会自动重试，也可手动重新检测。").Error())
+			if s.safety.interruption != nil {
+				s.recordInterruptionCheckLocked(s.safety.interruption, s.safety.monitorError, s.proxyNetworkRetry)
+			}
 		}
 	}()
 	s.setMessage("正在识别物理网卡并重新绑定代理…")
