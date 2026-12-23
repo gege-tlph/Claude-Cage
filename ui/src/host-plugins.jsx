@@ -20,6 +20,7 @@ import { appOpening } from "./app-page-failure.mjs";
 import { closedFailure, useClosedFailures } from "./closed-failures.js";
 import { DesktopRowStatus, rowState } from "./desktop-row-status";
 import { Fold } from "./fold";
+import { useListMotion } from "./list-motion.mjs";
 import { grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
 
 const permissions = {
@@ -406,7 +407,6 @@ function entryInfo(entry, view) {
 export function pluginPageTitle(model, page) {
   if (page.kind === "market") return translate("插件市场");
   if (page.kind === "drafts") return translate("待审核草稿");
-  if (page.kind === "grants") return translate("授权");
   if (page.kind !== "plugin") return translate("插件设置");
   const { installed, available } = pluginEntries(model);
   const entry = [...installed, ...available].find(item => item.name === page.name);
@@ -643,10 +643,11 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
   const draftCount = drafts?.items?.length || 0;
   const inMarket = page?.kind === "market" || page?.kind === "plugin" && !installed.some(entry => entry.name === page.name);
   const inDrafts = page?.kind === "drafts";
-  const inGrants = page?.kind === "grants";
+  const inSettings = page?.kind === "settings";
   // While a remote host is selected, its grants and this computer's record
   // of remote hosts using its plugins are counted together.
   const grantCount = view ? grantList(view).length + (model.clientGrants?.grants.length || 0) : 0;
+  const toolsOff = Boolean(view?.available && !view.enabled);
   useLayoutEffect(() => {
     if (!visible) return;
     setQuery("");
@@ -679,8 +680,6 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
         <span className="plugin-sidebar-tools">
           <button className="icon-button" disabled={!view?.enabled || Boolean(busy)} onClick={() => model.change({ reload: true }, "reload")}
             aria-label={tr("重新加载插件")} title={tr("重新加载插件")}><RefreshCw size={15} className={busy === "reload" ? "spin" : undefined} /></button>
-          <button className={`icon-button ${page?.kind === "settings" ? "active" : ""}`} aria-current={page?.kind === "settings" ? "page" : undefined}
-            onClick={() => onPage({ kind: "settings" })} aria-label={tr("插件设置")} title={tr("插件设置")}><Settings size={16} /></button>
         </span>
       </div>
       <label className="plugin-search">
@@ -695,10 +694,10 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
           {updates > 0 && <em aria-hidden="true">{updates}</em>}
           <ChevronRight size={15} className="trailing-icon" />
         </button>
-        <button type="button" className={`plugin-market-entry ${inGrants ? "selected" : ""}`} aria-current={inGrants ? "page" : undefined}
-          onClick={() => onPage({ kind: "grants" })}>
-          <span className="plugin-market-entry-icon"><ShieldCheck size={18} /></span>
-          <span><strong>{tr("授权")}</strong><small>{grantCount ? tr("{0} 项始终允许", grantCount) : ""}</small></span>
+        <button type="button" className={`plugin-market-entry ${inSettings ? "selected" : ""}`} aria-current={inSettings ? "page" : undefined}
+          onClick={() => onPage({ kind: "settings" })}>
+          <span className="plugin-market-entry-icon"><Settings size={18} /></span>
+          <span><strong>{tr("插件设置")}</strong><small className={toolsOff ? "warning" : undefined}>{toolsOff ? tr("主机工具未开启") : grantCount ? tr("{0} 项始终允许", grantCount) : ""}</small></span>
           <ChevronRight size={15} className="trailing-icon" />
         </button>
         <button type="button" className={`plugin-market-entry ${inDrafts ? "selected" : ""}`} aria-current={inDrafts ? "page" : undefined}
@@ -708,9 +707,6 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
           {draftCount > 0 && <em aria-hidden="true">{draftCount}</em>}
           <ChevronRight size={15} className="trailing-icon" />
         </button>
-        {view && !view.enabled && view.available && <button type="button" className="plugin-sidebar-notice" onClick={() => onPage({ kind: "settings" })}>
-          <ShieldCheck size={17} /><span><strong>{tr("主机工具未开启")}</strong></span>
-        </button>}
         {!view && <p className="plugin-sidebar-hint" role={error ? "alert" : "status"}>{error || tr("正在读取插件…")}</p>}
         {view && <SidebarSection title={tr("已安装")} count={installed.length} open={open} onToggle={() => setOpen(value => !value)}>
           {shown.map(entry => <PluginRow key={entry.name} entry={entry} view={view} busy={busy}
@@ -863,7 +859,7 @@ function grantName(view, grant) {
 }
 
 // GrantRow is one "always allow": its name, what it covers, and a button to
-// take it back. The authorization page and the plugin pages show the same.
+// take it back. The plugin settings and the plugin pages show the same.
 function GrantRow({ grant, name, where, busy, onRevoke }) {
   const tr = useTranslation();
   const scope = grantScope(grant, where);
@@ -880,7 +876,7 @@ function GrantRow({ grant, name, where, busy, onRevoke }) {
 }
 
 // Grants shows whether the plugin's tools are asked about on each call or
-// allowed for good, from the list the authorization page shows. The same
+// allowed for good, from the list the plugin settings show. The same
 // grant covers calls from Claude and from the plugin's own pages. Host mode
 // grants computer-wide commands and local file access; a project's grant from
 // before it and a remote host's use of a plugin stay listed to be taken back.
@@ -931,43 +927,41 @@ function Grants({ model, plugin, onConfirm }) {
   );
 }
 
-// GrantsPage lists every "always allow". While a remote host is selected, the
+function GrantRows({ grants, name, where, busy, onRevoke }) {
+  const list = useRef(null);
+  const keys = grants.map(grant => grant.key || `${grant.kind}:${grant.name}`);
+  useListMotion(list, keys);
+  return (
+    <ul ref={list} className="plugin-grant-list">
+      {grants.map((grant, index) => <GrantRow key={keys[index]} grant={grant} name={name(grant)} where={where} busy={busy} onRevoke={() => onRevoke(grant)} />)}
+    </ul>
+  );
+}
+
+// GrantsCard lists every "always allow". While a remote host is selected, the
 // list is the remote host's, and the remote hosts' use of this computer's
 // plugins comes from this computer.
-function GrantsPage({ model }) {
+function GrantsCard({ model }) {
   const tr = useTranslation();
   const { view, busy, change, revokeClientGrant } = model;
   const remote = isRemoteClient();
   const local = (remote && model.clientGrants) || { grants: [], error: "" };
   const grants = grantList(view);
-  const where = remote ? "远程主机" : "这台电脑";
-  const empty = !grants.length && !local.grants.length;
   return (
-    <div className="plugin-market plugin-grants-page">
-      <header className="plugin-market-head">
-        <div><h2>{tr("授权")}</h2></div>
-      </header>
-      {local.error && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div><strong>{tr(local.error)}</strong></div></div>}
-      {empty ? <div className="plugin-empty">
-        <ShieldCheck size={28} />
-        <strong>{tr("没有始终允许的授权")}</strong>
-      </div> : <>
-        {grants.length > 0 && <section className="plugin-grants" aria-label={remote ? tr("远程主机") : tr("这台电脑")}>
-          {remote && <div className="plugin-grants-head"><div><strong>{tr("远程主机")}</strong></div></div>}
-          <ul className="plugin-grant-list">
-            {grants.map(grant => <GrantRow key={grant.key || `${grant.kind}:${grant.name}`} grant={grant} name={grantName(view, grant)} where={where}
-              busy={Boolean(busy)} onRevoke={() => change(grantRevoke(grant), `revoke:${grant.key || grant.name}`)} />)}
-          </ul>
-        </section>}
-        {local.grants.length > 0 && <section className="plugin-grants" aria-label={tr("这台电脑")}>
-          <div className="plugin-grants-head"><div><strong>{tr("这台电脑")}</strong></div></div>
-          <ul className="plugin-grant-list">
-            {local.grants.map(grant => <GrantRow key={grant.key} grant={grant} name={grant.name} where="这台电脑"
-              busy={Boolean(busy)} onRevoke={() => revokeClientGrant(grant.key)} />)}
-          </ul>
-        </section>}
-      </>}
-    </div>
+    <section className="plugin-card plugin-grants-card" aria-label={tr("授权")}>
+      <h3>{tr("授权")}</h3>
+      {local.error && <p role="alert" className="error-message">{tr(local.error)}</p>}
+      {grants.length > 0 && <div>
+        {remote && <strong>{tr("远程主机")}</strong>}
+        <GrantRows grants={grants} name={grant => grantName(view, grant)} where={remote ? "远程主机" : "这台电脑"} busy={Boolean(busy)}
+          onRevoke={grant => change(grantRevoke(grant), `revoke:${grant.key || grant.name}`)} />
+      </div>}
+      {local.grants.length > 0 && <div>
+        <strong>{tr("这台电脑")}</strong>
+        <GrantRows grants={local.grants} name={grant => grant.name} where="这台电脑" busy={Boolean(busy)} onRevoke={grant => revokeClientGrant(grant.key)} />
+      </div>}
+      {!grants.length && !local.grants.length && <div className="plugin-empty compact"><ShieldCheck size={22} /><p>{tr("没有始终允许的授权")}</p></div>}
+    </section>
   );
 }
 
@@ -1311,6 +1305,7 @@ function SettingsPage({ model, status, onConfirm }) {
         <li><TriangleAlert size={18} /><div><strong>{tr("不受环境隔离保护")}</strong></div></li>
         <li><CircleAlert size={18} /><div><strong>{tr("试验功能")}</strong></div></li>
       </ul>
+      <GrantsCard model={model} />
       {remote && syncStatus && syncStatus.state !== "unsupported" && (
         <section className="plugin-card">
           <div className="plugin-card-head-row">
@@ -1628,7 +1623,6 @@ export function HostPluginsPanel({ model, page, status, onConfirm, onPage }) {
       {page.kind === "plugin" ? <Detail key={page.name} model={model} name={page.name} status={status} onConfirm={onConfirm} onPage={onPage} />
         : page.kind === "market" ? <Market model={model} onConfirm={onConfirm} onPage={onPage} />
         : page.kind === "drafts" ? <DraftsPage model={model} status={status} onConfirm={onConfirm} onPage={onPage} />
-        : page.kind === "grants" ? <GrantsPage model={model} />
         : <SettingsPage model={model} status={status} onConfirm={onConfirm} />}
     </div>
   );

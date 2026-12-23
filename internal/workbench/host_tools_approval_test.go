@@ -56,7 +56,7 @@ func TestHostApprovalOnceIsAskedEveryTime(t *testing.T) {
 }
 
 // Host mode's questions offer "always allow". The
-// answer is host mode's grant, the one the authorization page lists: its
+// answer is host mode's grant, the one the plugin settings page lists: its
 // commands and files are not asked about again until it is taken back, and
 // then at once.
 func TestHostModeDialogsOfferAlways(t *testing.T) {
@@ -126,7 +126,7 @@ func TestHostApprovalDenyIsNotRemembered(t *testing.T) {
 	}
 }
 
-// Written down, a grant is the one the authorization page takes back. One
+// Written down, a grant is the one the plugin settings page takes back. One
 // that cannot be written is not given: the call runs once, the next one is
 // asked about again, and the window is told why.
 func TestHostApprovalAlwaysThatCannotBeWrittenAllowsOnce(t *testing.T) {

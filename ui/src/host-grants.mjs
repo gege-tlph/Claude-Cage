@@ -1,4 +1,4 @@
-// Every "always allow" the user gave, as the authorization page and the
+// Every "always allow" the user gave, as the plugin settings and the
 // plugin pages list them. Kind is host-mode, plugin, remote-plugin (a remote
 // host using a plugin of this computer) or project (from before host mode).
 // State is empty for a grant in force: "stale" when the plugin came to
@@ -18,7 +18,7 @@ export function hostModeAlways(view) {
 }
 
 // grantList reads the grants from the plugin list. A host from before the
-// authorization page has none of its own: its plugins say which are allowed.
+// plugin settings listed them has none of its own: its plugins say which are allowed.
 export function grantList(view) {
   if (Array.isArray(view?.grants)) return view.grants;
   const list = [];

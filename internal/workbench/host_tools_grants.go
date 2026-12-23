@@ -147,7 +147,7 @@ func (g *hostGrants) projects() []string {
 	return projects
 }
 
-// hostGrantView is one "always allow" as the authorization page lists it.
+// hostGrantView is one "always allow" as the plugin settings page lists it.
 // Kind is host-mode, plugin, remote-plugin (a remote host using a plugin of
 // this computer) or project; Name is the plugin, or the project's folder.
 // State is empty for a grant in force. Otherwise the grant allows nothing
@@ -241,7 +241,7 @@ func installedPluginPermissions(dir string) map[string][]string {
 	return declared
 }
 
-// revokeHostGrant takes back one "always allow" from the authorization page.
+// revokeHostGrant takes back one "always allow" from the plugin settings page.
 // A plugin's tools are started again, as when it is taken back on the plugin
 // page; a remote host's use of a plugin here is asked about again at once.
 func (s *Server) revokeHostGrant(key string) error {
