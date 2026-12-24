@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -21,6 +22,7 @@ HOST_RE = re.compile(r"^[A-Za-z](?:[A-Za-z0-9-]{0,13}[A-Za-z0-9])?\Z")
 MACHINE_ID_RE = re.compile(r"^[0-9a-f]{32}\Z")
 MAC_RE = re.compile(r"^[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}\Z")
 EXT_SUFFIX_RE = re.compile(r"^[a-f0-9]{16}\Z")
+DISPLAY_RE = re.compile(r"^[0-9a-f]{24}\Z")
 ACCOUNT_DESKTOP_UNIT_RE = re.compile(r"^desktop-[0-9a-f]{24}\.service\Z")
 SCAN_LIMIT = 50000
 
@@ -312,8 +314,12 @@ class DeviceResetter:
         ext_root: Path = Path("/usr/local/lib"),
         live_system: bool = True,
         cpuinfo: Path = Path("/proc/cpuinfo"),
+        net_root: Path = Path("/sys/class/net"),
+        dmi_root: Path = Path("/sys/class/dmi/id"),
     ):
         self.cpuinfo = cpuinfo
+        self.net_root = net_root
+        self.dmi_root = dmi_root
         self.work_home = work_home
         self.browser_home = browser_home
         self.etc_dir = etc_dir
@@ -389,6 +395,34 @@ class DeviceResetter:
             "items": items,
             "batches": self.list_batches(),
         }
+
+    def check(self, request: dict):
+        """Read only. differs names the given identifiers this running system
+        does not have; one it cannot show is not compared. browser_used: the
+        display's browser was opened since its sign-ins were last cleared."""
+        differs = []
+        hostname = request.get("hostname")
+        if hostname and not read_text_safe(self.etc_dir / "hostname") == socket.gethostname() == hostname:
+            differs.append("hostname")
+        machine_id = request.get("machine_id")
+        if machine_id and read_text_safe(self.etc_dir / "machine-id") != machine_id:
+            differs.append("machine_id")
+        new_mac = request.get("new_mac")
+        if new_mac and new_mac not in [read_text_safe(path) for path in self.net_root.glob("*/address")]:
+            differs.append("new_mac")
+        for name in ("product_uuid", "product_serial", "board_serial", "chassis_serial"):
+            wanted = (request.get("smbios") or {}).get(name)
+            shown = read_text_safe(self.dmi_root / name)
+            if wanted and shown and shown.lower() != wanted.lower():
+                differs.append(name)
+        used = False
+        display = request.get("display")
+        if display:
+            if not isinstance(display, str) or not DISPLAY_RE.match(display):
+                raise Refused("invalid_display")
+            profile = self.work_home / ".local" / "share" / "desktop-profiles" / display / "home" / ".config" / "chromium" / "Default"
+            used = any(os.path.lexists(path) for path in (profile / "Cookies", profile / "Network" / "Cookies"))
+        return {"status": "ok", "differs": differs, "browser_used": used}
 
     def _list_account_desktop_services(self):
         try:
@@ -781,6 +815,8 @@ def dispatch(resetter: DeviceResetter, request: dict):
     action = request.get("action")
     if action == "inspect":
         return resetter.inspect()
+    if action == "check":
+        return resetter.check(request)
     if action == "reset":
         return resetter.reset(request)
     if action == "restore":

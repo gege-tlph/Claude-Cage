@@ -26,9 +26,10 @@ import { appSessionAllowed, lockBusy, pageJob } from "./desktop-install-job.mjs"
 // The jobs that stop, restart or replace the environment's browser, or leave
 // it not ready (internal/workbench, 12-12):
 //   start, rebuild, restart, restore, resources, guest-install, setup,
-//   device-reset, device-reset-restore: startEnvironment (runtime.go), or for
-//     a start while the environment runs recoverBrowserControl, which may
-//     restart the browser (server.go start, browser_control_recovery.go);
+//   device-reset, device-reset-restore, device-migration: startEnvironment
+//     (runtime.go), or for a start while the environment runs
+//     recoverBrowserControl, which may restart the browser (server.go start,
+//     browser_control_recovery.go);
 //   stop, account-delete, storage, storage-recovery: stopEnvironmentContext
 //     sets ready false and stops the guest (runtime.go, account_reset.go
 //     removeAccountData, storage.go);
@@ -49,7 +50,7 @@ import { appSessionAllowed, lockBusy, pageJob } from "./desktop-install-job.mjs"
 // browserAction); during these jobs a page opened or closed would be lost or
 // refused.
 export const BROWSER_JOBS = [
-  "start", "rebuild", "restart", "restore", "resources", "guest-install", "setup", "device-reset", "device-reset-restore",
+  "start", "rebuild", "restart", "restore", "resources", "guest-install", "setup", "device-reset", "device-reset-restore", "device-migration",
   "stop", "account-delete", "storage", "storage-recovery",
   "settings", "environment-update", "environment-tools", "safety",
   "proxy", "proxy-update", "proxy-network",
