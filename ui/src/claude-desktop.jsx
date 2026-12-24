@@ -168,11 +168,12 @@ export function ClaudeDesktop({
     return refresh();
   };
   // 关闭 on the card: the page shows the state there is, 未启动 with 打开 for
-  // an app that does not run.
+  // an app that does not run. A job that still runs has no failure yet: the
+  // one it may end with shows.
   const closeFailure = () => {
     setError("");
     setFailure(null);
-    closeFailures("default", { job: status.job?.id || "", run: desktop?.failed ? runID(desktop) : closed.run });
+    closeFailures("default", { job: status.job?.running ? closed.job : status.job?.id || "", run: desktop?.failed ? runID(desktop) : closed.run });
   };
   const fail = (error, action) => {
     setError(error.message);

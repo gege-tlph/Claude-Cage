@@ -155,11 +155,12 @@ export function PluginDesktopApp({
     }
   };
   // 关闭 on the card: the page shows the state there is, 未启动 with 打开 for
-  // an application that does not run.
+  // an application that does not run. A job that still runs has no failure
+  // yet: the one it may end with shows.
   const closeFailure = () => {
     setError("");
     setFailure(null);
-    closeFailures(key, { job: status.job?.id || "", op: state?.op || "", run: state?.failed ? runID(state) : closed.run });
+    closeFailures(key, { job: status.job?.running ? closed.job : status.job?.id || "", op: state?.op || "", run: state?.failed ? runID(state) : closed.run });
   };
   const fail = (error, action) => {
     setError(error.message);
