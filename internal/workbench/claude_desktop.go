@@ -191,10 +191,12 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 }
 
 // installClaudeDesktop downloads and installs Claude Desktop. It can be
-// stopped alone (claudeDesktopCancel): the canceled
-// context stops the guest's maintenance unit (runMaintenanceScript), and a
-// package transaction cut off there is finished by the next maintenance run
-// (apt-bootstrap.sh). Its job holds the operation lock shared
+// stopped alone (claudeDesktopCancel): the canceled context stops the guest's
+// maintenance unit (runMaintenanceScript), whose script takes an unfinished
+// first installation off again (claude-desktop-install.sh). apt-bootstrap.sh
+// of the next run finishes only packages that were unpacked and not yet
+// configured; one cut off in its unpack is removed or completed after it
+// (cage_remove_cut_installations). Its job holds the operation lock shared
 // (sharedJobKind), so short operations run beside it; they cannot reach its
 // execution, and it uses its own: its context, message, progress and log
 // (e), never s.operationContext, s.setMessage or s.jobs.execution(). Nothing

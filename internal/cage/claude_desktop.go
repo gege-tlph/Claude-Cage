@@ -78,8 +78,11 @@ sudo -H -u cage xdg-mime default workbench-web.desktop x-scheme-handler/http x-s
 `
 }
 
+// ClaudeDesktopInstallScript installs the package, then the parts its window
+// needs. A first installation is done with its last line: one that ends
+// before it takes the package off again (undo_action, claude-desktop-install.sh).
 func ClaudeDesktopInstallScript() string {
-	return ToolInstallPrelude() + claudeDesktopInstall + "\n" + ClaudeDesktopProvisionScript()
+	return ToolInstallPrelude() + claudeDesktopInstall + "\n" + ClaudeDesktopProvisionScript() + "undo_action=\n"
 }
 
 // DesktopFileSupportScript installs the session FileChooser portal helper and

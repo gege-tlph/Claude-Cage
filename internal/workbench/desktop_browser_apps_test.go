@@ -187,7 +187,7 @@ func newBrowserAppEnvironment(t *testing.T) *browserAppEnvironment {
 		"dpkg":      "#!/bin/sh\necho amd64\n",
 		"dpkg-query": `#!/bin/bash
 [[ -e $ROOT/installed-${!#} ]] || exit 1
-case "$*" in *Status*) printf 'install ok installed';; *) printf '1.0-1';; esac
+case "$*" in *Status-Abbrev*) printf 'ii ';; *Status*) printf 'install ok installed';; *) printf '1.0-1';; esac
 `,
 		"gpg":      "#!/bin/sh\ncase \"$*\" in *--list-keys*) echo \"fpr:::::::::$FINGERPRINT:\";; *--export*) echo keyring;; esac\n",
 		"xdg-mime": "#!/bin/sh\nmkdir -p \"$HOME/.config\"\nprintf '[Default Applications]\\nx-scheme-handler/http=%s\\n' \"$2\" > \"$HOME/.config/mimeapps.list\"\n",
@@ -225,7 +225,7 @@ esac
 		commands["ln"] = "#!/bin/bash\nprintf '%s' \"${@: -2:1}\" > \"${!#}\"\n"
 		commands["python3"] = "#!/bin/bash\nset -o pipefail\nMSYS2_ARG_CONV_EXCL='*' \"$TEST_PYTHON\" \"$@\" | tr -d '\\r'\n"
 		// Folder modes are Linux's.
-		commands["mkdir"] = "#!/bin/bash\nif [[ $1 == -m ]]; then shift 2; fi\nexec /usr/bin/mkdir \"$@\"\n"
+		commands["mkdir"] = "#!/bin/bash\nif [[ $1 == -m ]]; then shift 2; elif [[ $2 == -m ]]; then set -- \"$1\" \"${@:4}\"; fi\nexec /usr/bin/mkdir \"$@\"\n"
 	}
 	for name, body := range commands {
 		if err := os.WriteFile(filepath.Join(e.stubs, name), []byte(body), 0o755); err != nil {
@@ -254,15 +254,19 @@ func (e *browserAppEnvironment) exists(name string) bool {
 	return err == nil
 }
 
+// rooted leads the paths a script names into the folder.
+func (e *browserAppEnvironment) rooted(script string) string {
+	return strings.NewReplacer("/usr/local/", e.root+"/usr/local/", "/usr/share/keyrings", e.root+"/usr/share/keyrings", "/etc/apt/", e.root+"/etc/apt/",
+		"/usr/bin/", e.root+"/usr/bin/", "/opt/", e.root+"/opt/").Replace(script)
+}
+
 // run runs prelude, the plugin's values and the script, whose own paths lead
 // into the folder.
 func (e *browserAppEnvironment) run(target desktopAppTarget, variables, script string) (string, error) {
 	e.t.Helper()
-	rooted := strings.NewReplacer("/usr/local/", e.root+"/usr/local/", "/usr/share/keyrings", e.root+"/usr/share/keyrings", "/etc/apt/", e.root+"/etc/apt/",
-		"/usr/bin/", e.root+"/usr/bin/", "/opt/", e.root+"/opt/").Replace
 	file := filepath.Join(e.t.TempDir(), "script.sh")
 	body := "stubs=$1\nif command -v cygpath >/dev/null; then stubs=$(cygpath -u \"$stubs\"); fi\nexport PATH=$stubs:$PATH\n" +
-		cage.APTFunctions + "\ncage_curl_download() { echo key > \"$1\"; }\n" + variables + cage.AppProgramScript() + rooted(script)
+		e.rooted(cage.ToolInstallPrelude()) + "\ncage_curl_download() { echo key > \"$1\"; }\n" + variables + cage.AppProgramScript() + e.rooted(linuxAppNames+script)
 	if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
 		e.t.Fatal(err)
 	}

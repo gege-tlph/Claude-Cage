@@ -32,21 +32,48 @@ apt_get() {
   fi
   cage_apt_get "$@"
 }
+source_file=/etc/apt/sources.list.d/claude-desktop.list
+source_key=/usr/share/keyrings/claude-desktop-archive-keyring.asc
+temporary=$(mktemp -d)
+# A first installation that is stopped or fails leaves neither the package nor
+# the source and key it brought: undo_action (cage_undo_action) takes the
+# package off again. It is empty where the package was installed before, for an
+# update or a repair, and once the installation is done
+# (ClaudeDesktopInstallScript).
+undo_action=
+cleanup_install() {
+  # 停止安装 sends TERM to every process of the operation. Nothing is
+  # printed: a stop leaves nobody to read it, and the last line of a failure
+  # is its reason.
+  trap '' TERM
+  set +e
+  if [[ -n $undo_action ]]; then
+    if [[ -e $temporary/sources ]]; then cage_remove_new_source_files "$temporary/sources"; fi
+    cage_undo_installation claude-desktop "$undo_action" "$temporary/started"
+  fi
+  rm -rf -- "$temporary" ${_curl_compat_home:+"$_curl_compat_home"}
+} </dev/null >/dev/null 2>&1
+trap cleanup_install EXIT
+# Without a handler Bash runs the EXIT trap as it dies of the signal, and no
+# command in it. PIPE: the connection the output goes to ends before the stop.
+trap 'exit 143' TERM PIPE
+: > "$temporary/started"
+undo_action=$(cage_undo_action claude-desktop)
 printf 'CAGE_DESKTOP_STEP deps\n'
 printf '正在准备安装依赖…\n'
 apt_get update
+cage_remove_cut_installations claude-desktop
 # Satisfy the vendor's kde-cli-tools | ... | libglib2.0-bin dependency before
 # resolving Claude, so apt does not pull in a KDE/Qt desktop toolchain.
 apt_get install -y --no-install-recommends ca-certificates curl gnupg dbus-x11 xauth x11-utils x11-xserver-utils tigervnc-standalone-server tigervnc-tools openbox gnome-keyring gcr bubblewrap socat openssh-client libglib2.0-bin ibus ibus-gtk3 gir1.2-ibus-1.0 gir1.2-gtk-3.0 python3-gi python3-pil python3-xlib xsettingsd
-temporary=$(mktemp -d)
-trap 'rm -rf "$temporary"' EXIT
+cage_apt_source_files > "$temporary/sources"
 printf 'CAGE_DESKTOP_STEP source\n'
 printf '正在验证 Anthropic 安装源…\n'
 cage_curl_download "$temporary/key.asc" --proto '=https' --proto-redir '=https' -fSL --connect-timeout 15 https://downloads.claude.ai/claude-desktop/key.asc -o "$temporary/key.asc"
 fingerprint=$(gpg --batch --show-keys --with-colons "$temporary/key.asc" | awk -F: '$1 == "fpr" {print $10; exit}')
 test "$fingerprint" = 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE || { echo 'Anthropic signing key did not match; installation stopped.' >&2; exit 1; }
-sudo install -m 0644 "$temporary/key.asc" /usr/share/keyrings/claude-desktop-archive-keyring.asc
-printf '%s\n' 'deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main' | sudo tee /etc/apt/sources.list.d/claude-desktop.list >/dev/null
+sudo install -m 0644 "$temporary/key.asc" "$source_key"
+printf '%s\n' "deb [arch=amd64,arm64 signed-by=$source_key] https://downloads.claude.ai/claude-desktop/apt/stable stable main" | sudo tee "$source_file" >/dev/null
 if declare -F cage_refresh_apt_sources >/dev/null; then cage_refresh_apt_sources claude-desktop.list; fi
 apt_get update
 printf 'CAGE_DESKTOP_STEP app\n'
