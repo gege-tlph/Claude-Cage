@@ -347,9 +347,11 @@ export function SettingsPanel({
   // workbench, carrying the flow through.
   const settingsTool = async (name) => {
     if (name === "split-retry") {
-      const next = { ...draft, tls_client_hello_split: true };
-      setDraft(next);
       const where = probeFailure?.where;
+      // On a failed save: what it tried, not the settings it went back to.
+      const next = { ...(where ? draft : reverted?.draft ?? draft), tls_client_hello_split: true };
+      setDraft(next);
+      setReverted(null);
       if (!(await (where ? probes[where].run(next) : check("", next)))) throw new Error("probe");
       return;
     }
