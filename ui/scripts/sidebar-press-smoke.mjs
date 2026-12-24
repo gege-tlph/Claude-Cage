@@ -1,7 +1,8 @@
 // 展开侧栏 while the collapsed sidebar comes and goes around the pointer
 // (src/sidebar-peek.mjs, src/sidebar-corner.jsx): one click pins the sidebar,
 // however long the pointer rested before the press and whatever slid or faded
-// in between press and release.
+// in between press and release. With 插件 or SSH's list open in the floating
+// sidebar the button is at the same point, and the click closes neither.
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
@@ -118,6 +119,51 @@ try {
   // Nothing of the guest's screen beside it is taken.
   assert.equal(await page.evaluate(() => [[8, 20], [30, 20], [48, 37], [60, 20]].some(([x, y]) => document.elementFromPoint(x, y)?.closest(".sidebar-corner, .sidebar-peek"))), false, "the hidden corner takes the pointer");
 
+  // A sub-panel of the floating sidebar: it stays as it is, the button too.
+  const open = async (entry, panel) => {
+    await move(...spot); await until(() => floating.evaluate((node) => node.classList.contains("open")), "it did not open");
+    await page.locator(".sidebar-peek").getByRole("button", { name: entry, exact: true }).first().click();
+    await page.locator(`${panel}[data-open="true"]`).waitFor(); await wait(300);
+  };
+  const back = async (panel) => {
+    if (!await page.locator(`${panel}[data-open="true"]`).count()) return;
+    await wait(Math.max(0, 520 - (Date.now() - last.time)));
+    await button("返回", page.locator(panel)).click();
+    await page.locator(`${panel}[data-open="true"]`).waitFor({ state: "detached" });
+    await wait(260);
+  };
+  await out.arrive(); await move(...spot);
+  await until(() => floating.evaluate((node) => node.classList.contains("open")), "it did not open");
+  await button("首页", floating).click(); await away();
+  for (const [name, entry, panel, hasPage] of [["插件", "插件", ".plugin-sidebar", true], ["SSH 主机", "SSH 主机", ".ssh-sidebar", false]]) {
+    const show = async () => {
+      if (await pinned()) await collapse();
+      if (hasPage) {
+        await open(entry, panel);
+        await page.locator(`${panel} .plugin-market-entry`).first().click();
+        await page.locator(".management-page").waitFor();
+      } else await open(entry, panel);
+      await away();
+    };
+    const kept = async () => await page.locator(`${panel}[data-open="true"]`).count() !== 1 ? `${name} was closed`
+      : hasPage && await page.locator(".management-page").count() !== 1 ? `the page of ${name} was closed` : "";
+    await presses(`with ${name} open`, spot, { arrive: show, after: kept, again: () => back(panel) });
+    // The button is where it always is, and 返回 beside it goes back.
+    await show(); await move(...spot);
+    await until(() => floating.evaluate((node) => node.classList.contains("open")), "it did not open");
+    await wait(260); await shot(`press-${name}`);
+    const there = await page.evaluate(([x, y]) => {
+      const button = document.elementFromPoint(x, y)?.closest("button"), box = button?.getBoundingClientRect();
+      return button && [button.getAttribute("aria-label"), box.x, box.y, box.width, box.height];
+    }, spot);
+    if (`${there}` !== `${["展开侧栏", x, y, width, height]}`) missed.push(`${there} is at the button's place with ${name} open`);
+    await back(panel);
+    assert.equal(await floating.count(), 1, "返回 pinned the sidebar");
+    // A double click pins it and closes nothing either.
+    await away(); await show(); await move(...spot); await wait(400); await press(); await wait(60); await press(); await wait(250);
+    if (!await pinned() || await kept()) missed.push(`a double click with ${name} open`);
+    await back(panel);
+  }
   assert.deepEqual(missed, [], "clicks on 展开侧栏 that did not do their work");
   assert.deepEqual(errors, []);
   console.log("sidebar press smoke passed");

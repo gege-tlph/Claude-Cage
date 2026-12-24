@@ -417,8 +417,9 @@ export function WorkspaceSidebar({
   const healthy = networkHealthy(network, ready);
   // Terminals whose project was removed still count toward the host limit and must stay closable.
   const otherTerminals = projectSessionRows(unassignedTerminalTabs(tabs, projects, projectGroups), [], saved, undefined, sessionBaseline.current);
+  const submenu = Boolean(plugins?.open || ssh?.expanded);
   const mainSidebar = (
-    <aside className="workspace-sidebar" aria-label={tr("项目与终端")} inert={plugins?.open || ssh?.expanded}>
+    <aside className="workspace-sidebar" aria-label={tr("项目与终端")} inert={submenu}>
       {/* The same row floating over the page (sidebar-peek.mjs): its button
           then covers the page's own 展开侧栏, in the same place. */}
       <div className="sidebar-top">
@@ -853,6 +854,9 @@ export function WorkspaceSidebar({
         />,
         document.body,
       )}
+      {/* The floating sidebar's button stays where it is over 插件 and SSH's
+          list, whose 返回 is beside it there. */}
+      {toggle.state !== "docked" && <div className="sidebar-submenu-corner" data-open={submenu} inert={!submenu}><TopToggle toggle={toggle} /></div>}
       {plugins && <HostPluginsSidebar visible={plugins.open} model={plugins.model} page={plugins.page} onPage={plugins.onPage}
         onBack={plugins.onBack} onConfirm={plugins.onConfirm} />}
       {ssh && <div ref={ssh.setSlot} className="sidebar-submenu-slot" />}

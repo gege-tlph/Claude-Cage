@@ -20,6 +20,14 @@
 /* The empty corner around 展开侧栏 (TopToggle), up to 首页 beside it. */
 .sidebar-top-corner { position: absolute; inset: 0 auto auto 0; width: 46px; height: var(--workbench-header-height); }
 .sidebar-top-corner + .sidebar-toggle { position: relative; }
+/* The same over a sub-panel, which slides in under it; 返回 is where 首页 was. */
+.sidebar-submenu-corner {
+  position: absolute; z-index: 2; inset: 0 auto auto 0; box-sizing: border-box; display: flex;
+  width: 46px; height: calc(var(--workbench-header-height) - 1px); padding-left: 12px;
+  background: var(--sidebar, var(--chrome)); visibility: hidden; transition: visibility 0s 220ms;
+}
+.sidebar-submenu-corner[data-open="true"] { visibility: inherit; transition-delay: 0s; }
+.sidebar-peek .sidebar-submenu .sidebar-top { padding-left: 48px; }
 
 /* Something in the collapsed sidebar waits: on 展开侧栏, and on the row. */
 .sidebar-expand { position: relative; }
@@ -29,5 +37,5 @@
 .sidebar-tab .sidebar-mark, .project-disclosure > .sidebar-mark { margin-left: auto; }
 .session-activity + .sidebar-mark { margin-left: 0; }
 
-:root[data-reduced-motion="true"] .sidebar-peek.used { transition: none; }
-@media (prefers-reduced-motion: reduce) { .sidebar-peek.used { transition: none; } }
+:root[data-reduced-motion="true"] :is(.sidebar-peek.used, .sidebar-submenu-corner) { transition: none; }
+@media (prefers-reduced-motion: reduce) { .sidebar-peek.used, .sidebar-submenu-corner { transition: none; } }
