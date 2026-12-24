@@ -56,15 +56,17 @@ export function MouseHabits() {
   useEffect(() => {
     let held = false, first = null;
     const press = (event) => {
-      if (event.detail < 2) first = event.target;
+      if (event.detail < 2) first = null;
       held = Boolean(typingIn() && beside(event));
       if (held || overtaken(event)) event.preventDefault();
     };
     // The first click brought a sub-panel over the sidebar it was made on, or
-    // the button that undoes it under the pointer.
+    // the button that undoes it under the pointer. A press that ended without
+    // a click, or elsewhere, brought nothing.
     const overtaken = (event) => event.detail > 1 && (first?.closest?.(".workspace-sidebar[inert]")
       || first?.closest?.(toggles) && event.target.closest?.(toggles));
     const click = (event) => {
+      if (event.detail < 2) first = event.target;
       if (event.detail < 2 || !event.target.closest?.('button:is([aria-haspopup], [role="combobox"])') && !overtaken(event)) return;
       event.preventDefault();
       event.stopPropagation();
