@@ -5199,6 +5199,7 @@
   "无法验证项目目录的读写权限：{0}": "Can't verify read-write access to the project folder: {0}",
   "项目文件夹连接超时，原有环境与会话保持运行": "Connecting the project folder timed out; the environment and sessions keep running",
   "项目文件夹未能连接，原有环境与会话保持运行": "The project folder couldn't be connected; the environment and sessions keep running",
+  "项目文件夹已断开，原因是它已改名、移动或删除。解决建议：放回原来的位置后重新连接，或打开新的位置。": "The project folder was disconnected: it was renamed, moved or deleted. Suggestion: put it back where it was and reconnect, or open its new location.",
   "环境尚未就绪，请稍后重试": "The environment isn't ready. Try again later",
   "项目文件未能刷新，请稍后重试": "Project files couldn't be refreshed. Try again later",
   "请先通过打开项目添加该文件夹": "Add this folder by opening a project first",
