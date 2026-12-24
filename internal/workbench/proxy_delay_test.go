@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -122,6 +123,82 @@ func TestProxyDelayBatchBoundsConcurrencyAndKeepsSelection(t *testing.T) {
 	single, _ := json.Marshal(proxyInput{NodeID: order[1]})
 	if w := request(s, "POST", "/api/proxy/delay", s.origin, string(single), true); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"delay":40}` {
 		t.Fatalf("single-node reply changed: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// A test of several nodes replies in time for the connection it came over,
+// with the nodes it has measured: one that does not answer holds up neither
+// the others nor the reply, and is in no result when it is given up.
+func TestProxyDelayBatchRepliesWithinItsBounds(t *testing.T) {
+	s := testServer(t)
+	p, _ := managedproxy.Load(s.profile)
+	content := "proxies:\n"
+	for i := range 12 {
+		content += fmt.Sprintf("  - {name: n%d, type: http, server: 203.0.113.10, port: %d}\n", i, 1081+i)
+	}
+	if err := p.Import("batch", "", []byte(content), "batch", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	var order []string
+	for _, n := range p.Sources[1].Nodes {
+		names[n.ID] = n.Name
+		order = append(order, n.ID)
+	}
+	old := measureProxyDelay
+	t.Cleanup(func() { measureProxyDelay = old })
+	for _, tc := range []struct {
+		name, bounds string
+		takes        func(name string) time.Duration // 0: never answers
+		want         func(results []string) bool
+		atMost       time.Duration
+	}{
+		// Three nodes that never answer leave the fourth worker for the others.
+		{"settle_ms", `"settle_ms":300`, func(name string) time.Duration {
+			if name == "n0" || name == "n1" || name == "n2" {
+				return 0
+			}
+			return 10 * time.Millisecond
+		}, func(results []string) bool { return len(results) == 9 && results[0] == "n3" }, 2 * time.Second},
+		{"by_ms", `"by_ms":200`, func(string) time.Duration { return 0 }, func(results []string) bool { return len(results) == 0 }, 2 * time.Second},
+		// Started in time, a node is measured to its end; no other follows.
+		{"within_ms", `"within_ms":100`, func(string) time.Duration { return 400 * time.Millisecond }, func(results []string) bool { return len(results) == 4 }, 3 * time.Second},
+		{"none", `"within_ms":0`, func(string) time.Duration { return 10 * time.Millisecond }, func(results []string) bool { return len(results) == 12 }, 5 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			measureProxyDelay = func(ctx context.Context, _ string, id string) (int, string, error) {
+				var answered <-chan time.Time
+				if takes := tc.takes(names[id]); takes > 0 {
+					answered = time.After(takes)
+				}
+				select {
+				case <-answered:
+					return 80, proxyDelayPrimaryURL, nil
+				case <-ctx.Done():
+					return 0, "", ctx.Err()
+				}
+			}
+			list, _ := json.Marshal(order)
+			start := time.Now()
+			w := request(s, "POST", "/api/proxy/delay", s.origin, `{"node_ids":`+string(list)+`,`+tc.bounds+`}`, true)
+			var reply struct{ Results []proxyDelayResult }
+			if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
+				t.Fatal(err, w.Code, w.Body)
+			}
+			var got []string
+			for _, result := range reply.Results {
+				if result.Delay != 80 || result.Error != "" {
+					t.Fatalf("a node that was given up is told as one that fails: %+v", result)
+				}
+				got = append(got, names[result.NodeID])
+			}
+			if took := time.Since(start); !tc.want(got) || took > tc.atMost {
+				t.Fatalf("after %v: %v", took, got)
+			}
+		})
 	}
 }
 

@@ -455,6 +455,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     setTested(own ? ids[0] : "");
     setTestSaid(own ? tr("正在测速…") : "");
     setError("");
+    setFailure(null);
     const say = (label) => { if (own) setTestSaid(`${allNodes.find((n) => n.id === ids[0])?.name || ""} ${tr(label)}`); };
     try {
       if (ids.length > 1) setFastest("");
@@ -475,7 +476,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         delayReasons.current[ids[0]] = e.message;
         setDelays((old) => ({ ...old, [ids[0]]: "测速失败" }));
         say("测速失败");
-      } else setError(e.message);
+      } else { setError(e.message); setFailure(failureOf(e)); }
       return false;
     } finally {
       measuring.current = false;
@@ -492,6 +493,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     const exitNode = allNodes.find((n) => n.id === exitId);
     if (!exitNode) return;
     const candidates = allNodes.filter((n) => !n.blocked_reason && n.id !== exitId && n.sourceID !== exitNode.sourceID);
+    setFailure(null);
     if (!candidates.length) { setError(tr("前置订阅没有可用节点")); return; }
     measuring.current = true;
     setPending("delay");
@@ -511,7 +513,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         if (!pick.sameRegion) setNotice(pick.region ? tr("无同地区前置 · 就近：{0}", regionLabel(pick.region)) : tr("无同地区前置"));
       }
     } catch (e) {
-      if (alive.current) setError(e.message);
+      if (alive.current) { setError(e.message); setFailure(failureOf(e)); }
     } finally {
       measuring.current = false;
       if (alive.current) setPending("");

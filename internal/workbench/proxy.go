@@ -1516,12 +1516,27 @@ func delayTestError(w http.ResponseWriter, err error) {
 	http.Error(w, err.Error(), http.StatusConflict)
 }
 
+// proxyDelayInput can bound a test of several nodes, for a caller that asks
+// again for the nodes in no result: a request forwarded to the backend fails
+// after 30 seconds without a reply.
+type proxyDelayInput struct {
+	proxyInput
+	// WithinMS: after this long no further node is started; those under way
+	// are measured to their end, ten seconds at most.
+	WithinMS int `json:"within_ms"`
+	// SettleMS after the first node that works, and ByMS after the start, the
+	// reply goes out without the nodes under way.
+	SettleMS int `json:"settle_ms"`
+	ByMS     int `json:"by_ms"`
+}
+
 // proxyDelay measures one node (node_id, reply {"delay", "target"}) or several
 // (node_ids, reply {"results", "best"}). It never changes the selected node:
 // "best" is the fastest successful node, which the caller may apply with
-// proxy.select, so the usual exit and network checks still run.
+// proxy.select, so the usual exit and network checks still run. A node that a
+// bound of proxyDelayInput left unmeasured is in no result.
 func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
-	var in proxyInput
+	var in proxyDelayInput
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -1591,6 +1606,18 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 	}
 	results := make([]proxyDelayResult, len(in.NodeIDs))
 	failures := make([]error, len(in.NodeIDs))
+	ctx, giveUp := context.WithCancel(r.Context())
+	defer giveUp()
+	after := func(ms int, end func()) {
+		if ms > 0 {
+			timer := time.AfterFunc(time.Duration(ms)*time.Millisecond, end)
+			context.AfterFunc(ctx, func() { timer.Stop() })
+		}
+	}
+	after(in.ByMS, giveUp)
+	late := make(chan struct{})
+	after(in.WithinMS, func() { close(late) })
+	settle := sync.OnceFunc(func() { after(in.SettleMS, giveUp) })
 	jobs := make(chan int)
 	var wg sync.WaitGroup
 	for range min(proxyDelayWorkers, len(in.NodeIDs)) {
@@ -1603,19 +1630,35 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 					results[i] = proxyDelayResult{NodeID: id, Error: reason}
 					continue
 				}
-				delay, target, err := measureProxyDelay(r.Context(), s.profile, id)
+				delay, target, err := measureProxyDelay(ctx, s.profile, id)
+				if err != nil && ctx.Err() != nil {
+					continue // given up: this says nothing about the node
+				}
 				results[i] = proxyDelayResult{NodeID: id, Delay: delay, Target: delayTarget(target)}
 				if err != nil {
 					results[i], failures[i] = proxyDelayResult{NodeID: id, Error: err.Error(), Failure: delayFailureCode(err)}, err
+				} else if delay > 0 {
+					settle()
 				}
 			}
 		}()
 	}
+dispatch:
 	for i := range in.NodeIDs {
-		if r.Context().Err() != nil {
-			break
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case <-late:
+			break dispatch
+		default:
 		}
-		jobs <- i
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case <-late:
+			break dispatch
+		case jobs <- i:
+		}
 	}
 	close(jobs)
 	wg.Wait()
@@ -1623,6 +1666,7 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 		requestError(w, errors.New("测速已取消"))
 		return
 	}
+	results = slices.DeleteFunc(results, func(result proxyDelayResult) bool { return result.NodeID == "" })
 	best := ""
 	bestDelay := 0
 	for _, result := range results {
