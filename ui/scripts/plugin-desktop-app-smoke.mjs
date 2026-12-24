@@ -26,6 +26,8 @@ const app = { id: "0123456789abcdef01234567", installed: false, running: false, 
 const actions = [];
 // What 导出 asked for.
 const exports = [];
+let kept = false, holdNext = false, jobs = 0;
+const cancels = [];
 let failNext = true;
 let failStart = false;
 const saves = [];
@@ -59,7 +61,13 @@ const { page, browser, state, errors } = await createWorkbench({
       assert.ok(path.startsWith("/api/desktop-apps/codex-app/codex/"), path);
       const action = path.split("/").at(-1);
       // What the environment keeps of the application, for 卸载 and 清除数据.
-      if (path.endsWith("/data")) return route.fulfill({ json: { data_bytes: 2040109466, records_bytes: 218103808 } });
+      if (path.endsWith("/data")) return route.fulfill({ json: kept ? { data_bytes: 2040109466, records_bytes: 218103808 } : { data_bytes: 0, records_bytes: 0 } });
+      if (path.endsWith("/cancel")) {
+        cancels.push(route.request().postDataJSON().id);
+        const job = state.status.job;
+        setTimeout(() => { state.status.job = { ...job, running: false, canceled: true, message: "已取消" }; }, 700);
+        return route.fulfill({ json: job });
+      }
       if (path.endsWith("/export")) {
         exports.push(route.request().postDataJSON());
         return route.fulfill({ json: { id: "8d0f5a52-6b2c-4c1e-9a43-2f4f0d6b1c11", name: "Codex-数据-20261215.tar.gz", bytes: 2040109466 } });
@@ -86,8 +94,11 @@ const { page, browser, state, errors } = await createWorkbench({
         }
         return route.fulfill({ json: op });
       }
-      const job = { id: "app-" + actions.length, kind: "desktop-app-" + action, target: "codex-app/codex", running: false, message: "" };
-      if (action === "install" && failNext) {
+      const job = { id: "app-" + ++jobs, kind: "desktop-app-" + action, target: "codex-app/codex", running: false, message: "" };
+      if (action === "install" && holdNext) {
+        holdNext = false;
+        job.running = true;
+      } else if (action === "install" && failNext) {
         failNext = false;
         job.error = "安装 Codex 失败，原因是厂商签名密钥与插件声明的指纹不一致。解决建议：在插件市场更新这个插件后重试。";
         job.failure = { level: "error", lead: "安装 Codex 失败", reason: "原因是厂商签名密钥与插件声明的指纹不一致", next: "在插件市场更新这个插件后重试", tools: ["install-app", "log"] };
@@ -101,6 +112,41 @@ try {
   await page.getByRole("button", { name: "打开 Codex", exact: true }).click();
   await page.getByRole("button", { name: "下载并安装", exact: true }).waitFor();
   assert.deepEqual(actions, [], "opening the page sends nothing");
+  // Not installed, 管理 is beside 下载并安装 as it is beside 打开, whatever is
+  // left of the application: 数据管理 alone, off while nothing is.
+  const idle = page.locator(".plugin-desktop-app .desktop-not-started"), idleManage = idle.getByRole("button", { name: "管理", exact: true });
+  const idleMenu = page.getByRole("menu", { name: "Codex 管理", exact: true });
+  const beside = async () => {
+    const [install, more] = await Promise.all([idle.getByRole("button", { name: "下载并安装", exact: true }).boundingBox(), idleManage.boundingBox()]);
+    assert.ok(Math.abs(install.y - more.y) < 1 && Math.abs(install.height - more.height) < 1 && more.x > install.x + install.width, `下载并安装 and 管理 are not side by side: ${JSON.stringify([install, more])}`);
+  };
+  await beside();
+  await idleManage.click();
+  assert.deepEqual((await idleMenu.getByRole("menuitem").allInnerTexts()).map((text) => text.trim().split("\n")), [["数据管理", "暂无数据"]]);
+  assert.equal(await idleMenu.getByRole("menuitem").isDisabled(), true);
+  await page.keyboard.press("Escape");
+  kept = true;
+  await page.getByRole("button", { name: "首页", exact: true }).first().click();
+  await page.getByRole("button", { name: "打开 Codex", exact: true }).click();
+  await beside();
+  await idleManage.click();
+  await idleMenu.getByRole("menuitem", { name: "数据管理", exact: true }).click();
+  await page.getByRole("dialog", { name: "Codex 数据管理", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  // 停止安装 ends the install alone: back to 下载并安装, no failure, nothing
+  // opened.
+  holdNext = true;
+  await idle.getByRole("button", { name: "下载并安装", exact: true }).click();
+  await page.getByRole("dialog", { name: "安装 Codex？", exact: true }).getByRole("button", { name: "下载并安装", exact: true }).click();
+  const stop = page.locator(".plugin-desktop-app").getByRole("button", { name: "停止安装", exact: true });
+  await stop.click();
+  await page.locator(".plugin-desktop-app").getByRole("heading", { name: "正在停止安装", exact: true }).waitFor();
+  assert.equal(await stop.isDisabled(), true, "停止安装 waits while it stops");
+  await idle.getByRole("button", { name: "下载并安装", exact: true }).waitFor();
+  assert.deepEqual([cancels, actions], [["app-1"], ["install"]], "the cancel names the install, and nothing else was sent");
+  assert.equal(await page.locator(".failure-card").count(), 0, "a stopped install is no failure");
+  assert.equal(await stop.count(), 0);
+  actions.length = 0;
   // One sentence, then the install.
   const dialog = page.getByRole("dialog", { name: "安装 Codex？", exact: true });
   await page.getByRole("button", { name: "下载并安装", exact: true }).click();
@@ -217,11 +263,11 @@ try {
   await clearDialog.getByRole("button", { name: "取消", exact: true }).click();
   assert.equal(actions.includes("clear"), false, "取消 sends nothing");
   // No header over the page, as over Claude Desktop; with the sidebar
-  // collapsed, 展开侧栏 is on the status bar.
+  // collapsed, 展开侧栏 stays under the pointer in the page's corner.
   assert.equal(await page.locator(".management-header").count(), 0, "the application's page has no header");
   assert.equal(await page.getByRole("main", { name: "Codex", exact: true }).count(), 1);
   await page.getByRole("button", { name: "收起侧栏" }).first().click();
-  const reveal = page.locator(".status-bar").getByRole("button", { name: "展开侧栏", exact: true });
+  const reveal = page.locator(".sidebar-corner").getByRole("button", { name: "展开侧栏", exact: true });
   await reveal.waitFor();
   await reveal.click();
   await page.getByRole("button", { name: "收起侧栏" }).first().waitFor();

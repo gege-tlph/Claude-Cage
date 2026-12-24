@@ -239,7 +239,7 @@ func (s *Server) claudeDesktopCancel(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
-	job, ok := s.jobs.cancelRunningKind("claude-desktop-install", input.ID, requestInitiator(r))
+	job, ok := s.jobs.cancelRunningKind("claude-desktop-install", "", input.ID, requestInitiator(r))
 	if !ok {
 		http.Error(w, "没有正在进行的 Claude Desktop 安装", http.StatusConflict)
 		return

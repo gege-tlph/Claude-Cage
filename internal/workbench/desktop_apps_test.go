@@ -308,6 +308,74 @@ func TestDesktopAppJobCarriesTarget(t *testing.T) {
 	}
 }
 
+// 停止安装 on an application's page cancels that application's install and
+// nothing else: not another job, another application's install, nor an update
+// or a repair, whose closed windows would stay closed.
+func TestDesktopAppCancelStopsOnlyItsInstall(t *testing.T) {
+	s := testServer(t)
+	t.Cleanup(s.jobs.close)
+	installTestDesktopAppPlugin(t, s, "codex-app", "codex", "Codex")
+	installTestDesktopAppPlugin(t, s, "other-app", "other", "Other")
+	if err := writePrivate(filepath.Join(s.instanceDir(), "cage-running.json"), map[string]int{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	running, release := make(chan context.Context, 1), make(chan struct{})
+	s.desktopAppRunner = func(ctx context.Context, _ desktopAppTarget, _ string) error {
+		running <- ctx
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-release:
+			return nil
+		}
+	}
+	cancelOn := func(app, id string) int {
+		return request(s, "POST", "/api/desktop-apps/"+app+"/cancel", s.origin, `{"id":"`+id+`"}`, true).Code
+	}
+	begin := func(action string) (Job, context.Context) {
+		t.Helper()
+		w := request(s, "POST", "/api/desktop-apps/codex-app/codex/"+action, s.origin, "{}", true)
+		var job Job
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &job) != nil {
+			t.Fatalf("%s: %d %s", action, w.Code, w.Body)
+		}
+		select {
+		case ctx := <-running:
+			return job, ctx
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s did not run", action)
+			return job, nil
+		}
+	}
+	if code := cancelOn("codex-app/codex", ""); code != 409 {
+		t.Fatalf("cancel with nothing running: %d", code)
+	}
+	for _, action := range []string{"update", "repair"} {
+		job, ctx := begin(action)
+		if code := cancelOn("codex-app/codex", job.ID); code != 409 || ctx.Err() != nil {
+			t.Fatalf("cancel during %s: %d, %v", action, code, ctx.Err())
+		}
+		release <- struct{}{}
+		awaitJobIdle(t, &s.jobs)
+	}
+	job, ctx := begin("install")
+	for _, wrong := range [][2]string{{"codex-app/codex", "another-job"}, {"other-app/other", job.ID}} {
+		if code := cancelOn(wrong[0], wrong[1]); code != 409 || ctx.Err() != nil {
+			t.Fatalf("cancel by %v: %d, %v", wrong, code, ctx.Err())
+		}
+	}
+	if w := request(s, "POST", "/api/claude-desktop/cancel", s.origin, `{"id":"`+job.ID+`"}`, true); w.Code != 409 || ctx.Err() != nil {
+		t.Fatalf("Claude Desktop's cancel on it: %d, %v", w.Code, ctx.Err())
+	}
+	if code := cancelOn("codex-app/codex", job.ID); code != 200 {
+		t.Fatalf("cancel its install: %d", code)
+	}
+	ended := awaitJobIdle(t, &s.jobs)
+	if !errors.Is(ctx.Err(), context.Canceled) || ended.ID != job.ID || !ended.Canceled || ended.Error != "" || ended.Failure != nil {
+		t.Fatalf("canceled install: %v, %+v", ctx.Err(), ended)
+	}
+}
+
 func TestDesktopAppSessionUsesHiDPIAndForkTimeouts(t *testing.T) {
 	for _, want := range []string{
 		`display_scale=2`,
