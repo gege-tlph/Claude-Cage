@@ -219,14 +219,40 @@ mkdir -p "$HOME" "$base/data" "$HOME/.local/share/applications" "$HOME/.config"
 # A sign-in page of the default Desktop can open in this display too
 # (guest-open.sh): claude-open hands its callback back to that Desktop, from
 # the environment's own mounts and network, while the mark the controller left
-# is fresh. Any other callback is for this display's Desktop.
+# is fresh. A sign-in by email opens no page first: the link in the email goes
+# back when the controller has marked this browser as the one of the account
+# that Desktop runs for, and that Desktop is not signed in. It stays here while
+# another Desktop waits for its first sign-in and was opened, so that it has a
+# profile: that one may have asked for the email. Any other callback is for
+# this display's Desktop.
 opener="$base/bin"
 mkdir -p "$opener"
 cat > "$opener/claude-open" <<'OPEN'
 #!/bin/sh
-mark=${XDG_RUNTIME_DIR:-/nonexistent}/desktop-return
+run=${XDG_RUNTIME_DIR:-/nonexistent}
+mark=$run/desktop-return
+page_sign_in() {
+  [ -f "$mark" ] && [ -n "$(find "$mark" -mmin -15 2>/dev/null)" ]
+}
+email_sign_in() {
+  case "$1" in
+    claude://claude.ai/magic-link|claude://claude.ai/magic-link[?#]*) ;;
+    claude://claude.ai/magic-link/|claude://claude.ai/magic-link/[?#]*) ;;
+    *) return 1 ;;
+  esac
+  [ -f "$run/browser-only" ] && [ -s "$run/default-desktop" ] || return 1
+  read -r account waiting < "$run/default-desktop" || return 1
+  # HOME is this display's own, in its profile beside the other Desktops'.
+  if [ -n "$waiting" ] && [ -e "$HOME/../../$waiting" ]; then return 1; fi
+  # The account that Desktop was started for; without one there is no file.
+  owner=environment
+  scope=/run/systemd/system/desktop-session.service.d/account-scope
+  if [ -e "$scope" ]; then read -r owner _ < "$scope" || return 1; fi
+  [ "$account" = "$owner" ] || return 1
+  ! grep -q '"logged_in": *true' /run/desktop-session/account.json 2>/dev/null
+}
 case "${3:-}" in claude://*)
-  if [ -f "$mark" ] && [ -n "$(find "$mark" -mmin -15 2>/dev/null)" ] &&
+  if { page_sign_in || email_sign_in "$3"; } &&
     printf '%s' "$3" | sudo -n nsenter --target 1 --mount --net setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups /usr/local/bin/xdg-open --stdin; then
     rm -f -- "$mark"
     exit 0
