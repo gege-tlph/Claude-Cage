@@ -469,8 +469,8 @@ if [[ $profile == persistent ]]; then
     # Keep this display and its session bus alive until Chromium has flushed
     # the profile, including when the user closes Desktop's own window.
     finish_browser() {
-      kill -TERM "$browser_pid" 2>/dev/null || :
-      wait "$browser_pid" || :
+      # One that has ended is not waited for (native-ime-session.sh).
+      if kill -TERM "$browser_pid" 2>/dev/null; then wait "$browser_pid" || :; fi
     }
     trap finish_browser EXIT
   fi

@@ -21,9 +21,10 @@ export GTK_IM_MODULE=ibus QT_IM_MODULE=ibus XMODIFIERS=@im=ibus
 bus_pid='' bridge_pid='' app_pid='' session_pid=''
 cleanup() {
   if [ -n "$app_pid" ]; then
-    kill -TERM "$app_pid" 2>/dev/null || true
     # Let Node close Chromium and flush its profile before closing the buses.
-    wait "$app_pid" 2>/dev/null || true
+    # One that has ended is not waited for: stopped in the moment it ends, Bash
+    # can wait for it for ever, and systemd kills the session after 90 seconds.
+    if kill -TERM "$app_pid" 2>/dev/null; then wait "$app_pid" 2>/dev/null || true; fi
   fi
   for pid in "$bridge_pid" "$bus_pid" "$session_pid"; do
     if [ -n "$pid" ]; then kill -TERM "$pid" 2>/dev/null || true; fi
