@@ -3,14 +3,19 @@ package workbench
 import (
 	"compress/flate"
 	"context"
+	_ "embed"
 	"io"
 	"net/http"
 	"time"
 
+	"al.essio.dev/pkg/shellescape"
 	"github.com/gorilla/websocket"
 )
 
-const audioCaptureCommand = "exec /usr/bin/parec --server=unix:/run/audio-output/native --record --raw --format=s16le --rate=48000 --channels=2 --device=null.monitor --latency-msec=20"
+//go:embed audio_silence.py
+var audioSilenceFilter string
+
+const audioCaptureCommand = "/usr/bin/parec --server=unix:/run/audio-output/native --record --raw --format=s16le --rate=48000 --channels=2 --device=null.monitor --latency-msec=20"
 
 var audioFormat = struct {
 	Format     string `json:"format"`
@@ -43,7 +48,7 @@ func (s *Server) audio(w http.ResponseWriter, r *http.Request) {
 	defer func() { s.mu.Lock(); s.audioClients--; s.mu.Unlock() }()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	command, renderErr := s.linuxTemplate(audioCaptureCommand)
+	command, renderErr := s.audioCommand(r.URL.Query().Get("silence") == "compact")
 	if renderErr != nil {
 		http.Error(w, "音频创建配置无效", http.StatusConflict)
 		return
@@ -60,6 +65,18 @@ func (s *Server) audio(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { cancel(); pipe.Close(); _ = cmd.Wait() }()
 	s.streamAudio(w, r.WithContext(ctx), pipe)
+}
+
+// audioCommand records the environment's sound for one connection. Only an
+// idle-aware player asks for compact: its long silences then stay in the
+// environment instead of crossing SSH fifty times a second. The filter comes
+// with each connection, so an environment of any version has it.
+func (s *Server) audioCommand(compact bool) (string, error) {
+	capture, err := s.linuxTemplate(audioCaptureCommand)
+	if err != nil || !compact {
+		return "exec " + capture, err
+	}
+	return "exec " + shellescape.QuoteCommand([]string{"/usr/bin/python3", "-I", "-c", inlinePython("audio_silence.py", audioSilenceFilter)}) + " " + capture, nil
 }
 
 func (s *Server) streamAudio(w http.ResponseWriter, r *http.Request, source io.ReadCloser) {
@@ -84,7 +101,7 @@ func (s *Server) streamAudio(w http.ResponseWriter, r *http.Request, source io.R
 	go func() {
 		defer close(done)
 		defer ws.Close()
-		_ = sendAudioPCM(ws, source, r.URL.Query().Get("silence") == "compact")
+		_ = sendAudioPCM(ws, source)
 	}()
 	defer func() { _ = source.Close(); _ = ws.Close(); <-done }()
 	// The stream is output-only. Do not read/decompress incoming data: a wire
@@ -92,27 +109,13 @@ func (s *Server) streamAudio(w http.ResponseWriter, r *http.Request, source io.R
 	_, _, _ = ws.NextReader()
 }
 
-func sendAudioPCM(ws *websocket.Conn, source io.Reader, compact bool) error {
-	const packetsPerSecond = 50
-	silentPackets := 0
-	packet := make([]byte, 48000*2*2/packetsPerSecond) // 20 ms, complete stereo frames.
+func sendAudioPCM(ws *websocket.Conn, source io.Reader) error {
+	packet := make([]byte, 48000*2*2/50) // 20 ms, complete stereo frames.
 	for {
 		n, err := io.ReadFull(source, packet)
 		n -= n % 4
 		if n > 0 {
-			// Only an idle-aware player opts in. Keep the first second of
-			// exact silence in full, then one packet per second for delayed
-			// players. Never delay the first sound or shorten a brief pause.
-			silent := audioPCMSilent(packet[:n])
-			if compact && silent && err == nil {
-				silentPackets++
-				if silentPackets > packetsPerSecond && (silentPackets-1)%packetsPerSecond != 0 {
-					continue
-				}
-			} else {
-				silentPackets = 0
-			}
-			ws.EnableWriteCompression(silent)
+			ws.EnableWriteCompression(audioPCMSilent(packet[:n]))
 			_ = ws.SetWriteDeadline(time.Now().Add(2 * time.Second))
 			if writeErr := ws.WriteMessage(websocket.BinaryMessage, packet[:n]); writeErr != nil {
 				return writeErr

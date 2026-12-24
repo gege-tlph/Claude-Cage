@@ -450,8 +450,8 @@ func TestWebSocketUpgradeDoesNotNegotiateAudioCompression(t *testing.T) {
 	}
 }
 
-// The workbench can sleep through long digital silence. A notification after
-// it still needs its first sample and the original gaps between short sounds.
+// Long digital silence stays in the environment. A notification after it still
+// needs its first sample and the original gaps between short sounds.
 func TestAudioCompactSilencePreservesNotifications(t *testing.T) {
 	for _, compression := range []bool{true, false} {
 		t.Run(fmt.Sprint(compression), func(t *testing.T) {
@@ -459,18 +459,17 @@ func TestAudioCompactSilencePreservesNotifications(t *testing.T) {
 			zero := make([]byte, audioTestPacketBytes)
 			quiet := make([]byte, audioTestPacketBytes)
 			quiet[0] = 1
+			filter := audioFilter(t, `
+import os
+zero = bytes(3840)
+quiet = b"\1" + bytes(3839)
+for packet in [zero] * 500 + [quiet, zero, zero, quiet]:
+    os.write(1, packet)
+`)
+			filter.Stdout = stream.writer
 			go func() {
 				defer stream.writer.Close()
-				for i := 0; i < 500; i++ {
-					if _, err := stream.writer.Write(zero); err != nil {
-						return
-					}
-				}
-				for _, p := range [][]byte{quiet, zero, zero, quiet} {
-					if _, err := stream.writer.Write(p); err != nil {
-						return
-					}
-				}
+				_ = filter.Run()
 			}()
 			var silent int
 			for {
@@ -488,13 +487,24 @@ func TestAudioCompactSilencePreservesNotifications(t *testing.T) {
 				silent++
 			}
 			t.Logf("10s silence packets=%d before first nonzero sample", silent)
-			if silent < 50 || silent > 60 {
-				t.Errorf("received %d silent packets, want initial second and at most one per second thereafter", silent)
+			if silent != 59 {
+				t.Errorf("received %d silent packets, want the first second and one per second thereafter", silent)
 			}
 			stream.readPCM(t, zero)
 			stream.readPCM(t, zero)
 			stream.readPCM(t, quiet)
 			stream.expectClosed(t)
 		})
+	}
+}
+
+// The environment has already taken the long silences out. Thinned a second
+// time, its one packet a second would become one every 50 seconds.
+func TestAudioPassesOnTheSilenceItIsGiven(t *testing.T) {
+	stream := openAudioStream(t, false, "/api/audio?silence=compact&connection=local")
+	zero := make([]byte, audioTestPacketBytes)
+	for range 60 {
+		stream.writePCM(t, zero)
+		stream.readPCM(t, zero)
 	}
 }
