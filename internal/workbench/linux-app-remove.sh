@@ -30,15 +30,7 @@ for path in record.get("vendor_files", []): print(path)' "$record_dir/app.json")
         [[ $path != *..* ]] && sudo rm -f -- "$path" ;;
     esac
   done
-  # Google's package had replaced the names Chromium goes by where Chrome is
-  # missing (agent-vm.setup.sh) and took them along: tools that look for
-  # Chrome find Chromium again.
-  if [[ $package == google-chrome-stable && -x /usr/bin/chromium ]]; then
-    sudo mkdir -p /opt/google/chrome
-    for alias in /usr/bin/google-chrome /usr/bin/google-chrome-stable /opt/google/chrome/chrome; do
-      [[ -e $alias ]] || sudo ln -sfn /usr/bin/chromium "$alias"
-    done
-  fi
+  if [[ $package == google-chrome-stable ]]; then restore_chromium_names; fi
 fi
 # A browser can have become the one this home opens web addresses with; they
 # go to the workbench's browser again, as each opening of an application sets

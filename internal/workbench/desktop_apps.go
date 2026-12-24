@@ -49,6 +49,9 @@ var linuxAppCheck string
 //go:embed linux-apt-latest.sh
 var linuxAptLatest string
 
+//go:embed linux-app-names.sh
+var linuxAppNames string
+
 //go:embed linux-app-remove.sh
 var linuxAppRemove string
 
@@ -291,7 +294,7 @@ func desktopAppVariables(t desktopAppTarget) (string, error) {
 // desktopAppInstallScript renders the product's own parts for the guest
 // profile and leaves the plugin's values between them as they are.
 func desktopAppInstallScript(render func(string) string, prelude, variables string) string {
-	return render(prelude+cage.ToolInstallPrelude()+cage.DesktopAppSupportScript()) + variables + cage.AppProgramScript() + render(linuxAppResolve+linuxAppPlace+linuxAppInstall)
+	return render(prelude+cage.ToolInstallPrelude()+cage.DesktopAppSupportScript()) + variables + cage.AppProgramScript() + render(linuxAppResolve+linuxAppPlace+linuxAppNames+linuxAppInstall)
 }
 
 // desktopAppCheckScript: linux-app-check.sh after the plugin's values.
@@ -300,7 +303,7 @@ func desktopAppCheckScript(render func(string) string, variables string) string 
 }
 
 func desktopAppRemoveScript(t desktopAppTarget) string {
-	return "set -euo pipefail\napp_id=" + t.id + "\n" + cage.APTFunctions + linuxAppRemove
+	return "set -euo pipefail\napp_id=" + t.id + "\n" + cage.APTFunctions + linuxAppNames + linuxAppRemove
 }
 
 type desktopAppState struct {

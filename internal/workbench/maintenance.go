@@ -282,6 +282,10 @@ printf '%s\n' 'Dir::Cache::archives "/var/cache/apt/install-archives";' >> "$CAG
 umask 077
 cage_maintenance_dir=$(mktemp -d)
 trap 'rm -rf "$cage_maintenance_dir"' EXIT
+# A stop signals every process of the unit, and what is left of them once more
+# when this one, the unit's first, ends: it waits for the script below, which
+# may still be cleaning up.
+trap 'exit 143' TERM
 # Plain shell variables: the installers started below, the official ones
 # among them, inherit only the standard proxy variables.
 CAGE_INSTALL_PROXY='http://install:%s@127.0.0.1:%d'
@@ -418,9 +422,10 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 // stopMaintenanceUnit stops the guest's maintenance unit once its operation
 // is canceled (停止环境, 停止安装) or stalled: the SSH session ends with the
 // context, the unit's apt and dpkg would run on, and the next operation could
-// not take the unit's name. It returns once the unit is gone; what does not
-// end within 10 s is killed, and the next update completes the package
-// (cage_complete_interrupted_packages). Tests replace it.
+// not take the unit's name. It returns once the unit is gone. The scripts
+// that install an application take a first installation off again before they
+// end; what does not end within 10 s is killed, and the next installation or
+// 更新环境工具 does it (cage_remove_cut_installations). Tests replace it.
 var stopMaintenanceUnit = func(profile string) {
 	cleanup, finish := context.WithTimeout(context.Background(), 20*time.Second)
 	defer finish()
