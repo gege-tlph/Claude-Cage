@@ -542,6 +542,7 @@ FunctionEnd
   !insertmacro ProbeStopped "resources\cage.exe"
   !insertmacro ProbeStopped "resources\mihomo.exe"
   !insertmacro ProbeStopped "resources\runtime\qemu\qemu-system-x86_64.exe"
+  !insertmacro ProbeStopped "resources\runtime\python\python.exe"
 !macroend
 
 ; Sets $InstallerIntegrity to the RID of this process's integrity level
@@ -758,6 +759,7 @@ Function CheckDestination
     !insertmacro CheckStopped "resources\cage.exe"
     !insertmacro CheckStopped "resources\mihomo.exe"
     !insertmacro CheckStopped "resources\runtime\qemu\qemu-system-x86_64.exe"
+    !insertmacro CheckStopped "resources\runtime\python\python.exe"
     ; A reused folder gets its identity back before the transaction, so a
     ; rollback restores an ordinary installation and finishes its receipt.
     ${IfNot} ${FileExists} "$INSTDIR\Cage.install-id"
@@ -1271,6 +1273,7 @@ SectionEnd
   !insertmacro CheckStopped "resources\cage.exe"
   !insertmacro CheckStopped "resources\mihomo.exe"
   !insertmacro CheckStopped "resources\runtime\qemu\qemu-system-x86_64.exe"
+  !insertmacro CheckStopped "resources\runtime\python\python.exe"
 !macroend
 
 Function un.onInit

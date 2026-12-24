@@ -622,7 +622,7 @@ internal static class UpdateInstaller
     // The images Cage.nsi's ProbeApplicationStopped/CheckStopped probe before
     // replacing an installation, relative to the installation folder.
     internal static readonly string[] ProbedApplicationFiles =
-        ["Cage.exe", @"resources\cage.exe", @"resources\mihomo.exe", @"resources\runtime\qemu\qemu-system-x86_64.exe"];
+        ["Cage.exe", @"resources\cage.exe", @"resources\mihomo.exe", @"resources\runtime\qemu\qemu-system-x86_64.exe", @"resources\runtime\python\python.exe"];
 
     // The installer's record of why it stopped, when it names a cause the
     // update can report in place of its exit code. Null for any other record.

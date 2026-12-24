@@ -204,15 +204,16 @@ func TestBusyApplicationImageIsReported(t *testing.T) {
 	}
 
 	images := probedImages(t, macroBody(t, text, "ProbeApplicationStopped"))
-	if len(images) != 4 || images[3] != `resources\runtime\qemu\qemu-system-x86_64.exe` {
+	// The bundled Python is in use while the migration plugin runs.
+	if len(images) != 5 || images[3] != `resources\runtime\qemu\qemu-system-x86_64.exe` || images[4] != `resources\runtime\python\python.exe` {
 		t.Fatalf("unexpected probed images %q", images)
 	}
 	for _, image := range images {
 		if strings.ContainsAny(image, "\":/$\r\n\t") || strings.HasPrefix(image, `\`) || strings.Contains(image, "..") {
 			t.Fatalf("%q is not a plain relative application path", image)
 		}
-		if !strings.Contains(text, `!insertmacro CheckStopped "`+image+`"`) {
-			t.Fatalf("%q is rechecked but not checked at checking_destination", image)
+		if strings.Count(text, `!insertmacro CheckStopped "`+image+`"`) != 2 {
+			t.Fatalf("%q is rechecked but not checked at checking_destination and by the uninstaller", image)
 		}
 	}
 	updater, err := os.ReadFile("../../desktop/windows/UpdateInstaller.cs")

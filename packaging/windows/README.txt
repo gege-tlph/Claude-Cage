@@ -17,6 +17,9 @@ Beside QEMU (resources/runtime/qemu) are Mesa's OpenGL on Direct3D 12
 resources/licenses/mesa) and
 Microsoft's dxil.dll from the DirectX Shader Compiler (license terms in
 resources/licenses/dxc), used only by the GPU display.
+Python (resources/runtime/python; license in resources/licenses/python) runs
+only the environment-import plugin. It is not added to PATH and does not change
+a Python you have installed.
 
 Requirements: Windows 10 22H2 (build 19045), Windows 10 Enterprise or IoT
 Enterprise LTSC 2021 (build 19044) or Windows 11, Intel/AMD 64-bit

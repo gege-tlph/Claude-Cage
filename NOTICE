@@ -18,6 +18,9 @@ https://github.com/microsoft/terminal, package Microsoft.Windows.Console.ConPTY
 1.25.261109001). The license text is packaging/windows/conpty-license.txt and
 is installed under resources/licenses/conpty. macOS and Linux builds do not
 include these binaries: those hosts open a POSIX PTY and do not load ConPTY.
+Windows installs also include the unmodified Python 3.14.11 embeddable package
+(PSF-2.0, https://www.python.org), which runs only the environment-import
+plugin. Its license is installed under resources/licenses/python.
 The processor name table compiled into Cage
 (third_party/lima/pkg/driver/qemu/cpuchoice/names.csv) contains data from the
 Linux Hardware Project (linuxhw/LsCPU and linuxhw/DMI, https://linux-hardware.org),
