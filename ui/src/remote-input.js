@@ -766,9 +766,18 @@ export function installRemoteInput(
           if (physical.delete(code)) releaseKeyboardKey?.(code);
         }
       }
+      const pressed = getKeycode(event);
+      // A lost Shift release ends the same way: every other key says whether
+      // Shift is down.
+      if (!event.shiftKey && !["ShiftLeft", "ShiftRight"].includes(pressed)) {
+        for (const code of ["ShiftLeft", "ShiftRight"]) {
+          physical.delete(code);
+          if (remote.has(code)) transport.sendKey(remote.get(code), code, false);
+          remote.delete(code);
+        }
+      }
       // Windows sends AltGr as a synthetic left Control followed at once by
       // right Alt. That pair is only evidence: the keys keep their usual path.
-      const pressed = getKeycode(event);
       if (mode() !== "mac" && !physical.has(pressed)) {
         if (pressed === "ControlLeft") controlPressedAt = event.timeStamp;
         else if (pressed === "AltRight" && ["Alt", "AltGraph"].includes(event.key))
@@ -916,6 +925,13 @@ export function installRemoteInput(
         event.stopImmediatePropagation();
         handled.add(code);
         commit(event.key);
+      } else if (event.repeat && handled.has(code) && code !== "Unidentified") {
+        // The key of a shortcut handled here, whose modifier was let go first,
+        // goes on repeating as a plain key: Enter after Shift+Enter, V after
+        // Ctrl+V. It ends with that shortcut. Text without a physical key can
+        // look like a repeat and is not one.
+        event.preventDefault();
+        event.stopImmediatePropagation();
       } else if (!event.cageNativeTextKey && !event.metaKey && !event.ctrlKey && !event.altKey &&
           !nonTextSurface && event.key.length === 1 && /[^a-zA-Z0-9 ]/.test(event.key)) {
         // Let the host input method choose punctuation (e.g. ? -> ？).
@@ -943,6 +959,10 @@ export function installRemoteInput(
         event.stopImmediatePropagation();
         return;
       }
+      // noVNC hears a release only on its own element: not after a dialog took
+      // the focus, nor when it is stopped below for a key handled here. A key
+      // that noVNC still holds would stay down in the guest.
+      if (handled.has(code) || !container.contains(document.activeElement)) releaseKeyboardKey?.(code);
       // noVNC ignores releases for keys it never sent. Let keyup through so a
       // modifier pressed before composition can still be released normally.
       physical.delete(code);
