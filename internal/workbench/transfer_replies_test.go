@@ -547,6 +547,39 @@ func TestTransferFailuresNameTheirCause(t *testing.T) {
 	}
 }
 
+// The plugin lists no account at all when it refuses the name of one, and does
+// not say which. The same words for an import are about the name typed for it.
+func TestAccountListNamesTheLabelThePluginRefuses(t *testing.T) {
+	h := newTransferTest(t)
+	const refused = "请填写 1 到 64 个可见字符作为账号名称。"
+	long := strings.Repeat("a", 60) + "@example.org"
+	for _, c := range []struct{ label, email, want string }{
+		{"公司\u3000主号", "", "读取账号列表失败，原因是账号 #02 的备注里有全角空格或不换行空格。解决建议：在账号卡片换成普通空格后重试。"},
+		{"dev\u00a01", "", "读取账号列表失败，原因是账号 #02 的备注里有全角空格或不换行空格。解决建议：在账号卡片换成普通空格后重试。"},
+		{"dev 👨\u200d💻", "", "读取账号列表失败，原因是账号 #02 的备注里有组合表情或不可见字符。解决建议：在账号卡片去掉这些字符后重试。"},
+		{long, long, "读取账号列表失败，原因是账号 #02 的备注超过 64 个字符。解决建议：在账号卡片改短备注后重试。"},
+		{"", long, "读取账号列表失败，原因是账号 #02 的备注超过 64 个字符。解决建议：在账号卡片改短备注后重试。"},
+		// Not told apart from the others here.
+		{"dev 💻", "", "读取账号列表失败，原因是有账号的备注里有组合表情或不可见字符。解决建议：在账号卡片去掉这些字符后重试。"},
+	} {
+		// As an earlier version saved them.
+		list := claudeAccountList{LastNumber: 2, Accounts: []claudeAccount{
+			{ID: "0123456789abcdef01234567", Number: 1, Source: "managed", Label: "公司 主号 ❤️"},
+			{ID: "123456789abcdef012345678", Number: 2, Source: "managed", Label: c.label, Email: c.email},
+		}}
+		if err := writePrivate(filepath.Join(h.profile, "claude-accounts.json"), list.stored()); err != nil {
+			t.Fatal(err)
+		}
+		h.answer("export_choices", transferTestAnswer{Error: refused})
+		if reply := h.call("export_choices", "{}"); !reply.IsError || reply.text() != c.want {
+			t.Errorf("%q:\ngot  %s\nwant %s", c.label, reply.text(), c.want)
+		}
+		if got := h.transferText("import_here", refused, "", time.Now()); got != refused {
+			t.Errorf("the name typed for an import: %s", got)
+		}
+	}
+}
+
 // A job of the workbench that the plugin waited for and that did not end well
 // is told by what the job says. `cage agent job` ends with an error for it, so
 // the plugin only knows that something failed, and starts other jobs after it.
