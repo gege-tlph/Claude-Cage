@@ -245,6 +245,9 @@ class AccountWipeTest(unittest.TestCase):
         write(w / ".config" / "Claude" / "Cookies", owner)
         write(w / ".local" / "share" / "keyrings" / "login.keyring", owner)
         desktop = w / ".local" / "share" / "desktop-profiles" / ("b" * 24)
+        # Opens without the keyring when it came with a migration package.
+        for data in (w / ".config" / "Claude", desktop / "data"):
+            write(data / "config.json", json.dumps({"oauth:tokenCacheV2": owner, "oauth:everydayRevokeOwed": owner, "scale": 2}))
         write(desktop / "code" / ".credentials.json", owner)
         write(desktop / "data" / "Preferences", "{}")
         write(desktop / "data" / "Network" / "Cookies", owner)
@@ -287,6 +290,8 @@ class AccountWipeTest(unittest.TestCase):
         self.assertEqual((self.work / ".claude" / "projects" / "p" / "session.jsonl").read_text(encoding="utf-8"), "history of third-owner")
         self.assertEqual((self.browser / "profile" / "Default" / "Bookmarks").read_text(encoding="utf-8"), "bookmarks of third-owner")
         self.assertFalse((self.work / ".claude" / ".credentials.json").exists())
+        for data in (self.work / ".config/Claude", self.work / ".local/share/desktop-profiles" / ("b" * 24) / "data"):
+            self.assertEqual(json.loads((data / "config.json").read_text(encoding="utf-8")), {"scale": 2})
         # What only the next owner's data had in the way of sign-ins stays.
         self.assertEqual((self.browser / "LoginProfiles" / "acct" / "cookies.json").read_text(encoding="utf-8"), "next-owner")
 
