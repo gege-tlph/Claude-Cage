@@ -546,6 +546,7 @@ func ToolsUpdateScriptFor(tls12Compat bool) string {
 echo 'CAGE_STEP sources'
 cage_repair_tool_packages
 cage_apt_get update
+cage_remove_cut_installations
 cage_complete_interrupted_packages
 echo 'CAGE_STEP chromium'
 cage_install_chromium

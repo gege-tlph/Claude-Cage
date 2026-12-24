@@ -537,3 +537,95 @@ cage_complete_interrupted_packages() {
   if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi
   CAGE_APT_CONFIG="$config" cage_apt_get install --fix-broken -y --no-install-recommends --no-remove -o Acquire::Retries=3
 }
+
+# The dpkg action that takes PACKAGE off the system again should the
+# installation about to start not finish: --purge for a package the system
+# does not have, --remove where only the settings of a removed one are left,
+# and nothing for one that is installed. One half installed counts as installed
+# when dpkg has a list of its files: an update of it was cut off. A first
+# installation cut off in its unpack has none.
+cage_undo_action() {
+  local state name="${1%%:*}" info="${DPKG_ADMINDIR:-${DPKG_ROOT:-}/var/lib/dpkg}/info"
+  state="$(dpkg-query -W -f='${db:Status-Abbrev}' "$1" 2>/dev/null)" || state=""
+  case "$state" in
+    ''|?n*) echo --purge ;;
+    ?c*) echo --remove ;;
+    ?H*) if [ ! -e "$info/$name.list" ] && ! compgen -G "$info/$name:*.list" >/dev/null; then echo --purge; fi ;;
+  esac
+}
+
+# Takes PACKAGE off the system with ACTION (cage_undo_action), in whatever
+# state an installation that did not finish left it. dpkg has no list of the
+# files it was still unpacking: they are beside their places, named .dpkg-new,
+# and .dpkg-tmp is what a place held before. Folders under /opt that are empty
+# then and were touched after the file SINCE go too. A dpkg that was told to
+# stop keeps its lock until it has ended.
+cage_undo_installation() {
+  local package="$1" action="$2" since="${3:-}" state output attempt root="${DPKG_ROOT:-}"
+  state="$(dpkg-query -W -f='${db:Status-Abbrev}' "$package" 2>/dev/null)" || return 0
+  case "$state" in ''|?n*) return 0 ;; esac
+  for attempt in 1 2 3 4; do
+    if output="$(sudo env LC_ALL=C DEBIAN_FRONTEND=noninteractive dpkg "$action" --force-remove-reinstreq "$package" </dev/null 2>&1)"; then break; fi
+    if [ "$attempt" = 4 ] || [[ "$output" != *' lock was locked by '* ]]; then
+      printf '%s\n' "$output" >&2
+      return 1
+    fi
+    sleep 1
+  done
+  case "$state" in ?H*) ;; *) return 0 ;; esac
+  # shellcheck disable=SC2016 # sh expands it
+  sudo timeout -s KILL 5 find "$root/opt" "$root/usr" -xdev ! -type d \( \
+    -name '*.dpkg-tmp' -exec sh -c 'for old; do mv -Tf -- "$old" "${old%.dpkg-tmp}"; done' sh {} + -o \
+    -name '*.dpkg-new' -delete \) 2>/dev/null || :
+  if [ -n "$since" ]; then
+    sudo timeout -s KILL 5 find "$root/opt" -xdev -mindepth 1 -type d -empty -cnewer "$since" -delete 2>/dev/null || :
+  fi
+}
+
+# Whether APT can put PACKAGE back from a source this operation reads: its
+# version on the system or the candidate. dpkg's own record is no source.
+cage_apt_has_archive() {
+  local policy
+  policy="$(env LC_ALL=C APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-cache policy "$1" 2>/dev/null)" || return 0
+  awk '
+    $1 == "Installed:" || $1 == "Candidate:" { known = 1; wanted[$2] = 1; next }
+    $2 ~ /\// { if (version in wanted && $2 != "/var/lib/dpkg/status") found = 1; next }
+    $1 == "***" { version = $2; next }
+    { version = $1 }
+    END { exit known && !found }
+  ' <<<"$policy"
+}
+
+# A first installation cut off in its unpack (停止安装, a stopped environment,
+# a power loss) stops every later apt-get install as well: APT insists on
+# unpacking that package again and finds no archive of it where this operation
+# does not read the package's own source. Nothing of the package was in use
+# yet, so it goes. PACKAGE, which the caller installs from the start, goes
+# wherever it can come from. One that an update left half installed stays for
+# APT to complete, and code-server and gh are cage_repair_tool_packages'.
+cage_remove_cut_installations() {
+  local name state states
+  states="$(dpkg-query -W -f='${binary:Package} ${db:Status-Abbrev}\n' 2>/dev/null)" || states=""
+  while read -r name state <&3; do
+    [[ "$state" == ?H* ]] || continue
+    case "${name%%:*}" in code-server|gh) continue ;; esac
+    if [ -z "$(cage_undo_action "$name")" ]; then continue; fi
+    if [ "${name%%:*}" != "${1:-}" ] && cage_apt_has_archive "$name"; then continue; fi
+    printf 'Removing %s, whose first installation was cut off.\n' "$name"
+    cage_undo_installation "$name" --purge || :
+  done 3<<<"$states"
+}
+
+# The source and key files APT reads: those that appear during an
+# installation are the vendor's.
+cage_apt_source_files() {
+  sudo find /etc/apt/sources.list.d /usr/share/keyrings /etc/apt/keyrings /etc/apt/trusted.gpg.d -maxdepth 1 -type f 2>/dev/null | sort || :
+}
+
+# Removes those that are not in the list BEFORE (cage_apt_source_files).
+cage_remove_new_source_files() {
+  local file
+  while IFS= read -r file; do
+    sudo rm -f -- "$file" </dev/null
+  done < <(comm -13 "$1" <(cage_apt_source_files))
+}
