@@ -454,19 +454,21 @@ func (c Command) readLocalFile(ctx context.Context, in readLocalFileInput) (read
 		if lineNo < startLine {
 			continue
 		}
-		if endLine > 0 && lineNo > endLine {
+		// Nothing after a line that did not fit: a later, shorter one would
+		// follow the text as if the lines between them were not in the file.
+		if truncated || endLine > 0 && lineNo > endLine {
 			continue
 		}
 		line := scanner.Text()
 		addition := len(line)
-		if out.Len() > 0 {
+		if lastIncluded > 0 {
 			addition++
 		}
 		if out.Len()+addition > maxBytes {
 			truncated = true
 			continue
 		}
-		if out.Len() > 0 {
+		if lastIncluded > 0 {
 			out.WriteByte('\n')
 		}
 		out.WriteString(line)
