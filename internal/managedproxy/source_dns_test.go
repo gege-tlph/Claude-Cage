@@ -366,6 +366,16 @@ func TestFilterNodeDNSReadsHostAddressesOnce(t *testing.T) {
 	if got := FilterNodeDNS(servers); !slices.Equal(got, servers[1:]) || reads != 2 {
 		t.Fatalf("after an address change: kept %v, read %d times in all", got, reads)
 	}
+	// The interface check, which runs every few seconds, reads them once for
+	// the resolvers of every node domain together.
+	policies := map[string][]string{}
+	for i := range 50 {
+		policies[fmt.Sprintf("node-%d.example.test", i)] = servers
+	}
+	reads = 0
+	if cfg := newNodeDNSConfig(false, servers, servers, policies); !slices.Equal(cfg.resolversFor("node-7.example.test"), servers[1:]) || reads != 1 {
+		t.Fatalf("kept %v, read %d times for %d domains", cfg.resolversFor("node-7.example.test"), reads, len(policies))
+	}
 }
 
 func TestSubscriptionNodeDNSAdoptsDirectSuffix(t *testing.T) {

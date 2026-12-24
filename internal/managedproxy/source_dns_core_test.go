@@ -54,7 +54,7 @@ func TestCoreSourceNodeDNSIsolation(t *testing.T) {
 		t.Cleanup(func() { _ = server.Shutdown() })
 		return "udp://" + pc.LocalAddr().String()
 	}
-	defaultDNS, firstDNS, secondDNS := resolver("default"), resolver("first"), resolver("second")
+	defaultDNS, firstDNS, secondDNS, ruledDNS := resolver("default"), resolver("first"), resolver("second"), resolver("ruled")
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	t.Cleanup(target.Close)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +81,7 @@ func TestCoreSourceNodeDNSIsolation(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	profile := t.TempDir()
 	s, _ := Load(profile)
-	for i, host := range []string{"first.example.test", "second.example.test", "ordinary.example.test"} {
+	for i, host := range []string{"first.example.test", "second.example.test", "ordinary.example.test", "ruled.example.test"} {
 		input := sourceDNSInput(host)
 		if i < 2 {
 			input = sourceDNSInput(host, fmt.Sprintf("https://resolver-%d.example.test/dns-query", i))
@@ -91,6 +91,9 @@ func TestCoreSourceNodeDNSIsolation(t *testing.T) {
 			// this source redirects it, before the node resolver is chosen.
 			input = strings.Replace(input, host, "second.example.test", 1) +
 				"hosts: {second.example.test: first.example.test}\n"
+		}
+		if i == 3 {
+			input += "dns: {nameserver-policy: {+.ruled.example.test: https://resolver-3.example.test/dns-query}}\n"
 		}
 		input = strings.Replace(input, "port: 8080", fmt.Sprintf("port: %d", upstream.Listener.Addr().(*net.TCPAddr).Port), 1)
 		if err := s.Import(fmt.Sprint(i), "", []byte(input), fmt.Sprint(i), 0, ""); err != nil {
@@ -120,8 +123,12 @@ func TestCoreSourceNodeDNSIsolation(t *testing.T) {
 	d["proxy-server-nameserver"] = []string{defaultDNS}
 	d["nameserver"] = []string{defaultDNS}
 	policy := d["proxy-server-nameserver-policy"].(map[string]any)
-	policy["first.example.test"] = []string{firstDNS}
-	policy["second.example.test"] = []string{secondDNS}
+	for host, server := range map[string]string{"first.example.test": firstDNS, "second.example.test": secondDNS, "ruled.example.test": ruledDNS} {
+		if policy[host] == nil {
+			t.Fatal("the core got no resolver for", host)
+		}
+		policy[host] = []string{server}
+	}
 	cfg["mixed-port"] = 0
 	raw, _ = yaml.Marshal(cfg)
 	config := filepath.Join(Dir(profile), "config.yaml")
@@ -171,7 +178,7 @@ func TestCoreSourceNodeDNSIsolation(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	for label, allowed := range map[string]string{"first": "first.example.test.", "second": "second.example.test."} {
+	for label, allowed := range map[string]string{"first": "first.example.test.", "second": "second.example.test.", "ruled": "ruled.example.test."} {
 		if len(queries[label]) == 0 {
 			t.Fatal("source DNS was unused", label)
 		}
@@ -179,6 +186,11 @@ func TestCoreSourceNodeDNSIsolation(t *testing.T) {
 			if query != allowed {
 				t.Fatal("source DNS received another source or business domain", label, query)
 			}
+		}
+	}
+	for _, query := range queries["default"] {
+		if query == "ruled.example.test." {
+			t.Fatal("the default resolver was asked for a node domain with a rule")
 		}
 	}
 	for _, host := range []string{"ordinary.example.test.", "first.example.test."} {
