@@ -243,6 +243,7 @@ func (s *Server) attach() error {
 	s.ensureHostTools()
 	s.desktopViews.background(s.changeDesktopVisibility)
 	s.browserViews.background(s.changeBrowserVisibility)
+	s.planTemplateCompression(templateSpaceDelay)
 	return nil
 }
 

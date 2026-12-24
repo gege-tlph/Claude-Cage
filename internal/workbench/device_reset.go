@@ -919,12 +919,12 @@ func (s *Server) measureDirBytes(dir string) int64 {
 		return s.deviceReset.archiveDirSize(dir)
 	}
 	var total int64
-	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
 		if info, e := d.Info(); e == nil {
-			total += info.Size()
+			total += cage.HostBytes(path, info)
 		}
 		return nil
 	})
@@ -1453,6 +1453,9 @@ func (s *Server) executeRebuildDeviceReset(customOpts guestprofile.Options, irre
 	if err := s.hookStopEnv(ctx); err != nil {
 		return fmt.Errorf("停止当前环境失败，原环境未改动：%w", err)
 	}
+	if err := s.awaitTemplate(ctx); err != nil {
+		return err
+	}
 
 	archivesRoot := s.deviceResetArchivesRoot()
 	if err := host.EnsurePrivateDir(archivesRoot); err != nil {
@@ -1881,6 +1884,9 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 	s.setMessage("正在停止当前环境以回滚旧环境归档…")
 	if err := s.hookStopEnv(ctx); err != nil {
 		return fmt.Errorf("停止当前环境失败：%w", err)
+	}
+	if err := s.awaitTemplate(ctx); err != nil {
+		return err
 	}
 
 	// The environment being replaced is never discarded: it is kept as a new
