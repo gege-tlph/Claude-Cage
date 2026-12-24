@@ -47,6 +47,11 @@ test('the tray opens the release page of 关于, with or without the workbench',
   assert.doesNotMatch(source, /updateTrayItem\.Enabled/);
 });
 
+test('the page gets its browser options', () => {
+  // They keep the page's timers going in the tray (WorkbenchView.cs).
+  assert.match(source, /CoreWebView2Environment\.CreateAsync\(null, [^;]*, WorkbenchView\.Options\);/);
+});
+
 test('leaving the first start of an update waits for its confirmation', () => {
   // Closing the window: the rule is AppUpdater.ClosesToTray, tested there.
   const closing = source.match(/^ {8}FormClosing \+= [\s\S]*?^ {8}\};/m)?.[0] ?? '';

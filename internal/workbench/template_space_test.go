@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -184,4 +186,47 @@ func TestStorageMoveWaitsForTemplateCompression(t *testing.T) {
 	if location, err := cage.GetStorageLocation(s.profile); err != nil || !location.Custom {
 		t.Fatal(location, err)
 	}
+}
+
+// A start plans the compression, and a rebuild waits for one that runs.
+func TestStartPlansAndRebuildAwaitsTemplateCompression(t *testing.T) {
+	source, err := os.ReadFile("runtime.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	attach, _, _ := strings.Cut(string(source[strings.Index(string(source), "func (s *Server) attach("):]), "\n}\n")
+	if !strings.Contains(attach, "s.planTemplateCompression(templateSpaceDelay)") {
+		t.Error("attach does not plan the compression")
+	}
+	s := testServer(t)
+	base := filepath.Join(s.profile, "state", "lima", vmname.Template)
+	if err := os.MkdirAll(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{filepath.Join(base, "lima.yaml"): "vmType: qemu\n", filepath.Join(base, "diffdisk"): "disk", filepath.Join(s.profile, "state", ".agent-vm-base-version"): "fixture"} {
+		if err := os.WriteFile(name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release := holdTemplate(t, s)
+	r := httptest.NewRequest("POST", s.origin+"/api/start", strings.NewReader(`{"reset_disk_token":"`+hostCLIProof(s.token)+`"}`))
+	r.Header.Set("Origin", s.origin)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set(connectionHeader, "local")
+	r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+	r.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
+	w := httptest.NewRecorder()
+	if s.handler().ServeHTTP(w, r); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for s.jobs.snapshot().Message != "正在等待基础模板压缩完成…" {
+		if !s.busy() || time.Now().After(deadline) {
+			t.Fatalf("did not wait: %+v", s.jobs.snapshot())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	s.jobs.cancelRunning()
+	release()
+	awaitJobIdle(t, &s.jobs)
 }
