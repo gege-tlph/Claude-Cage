@@ -16,7 +16,6 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/Lee-xeo/Claude-Cage/internal/version"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // The migration plugin (hostbridge.MigrationPlugin) runs apart from the other
@@ -69,6 +68,7 @@ type transferPlugin struct {
 	// working counts the calls under way of each tool in transferWork.
 	working map[string]int
 	export  transferExport
+	session transferSession
 
 	// python and poll stand in for the interpreter and transferPoll in tests.
 	python string
@@ -90,7 +90,8 @@ type transferRun struct {
 type transferExport struct {
 	started bool
 	running bool
-	result  *mcp.CallToolResult
+	at      time.Time
+	result  transferReply
 	err     error
 }
 
@@ -242,15 +243,19 @@ func (t *transferPlugin) busy() string {
 }
 
 // begin marks a call of tool that was let through; the returned function ends
-// it. It fails when run has ended since.
-func (t *transferPlugin) begin(run *transferRun, tool string) (func(), bool) {
+// it. It fails when run has ended since, and when other work is under way:
+// each is told by the record its own run left.
+func (t *transferPlugin) begin(run *transferRun, tool string) (func(), error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.run != run {
-		return nil, false
+		return nil, errTransferClosed
 	}
 	if transferWork[tool] == "" {
-		return func() {}, true
+		return func() {}, nil
+	}
+	if work := t.busyLocked(); work != "" {
+		return nil, transferBusyError{work}.failure(transferActions[tool])
 	}
 	if t.working == nil {
 		t.working = map[string]int{}
@@ -260,7 +265,7 @@ func (t *transferPlugin) begin(run *transferRun, tool string) (func(), bool) {
 		t.mu.Lock()
 		t.working[tool]--
 		t.mu.Unlock()
-	}, true
+	}, nil
 }
 
 // transferBusyError keeps the plugin as it is while it does work that must
@@ -289,7 +294,7 @@ func (s *Server) closeTransfer(force bool) error {
 		t.mu.Unlock()
 		return transferBusyError{work}
 	}
-	t.run, t.token = nil, ""
+	t.run, t.token, t.session = nil, "", transferSession{}
 	t.mu.Unlock()
 	if run == nil {
 		return nil
@@ -350,85 +355,4 @@ func transferStartFailure(err error) error {
 		return failure
 	}
 	return usererror.Unrecognized("打开容器迁移", err.Error(), "重新加载插件；仍失败时导出诊断包", err, usererror.ToolDiagnostics)
-}
-
-// callTransfer asks about and makes one call of the page. Once let through it
-// is seen to its end, also when the page is gone meanwhile.
-func (s *Server) callTransfer(ctx context.Context, run *transferRun, name string, arguments json.RawMessage) (*mcp.CallToolResult, error) {
-	t := &s.transfer
-	if name == "export_status" {
-		return t.exportAnswer()
-	}
-	if err := run.plugin.ApproveFromView(ctx, name, arguments); err != nil {
-		return nil, err
-	}
-	done, ok := t.begin(run, name)
-	if !ok {
-		return nil, errTransferClosed
-	}
-	defer done()
-	result, err := run.plugin.CallApproved(run.ctx, name, arguments, transferCallWait)
-	if name == "export_current" && err == nil && !result.IsError && toolField(result, "running") == true {
-		t.mu.Lock()
-		t.export = transferExport{started: true, running: true}
-		t.mu.Unlock()
-		go s.watchTransferExport(run)
-	}
-	return result, err
-}
-
-// watchTransferExport waits for the export under way and keeps its result.
-func (s *Server) watchTransferExport(run *transferRun) {
-	finish := func(result *mcp.CallToolResult, err error) {
-		s.transfer.mu.Lock()
-		s.transfer.export = transferExport{started: true, result: result, err: err}
-		s.transfer.mu.Unlock()
-	}
-	for {
-		select {
-		case <-run.ctx.Done():
-			finish(nil, errTransferClosed)
-			return
-		case <-time.After(s.transfer.pollEvery()):
-		}
-		// Without a limit: the plugin answers one call after another, and an
-		// answer given up on would take the result with it.
-		result, err := run.plugin.CallApproved(run.ctx, "export_status", json.RawMessage(`{}`), 0)
-		if err == nil && !result.IsError && toolField(result, "running") == true {
-			continue
-		}
-		if err != nil && run.ctx.Err() != nil {
-			err = errTransferClosed
-		}
-		finish(result, err)
-		return
-	}
-}
-
-// exportAnswer is the plugin's answer to a look at the export.
-func (t *transferPlugin) exportAnswer() (*mcp.CallToolResult, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	switch {
-	case !t.export.started:
-		return toolFailure(usererror.Fail("查看导出结果", "原因是没有正在进行的导出", "重新导出", nil)), nil
-	case t.export.running:
-		return toolAnswer(map[string]any{"running": true}), nil
-	}
-	return t.export.result, t.export.err
-}
-
-// toolAnswer is a tool's answer as the migration plugin gives it.
-func toolAnswer(content map[string]any) *mcp.CallToolResult {
-	return &mcp.CallToolResult{StructuredContent: content, Content: []mcp.Content{&mcp.TextContent{Text: "完成"}}}
-}
-
-// toolFailure is a tool's failure, whose text the page shows.
-func toolFailure(err error) *mcp.CallToolResult {
-	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}
-}
-
-func toolField(result *mcp.CallToolResult, name string) any {
-	content, _ := result.StructuredContent.(map[string]any)
-	return content[name]
 }

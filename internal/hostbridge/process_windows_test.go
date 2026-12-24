@@ -7,7 +7,7 @@ func processRuns(pid int) bool {
 	if err != nil {
 		return false
 	}
-	defer windows.CloseHandle(handle)
+	defer func() { _ = windows.CloseHandle(handle) }()
 	var code uint32
 	return windows.GetExitCodeProcess(handle, &code) == nil && code == 259 // STILL_ACTIVE
 }

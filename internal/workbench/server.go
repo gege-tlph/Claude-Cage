@@ -561,6 +561,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/host-tools", s.getHostTools)
 	mux.HandleFunc("POST /api/host-tools", s.setHostTools)
 	mux.HandleFunc("POST /api/host-tools/call", s.callHostTool)
+	mux.HandleFunc("GET /api/host-tools/transfer-status", s.transferStatus)
+	mux.HandleFunc("POST /api/host-tools/transfer-network", s.transferNetwork)
 	mux.HandleFunc("GET /api/host-tools/market", s.getHostMarket)
 	mux.HandleFunc("GET /api/host-tools/market/stats", s.getHostMarketStats)
 	mux.HandleFunc("GET /api/host-tools/drafts", s.getHostPluginDrafts)
@@ -875,7 +877,12 @@ func (s *Server) handler() http.Handler {
 			s.invalidateConversationDiscovery()
 			defer s.invalidateConversationDiscovery()
 		}
-		mux.ServeHTTP(w, r)
+		transfer, answered := s.transferRequest(w, r)
+		if transfer == nil {
+			return
+		}
+		mux.ServeHTTP(transfer, r)
+		answered()
 	})
 }
 func readJSON(w http.ResponseWriter, r *http.Request, v any, limits ...int64) bool {
@@ -1053,6 +1060,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if notice := s.preferencesNotice(); notice != nil {
 		view["settings_notice"] = notice
+	}
+	if s.fromTransfer(r) {
+		// The plugin asks before it takes a package with a whole browser
+		// profile: login_transfer.py can put one into this environment.
+		view["portable_browser_state"] = 1
 	}
 	view["abandoned_guests"] = s.abandonedGuestList()
 	view["abandoned_environment"] = s.abandonedEnvironmentSystem()

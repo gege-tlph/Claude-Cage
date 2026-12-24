@@ -134,6 +134,9 @@ func AgentRequest(ctx context.Context, configPath string, target AgentTarget, me
 	}
 	req.Header.Set(connectionHeader, connection)
 	req.Header.Set(jobInitiatorHeader, jobInitiatorAgent)
+	if token := os.Getenv(transferTokenEnv); token != "" {
+		req.Header.Set(transferHeader, token)
+	}
 	response, err := c.client.Do(req)
 	if err != nil {
 		return result, &AgentError{Code: "outcome_unknown", Message: "The request was interrupted. Inspect the original target before repeating a mutation.", NextAction: "status"}

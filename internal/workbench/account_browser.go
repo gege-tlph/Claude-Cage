@@ -76,11 +76,26 @@ type accountBrowserInput struct {
 	ProxyNodeID  string  `json:"proxy_node_id"`
 	ProxyViaID   *string `json:"proxy_via_id,omitempty"`
 	ConfirmApply bool    `json:"confirm_apply,omitempty"`
+	// Label names a new account. Only the migration plugin sends one.
+	Label string `json:"-"`
 }
 
 func (s *Server) newAccountBrowser(w http.ResponseWriter, r *http.Request) {
 	var input accountBrowserInput
-	if !readJSON(w, r, &input) {
+	if s.fromTransfer(r) {
+		var named struct {
+			accountBrowserInput
+			Label string `json:"label"`
+		}
+		if !readJSON(w, r, &named) {
+			return
+		}
+		input = named.accountBrowserInput
+		if input.Label = strings.TrimSpace(named.Label); input.AccountID != "" || !validClaudeLabel(input.Label) {
+			httpFailure(w, usererror.Fail("添加账号", "原因是账号名称不是 1 至 64 个字符，或含有控制字符", "换一个账号名称", nil), http.StatusBadRequest)
+			return
+		}
+	} else if !readJSON(w, r, &input) {
 		return
 	}
 	if !s.consentFromWindow(r) {
@@ -191,7 +206,7 @@ func (s *Server) configureAccountBrowser(list *claudeAccountList, input accountB
 		if input.ProxyViaID != nil {
 			via = *input.ProxyViaID
 		}
-		list.Accounts = append(list.Accounts, claudeAccount{ID: accountID, Source: "managed", Status: "signed_out", ProxyNodeID: input.ProxyNodeID, ProxyViaID: via})
+		list.Accounts = append(list.Accounts, claudeAccount{ID: accountID, Label: input.Label, Source: "managed", Status: "signed_out", ProxyNodeID: input.ProxyNodeID, ProxyViaID: via})
 	}
 	a := list.find(accountID)
 	if a == nil {

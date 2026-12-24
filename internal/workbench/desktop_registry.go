@@ -175,19 +175,26 @@ func (list *claudeAccountList) desktopEntry(id string) desktopEntry {
 		}
 		entry = desktopEntry{ID: id, Label: label}
 	}
-	if custom := list.DesktopLabels[id]; custom != "" {
+	// One given before the account has a Desktop there does not name the
+	// browser that is on the display meanwhile.
+	if custom := list.DesktopLabels[id]; custom != "" && !entry.BrowserStandalone {
 		entry.Label = custom
 	}
 	return entry
 }
 
 func (list *claudeAccountList) renameDesktop(id, raw string) (desktopEntry, error) {
+	if validDesktopLabel(strings.TrimSpace(raw)) && (!validDesktopInstance(id) || list.DesktopRedirects[id] != "" || !list.hasDesktop(id)) {
+		return desktopEntry{}, os.ErrNotExist
+	}
+	return list.labelDesktop(id, raw)
+}
+
+// labelDesktop names the Desktop on a display, also before there is one.
+func (list *claudeAccountList) labelDesktop(id, raw string) (desktopEntry, error) {
 	label := strings.TrimSpace(raw)
 	if !validDesktopLabel(label) {
 		return desktopEntry{}, errors.New("Desktop 名称需要 1 至 100 个字符，不能含控制字符")
-	}
-	if !validDesktopInstance(id) || list.DesktopRedirects[id] != "" || !list.hasDesktop(id) {
-		return desktopEntry{}, os.ErrNotExist
 	}
 	if list.DesktopLabels == nil {
 		list.DesktopLabels = map[string]string{}
@@ -385,7 +392,19 @@ func (s *Server) updateAccountDesktopMetadata(w http.ResponseWriter, r *http.Req
 	var input struct {
 		Label *string `json:"label"`
 	}
-	if !readJSON(w, r, &input) {
+	migrating, browser := s.fromTransfer(r), false
+	if migrating {
+		// The migration plugin sends the names of an account's browser and of
+		// its Desktop apart.
+		var named struct {
+			Label   *string `json:"label"`
+			Browser bool    `json:"browser"`
+		}
+		if !readJSON(w, r, &named) {
+			return
+		}
+		input.Label, browser = named.Label, named.Browser
+	} else if !readJSON(w, r, &input) {
 		return
 	}
 	if input.Label == nil {
@@ -409,7 +428,16 @@ func (s *Server) updateAccountDesktopMetadata(w http.ResponseWriter, r *http.Req
 		requestError(w, err)
 		return
 	}
-	entry, err := list.renameDesktop(id, *input.Label)
+	if browser {
+		// A browser has no name but the account's, which the user chose.
+		jsonReply(w, list.desktopEntry(id))
+		return
+	}
+	rename := list.renameDesktop
+	if a := list.displayOwner(id); migrating && a != nil && a.BrowserInstanceID == id {
+		rename = list.labelDesktop // its Desktop will open on this display
+	}
+	entry, err := rename(id, *input.Label)
 	if errors.Is(err, os.ErrNotExist) {
 		http.NotFound(w, r)
 		return
