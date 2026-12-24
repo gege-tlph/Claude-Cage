@@ -160,7 +160,10 @@ function ferryBackend({ vmRunning = false, known = {} } = {}) {
   const api = async (path, body) => {
     if (path === "/proxy") return proxy;
     if (path === "/ferry") return { source: "f", exits: [{ name: "🇦🇺 AU", region: "AU" }], ...known };
-    if (path === "/proxy/delay") return { delay: { au: 80, jp: 120 }[body.node_id] || 200 };
+    if (path === "/proxy/delay") {
+      const delay = (id) => ({ au: 80, jp: 120 })[id] || 200;
+      return body.node_ids ? { results: body.node_ids.map((id) => ({ node_id: id, delay: delay(id) })) } : { delay: delay(body.node_id) };
+    }
     if (path === "/status") return { job: last, vm_running: vmRunning, ready: false };
     if (path === "/proxy/refresh" || path === "/proxy/route" || path === "/start" || path === "/safety/check") {
       posted.push([path, body]);

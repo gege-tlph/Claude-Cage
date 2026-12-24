@@ -1476,17 +1476,25 @@ const (
 	proxyDelayMaxIDs  = 300
 )
 
+// proxyDelayCoreGone is the Failure of a node that was not measured because
+// the core did not answer: it says nothing about the node.
+const proxyDelayCoreGone = "core"
+
 type proxyDelayResult struct {
 	NodeID string `json:"node_id"`
 	Delay  int    `json:"delay,omitempty"`
 	Target string `json:"target,omitempty"`
 	Error  string `json:"error,omitempty"`
-	// Failure: the DelayFailure code (unloaded, timeout, upstream), if any.
+	// Failure: the DelayFailure code (unloaded, timeout, upstream) or
+	// proxyDelayCoreGone, if any.
 	Failure string `json:"failure,omitempty"`
 }
 
 // delayFailureCode is the fixed code of a delay test that failed, or "".
 func delayFailureCode(err error) string {
+	if managedproxy.CoreUnreachable(err) {
+		return proxyDelayCoreGone
+	}
 	var failure *managedproxy.DelayFailure
 	if errors.As(err, &failure) {
 		return failure.Code
@@ -1582,6 +1590,7 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	results := make([]proxyDelayResult, len(in.NodeIDs))
+	failures := make([]error, len(in.NodeIDs))
 	jobs := make(chan int)
 	var wg sync.WaitGroup
 	for range min(proxyDelayWorkers, len(in.NodeIDs)) {
@@ -1597,7 +1606,7 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 				delay, target, err := measureProxyDelay(r.Context(), s.profile, id)
 				results[i] = proxyDelayResult{NodeID: id, Delay: delay, Target: delayTarget(target)}
 				if err != nil {
-					results[i] = proxyDelayResult{NodeID: id, Error: err.Error(), Failure: delayFailureCode(err)}
+					results[i], failures[i] = proxyDelayResult{NodeID: id, Error: err.Error(), Failure: delayFailureCode(err)}, err
 				}
 			}
 		}()
@@ -1620,6 +1629,11 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 		if result.Error == "" && result.Delay > 0 && (best == "" || result.Delay < bestDelay) {
 			best, bestDelay = result.NodeID, result.Delay
 		}
+	}
+	// As for one node: without the core nothing was measured.
+	if gone := slices.IndexFunc(failures, managedproxy.CoreUnreachable); best == "" && gone >= 0 {
+		delayTestError(w, failures[gone])
+		return
 	}
 	jsonReply(w, map[string]any{"results": results, "best": best})
 }

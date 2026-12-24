@@ -109,15 +109,17 @@ export function ferryBackend(page, state) {
       return job(route, { hold: m.routeHold });
     }
     if (path === "/proxy/delay") {
-      const id = body.node_id;
-      if (m.ferryNodes.some((node) => node.id === id)) {
-        const [relay, exit] = m.route;
-        if (m.route.length === 2 && exit === id && m.pairWorks(relay, exit)) return route.fulfill({ json: { delay: 180, target: "https://www.gstatic.com/generate_204" } });
-        return refuse(route, 400, "测速失败：连接节点或前置失败");
-      }
-      if (m.deadRelays.has(id)) return refuse(route, 400, "测速超时");
-      const index = m.sources.flatMap((source) => source.nodes).findIndex((node) => node.id === id);
-      return route.fulfill({ json: { delay: 60 + index, target: "https://www.gstatic.com/generate_204" } });
+      const measured = (id) => {
+        if (m.ferryNodes.some((node) => node.id === id)) {
+          const [relay, exit] = m.route;
+          return m.route.length === 2 && exit === id && m.pairWorks(relay, exit) ? { delay: 180 } : { error: "测速失败：连接节点或前置失败" };
+        }
+        if (m.deadRelays.has(id)) return { error: "测速超时" };
+        return { delay: 60 + m.sources.flatMap((source) => source.nodes).findIndex((node) => node.id === id) };
+      };
+      if (body.node_ids) return route.fulfill({ json: { results: body.node_ids.map((id) => ({ node_id: id, ...measured(id) })) } });
+      const { delay, error } = measured(body.node_id);
+      return error ? refuse(route, 400, error) : route.fulfill({ json: { delay } });
     }
     if (path === "/ferry/login") {
       const answer = m.login(body);

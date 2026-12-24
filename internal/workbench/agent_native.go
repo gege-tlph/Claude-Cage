@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -47,7 +48,7 @@ type agentNativeQueue struct {
 	items   []*agentNativeItem
 	windows map[string]time.Time
 	notify  chan struct{}
-	calls   int // page calls under way (pageCall)
+	calls   int // page calls and slow requests under way (pageCall, slowCall)
 }
 
 // pageCall ends the window's long wait until the returned function is called.
@@ -64,6 +65,42 @@ func (q *agentNativeQueue) pageCall() (finish func()) {
 		defer q.mu.Unlock()
 		q.calls--
 	}
+}
+
+// slowRequest is how long another request of the window may take before the
+// long wait makes way for it too.
+const slowRequest = 2 * time.Second
+
+// slowCall is pageCall for any other request: it counts only once the request
+// has run for slowRequest. Most are answered sooner and leave the wait alone.
+func (q *agentNativeQueue) slowCall() (finish func()) {
+	var counted, over bool
+	timer := time.AfterFunc(slowRequest, func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if over {
+			return
+		}
+		counted = true
+		q.calls++
+		q.wakeLocked()
+	})
+	return func() {
+		timer.Stop()
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		over = true
+		if counted {
+			q.calls--
+		}
+	}
+}
+
+// staysOpen reports a request that lasts as long as the window does: an event
+// stream, a WebSocket or another upgraded connection. The long wait would never
+// come back if it made way for these.
+func staysOpen(r *http.Request) bool {
+	return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/events") || r.Header.Get("Upgrade") != ""
 }
 
 func (q *agentNativeQueue) wakeLocked() {

@@ -31,13 +31,15 @@ const { browser, page, state, errors } = await createWorkbench({
       await wait(ms);
       return fail ? route.fulfill(refused) : route.fallback();
     });
-    // One node that does not answer (proxy.go proxyDelay, delayFailureCode).
+    // One node that does not answer (proxy.go proxyDelay, proxyDelayResult).
     await page.route("**/api/proxy/delay", async (route) => {
       tests++;
       const { ms, fail } = delay;
       await wait(ms);
-      return fail ? route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", headers: { "X-Cage-Proxy-Delay": "timeout" }, body: "测试节点延迟失败，原因是 5 秒内没有应答\n" })
-        : route.fulfill({ json: { delay: 168, target: "https://www.gstatic.com/generate_204" } });
+      const results = route.request().postDataJSON().node_ids.map((node_id) => fail
+        ? { node_id, error: "测速超时：5 秒内没有响应", failure: "timeout" }
+        : { node_id, delay: 168 });
+      return route.fulfill({ json: { results, best: fail ? "" : results[0].node_id } });
     });
   },
 });

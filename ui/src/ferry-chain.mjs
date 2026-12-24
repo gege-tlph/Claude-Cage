@@ -95,8 +95,10 @@ const exitRegions = (exits) => exits.map(({ node, info }) => exitRegion(info || 
 
 // The first run measures the relays before it knows the exits, and stops soon
 // after one works. measureNearExits then measures the others for at most this
-// long, the ones nearest to the exits first, and returns all the results.
-const NEAR_LIMIT_MS = 10_000;
+// long, the ones nearest to the exits first, and returns all the results. A
+// request with a node that does not answer takes ten seconds: long enough for
+// one.
+const NEAR_LIMIT_MS = 12_000;
 export async function measureNearExits(api, { exits, candidates, results, alive = () => true }) {
   const measured = new Set(results.map((result) => result.node_id));
   const others = (candidates || []).filter((node) => !node.blocked_reason && !measured.has(node.id));
