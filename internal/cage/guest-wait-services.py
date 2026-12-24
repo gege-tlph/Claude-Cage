@@ -10,6 +10,9 @@ from pathlib import Path
 # (#1494). Keep a bounded budget with headroom; a ready browser still returns
 # at once.
 COLD_START_TIMEOUT = 180
+# Most starts are ready within a few seconds: look five times a second at first
+# and once a second after that.
+QUICK_POLL_SECONDS = 20
 
 
 def wait(config_path='/etc/workbench/browser-control.json', endpoints=None, timeout=COLD_START_TIMEOUT):
@@ -19,7 +22,8 @@ def wait(config_path='/etc/workbench/browser-control.json', endpoints=None, time
         ('http://127.0.0.1:18500/health', True),
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadline = started + timeout
     while time.monotonic() < deadline:
         try:
             for address, browser in endpoints:
@@ -30,7 +34,7 @@ def wait(config_path='/etc/workbench/browser-control.json', endpoints=None, time
                         raise ValueError('Browser is starting')
             return
         except (OSError, ValueError, urllib.error.URLError):
-            time.sleep(1)
+            time.sleep(0.2 if time.monotonic() - started < QUICK_POLL_SECONDS else 1)
     raise SystemExit('Cage browser or display service did not become ready within %d seconds. Inspect the guest service logs and retry.' % timeout)
 
 
