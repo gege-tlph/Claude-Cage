@@ -3,8 +3,10 @@ package workbench
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
@@ -21,6 +24,26 @@ func recordOf(id, op string, fields map[string]any) map[string]any {
 	out := map[string]any{"version": 1, "id": id, "op": op, "account": "", "result": "ok", "code": "", "excluded": []any{}}
 	for name, value := range fields {
 		out[name] = value
+	}
+	return out
+}
+
+// stoppedRun is what `cage run` writes when the transfer itself did not run, or
+// not to its end: the record then says neither what was asked for nor for whom.
+func stoppedRun(t *testing.T, code string) map[string]any {
+	t.Helper()
+	dir := t.TempDir()
+	record, err := BeginLoginTransfer(dir)
+	if err == nil {
+		err = record.Fail(dir, code)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]any{}
+	data, _ := os.ReadFile(filepath.Join(dir, loginTransferFile))
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
 	}
 	return out
 }
@@ -193,9 +216,21 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 		},
 		"the environment was stopped": {
 			content: with(map[string]any{"cookies": "pending", "browser_state": nil}),
-			record:  recordOf("1", "restore", map[string]any{"result": "failed", "code": "not_running"}),
-			want:    with(map[string]any{"cookies": "pending", "browser_state": false}),
+			record:  stoppedRun(t, "not_running"),
+			want:    with(map[string]any{"cookies": "pending", "browser_state": nil}),
 			failure: "导入账号数据失败，原因是环境没有运行。",
+		},
+		"the environment was stopped halfway": {
+			content: with(map[string]any{"cookies": "pending", "browser_state": nil}),
+			record:  stoppedRun(t, "interrupted"),
+			want:    with(map[string]any{"cookies": "pending", "browser_state": nil}),
+			failure: "导入账号数据失败，原因是登录数据的搬运中途停了。",
+		},
+		"a request that is not known": {
+			content: with(map[string]any{"cookies": "pending", "browser_state": nil}),
+			record:  stoppedRun(t, "run_refused"),
+			want:    with(map[string]any{"cookies": "pending", "browser_state": nil}),
+			failure: "导入账号数据失败，原因是插件发来的请求不认识。解决建议：重试；仍失败时导出诊断包。",
 		},
 		"no record": {
 			content: with(map[string]any{"code": "restored", "desktop": "queued"}),
@@ -424,18 +459,33 @@ func TestTransferFailuresNameTheirCause(t *testing.T) {
 	detail := func(kind, place string, fields ...string) string {
 		return " " + strings.Join(append([]string{"operation=export_status", "type=" + kind, "location=" + place}, fields...), " · ")
 	}
+	agent := func(operation, code string) string {
+		return " operation=" + operation + " · type=AgentFailure · location=current.py:72 · returncode=1 · code=" + code
+	}
 	since := time.Now()
 	h.setJobForTest(Job{ID: "j", Kind: "desktop-instance", Error: "x", started: since, Failure: usererror.Fail("打开账号浏览器", "原因是账号出口没有通过出口检查", "换一个出口", nil)})
 	for _, c := range []struct{ tool, text, want string }{
-		{"export_status", "两次输入的密码不一致，未导出。", "两次输入的密码不一致，未导出。"},
-		{"export_current", "请先解锁本机工作台。" + detail("AgentFailure", "current.py:78", "returncode=1", "code=account_locked"), "请先解锁本机工作台。"},
-		{"export_status", pluginSaysTimeout + detail("TimeoutExpired", "native.py:104"), "导出账号数据失败，原因是系统窗口在 50 秒内没有完成。解决建议：重试，在 50 秒内选好文件并输入密码。"},
+		{"export_status", "两次输入的密码不一致，未导出。", "导出账号数据失败，原因是两次输入的密码不一致。解决建议：重新导出，两次输入同一个密码。"},
+		{"export_package", "请选择新的文件名，已有文件不会被覆盖。", "导出环境包失败，原因是已经有同名文件，没有覆盖。解决建议：换一个文件名保存。"},
+		{"export_status", "请先启动并解锁当前环境，再导出登录态。", "导出账号数据失败，原因是环境没有运行，或 Cage lite 已锁定。解决建议：启动环境并解锁后重试。"},
+		{"export_status", "部分账号窗口未能恢复，未完成导出。请从账号面板重新打开，已有登录数据已保留。", "导出账号数据失败，原因是账号的浏览器或 Desktop 没有重新打开，文件没有保存。解决建议：在账号卡片打开它们，再重新导出。"},
+		{"export_status", "未找到账号导出任务，请核对保存文件。", "导出账号数据失败，原因是插件程序中途退出。解决建议：删除刚保存的文件（如果有），再重新导出。"},
+		{"export_status", "账号列表路径无效。", "导出账号数据失败，原因未识别（最后一条错误：账号列表路径无效。）。解决建议：重试；仍失败时导出诊断包。"},
+		{"import_here", "该环境包已导入，请从当前工作台的「浏览器」打开该账号，无需重复导入。", "导入账号数据失败，原因是这个环境包已经导入过。解决建议：在账号卡片打开账号浏览器；环境里已经没有这些数据时，先删除账号卡片，再导入。"},
+		{"import_here", "当前环境已有同邮箱或同名账号，请在账号面板核对。", "当前环境已有同邮箱或同名账号，请在账号面板核对。"},
+		{"export_current", "请先解锁本机工作台。" + agent("call", "account_locked"), "导出账号数据失败，原因是 Cage lite 已锁定。解决建议：解锁后重试。"},
+		{"export_status", pluginSaysTimeout + detail("TimeoutExpired", "native.py:98"), "导出账号数据失败，原因是系统窗口里的操作没有在 50 秒内完成。解决建议：重试，选位置和输两遍密码合计不超过 50 秒。"},
+		{"preview_package", pluginSaysTimeout + detail("TimeoutExpired", "native.py:98"), "打开环境包失败，原因是系统窗口里的操作没有在 45 秒内完成。解决建议：重试，选文件和输密码合计不超过 45 秒。"},
+		{"export_choices", pluginSaysTimeout + detail("TimeoutExpired", "native.py:246"), "读取账号列表失败，原因是读取设备信息超时。解决建议：重试；仍失败时导出诊断包。"},
+		{"export_status", pluginSaysTimeout + detail("TimeoutExpired", "native.py:162"), "导出账号数据失败，原因是读取设备信息超时。解决建议：重试；仍失败时导出诊断包。"},
 		{"import_here", pluginSaysTimeout + detail("TimeoutExpired", "current.py:52"), "导入账号数据失败，原因是操作没有在限定时间内完成。解决建议：等工作台的任务结束后重试。"},
 		{"export_status", pluginSaysNothing + detail("OSError", "native.py:189", "winerror=1", "errno=22"), "导出账号数据失败，原因是所选磁盘不支持直接保存，常见于 exFAT、FAT32 的 U 盘。解决建议：先保存到电脑的硬盘，再复制过去。"},
 		{"export_package", pluginSaysNothing + detail("PermissionError", "native.py:182", "winerror=5", "errno=13"), "导出环境包失败，原因是没有写入所选文件夹的权限。解决建议：换一个文件夹保存。"},
 		{"export_status", pluginSaysNothing + detail("OSError", "native.py:184", "winerror=112", "errno=28"), "导出账号数据失败，原因是磁盘空间不足。解决建议：清理这台电脑的磁盘，或换一个位置后重试。"},
 		{"export_choices", pluginSaysNothing + detail("KeyError", "current.py:310"), "读取账号列表失败，原因未识别（最后一条错误：operation=export_status · type=KeyError · location=current.py:310）。解决建议：重试；仍失败时导出诊断包。"},
 		{"export_status", "账号窗口任务未完成，未导出登录态。", "导出账号数据失败，原因是账号出口没有通过出口检查。解决建议：换一个出口。"},
+		{"export_status", pluginSaysRefused[0] + agent("job", "job_failed"), "导出账号数据失败，原因是账号出口没有通过出口检查。解决建议：换一个出口。"},
+		{"import_here", pluginSaysRefused[0] + agent("status", "cli_failed"), "导入账号数据失败，原因未识别（最后一条错误：" + pluginSaysRefused[0] + "）。解决建议：重试；仍失败时导出诊断包。"},
 		{"export_package", pluginSaysDevice, "导出环境包失败，原因是没有读到这台设备的信息。解决建议：启动环境后重试；仍失败时导出诊断包。"},
 		{"import_here", pluginSaysTransfer, "导入账号数据失败，原因是环境没有运行搬运程序。解决建议：确认环境正在运行，再重试。"},
 	} {
@@ -452,6 +502,127 @@ func TestTransferFailuresNameTheirCause(t *testing.T) {
 		if failure == nil || !strings.HasPrefix(failure.Reason, "原因是") || failure.Next == "" {
 			t.Errorf("%q: %+v", code, failure)
 		}
+	}
+}
+
+// A job of the workbench that the plugin waited for and that did not end well
+// is told by what the job says. `cage agent job` ends with an error for it, so
+// the plugin only knows that something failed, and starts other jobs after it.
+func TestTransferTellsWhyItsJobFailed(t *testing.T) {
+	s := agentTestController(t)
+	s.transfer.run, s.transfer.token = &transferRun{}, strings.Repeat("ab", 24)
+	since := time.Now()
+	failure := usererror.Fail(deviceImportAction, "原因是普通终端已经登录", "在普通终端退出登录后重试", nil)
+	for _, c := range []struct {
+		name string
+		job  Job
+		// How internal/agentcli tells the job, as the plugin passes it on.
+		code string
+		want string
+	}{
+		{"failed", Job{Error: failure.Error(), Failure: failure}, "job_failed", "覆盖设备信息失败，原因是普通终端已经登录。解决建议：在普通终端退出登录后重试。"},
+		{"another package manager was at work", Job{Error: "x", Recovery: PackageManagerBusyRecovery, Failure: failure}, "cli_failed", "覆盖设备信息失败，原因是普通终端已经登录。解决建议：在普通终端退出登录后重试。"},
+		{"without a cause", Job{Error: "x"}, "job_failed", "覆盖设备信息失败，原因未识别（最后一条错误：x）。解决建议：按错误处理后重试。"},
+		{"stopped by the user", Job{Canceled: true}, "job_canceled", "覆盖设备信息失败，原因是任务已停止。解决建议：重试。"},
+	} {
+		c.job.ID, c.job.Kind, c.job.started = "0123456789ab", deviceImportJob, since
+		s.setJobForTest(c.job)
+		t.Setenv(LoginTransferEnv, s.transfer.token)
+		parityAgent(t, s, http.MethodGet, "/api/agent/jobs/"+c.job.ID, nil, http.StatusOK)
+		// One that another agent asks about is not the plugin's.
+		other := Job{ID: "ba9876543210", Kind: "desktop-instance", Error: "another agent's"}
+		s.setJobForTest(other)
+		t.Setenv(LoginTransferEnv, "")
+		parityAgent(t, s, http.MethodGet, "/api/agent/jobs/"+other.ID, nil, http.StatusOK)
+		got := s.transferText("migration_status", pluginSaysRefused[0]+" operation=job · type=AgentFailure · location=current.py:72 · returncode=1 · code="+c.code, "", since)
+		if got != c.want {
+			t.Errorf("%s:\ngot  %s\nwant %s", c.name, got, c.want)
+		}
+	}
+}
+
+// The plugin's program may end by itself, or be ended, in the middle. It is
+// started again and then knows nothing of the work, or does not get that far:
+// either way the page and the window say what is left to do.
+func TestTransferTellsThatThePluginEnded(t *testing.T) {
+	h := newTransferTest(t)
+	window, _, _ := pluginCallers(h.Server)
+	h.answer("export_current", transferTestAnswer{Content: map[string]any{"running": true}})
+	h.hold("export_status.end")
+	h.call("export_current", `{"source":"local","selection":"x"}`)
+	awaitTransfer(t, "the export ended", func() bool { return h.transfer.busy() == "" })
+	const exporting = "导出账号数据失败，原因是插件程序中途退出。解决建议：删除刚保存的文件（如果有），再重新导出。"
+	if reply := h.call("export_status", "{}"); reply.status != http.StatusBadGateway || reply.Message != exporting {
+		t.Errorf("the export's page: %d %s", reply.status, reply.Message)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/api/host-tools/transfer-status", nil)
+	window(r)
+	w := httptest.NewRecorder()
+	h.transferStatus(w, r)
+	var last struct {
+		State, Error string
+		Failure      *usererror.Failure
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &last); err != nil || last.State != "failed" || last.Error != exporting || last.Failure == nil {
+		t.Errorf("the export afterwards: %v %s", err, w.Body)
+	}
+	h.hold("import_here.end")
+	if reply := h.call("import_here", "{}"); reply.Message != "导入账号数据失败，原因是插件程序中途退出。解决建议：用同一个环境包再导入一次。" {
+		t.Errorf("the import's page: %d %s", reply.status, reply.Message)
+	}
+	h.hold("export_choices.end")
+	if reply := h.call("export_choices", "{}"); reply.Message != "读取账号列表失败，原因是插件程序中途退出。解决建议：重试。" {
+		t.Errorf("the list of accounts: %d %s", reply.status, reply.Message)
+	}
+	if err := transferBroken("import_here", hostbridge.ErrCallTimedOut); err.Error() != "导入账号数据失败，原因是插件在 100 秒内没有返回结果。解决建议：用同一个环境包再导入一次。" || errors.Is(err, hostbridge.ErrCallTimedOut) {
+		t.Errorf("no answer in time: %v", err)
+	}
+}
+
+// An account whose Claude Code or Desktop is signed in to another account is
+// not exported under its name. Nobody is asked, and the plugin is not either.
+func TestExportRefusesAnotherAccountsSignIn(t *testing.T) {
+	h := newTransferTest(t)
+	named := func(id string, a claudeAccount) claudeAccount {
+		a.ID, a.Source, a.Label, a.Email, a.Organization = id, "managed", id[:4], id[:4]+"@example.org", "o"
+		return a
+	}
+	list := claudeAccountList{Accounts: []claudeAccount{
+		named("0123456789abcdef01234567", claudeAccount{Status: "ready", DesktopStatus: "ready", DesktopInstanceID: "a123456789abcdef01234567"}),
+		named("123456789abcdef012345678", claudeAccount{Status: "ready", DesktopStatus: "identity_conflict", DesktopInstanceID: "b123456789abcdef01234567"}),
+		named("23456789abcdef0123456789", claudeAccount{Status: "changed"}),
+		// Neither is exported.
+		named("3456789abcdef0123456789a", claudeAccount{Status: "changed", CodeUnlinked: true, DesktopStatus: "identity_conflict"}),
+		named("456789abcdef0123456789ab", claudeAccount{Status: "changed"}),
+	}}
+	list.Accounts[4].Source = "default"
+	if err := writePrivate(filepath.Join(h.profile, "claude-accounts.json"), list.stored()); err != nil {
+		t.Fatal(err)
+	}
+	accounts := []any{}
+	for _, a := range list.Accounts {
+		accounts = append(accounts, map[string]any{"selection": a.Label, "label": a.Label})
+	}
+	h.answer("export_choices", transferTestAnswer{Content: map[string]any{"accounts": accounts}})
+	h.call("export_choices", "{}")
+	h.answer("export_current", transferTestAnswer{Content: map[string]any{"running": true}})
+	h.answer("export_status", transferTestAnswer{Content: map[string]any{"running": false, "cancelled": true}})
+	for i, want := range []string{
+		"",
+		"导出账号数据失败，原因是此账号的 Desktop 登录的是另一个账号。解决建议：在 Desktop 里换回这个账号，再重新导出。",
+		"导出账号数据失败，原因是此账号的 Claude Code 登录的是另一个账号。解决建议：在账号卡片重新授权 Code 或更换绑定账号，再重新导出。",
+		"",
+		"导出账号数据失败，原因是此账号的 Claude Code 登录的是另一个账号。解决建议：在普通终端重新登录这个账号，再重新导出。",
+	} {
+		calls, asked := len(h.called()), len(h.questions())
+		reply := h.call("export_current", `{"source":"local","selection":"`+list.Accounts[i].Label+`"}`)
+		if reply.IsError != (want != "") || reply.IsError && reply.text() != want {
+			t.Errorf("%d: %s", i, reply.body)
+		}
+		if want != "" && (len(h.called()) != calls || len(h.questions()) != asked) {
+			t.Errorf("%d: the plugin or the user was asked", i)
+		}
+		awaitTransfer(t, "the export ended", func() bool { return h.transfer.busy() == "" })
 	}
 }
 

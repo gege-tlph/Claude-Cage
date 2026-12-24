@@ -53,6 +53,8 @@ func serveTransferPlugin(dir string) {
 		server.AddTool(tool, func(_ context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			note("calls", name+" "+string(r.Params.Arguments))
 			switch {
+			case held(name + ".end"):
+				os.Exit(3)
 			case name == "export_status" && held(name):
 				return toolAnswer(map[string]any{"running": true}), nil
 			case name != "export_status":
