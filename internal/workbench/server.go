@@ -237,6 +237,7 @@ type Server struct {
 	closeOnce              sync.Once
 	closeErr               error
 	deviceReset            deviceResetHooks
+	templateSpace          templateSpace
 	abandonedVMState       func(context.Context, string) (bool, error)
 	controlPublished       bool
 
@@ -1395,6 +1396,9 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 				return errors.New("基础虚拟机尚未准备好，请先运行 cage setup")
 			}
 			if err := s.stopEnvironment(); err != nil {
+				return err
+			}
+			if err := s.awaitTemplate(s.operationContext()); err != nil {
 				return err
 			}
 			return s.startEnvironmentDisk(true, true)

@@ -267,6 +267,9 @@ func (s *Server) environmentStorage(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
+		if err = s.awaitTemplate(s.operationContext()); err != nil {
+			return err
+		}
 		s.setMessage("正在检查环境存储…")
 		var runtime cage.StorageRuntime
 		_, err = cage.MoveStorageWithRuntime(s.operationContext(), s.profile, input.Directory, current, runtime, func(copied, total int64) {
