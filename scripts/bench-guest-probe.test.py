@@ -8,12 +8,15 @@ spec.loader.exec_module(probe)
 
 BROWSER_DISPLAY = '/usr/bin/Xtigervnc :77 -geometry 2880x1800 -depth 24 -rfbport 15900 -localhost -AlwaysShared'
 DESKTOP_DISPLAY = 'Xtigervnc :78 -geometry 1600x1000 -depth 24 -rfbport -1 -rfbunixpath /run/cage-desktop/vnc.sock'
+# On a GPU output (display-server.sh).
+GPU_DISPLAY = 'Xtigervnc /usr/local/libexec/gpu-display x :77 -geometry 2880x1800 -depth 24 -rfbport 15900 -localhost'
 
 
 class Classification(unittest.TestCase):
     def test_each_kind_of_process(self):
         for command, kind in {
             BROWSER_DISPLAY: 'display server',
+            GPU_DISPLAY: 'display server',
             '/usr/lib/chromium/chromium --type=renderer --lang=en-US': 'browser',
             '/opt/claude-desktop/claude-desktop --type=gpu-process': 'claude desktop',
             '/usr/lib/node_modules/code-server/lib/node /usr/lib/code-server': 'editor',
@@ -33,6 +36,7 @@ class Parsing(unittest.TestCase):
     def test_display_endpoints(self):
         self.assertEqual(probe.parse_display(BROWSER_DISPLAY), {'display': ':77', 'geometry': '2880x1800', 'tcp_port': 15900})
         self.assertEqual(probe.parse_display(DESKTOP_DISPLAY), {'display': ':78', 'geometry': '1600x1000', 'tcp_port': None})
+        self.assertEqual(probe.parse_display(GPU_DISPLAY), {'display': ':77', 'geometry': '2880x1800', 'tcp_port': 15900})
 
     def test_bytes_sent_are_summed_over_viewers(self):
         text = (
