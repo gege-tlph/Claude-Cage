@@ -512,12 +512,16 @@ internal static class UpdateInstaller
     // version right after this. When neither version is whole, the user's files
     // go back into the folder and the record goes; otherwise both stay for the
     // installer, and the outcome is "damaged" in either case.
+    internal static TimeSpan InUseLimit = TimeSpan.FromSeconds(10);
     internal static async Task<Settled> SettleInterrupted(string target, bool back = false, bool salvage = false, int attempts = 5)
     {
+        // Each try verifies every program file again, which takes seconds: a
+        // file that stays in use is reported after two of them at most.
+        var watch = Stopwatch.StartNew();
         for (var attempt = 1; ; attempt++)
         {
             var settled = await Settle(target, back, salvage);
-            if (settled.Outcome != "in_use" || attempt >= attempts) return settled;
+            if (settled.Outcome != "in_use" || attempt >= attempts || watch.Elapsed >= InUseLimit) return settled;
             await Task.Delay(1000);
         }
     }
