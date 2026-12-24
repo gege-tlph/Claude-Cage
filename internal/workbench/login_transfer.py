@@ -902,6 +902,42 @@ def browser_sign_in(profile, result):
     return {"Default/Cookies": content, **storage}
 
 
+def code_files(program, code):
+    """Claude Code's sign-in in one directory as files for a package."""
+    extras = plugin_reply(program, {"operation": "snapshot", "code": code}).get("vmDesktopExtras") or {}
+    return {name: base64.b64decode(content) for name, content in extras.get("files", {}).items()}
+
+
+def code_oauth(files):
+    return json.loads(files.get(".claude/.credentials.json", b"{}")).get("claudeAiOauth") or {}
+
+
+def code_person(files):
+    """Whose sign-in it is: the person and the organization, or None unless both are said."""
+    account = json.loads(files.get(".claude/.claude.json", b"{}")).get("oauthAccount") or {}
+    person = [account.get(key) for key in ("accountUuid", "organizationUuid")]
+    return person if all(person) else None
+
+
+def newest_code(program, code):
+    """The account's sign-in. One made in the ordinary terminal was copied into
+    the account's own directory once, and the terminal goes on renewing it in
+    the default one, whose copy goes out when it lives longer. By now that may
+    be another account's: anything it leaves open keeps it here."""
+    files = code_files(program, code)
+    if code == "default":
+        return files
+    with contextlib.suppress(Exception):
+        person, ends = code_person(files), code_oauth(files).get("expiresAt")
+        if person and type(ends) is int:
+            other = code_files(program, "default")
+            oauth = code_oauth(other)
+            if code_person(other) == person and (oauth.get("accessToken") or oauth.get("refreshToken")) \
+                    and type(oauth.get("expiresAt")) is int and oauth["expiresAt"] > ends:
+                return other
+    return files
+
+
 def snapshot(request, program, home, result):
     fields(request, ("operation", "browser", "desktop", "code"))
     browser = identifier(request.get("browser") or "", "")
@@ -924,9 +960,8 @@ def snapshot(request, program, home, result):
             result["desktop"] = "included" if found else "missing"
             files.update({".config/Claude/" + name: content for name, content in (found or {}).items()})
     if code:
-        extras = plugin_reply(program, {"operation": "snapshot", "code": code}).get("vmDesktopExtras") or {}
-        found = {name: base64.b64decode(content) for name, content in extras.get("files", {}).items()}
-        oauth = json.loads(found.get(".claude/.credentials.json", b"{}")).get("claudeAiOauth") or {}
+        found = newest_code(program, code)
+        oauth = code_oauth(found)
         signed_in = oauth.get("accessToken") or oauth.get("refreshToken")
         result["claude_code"] = "included" if signed_in else "missing"
         files.update(found if signed_in else {})
