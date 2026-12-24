@@ -47,6 +47,18 @@ try {
     await keeps("收起侧栏");
     await page.getByRole("button", { name: "展开侧栏" }).click();
     await keeps("展开侧栏");
+    // The corner beside the button, once the sidebar floats out over it.
+    await page.getByRole("button", { name: "收起侧栏" }).first().click();
+    await page.mouse.move(700, 400);
+    await page.waitForTimeout(400);
+    const button = await page.getByRole("button", { name: "展开侧栏" }).boundingBox();
+    await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+    await page.locator(".sidebar-peek.open").waitFor();
+    await page.waitForTimeout(300);
+    await page.mouse.click(8, button.y + button.height / 2);
+    await keeps("the corner beside 展开侧栏");
+    await page.mouse.move(700, 400);
+    await page.locator(".sidebar-peek").waitFor({ state: "detached" });
     await page.locator(".project-disclosure").first().click();
     await keeps("folding a project");
     await page.locator(".project-disclosure").first().click();
