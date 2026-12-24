@@ -910,7 +910,9 @@ func (s *Server) transferNetwork(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case setup.Required:
 		reply.Failure = usererror.Fail(action, "原因是环境还没有安装", "先完成安装和联网，再点「下一步：配置网络」", nil, usererror.ToolContinueInstall)
-	case paused:
+	// A stopped environment has its network paused as well, by the stop itself:
+	// starting it ends that.
+	case paused && running && !job.Running:
 		reply.Failure = usererror.Fail(action, "原因是外网已手动暂停", "恢复外网，再点「下一步：配置网络」", nil)
 	case online:
 		reply.Ready = true

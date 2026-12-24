@@ -829,6 +829,20 @@ func TestTransferNetwork(t *testing.T) {
 	if _, reply := ask(t, s, window); reply != (answer{CanStart: true}) {
 		t.Errorf("stopped: %+v", reply)
 	}
+	// Stopping the environment pauses the network with it, and so may the user
+	// have before: a start ends either.
+	s.networkPaused = true
+	for _, at := range []time.Time{{}, time.Now()} {
+		s.networkPausedAt = at
+		if _, reply := ask(t, s, window); reply != (answer{CanStart: true}) {
+			t.Errorf("stopped by the user, paused at %v: %+v", at, reply)
+		}
+	}
+	s.setJobForTest(Job{ID: "a", Kind: "stop", Running: true})
+	if _, reply := ask(t, s, window); reply != (answer{Waiting: true}) {
+		t.Errorf("stopping: %+v", reply)
+	}
+	s.networkPaused, s.networkPausedAt = false, time.Time{}
 	s.setJobForTest(Job{ID: "a", Kind: "start", Running: true})
 	if _, reply := ask(t, s, window); reply != (answer{Waiting: true}) {
 		t.Errorf("starting: %+v", reply)
