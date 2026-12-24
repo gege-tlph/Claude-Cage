@@ -34,6 +34,10 @@ const instances = () => [
 ].map((entry) => ({ ...entry, running: entry.id === "default" ? desktop.running : running.has(entry.id), browser_running: Boolean(entry.browser_profile) && running.has(entry.id), generation: 1, crash: running.has(entry.id) ? undefined : crashes[entry.id] }));
 // How an account's window ended by itself, until it opens again.
 const crashes = {};
+// The Desktops that run on without a window, closed there (Ctrl+W), and every
+// look the workbench takes for one.
+const hidden = new Set(), looked = [];
+const look = (route, target) => { looked.push(target); return route.fulfill({ json: { hidden: hidden.has(target) } }); };
 
 const exitFailure = (lead) => ({ level: "error", lead, reason: "原因是所选节点没有通过出口检查：出口位于中国大陆", subject: "日本 01",
   account: { number: 1, label: "工作" }, next: "在「网络与代理」查看该节点，或在账号设置里换一个出口", tools: ["account-exit", "settings:network", "log"], target: browserID });
@@ -81,6 +85,7 @@ const end = async (failure = null) => {
   }
   if (!failure && job.target === "default") desktop.running = true;
   else if (!failure) running.add(job.target);
+  if (!failure) hidden.delete(job.target);
   job = { ...job, running: false, ...(failure ? { error: "joined", failure, stage: "失败" } : {}) };
   state.status = { ...state.status, job, desktop_catalog_revision: state.status.desktop_catalog_revision + 1 };
 };
@@ -102,6 +107,7 @@ await page.route("**/api/desktop-instances/*/*", (route) => {
   const [target, action] = new URL(route.request().url()).pathname.split("/").slice(-2);
   if (action === "vnc-credentials") return route.fulfill({ json: { native_input: false, display_scale: 1 } });
   if (action === "resize") return route.fulfill({ json: { ok: true } });
+  if (action === "window") return look(route, target);
   if (route.request().method() !== "POST") return route.fallback();
   if (action === "stop") {
     running.delete(target);
@@ -112,6 +118,7 @@ await page.route("**/api/desktop-instances/*/*", (route) => {
 
 await page.route("**/api/claude-desktop**", (route) => {
   const action = new URL(route.request().url()).pathname.split("/").at(-1);
+  if (action === "window") return look(route, "default");
   if (action === "vnc-credentials") return route.fulfill({ json: { native_input: false, display_scale: 1 } });
   if (action === "resize") return route.fulfill({ json: { ok: true } });
   if (action === "data") return route.fulfill({ json: { data_bytes: 0, records_bytes: 0 } });
@@ -449,6 +456,68 @@ try {
   await picture.waitFor();
   await page.waitForTimeout(300);
   assert.equal(asked.length, sent + 1, "a Desktop without a browser was asked for");
+
+  // Desktop closed its window and runs on, over an empty picture: its row, on
+  // its own page too, and its account's card bring the window back. While the
+  // window is there they only look, and nothing on the page changes.
+  await readAgain();
+  const noWindow = { level: "error", lead: "打开 Claude Desktop 失败", reason: "原因是 Claude Desktop 在运行，但 10 秒内没有显示窗口",
+    next: "关闭此 Desktop 后重新打开", tools: ["diagnostics", "log"] };
+  for (const [window, target] of [[second, desktopID], [main, "default"]]) {
+    const { name, pane } = window, canvas = pane.locator(".remote-canvas"), failure = pane.locator(".desktop-failure .failure-card.compact");
+    // At least one look for the click, and what it leads to.
+    const click = async (press, brings) => {
+      const looks = looked.length, before = asked.length;
+      await press();
+      await eventually(() => looked.length > looks && looked.at(-1) === target, `${name}: nobody looked for its window`);
+      if (brings) await eventually(() => asked.length === before + 1 && asked.at(-1) === window.request, `${name}: the window was not asked for: ${asked.slice(before)}`);
+      else await page.waitForTimeout(400);
+      assert.equal(asked.length, before + (brings ? 1 : 0), `${name}: ${asked.slice(before)}`);
+    };
+    const row = () => window.row("running").click();
+    await goHome();
+    await click(row, false);
+    await canvas.waitFor();
+    await canvas.evaluate((node) => { node.dataset.smoke = "kept"; });
+    await click(row, false);
+    assert.equal(await pane.locator(".desktop-not-started, .desktop-failure").count(), 0, `${name}: its page changed`);
+    hidden.add(target);
+    await click(() => window.row("running").click(), true);
+    await window.row("working").waitFor();
+    await shot(name + "-window-comes-back");
+    await end();
+    await window.row("running").waitFor();
+    await pane.locator(".desktop-not-started").waitFor({ state: "detached" });
+    assert.equal(await failure.count(), 0);
+    // It does not come: the card is above the picture.
+    hidden.add(target);
+    await click(row, true);
+    await end(name === "desktop" ? { ...noWindow, account: { number: 2, label: "实验室" } } : noWindow);
+    await failure.waitFor();
+    assert.ok((await failure.textContent()).includes(tr(noWindow.reason)), await failure.textContent());
+    await shot(name + "-window-stays-away");
+    await eventually(() => button(failure, tr("重新打开")).isEnabled(), `${name}: 重新打开 waits for nothing`);
+    const before = asked.length;
+    await button(failure, tr("重新打开")).click();
+    await eventually(() => asked.length === before + 1 && asked.at(-1) === window.request, `${name}: 重新打开 asked for ${asked.slice(before)}`);
+    await failure.waitFor({ state: "detached" });
+    await end();
+    await window.row("running").waitFor();
+    // From another page: only the click there, and only while it is hidden.
+    await goHome();
+    hidden.add(target);
+    await click(row, true);
+    await end();
+    await window.row("running").waitFor();
+    assert.equal(await canvas.count(), 1);
+    if (name !== "desktop") continue;
+    hidden.add(target);
+    await accountsPage();
+    await click(() => cardButton().click(), true);
+    await end();
+    await window.row("running").waitFor();
+  }
+  await readAgain();
 
   // An update fails while the default Desktop, then the application, runs on.
   const timedOut = (title, tool) => ({ level: "error", lead: `更新 ${title} 失败`, reason: `原因是下载并更新 ${title} 时连接超时`,
