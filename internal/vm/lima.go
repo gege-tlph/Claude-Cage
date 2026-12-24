@@ -549,6 +549,32 @@ func (l *Lima) Clone(ctx context.Context, from, to string) error {
 	return err
 }
 
+// Rename moves the folder in one step. Windows refuses that while a program,
+// such as a QEMU that has not exited, holds a file in it: nothing has moved
+// then, and the caller can still clone the VM.
+func (l *Lima) Rename(ctx context.Context, from, to string) error {
+	inst, err := l.inspect(ctx, from)
+	if err != nil {
+		return err
+	}
+	if inst.Status != limatype.StatusStopped || hostagentRunning(inst) {
+		return fmt.Errorf("VM %s is not stopped", from)
+	}
+	dir, err := dirnames.InstanceDir(to)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("VM %s already exists", to)
+	}
+	// Before the move: what a clone leaves out or empties is of no use to a
+	// stopped VM, and nothing can fail once the folder has its new name.
+	if err := tidyMoved(inst.Dir); err != nil {
+		return err
+	}
+	return durable.Replace(inst.Dir, dir)
+}
+
 // IdentityInfo describes the current persisted hardware/machine identity of a
 // Lima instance without starting it.
 type IdentityInfo struct {
