@@ -45,7 +45,10 @@ func TestLegacyCleanupFinishesUnderErrexit(t *testing.T) {
 systemctl() { return 3; }
 getent() { return 2; }
 `
-			cmd := exec.Command(shell, "-c", "set -euo pipefail\n"+stubs+guestLegacyCleanup+"\necho cleanup-finished")
+			// From standard input: the script is longer than a command line may
+			// be on Windows.
+			cmd := exec.Command(shell)
+			cmd.Stdin = strings.NewReader("set -euo pipefail\n" + stubs + guestUnits + guestLegacyCleanup + "\necho cleanup-finished\n")
 			out, err := cmd.CombinedOutput()
 			if err != nil || !strings.Contains(string(out), "cleanup-finished") {
 				t.Fatalf("cleanup stopped: %v\n%s", err, out)
