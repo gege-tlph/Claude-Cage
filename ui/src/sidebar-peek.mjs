@@ -10,6 +10,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 export const OPEN_AFTER = 250, CLOSE_AFTER = 120, HOLD = 250;
 // The fade of sidebar-peek.css.
 const FADE = 200;
+// The furthest a pointer that stays where it is moves during a click.
+const STILL = 8;
 
 // createPeek holds the times. held says whether the sidebar has to stay
 // although the pointer is elsewhere; warn runs as soon as the pointer is on
@@ -51,8 +53,9 @@ export function createPeek({ onChange, held = () => false, warn = () => {}, time
   };
 }
 
+const BUTTON = "[data-sidebar-peek]";
 const MENUS = '[role="menu"], .popup-menu';
-const INSIDE = `.sidebar-peek, [data-sidebar-peek], ${MENUS}`;
+const INSIDE = `.sidebar-peek, ${BUTTON}, ${MENUS}`;
 const shown = (element) => Boolean(element?.getClientRects?.().length);
 
 // useSidebarPeek: button goes on every 展开侧栏, panel on the sidebar's
@@ -87,13 +90,38 @@ export function useSidebarPeek(collapsed, blocked = false) {
     clicked.current = false;
     peek.rest(true);
     const move = (event) => {
-      if (event.target?.closest?.("[data-sidebar-peek]")) return;
+      if (event.target?.closest?.(BUTTON)) return;
       peek.rest(false);
       window.removeEventListener("pointermove", move, true);
     };
     window.addEventListener("pointermove", move, true);
     return () => { peek.rest(false); window.removeEventListener("pointermove", move, true); };
   }, [collapsed, peek]);
+  // A press on one 展开侧栏 that ends on another is a click too, and so is one
+  // that ends where it began: the sidebar and the corner come and go under
+  // the pointer, and the browser gives such a click to neither button.
+  useEffect(() => {
+    if (!collapsed) return undefined;
+    let press = null, timer = 0;
+    const button = (event) => event.target?.closest?.(BUTTON);
+    const down = (event) => { press = event.button === 0 && button(event) ? { on: button(event), x: event.clientX, y: event.clientY } : null; };
+    const up = (event) => {
+      if (event.button !== 0 || !press) return;
+      const { on, x, y } = press, over = button(event);
+      press = null;
+      if (over === on || !over && Math.hypot(event.clientX - x, event.clientY - y) > STILL) return;
+      const target = on.isConnected ? on : over;
+      // After the browser's own click: one that shows the sidebar ends this.
+      timer = setTimeout(() => target?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: event.detail })));
+    };
+    window.addEventListener("mousedown", down, true);
+    window.addEventListener("mouseup", up, true);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("mousedown", down, true);
+      window.removeEventListener("mouseup", up, true);
+    };
+  }, [collapsed]);
   useEffect(() => {
     if (!open) return undefined;
     const inside = (event) => Boolean(event.target?.closest?.(INSIDE));
@@ -128,6 +156,8 @@ export function useSidebarPeek(collapsed, blocked = false) {
       "data-sidebar-peek": "",
       onPointerEnter: (event) => { if (event.pointerType === "mouse" && !blocked) peek.button(true); },
       onPointerLeave: () => peek.button(false),
+      // Pressed, it shows the sidebar for good: none floats out before that.
+      onPointerDown: (event) => { if (event.button === 0) peek.button(false); },
     },
   };
 }
