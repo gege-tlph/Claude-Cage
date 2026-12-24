@@ -61,7 +61,15 @@ trap 'exit 143' TERM PIPE
 undo_action=$(cage_undo_action claude-desktop)
 printf 'CAGE_DESKTOP_STEP deps\n'
 printf '正在准备安装依赖…\n'
-apt_get update
+# An update cut off in the unpack leaves the package half installed, and APT
+# installs nothing until it can read the source that has it. A source whose
+# key no longer fits, which the steps below put right, stays out.
+if [[ -s $source_file && -s $source_key ]] && declare -F cage_refresh_apt_sources >/dev/null; then
+  cage_refresh_apt_sources claude-desktop.list
+  apt_get update 2>/dev/null || { cage_refresh_apt_sources; apt_get update; }
+else
+  apt_get update
+fi
 cage_remove_cut_installations claude-desktop
 # Satisfy the vendor's kde-cli-tools | ... | libglib2.0-bin dependency before
 # resolving Claude, so apt does not pull in a KDE/Qt desktop toolchain.
