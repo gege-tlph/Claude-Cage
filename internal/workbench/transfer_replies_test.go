@@ -48,7 +48,7 @@ func (r pageReply) notice(t *testing.T) transferNotice {
 	return *reply.Notice
 }
 
-func leftKinds(left []transferLeft) string {
+func leftKinds(left []LoginTransferLeft) string {
 	out := []string{}
 	for _, item := range left {
 		out = append(out, item.Kind)
@@ -231,7 +231,7 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newTransferTest(t)
 			if c.before != nil {
-				if err := writePrivate(filepath.Join(h.profile, transferRecordFile), c.before); err != nil {
+				if err := writePrivate(filepath.Join(h.profile, loginTransferFile), c.before); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -428,7 +428,7 @@ func TestTransferFailuresNameTheirCause(t *testing.T) {
 		t.Errorf("%s", got)
 	}
 	for _, code := range []string{"run_refused", "window_open", "undecryptable", "unreadable", "too_large", "browser_used", "desktop_used", "disk_full", "interrupted", "unknown_request", "internal", "", "new"} {
-		failure := (&transferRecord{Op: "snapshot", Result: "failed", Code: code}).failure("导出账号数据")
+		failure := (&LoginTransfer{Op: "snapshot", Result: "failed", Code: code}).failure("导出账号数据")
 		if failure == nil || !strings.HasPrefix(failure.Reason, "原因是") || failure.Next == "" {
 			t.Errorf("%q: %+v", code, failure)
 		}
@@ -550,7 +550,7 @@ func TestAgentSendsTheTransferToken(t *testing.T) {
 		t.Error("the state is told without a token")
 	}
 	s.transfer.run, s.transfer.token = &transferRun{}, strings.Repeat("ab", 24)
-	t.Setenv(transferTokenEnv, s.transfer.token)
+	t.Setenv(LoginTransferEnv, s.transfer.token)
 	if !strings.Contains(status(), `"portable_browser_state":1`) {
 		t.Error("the token did not arrive")
 	}
