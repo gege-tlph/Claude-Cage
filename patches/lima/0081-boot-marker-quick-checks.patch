@@ -1,0 +1,219 @@
+Subject: [PATCH] hostagent: look for the boot markers every 250 ms at first
+
+diff --git a/pkg/hostagent/requirements.go b/pkg/hostagent/requirements.go
+index 34519c2aa..245b7dd61 100644
+--- a/pkg/hostagent/requirements.go
++++ b/pkg/hostagent/requirements.go
+@@ -55,9 +55,14 @@ func (a *HostAgent) waitForRequirements(ctx context.Context, label string, requi
+ // requirementRetryInterval separates two checks of one requirement.
+ const requirementRetryInterval = 3 * time.Second
+ 
+-// quickRetryInterval separates the first quickChecks checks of a requirement
+-// that sets them.
+-const quickRetryInterval = time.Second
++// The first checks for a marker file of the boot scripts. They write each one a
++// second or two after the step before it, so checks 3 seconds apart see most
++// of them late. The checks follow one another: a slow computer never runs more
++// than one ssh for them, and at most 11 more than without the quick ones.
++const (
++	markerQuickChecks   = 12
++	markerQuickInterval = 250 * time.Millisecond
++)
+ 
+ // retryLimit is the number of checks a requirement gets: retries, plus as
+ // many as its quick checks leave room for in the time retries ordinary checks
+@@ -66,7 +71,7 @@ func retryLimit(retries int, req requirement) int {
+ 	if retries <= 0 || req.quickChecks <= 0 {
+ 		return retries
+ 	}
+-	return retries + req.quickChecks - int(time.Duration(req.quickChecks)*quickRetryInterval/requirementRetryInterval)
++	return retries + req.quickChecks - int(time.Duration(req.quickChecks)*req.quickInterval/requirementRetryInterval)
+ }
+ 
+ // checkRequirements checks each requirement until it holds, it fails fatally,
+@@ -99,7 +104,7 @@ func checkRequirements(ctx context.Context, label string, requirements []require
+ 			}
+ 			interval := requirementRetryInterval
+ 			if j <= req.quickChecks {
+-				interval = quickRetryInterval
++				interval = req.quickInterval
+ 			}
+ 			select {
+ 			case <-ctx.Done():
+@@ -264,8 +269,9 @@ type requirement struct {
+ 	fatal       bool
+ 	noMaster    bool
+ 	// quickChecks is the number of first checks that follow each other at
+-	// quickRetryInterval instead of requirementRetryInterval.
+-	quickChecks int
++	// quickInterval instead of requirementRetryInterval.
++	quickChecks   int
++	quickInterval time.Duration
+ }
+ 
+ func (a *HostAgent) essentialRequirements() []requirement {
+@@ -284,7 +290,8 @@ If any private key under ~/.ssh is protected with a passphrase, you need to have
+ 			// sshd answers within a second of starting; checks 3 seconds
+ 			// apart find it 1.5 seconds late on average. A failed check
+ 			// ends in under a second (the forwarded port resets).
+-			quickChecks: 30,
++			quickChecks:   30,
++			quickInterval: time.Second,
+ 		})
+ 	startControlMasterReq := requirement{
+ 		description: "Explicitly start ssh ControlMaster",
+@@ -309,7 +316,9 @@ set -eux
+ Terminating the session will break the persistent SSH tunnel, so
+ it must not be created until the session reset is done.
+ `,
+-			noMaster: true,
++			noMaster:      true,
++			quickChecks:   markerQuickChecks,
++			quickInterval: markerQuickInterval,
+ 		})
+ 
+ 	if *a.instConfig.MountType == limatype.REVSSHFS && len(a.instConfig.Mounts) > 0 {
+@@ -331,7 +340,9 @@ A possible workaround is to run "apt-get install sshfs" in the guest.
+ set -eux
+ [ "$(cat /run/lima-fuse-ready 2>/dev/null)" = "%s" ]
+ `, a.iid),
+-			debugHint: `Waiting for /run/lima-fuse-ready to be created by the boot scripts.`,
++			debugHint:     `Waiting for /run/lima-fuse-ready to be created by the boot scripts.`,
++			quickChecks:   markerQuickChecks,
++			quickInterval: markerQuickInterval,
+ 		})
+ 	} else {
+ 		req = append(req, startControlMasterReq)
+@@ -428,6 +439,8 @@ fi
+ finish before the instance is considered "ready".
+ Check "` + logLocation + `" to see where the process is blocked!
+ `,
++			quickChecks:   markerQuickChecks,
++			quickInterval: markerQuickInterval,
+ 		})
+ 	return req
+ }
+diff --git a/pkg/hostagent/requirements_wait_test.go b/pkg/hostagent/requirements_wait_test.go
+index 746cfc3e1..bc8255c8a 100644
+--- a/pkg/hostagent/requirements_wait_test.go
++++ b/pkg/hostagent/requirements_wait_test.go
+@@ -9,6 +9,8 @@ import (
+ 	"testing"
+ 	"testing/synctest"
+ 	"time"
++
++	"github.com/lima-vm/lima/v2/pkg/limatype"
+ )
+ 
+ // A followed first boot can install packages for longer than the ordinary
+@@ -84,28 +86,88 @@ func TestFatalRequirementStopsWithoutLimit(t *testing.T) {
+ 	}
+ }
+ 
+-// The ssh check comes back after a second for its first 30 tries, then every
+-// 3 seconds; the requirement still gets the 10 minutes 200 ordinary checks
+-// take before it fails.
++// The ssh check comes back after a second for its first 30 tries and a marker
++// check after 250 ms for its first 12, then both every 3 seconds; the
++// requirement still gets the 10 minutes 200 ordinary checks take before it
++// fails.
+ func TestQuickChecksKeepTheRetryTime(t *testing.T) {
+-	synctest.Test(t, func(t *testing.T) {
+-		start := time.Now()
+-		var at []time.Duration
+-		err := checkRequirements(t.Context(), "essential", []requirement{{description: "ssh", quickChecks: 30}}, 200, func(requirement) error {
+-			at = append(at, time.Since(start))
+-			return errors.New("connection reset")
++	for _, tc := range []struct {
++		req    requirement
++		checks int
++	}{
++		{requirement{description: "ssh", quickChecks: 30, quickInterval: time.Second}, 220},
++		{requirement{description: "marker", quickChecks: 12, quickInterval: 250 * time.Millisecond}, 211},
++	} {
++		t.Run(tc.req.description, func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				start := time.Now()
++				var at []time.Duration
++				err := checkRequirements(t.Context(), "essential", []requirement{tc.req}, 200, func(requirement) error {
++					at = append(at, time.Since(start))
++					return errors.New("connection reset")
++				})
++				if err == nil {
++					t.Fatal("a requirement that never holds was satisfied")
++				}
++				if len(at) != tc.checks {
++					t.Fatalf("%d checks, want %d", len(at), tc.checks)
++				}
++				n, quick := tc.req.quickChecks, tc.req.quickInterval
++				if at[1] != quick || at[n] != time.Duration(n)*quick || at[n+1] != at[n]+3*time.Second {
++					t.Fatalf("checks at %v, %v, %v; want %v apart, then 3s", at[1], at[n], at[n+1], quick)
++				}
++				if last := at[len(at)-1]; last != at[0]+597*time.Second {
++					t.Fatalf("last check at %v, want 9m57s as with 200 ordinary checks", last)
++				}
++			})
+ 		})
+-		if err == nil {
+-			t.Fatal("a requirement that never holds was satisfied")
+-		}
+-		if len(at) != 220 {
+-			t.Fatalf("%d checks, want 220", len(at))
+-		}
+-		if at[1] != time.Second || at[30] != 30*time.Second || at[31] != 33*time.Second {
+-			t.Fatalf("checks at %v, %v, %v; want 1s, 30s, 33s", at[1], at[30], at[31])
+-		}
+-		if last := at[len(at)-1]; last != at[0]+597*time.Second {
+-			t.Fatalf("last check at %v, want 9m57s as with 200 ordinary checks", last)
+-		}
+-	})
++	}
++}
++
++// The guest writes its markers a few seconds after sshd answers, and the host
++// finds the last one within a second. A guest that takes minutes costs no more
++// than 11 checks a marker on top of those 3 seconds apart, 135 in all here.
++func TestBootMarkersAreFoundSoon(t *testing.T) {
++	linux, revSSHFS, plain := limatype.LINUX, limatype.REVSSHFS, false
++	a := &HostAgent{instConfig: &limatype.LimaYAML{OS: &linux, Plain: &plain, MountType: &revSSHFS, Mounts: []limatype.Mount{{}}}}
++	for _, tc := range []struct {
++		name                string
++		check               time.Duration // what one ssh takes
++		session, fuse, done time.Duration // when the guest writes each marker
++		late                time.Duration
++		checks              int
++	}{
++		{"usual start", 300 * time.Millisecond, 2 * time.Second, 3200 * time.Millisecond, 3300 * time.Millisecond, 600 * time.Millisecond, 10},
++		{"first installation, slow computer", 2 * time.Second, 30 * time.Second, 10 * time.Minute, 11 * time.Minute, 5 * time.Second, 135 + 3*11},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				ready := map[string]time.Duration{
++					"user session is ready for ssh":   tc.session,
++					"fuse to allow_other as user":     tc.fuse,
++					"boot scripts must have finished": tc.done,
++				}
++				start, calls := time.Now(), 0
++				check := func(r requirement) error {
++					calls++
++					time.Sleep(tc.check)
++					if time.Since(start) < ready[r.description] {
++						return errors.New("not yet")
++					}
++					return nil
++				}
++				if err := checkRequirements(t.Context(), "essential", a.essentialRequirements(), 200, check); err != nil {
++					t.Fatal(err)
++				}
++				if err := checkRequirements(t.Context(), "final", a.finalRequirements(), 200, check); err != nil {
++					t.Fatal(err)
++				}
++				late := time.Since(start) - tc.done
++				t.Logf("found %v after the last marker, with %d checks", late, calls)
++				if late > tc.late || calls > tc.checks {
++					t.Fatalf("found %v after the last marker with %d checks, want at most %v and %d", late, calls, tc.late, tc.checks)
++				}
++			})
++		})
++	}
+ }

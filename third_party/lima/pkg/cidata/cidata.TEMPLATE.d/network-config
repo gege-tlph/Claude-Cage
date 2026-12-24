@@ -5,6 +5,12 @@ ethernets:
     match:
       macaddress: '{{$nw.MACAddress}}'
     dhcp4: true
+    {{- if and (eq $nw.Interface $.SlirpNICName) (eq $.VMType "qemu") }}
+    {{- /* The user-mode network has no IPv6. Without a link-local address,
+           booting does not wait a second or two for its duplicate address
+           detection. */}}
+    link-local: []
+    {{- end }}
     set-name: {{$nw.Interface}}
     {{- if eq $.Param.internal_netplanOptional "true" }}
     optional: true

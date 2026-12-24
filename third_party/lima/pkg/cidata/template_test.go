@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/goccy/go-yaml"
 	"gotest.tools/v3/assert"
 
 	"github.com/lima-vm/lima/v2/pkg/limatype"
@@ -210,6 +211,57 @@ func TestTemplateNICRename(t *testing.T) {
 		assert.Assert(t, strings.Contains(files["user-data"], "52:55:55:ab:cd:ef=lima0"))
 		assert.Assert(t, strings.Contains(files["network-config"], "set-name: eth0"))
 		assert.Equal(t, strings.Contains(files["network-config"], "optional: true"), optional)
+	}
+}
+
+// QEMU's user-mode network has no IPv6, so its interface is not to wait for a
+// link-local address to pass duplicate address detection. Another network, and
+// that of another driver, keeps netplan's default.
+func TestTemplateIPv6LinkLocal(t *testing.T) {
+	for vmType, want := range map[limatype.VMType][]string{
+		limatype.QEMU: {"eth0"},
+		limatype.VZ:   nil,
+		limatype.WSL2: nil,
+	} {
+		args := &TemplateArgs{
+			Name:         "default",
+			User:         "foo",
+			UID:          501,
+			Home:         "/home/foo.guest",
+			Shell:        "/bin/bash",
+			SSHPubKeys:   []string{"ssh-rsa dummy foo@example.com"},
+			MountType:    "reverse-sshfs",
+			OS:           "Linux",
+			VMType:       vmType,
+			SlirpNICName: "eth0",
+			SlirpDNS:     "192.168.5.2",
+			DNSAddresses: []string{"192.168.5.2"},
+			Networks: []Network{
+				{MACAddress: "52:55:55:12:34:56", Interface: "eth0", Metric: 200},
+				{MACAddress: "52:55:55:ab:cd:ef", Interface: "lima0", Metric: 300},
+			},
+		}
+		layout, err := ExecuteTemplateCIDataISO(args)
+		assert.NilError(t, err)
+		network, err := readEntry(layout, "network-config")
+		assert.NilError(t, err)
+		var config struct {
+			Ethernets map[string]struct {
+				DHCP4     bool      `yaml:"dhcp4"`
+				LinkLocal *[]string `yaml:"link-local"`
+			} `yaml:"ethernets"`
+		}
+		assert.NilError(t, yaml.Unmarshal([]byte(network), &config))
+		var off []string
+		for name, nw := range config.Ethernets {
+			assert.Assert(t, nw.DHCP4, "%s: %s has no DHCP", vmType, name)
+			if nw.LinkLocal != nil {
+				assert.Equal(t, len(*nw.LinkLocal), 0)
+				off = append(off, name)
+			}
+		}
+		assert.Equal(t, len(config.Ethernets), 2)
+		assert.DeepEqual(t, off, want)
 	}
 }
 
