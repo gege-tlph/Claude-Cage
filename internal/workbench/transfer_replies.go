@@ -41,8 +41,11 @@ type transferNotice struct {
 	Excluded []LoginTransferLeft `json:"excluded"`
 	// CodeUnconfirmed: Claude Code's sign-in is in place, but no usage check
 	// has gone through with it.
-	CodeUnconfirmed bool               `json:"code_unconfirmed"`
-	Failure         *usererror.Failure `json:"failure,omitempty"`
+	CodeUnconfirmed bool `json:"code_unconfirmed"`
+	// ClaudeWeb: the browser has the sign-in to claude.ai, and the page leaves
+	// that open.
+	ClaudeWeb bool               `json:"claude_web,omitempty"`
+	Failure   *usererror.Failure `json:"failure,omitempty"`
 }
 
 // transferReply is a tool's answer to the page with its notice, which the
@@ -75,6 +78,9 @@ type transferSession struct {
 	// packageExit: the package has a route of its own. exitLeft: the page
 	// asked to use it, and the environment's is used instead.
 	packageExit, exitLeft bool
+	// listed is how many cookies the package has in a list of its own, which
+	// the page compares with those restored.
+	listed any
 	// refusal is what the workbench last answered a program of the plugin
 	// with, when it refused. job is the last job such a program asked about
 	// that did not end well.
@@ -189,9 +195,14 @@ func (t *LoginTransfer) failure(action string) *usererror.Failure {
 	case "too_large":
 		return usererror.Fail(action, "原因是浏览器的登录数据超过 20 MiB", "在账号浏览器里清理不用的网站 Cookie 后再导出", nil)
 	case "browser_used":
-		return usererror.Fail(action, "原因是此账号的浏览器里已经有数据，没有覆盖", "删除这张账号卡片，再用同一个环境包导入", nil)
+		next := "删除这张账号卡片，再用同一个环境包导入"
+		if t.ClaudeCode == "restored" || t.Desktop == "restored" {
+			// A new card would lose a sign-in that may have been renewed since.
+			next = "在此账号的浏览器里直接登录"
+		}
+		return usererror.Fail(action, "原因是此账号的浏览器里已经有数据，没有覆盖", next, nil)
 	case "desktop_used":
-		return usererror.Fail(action, "原因是此账号的 Desktop 里已经有数据，没有覆盖", "删除这张账号卡片，再用同一个环境包导入", nil)
+		return usererror.Fail(action, "原因是此账号的 Desktop 里已经有数据，没有覆盖", "在此账号的 Desktop 里直接登录", nil)
 	case "disk_full":
 		return usererror.Fail(action, "原因是环境磁盘空间不足", "清理环境磁盘后重试", nil, usererror.ToolResources)
 	case "interrupted":
@@ -495,6 +506,7 @@ func (s *Server) callTransfer(ctx context.Context, run *transferRun, name string
 	case "preview_package":
 		t.mu.Lock()
 		t.session.packageExit, t.session.exitLeft, t.session.deviceDone = toolField(result, "can_replace") == true, false, false
+		t.session.listed = toolField(result, "cookie_count")
 		t.mu.Unlock()
 	case "use_local_network":
 		t.mu.Lock()
@@ -744,7 +756,9 @@ func (s *Server) importAnswer(ctx context.Context, result *mcp.CallToolResult, m
 		// By the plugin's own note, which holds also when nothing was put there.
 		answer["cookies"] = "empty"
 	}
-	answer["browser_state"] = answer["browser_state"] == true && record.Storage && len(record.Excluded) == 0
+	// Cookies that end with the browser are not what the page means by it.
+	answer["browser_state"] = answer["browser_state"] == true && record.Storage &&
+		!slices.ContainsFunc(record.Excluded, func(left LoginTransferLeft) bool { return left.Kind != "session_cookies" })
 	for name, state := range map[string]string{"code": record.ClaudeCode, "desktop": record.Desktop} {
 		if !claims(name) {
 			continue
@@ -757,6 +771,12 @@ func (s *Server) importAnswer(ctx context.Context, result *mcp.CallToolResult, m
 		}
 	}
 	notice := &transferNotice{Excluded: slices.Clone(record.Excluded), Failure: record.failure("导入账号数据")}
+	s.transfer.mu.Lock()
+	listed := s.transfer.session.listed
+	s.transfer.mu.Unlock()
+	// The page calls a site's sign-in restored for a whole profile, or when it
+	// counts every cookie of a list.
+	notice.ClaudeWeb = record.ClaudeWeb && answer["cookies"] == "restored" && answer["browser_state"] != true && listed != float64(record.Cookies)
 	if answer["code"] == "restored" {
 		notice.CodeUnconfirmed = !s.confirmTransferredLogin(ctx, record.Account, since, signedIn)
 	}

@@ -187,7 +187,9 @@ func (s *Server) transferApprovals(life context.Context, manifest hostbridge.Man
 }
 
 // transferNote is what a question about an export says besides the facts: the
-// file it makes holds the account's sign-ins, unless it is of the device alone.
+// file it makes holds the account's sign-ins, unless it is of the device alone,
+// and an account of this computer has its browser closed for it and opened
+// again with a blank page (export_account in the plugin's current.py).
 func transferNote(request hostbridge.ToolRequest) string {
 	if request.Tool != "export_current" && request.Tool != "export_package" {
 		return ""
@@ -197,6 +199,9 @@ func transferNote(request hostbridge.ToolRequest) string {
 	}
 	if json.Unmarshal([]byte(request.Arguments), &arguments) == nil && arguments.Source == "device" {
 		return ""
+	}
+	if request.Tool == "export_current" {
+		return "导出的文件里有这个账号的登录信息，拿到文件和密码的人可以直接登录；开着的账号浏览器会重新打开，标签页和临时登录不保留。"
 	}
 	return "导出的文件里有这个账号的登录信息，拿到文件和密码的人可以直接登录。"
 }

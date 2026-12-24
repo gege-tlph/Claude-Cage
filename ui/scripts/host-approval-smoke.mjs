@@ -75,7 +75,7 @@ try {
 
   // One that is asked every time and says what it leads to: the sentence shows
   // above the facts, and there is no "always allow".
-  const note = "导出的文件里有这个账号的登录信息，拿到文件和密码的人可以直接登录。";
+  const note = "导出的文件里有这个账号的登录信息，拿到文件和密码的人可以直接登录；开着的账号浏览器会重新打开，标签页和临时登录不保留。";
   await send("request", { id: "noted", kind: "tool", target: "local", plugin: "environment-import", tool: "export_current", arguments: '{"source":"local"}',
     permissions: ["files", "commands"], from_view: true, force_ask: true, note, timeout_sec: 120, expires_at: (await now()) + 110_000 });
   await dialog().waitFor();
