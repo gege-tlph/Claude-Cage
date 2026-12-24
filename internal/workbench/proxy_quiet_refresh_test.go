@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,6 +140,71 @@ func TestScheduledRefreshWaitsUntilTheCoreIsIdle(t *testing.T) {
 	p, _ := managedproxy.Load(s.profile)
 	if p.Revision == "test-revision" || len(p.Sources[0].Nodes) != 2 {
 		t.Fatal("the deferred nodes were not applied")
+	}
+}
+
+// A source saved before Cage read node DNS rules takes them at its next own
+// update, which cuts nothing off and happens once. So does Ferry's.
+func TestScheduledRefreshTakesNodeDNSRulesOnceIdle(t *testing.T) {
+	const nodes = `proxies: [{name: qa, type: socks5, server: 192.0.2.1, port: 1}, {name: spare, type: socks5, server: spare.example.test, port: 1}]`
+	const server = "https://resolver.example.test/dns-query/private-dns-token"
+	for _, ferry := range []bool{false, true} {
+		t.Run(fmt.Sprint("ferry=", ferry), func(t *testing.T) {
+			s, gate, starts, busy := quietRefreshServer(t, nodes+"\ndns: {nameserver-policy: {+.example.test: "+server+"}}\n")
+			p, err := managedproxy.Load(s.profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := p.Sources[0]
+			if err := p.Import(src.Name, src.URL, []byte(nodes), src.ID, src.Interval, ""); err != nil {
+				t.Fatal(err)
+			}
+			due := func() {
+				p.Sources[0].Updated = time.Now().Add(-2 * time.Hour)
+				p.Sources[0].Attempted = p.Sources[0].Updated
+				if err := p.Save(s.profile); err != nil {
+					t.Fatal(err)
+				}
+			}
+			due()
+			if ferry {
+				if err := saveFerryState(s.profile, ferryState{Source: src.ID}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			adopted := func() bool {
+				t.Helper()
+				if p, err = managedproxy.Load(s.profile); err != nil {
+					t.Fatal(err)
+				}
+				wire, err := p.Runtime(s.profile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return strings.Contains(string(wire), server)
+			}
+			before := gate.Status()
+			runScheduledRefresh(t, s)
+			if after := gate.Status(); *starts != 0 || after.Mode != cage.GateOpen || after.Epoch != before.Epoch || adopted() {
+				t.Fatalf("the rules cut off the network in use: %d core starts, %+v", *starts, after)
+			}
+			*busy = false
+			runScheduledRefresh(t, s)
+			if *starts != 1 || !adopted() {
+				t.Fatalf("idle: %d core starts, adopted %v", *starts, adopted())
+			}
+			if n, ok := p.Find(p.Selected); !ok || n.Name != "qa" {
+				t.Fatalf("the route changed: %q", p.Selected)
+			}
+			due()
+			runScheduledRefresh(t, s)
+			if *starts != 1 || !adopted() {
+				t.Fatalf("the same rules again: %d core starts, adopted %v", *starts, adopted())
+			}
+			if w := request(s, "GET", "/api/proxy", s.origin, "", true); strings.Contains(w.Body.String(), "private-dns-token") {
+				t.Fatal("the proxy status names the resolver")
+			}
+		})
 	}
 }
 

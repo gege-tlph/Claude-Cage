@@ -76,6 +76,10 @@ type Source struct {
 	Nodes     []Node      `json:"nodes"`
 	Skipped   []NodeIssue `json:"skipped,omitempty"`
 	NodeDNS   []string    `json:"node_dns,omitempty"`
+	// NodeDNSPolicy are the subscription's own resolvers for single node
+	// domains (NodeDNS.Policy). A version that does not know the field leaves
+	// it out of what it saves, until the next update.
+	NodeDNSPolicy map[string][]string `json:"node_dns_policy,omitempty"`
 }
 type Store struct {
 	Version      int                          `json:"version"`
@@ -337,11 +341,12 @@ func (s *Store) importSource(name, rawURL string, data []byte, id string, interv
 	if err != nil {
 		return 0, err
 	}
-	nodeDNS, err := subscriptionNodeDNS(data)
-	if err != nil {
-		return 0, err
+	configs := make([]map[string]any, len(nodes))
+	for i, n := range nodes {
+		configs[i] = n.Config
 	}
-	src := Source{ID: id, Name: name, URL: rawURL, Interval: interval, Updated: time.Now(), Attempted: time.Now(), Nodes: nodes, Usage: usage, Skipped: skipped, NodeDNS: nodeDNS}
+	nodeDNS := subscriptionNodeDNS(data)
+	src := Source{ID: id, Name: name, URL: rawURL, Interval: interval, Updated: time.Now(), Attempted: time.Now(), Nodes: nodes, Usage: usage, Skipped: skipped, NodeDNS: nodeDNS.Servers, NodeDNSPolicy: nodeDNS.Policy(configs, nil)}
 	for i := range s.Sources {
 		if s.Sources[i].ID == id {
 			retainRealityOverrides(s.Sources[i].Nodes, src.Nodes)

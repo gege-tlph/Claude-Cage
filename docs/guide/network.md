@@ -97,13 +97,15 @@ proxies:
 
 同一个订阅地址可能按请求的客户端身份返回不同格式。Cage 下载时使用 Clash 客户端身份，服务商返回 YAML 时可以导入；返回 Base64 或分享链接列表时按上面的分享链接规则导入。
 
-Clash/Mihomo YAML 中的 `dns.proxy-server-nameserver` 会按可用项随来源保存，最多采用 4 个远程 HTTPS DoH 地址（支持域名形式）；其中的非 HTTPS、本机/内网地址、含用户名密码、带 `#` 参数（如 `#skip-cert-verify=true`、`#h3=true`）或超出上限的条目会被忽略，不会阻断节点导入或订阅更新，未采用自定义地址时回退到 Cage 自身的“节点域名解析”设置。末尾恰为 `#DIRECT` 的地址会去掉该后缀后采用：Cage 本来就经物理网卡直接连接节点 DNS，与 `#DIRECT` 的效果相同；`#direct`、`#DIRECT&h3=true` 等其他写法仍按带参数处理。它们仅解析该来源中具体节点的服务器域名；业务 DNS、订阅下载和其他来源继续使用各自的设置，解析服务自身的域名由 Cage 的“节点域名解析”设置引导解析。订阅更新会同步替换或移除这份列表，已导入的订阅需更新一次才能取得该设置。从本机客户端导入时也会按同样规则保留可用列表。Cage 不采用订阅的业务 DNS、DNS 监听端口或全局 DNS 匹配规则。
+Clash/Mihomo YAML 中的 `dns.proxy-server-nameserver` 会按可用项随来源保存，最多采用 4 个远程 HTTPS DoH 地址（支持域名形式）；其中的非 HTTPS、本机/内网地址、含用户名密码、带 `#` 参数（如 `#skip-cert-verify=true`、`#h3=true`）或超出上限的条目会被忽略，不会阻断节点导入或订阅更新，未采用自定义地址时回退到 Cage 自身的“节点域名解析”设置。末尾恰为 `#DIRECT` 的地址会去掉该后缀后采用：Cage 本来就经物理网卡直接连接节点 DNS，与 `#DIRECT` 的效果相同；`#direct`、`#DIRECT&h3=true` 等其他写法仍按带参数处理。它们仅解析该来源中具体节点的服务器域名；业务 DNS、订阅下载和其他来源继续使用各自的设置，解析服务自身的域名由 Cage 的“节点域名解析”设置引导解析。订阅更新会同步替换或移除这份列表，已导入的订阅需更新一次才能取得该设置。从本机客户端导入时也会按同样规则保留可用列表。Cage 不采用订阅的业务 DNS、DNS 监听端口或与节点无关的 DNS 匹配规则。
+
+订阅用 `dns.nameserver-policy` 或 `dns.proxy-server-nameserver-policy` 为节点域名单独指定的 DNS 也会采用，先后与 Mihomo 相同：写了 `proxy-server-nameserver` 时，先看 `proxy-server-nameserver-policy`，再用上面的列表，不看 `nameserver-policy`；没有写时只看 `nameserver-policy`；`dns.enable` 为 `false` 时都不采用。只采用命中该来源节点域名的具体域名和 `+.域名`，不采用 `+.com` 这类公共后缀、带 `*` 的通配、`geosite:` 和 `rule-set:`。地址的要求与上面的列表相同。
 
 导入（含从本机代理软件导入）或更新 Clash/Mihomo 配置时，Cage 只把顶层 `hosts` 中匹配节点服务器的映射用于该来源的节点，改写节点的连接地址，原证书域名和 WebSocket Host 保持不变。网页、其他来源和系统的域名解析保持原样。目标是域名时保存域名，连接时再解析 IP。目标是多个 IP 时优先取第一个可用的公网 IPv4 地址，其次取公网 IPv6 地址。指向本机或内网地址的映射会被忽略。带 `dialer-proxy` 的节点不改写：它的服务器域名由中转那一跳解析。映射成环、超过 32 层，或 SOCKS5 TLS 节点无法保留原证书域名时，导入结果会列出跳过的节点。
 
-Ferry 的“前置订阅”例外：其中的节点域名只用 `223.5.5.5`、`223.6.6.6` 和 `1.12.12.12` 的加密 DNS 解析，不采用订阅自带的地址，也不受“节点域名解析”影响。同一域名也出现在其他来源时，同样使用这三个地址，不算冲突。
+Ferry 的“前置订阅”例外：其中的节点域名只用 `223.5.5.5`、`223.6.6.6` 和 `1.12.12.12` 的加密 DNS 解析，不采用订阅自带的地址和规则，也不受“节点域名解析”影响。同一域名也出现在其他来源时，同样使用这三个地址，不算冲突。
 
-内置核心按域名区分节点解析服务。多个来源使用同一节点域名且指定不同 DNS 时，导入、更新或应用会报错并保留原配置；可统一这些来源的节点 DNS，或移除冲突来源。
+内置核心按域名区分节点解析服务。多个来源使用同一节点域名且指定不同 DNS 时，导入、更新或应用会报错并保留原配置；可统一这些来源的节点 DNS，或移除冲突来源。只是单独指定的规则不一致时不报错：这个域名不采用规则，仍按各来源原来的设置解析。
 
 <figure class="guide-shot">
   <a href="../../www/public/docs/screenshots/proxy-manual.jpg" target="_blank" rel="noopener" aria-label="查看原图：手动填写 HTTP / SOCKS5 节点"><img src="../../www/public/docs/screenshots/proxy-manual.jpg" alt="手动填写 HTTP / SOCKS5 节点" width="2560" height="1764" loading="lazy" decoding="async" /></a>

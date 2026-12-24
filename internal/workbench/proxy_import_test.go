@@ -346,6 +346,51 @@ dns:
 	}
 }
 
+// A source sharing a node domain with one that has a rule for it is imported
+// as before the rule: the rule is left out, the configuration stays usable.
+func TestImportBesideANodeDNSRuleIsNotRefused(t *testing.T) {
+	s := testServer(t)
+	cfg, _ := loadConfig(s.configPath)
+	cfg.ProxyRevision = ""
+	if err := writePrivate(s.configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	old := validateProxyCore
+	t.Cleanup(func() { validateProxyCore = old })
+	validateProxyCore = func(_ context.Context, profile string, p managedproxy.Store) error {
+		_, err := p.Runtime(profile)
+		return err
+	}
+	const node = "proxies: [{name: %s, type: http, server: shared.example.test, port: 8080}]\n"
+	const server = "https://resolver.example.test/dns-query"
+	resolver := func() bool {
+		t.Helper()
+		p, err := managedproxy.Load(s.profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := p.Runtime(s.profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Contains(string(wire), server)
+	}
+	add := func(name, dns string) {
+		t.Helper()
+		if err := s.changeProxy("import", proxyInput{Name: name, Content: fmt.Sprintf(node, name) + dns}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("linked", "dns: {nameserver-policy: {shared.example.test: "+server+"}}\n")
+	if !resolver() {
+		t.Fatal("the rule was not adopted")
+	}
+	add("copied", "")
+	if resolver() {
+		t.Fatal("the rule also decides for the other source")
+	}
+}
+
 // Upstream 9edd7f52 (#1656): a download through the node with none chosen
 // or applied names the import or update, not 「启动环境前需要代理节点」.
 func TestSubscriptionThroughAMissingNodeNamesTheDownload(t *testing.T) {
