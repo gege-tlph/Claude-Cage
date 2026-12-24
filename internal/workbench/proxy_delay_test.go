@@ -153,6 +153,62 @@ func TestProxyDelayTellsNodeFailuresFromOthers(t *testing.T) {
 	}
 }
 
+// A test of several nodes tells the core's failure from the nodes' as well: it
+// is no result of a node, and answered as such when no node could be measured.
+func TestProxyDelayBatchTellsTheCoreFromTheNodes(t *testing.T) {
+	s := testServer(t)
+	p, _ := managedproxy.Load(s.profile)
+	if err := p.Import("batch", "", []byte(`proxies:
+  - {name: works, type: http, server: 203.0.113.10, port: 1081}
+  - {name: dead, type: http, server: 203.0.113.10, port: 1082}
+  - {name: later, type: http, server: 203.0.113.10, port: 1083}
+`), "batch", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, node := range p.Sources[1].Nodes {
+		ids[node.Name] = node.ID
+	}
+	// No core listens on the profile's socket: the error of a real test.
+	_, _, gone := measureProxyDelay(t.Context(), s.profile, ids["later"])
+	measure := measureProxyDelay
+	t.Cleanup(func() { measureProxyDelay = measure })
+	measureProxyDelay = func(_ context.Context, _, id string) (int, string, error) {
+		switch id {
+		case ids["works"]:
+			return 40, proxyDelayPrimaryURL, nil
+		case ids["dead"]:
+			return 0, "", errors.New("测速超时：5 秒内没有响应")
+		}
+		return 0, "", gone
+	}
+	ask := func(names ...string) *httptest.ResponseRecorder {
+		in := proxyInput{}
+		for _, name := range names {
+			in.NodeIDs = append(in.NodeIDs, ids[name])
+		}
+		body, _ := json.Marshal(in)
+		return request(s, "POST", "/api/proxy/delay", s.origin, string(body), true)
+	}
+	if w := ask("dead", "later"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "代理核心未运行或无法连接") {
+		t.Fatalf("no node measured, the core gone: %d %s", w.Code, w.Body)
+	}
+	w := ask("works", "dead", "later")
+	var reply struct {
+		Results []proxyDelayResult
+		Best    string
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || w.Code != http.StatusOK || reply.Best != ids["works"] || len(reply.Results) != 3 {
+		t.Fatalf("a node measured before the core went: %d %s %v", w.Code, w.Body, err)
+	}
+	if reply.Results[1].Failure != "" || reply.Results[2].Failure != proxyDelayCoreGone {
+		t.Fatalf("the core's failure is not told from a node's: %+v", reply.Results)
+	}
+}
+
 // fakeDelayCore serves the core's delay API on the profile's control socket.
 // reply maps each requested target to an HTTP status (200 replies delay 171);
 // the targets each request asked for are recorded in order.

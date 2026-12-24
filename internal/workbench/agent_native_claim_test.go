@@ -3,9 +3,13 @@ package workbench
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
 func nativeClaimServer(items ...*agentNativeItem) *Server {
@@ -90,5 +94,91 @@ func TestNativeClaimMakesWayForAPageCall(t *testing.T) {
 	finish()
 	if took := <-claim("1"); took < 900*time.Millisecond {
 		t.Fatalf("after the call the wait ended after %v", took)
+	}
+}
+
+// Any other request of the window ends the long wait once it has run for a
+// while, until it is answered. The event streams, which last as long as the
+// window does, never end it.
+func TestNativeClaimMakesWayForASlowRequest(t *testing.T) {
+	s := testServer(t)
+	s.agentNativeQueue.windows = map[string]time.Time{"proof": time.Now().Add(time.Hour)}
+	life, end := context.WithCancel(context.Background())
+	defer end()
+	send := func(method, path, body string) <-chan time.Duration {
+		done := make(chan time.Duration, 1)
+		r := httptest.NewRequestWithContext(life, method, s.origin+path, strings.NewReader(body))
+		r.Header.Set("Origin", s.origin)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Cage-Agent-Window", "proof")
+		r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+		r.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
+		go func() {
+			start := time.Now()
+			s.handler().ServeHTTP(httptest.NewRecorder(), r)
+			done <- time.Since(start)
+		}()
+		return done
+	}
+	claim := func(wait string) <-chan time.Duration {
+		return send("GET", "/api/agent/native?consumer=window&connection=local&wait="+wait, "")
+	}
+	stream := send("GET", "/api/notifications/events", "")
+	if took := <-claim("3"); took < 2900*time.Millisecond {
+		t.Fatalf("an event stream ended the wait after %v", took)
+	}
+	select {
+	case took := <-stream:
+		t.Fatalf("the event stream ended after %v", took)
+	default:
+	}
+	answer := make(chan struct{})
+	measure := measureProxyDelay
+	t.Cleanup(func() { measureProxyDelay = measure })
+	measureProxyDelay = func(context.Context, string, string) (int, string, error) {
+		<-answer
+		return 40, proxyDelayPrimaryURL, nil
+	}
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := claim("10")
+	slow := send("POST", "/api/proxy/delay", `{"node_id":"`+p.Selected+`"}`)
+	if took := <-waiting; took < slowRequest-100*time.Millisecond || took > slowRequest+2*time.Second {
+		t.Fatalf("the wait held its connection for %v beside a slow request", took)
+	}
+	if took := <-claim("5"); took > 2*time.Second {
+		t.Fatalf("a wait begun beside a slow request took %v", took)
+	}
+	close(answer)
+	<-slow
+	if took := <-claim("1"); took < 900*time.Millisecond {
+		t.Fatalf("after the slow request the wait ended after %v", took)
+	}
+}
+
+func TestOnlyStreamsStayOpen(t *testing.T) {
+	for _, c := range []struct {
+		method, path, upgrade string
+		want                  bool
+	}{
+		{"GET", "/api/host-tools/approvals/events", "", true},
+		{"GET", "/api/notifications/events", "", true},
+		{"GET", "/api/browser/events", "", true},
+		{"GET", "/api/terminals/a/stream", "websocket", true},
+		{"GET", "/api/clipboard", "WebSocket", true},
+		{"POST", "/api/host-tools/approvals/channel", remoteApprovalProtocol, true},
+		{"GET", "/api/audio", "", false},
+		{"POST", "/api/proxy/delay", "", false},
+		{"POST", "/api/diagnostics/events", "", false},
+	} {
+		r := httptest.NewRequest(c.method, c.path, nil)
+		if c.upgrade != "" {
+			r.Header.Set("Upgrade", c.upgrade)
+		}
+		if got := staysOpen(r); got != c.want {
+			t.Errorf("%s %s: %t", c.method, c.path, got)
+		}
 	}
 }

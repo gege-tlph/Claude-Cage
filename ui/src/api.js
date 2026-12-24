@@ -19,8 +19,6 @@ async function responseError(response, path, method = "GET") {
   );
   error.status = response.status;
   error.gateway = [502, 504].includes(response.status) && GATEWAY_ANSWERS.some((words) => body.startsWith(words));
-  // A delay test names why it failed: unloaded, timeout or upstream.
-  if (path === "/proxy/delay") error.delayFailure = response.headers.get("X-Cage-Proxy-Delay") || "";
   // Plugin page calls answer with a JSON-RPC error code and message.
   try {
     const value = JSON.parse(body);

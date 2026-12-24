@@ -434,6 +434,19 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     }
     return { ok: true };
   };
+  // What a test found of one node, on its row; the label is returned.
+  const showDelay = (result) => {
+    const id = result.node_id, works = result.delay > 0;
+    // The server separates unloaded nodes, timeouts and upstream failures;
+    // its reason is kept.
+    if (works) {
+      delete delayReasons.current[id];
+      delayTargets.current[id] = result.target;
+    } else delayReasons.current[id] = result.error;
+    const label = works ? `${result.delay} ms` : delayFailureLabel(result.failure);
+    if (alive.current) setDelays((old) => ({ ...old, [id]: label }));
+    return label;
+  };
   // own: a node's own 测速. Its row shows it, and the page's end nothing.
   const measure = async (ids, own = false) => {
     if (measuring.current) return;
@@ -444,41 +457,26 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     setError("");
     const say = (label) => { if (own) setTestSaid(`${allNodes.find((n) => n.id === ids[0])?.name || ""} ${tr(label)}`); };
     try {
-      // A small worker pool bounds probes without changing the selected group.
-      let index = 0;
-      const timings = {};
       if (ids.length > 1) setFastest("");
-      await Promise.all(
-        Array.from({ length: Math.min(4, ids.length) }, async () => {
-          while (index < ids.length && alive.current) {
-            const id = ids[index++];
-            try {
-              const result = await api("/proxy/delay", { node_id: id });
-              delete delayReasons.current[id];
-              delayTargets.current[id] = result.target;
-              if (result.delay > 0) timings[id] = result.delay;
-              if (alive.current) {
-                setDelays((old) => ({ ...old, [id]: `${result.delay} ms` }));
-                say(`${result.delay} ms`);
-              }
-            } catch (e) {
-              // The server separates unloaded nodes, timeouts and upstream
-              // failures; keep its reason instead of a fixed guess.
-              delayReasons.current[id] = e.message;
-              if (alive.current) {
-                setDelays((old) => ({ ...old, [id]: delayFailureLabel(e.delayFailure) }));
-                say(delayFailureLabel(e.delayFailure));
-              }
-            }
-          }
-        }),
-      );
+      // Every node, however long it takes; the selected group stays.
+      const { best, failure: stopped } = await measureNodes(api, ids, {
+        settle: 0, limit: 0, alive: () => alive.current,
+        onResult: (result) => { const label = showDelay(result); if (alive.current) say(label); },
+      });
       // Offer the fastest node as a draft only; applying it stays explicit and
       // runs the usual exit and network checks.
-      if (ids.length > 1 && alive.current) {
-        const best = Object.entries(timings).sort((a, b) => a[1] - b[1])[0];
-        setFastest(best ? best[0] : "");
-      }
+      if (ids.length > 1 && alive.current) setFastest(best);
+      if (stopped) throw stopped;
+    } catch (e) {
+      // The core, this computer's network or the backend: not about a node.
+      // One's own test says it on its row all the same, where it was pressed.
+      if (!alive.current) return false;
+      if (own) {
+        delayReasons.current[ids[0]] = e.message;
+        setDelays((old) => ({ ...old, [ids[0]]: "测速失败" }));
+        say("测速失败");
+      } else setError(e.message);
+      return false;
     } finally {
       measuring.current = false;
       if (alive.current) setPending("");
@@ -504,13 +502,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       const ids = nearestFirst([region], candidates).map((n) => n.id).slice(0, 300);
       const { results } = await measureNodes(api, ids, {
         alive: () => alive.current,
-        onResult: (result) => {
-          if (result.delay > 0) {
-            delete delayReasons.current[result.node_id];
-            delayTargets.current[result.node_id] = result.target;
-          } else delayReasons.current[result.node_id] = result.error;
-          if (alive.current) setDelays((old) => ({ ...old, [result.node_id]: result.delay > 0 ? `${result.delay} ms` : delayFailureLabel(result.failure) }));
-        },
+        onResult: showDelay,
       });
       const pick = pickRelay({ region, candidates, results });
       if (!pick) { setError(noWorkingNode(results.length, ids.length)); return; }

@@ -791,6 +791,8 @@ func (s *Server) handler() http.Handler {
 		}
 		if r.URL.Path == "/api/host-tools/call" {
 			defer s.agentNativeQueue.pageCall()()
+		} else if !staysOpen(r) {
+			defer s.agentNativeQueue.slowCall()()
 		}
 		if r.URL.Path == "/api/host-cli" {
 			if s.desktopEntry || s.clientOnly || !equalSecret(r.Header.Get(hostCLIHeader), hostCLIProof(s.token)) {
