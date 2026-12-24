@@ -1,8 +1,12 @@
 import fcntl
 import json
 import os
+import select
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 def package_file(exe, package):
@@ -136,5 +140,119 @@ def visibility(show, runtime=None):
             connection.close()
 
 
+def topmost(connection, program):
+    """The program's window nearest the viewer, a minimized one too. None
+    while it has none: a window its program hid is not listed."""
+    from Xlib import X, error
+    root = connection.screen().root
+    pid_atom = connection.intern_atom('_NET_WM_PID')
+    for name in ('_NET_CLIENT_LIST_STACKING', '_NET_CLIENT_LIST'):
+        clients = root.get_full_property(connection.intern_atom(name), X.AnyPropertyType)
+        if clients is not None:
+            break
+    for wid in reversed(clients.value if clients is not None else []):
+        window = connection.create_resource_object('window', int(wid))
+        try:
+            if owner(window, pid_atom, program) is not None:
+                return window
+        except error.XError:
+            continue
+    return None
+
+
+def in_front(connection, program):
+    """Whether the program has the focus, itself or through a dialog, which
+    another program can show for it (the portal's file chooser)."""
+    from Xlib import X, error
+    pid_atom = connection.intern_atom('_NET_WM_PID')
+    active = connection.screen().root.get_full_property(connection.intern_atom('_NET_ACTIVE_WINDOW'), X.AnyPropertyType)
+    window = None
+    if active is not None and len(active.value) == 1 and active.value[0]:
+        window = connection.create_resource_object('window', int(active.value[0]))
+    try:
+        for _ in range(4):
+            if window is None:
+                return False
+            if owner(window, pid_atom, program) is not None:
+                return True
+            window = window.get_wm_transient_for()
+    except error.XError:
+        pass
+    return False
+
+
+def start_again(runtime, profile):
+    """Claude Desktop only hides its window when it is closed there. A second
+    start on the same data hands over to the running one, which shows its
+    window again, and ends; a sign-in returns to it the same way
+    (claude-open). None where no running Desktop holds the data: the second
+    start would become a Desktop of its own."""
+    try:
+        pid = os.readlink(profile / 'data/SingletonLock').rpartition('-')[2]
+        exe = str(Path('/proc', pid, 'exe').resolve())
+    except OSError:
+        return None
+    if not pid.isdigit() or not desktop_program(exe):
+        return None
+    env = {'HOME': str(profile / 'home'), 'PATH': '/usr/local/bin:/usr/bin:/bin', 'XDG_RUNTIME_DIR': str(runtime),
+           'DISPLAY': os.environ['DISPLAY'], 'XAUTHORITY': os.environ['XAUTHORITY']}
+    try:
+        env['DBUS_SESSION_BUS_ADDRESS'] = (runtime / 'bus-address').read_text().strip()
+    except OSError:
+        pass
+    return subprocess.Popen([exe, f'--user-data-dir={profile / "data"}'], env=env, cwd=profile / 'home', start_new_session=True,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def bring_forward(name, runtime, profile):
+    """Bring Desktop ('desktop') or its account's browser ('browser') to the
+    front of the display they share, which either fills. Returns 'front';
+    'absent' where the program shows no window; 'behind' where the window
+    manager did not confirm it."""
+    from Xlib import X, display, protocol
+    program = desktop_program if name == 'desktop' else browser_program
+    os.environ.update(DISPLAY=':' + (runtime / 'display').read_text().strip(), XAUTHORITY=str(runtime / 'Xauthority'))
+    connection = display.Display()
+    second = None
+    try:
+        root = connection.screen().root
+        window = topmost(connection, program)
+        if window is None and name == 'desktop':
+            second = start_again(runtime, profile)
+            deadline = time.monotonic() + 10
+            while window is None and time.monotonic() < deadline:
+                time.sleep(.1)
+                window = topmost(connection, program)
+        if window is None:
+            return 'absent'
+        # Subscribe before asking: the window manager can clear the active
+        # window for a moment between the old focus and the new one.
+        root.change_attributes(event_mask=X.PropertyChangeMask)
+        root.send_event(protocol.event.ClientMessage(window=window, client_type=connection.intern_atom('_NET_ACTIVE_WINDOW'),
+                        data=(32, [2, X.CurrentTime, 0, 0, 0])),
+                        event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+        deadline = time.monotonic() + 3
+        while not in_front(connection, program):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not connection.pending_events() and not select.select([connection], [], [], remaining)[0]:
+                return 'behind'
+            for _ in range(connection.pending_events()):
+                connection.next_event()
+        return 'front'
+    finally:
+        connection.close()
+        if second is not None:
+            # Left alone, a second start takes the place of a Desktop that
+            # does not answer it within 20 s.
+            try:
+                second.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                os.killpg(second.pid, signal.SIGKILL)
+                second.wait()
+
+
 if __name__ == '__main__':
-    visibility(sys.argv[1] == 'true', Path(sys.argv[2]) if len(sys.argv) > 2 else None)
+    if sys.argv[1] in ('desktop', 'browser'):
+        print(bring_forward(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])))
+    else:
+        visibility(sys.argv[1] == 'true', Path(sys.argv[2]) if len(sys.argv) > 2 else None)
