@@ -41,6 +41,20 @@ has() {
   done
   return 1
 }
+# twice CONFIG: the configuration selects two entries of Google Chrome's.
+twice() {
+  local file line folder=$sources count=0
+  while IFS= read -r line; do
+    if [[ $line == 'Dir::Etc::sourceparts "'* ]]; then folder=${line#*\"}; folder=${folder%%\"*}; fi
+  done < "$1"
+  for file in "$folder"/*; do
+    [[ -e $file ]] || continue
+    line=$(<"$file")
+    if [[ -e $line ]]; then line=$(<"$line"); fi
+    if [[ $line == *dl.google.com* ]]; then count=$((count + 1)); fi
+  done
+  (( count > 1 ))
+}
 # reach STAGE: the test stops the operation here.
 reach() {
   if [[ ${STOP_AT:-} == "$1" && ! -e $ROOT/reached ]]; then stop-here; fi
@@ -100,6 +114,11 @@ if [[ $1 == update ]]; then
   key=$ROOT/usr/share/keyrings/claude-desktop-archive-keyring.asc
   if [[ -e $key && $(<"$key") == old ]] && has claude-desktop "$config"; then
     echo 'E: The repository is not signed.' >&2
+    exit 100
+  fi
+  # The vendor's entry and the application's own have different keyrings.
+  if [[ -e $sources/google-chrome.sources ]] && twice "$config"; then
+    echo 'E: Conflicting values set for option Signed-By regarding source https://dl.google.com/linux/chrome-stable/deb/ stable' >&2
     exit 100
   fi
   if [[ -e $ROOT/refreshed && -e $ROOT/packages/google-chrome-stable ]]; then reach after; fi
@@ -508,6 +527,23 @@ func TestNextInstallationClearsACutOffOne(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Cut off after Google's package was configured, an installation leaves its
+// own entry beside the package's, which APT refuses together. The next one
+// goes by the vendor's.
+func TestInstallationWithTwoSourcesGoesByTheVendors(t *testing.T) {
+	e := newPackageEnvironment(t)
+	chrome := browserPluginTarget(t, "chrome-app")
+	own := "etc/apt/sources.list.d/desktop-app-" + chrome.id + ".list"
+	e.installed("google-chrome-stable", "usr/bin/google-chrome-stable", "opt/google/chrome/locales/en.pak")
+	e.write("etc/apt/sources.list.d/google-chrome.sources", "Types: deb\nURIs: https://dl.google.com/linux/chrome-stable/deb/\n")
+	e.write(own, "deb https://dl.google.com/linux/chrome-stable/deb/ stable main\n")
+	e.mustInstall(chrome)
+	if e.exists(own) || !e.exists("etc/apt/sources.list.d/google-chrome.sources") {
+		t.Fatalf("sources:\n%s", e.tree())
+	}
+	e.mustInstall(browserPluginTarget(t, "firefox-app"))
 }
 
 // Claude Desktop's installation by the same rules, up to the last of the

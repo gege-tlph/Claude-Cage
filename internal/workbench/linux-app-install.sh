@@ -104,6 +104,17 @@ step() { printf 'CAGE_DESKTOP_STEP %s\n' "$1"; }
 export CAGE_SETUP_PROGRESS=1
 step deps
 printf '正在准备安装依赖…\n'
+list="/etc/apt/sources.list.d/desktop-app-$app_id.list"
+keyring="/usr/share/keyrings/desktop-app-$app_id.gpg"
+# Once the vendor's package has configured the application's repository, that
+# entry is the one APT uses: two entries with different keyrings make APT
+# refuse both. An installation cut off after that package was configured left
+# both, and no APT command of this operation would work.
+vendor_source() { sudo grep -rlsF -- "$app_repository" /etc/apt/sources.list.d 2>/dev/null | grep -vxF "$list" || :; }
+if [[ $app_source == apt && -e $list && -n $(vendor_source) ]]; then
+  sudo rm -f -- "$list" "$keyring"
+  declare -F cage_refresh_apt_sources >/dev/null && cage_refresh_apt_sources || :
+fi
 apt_get update
 cage_remove_cut_installations "$undo_package"
 # shellcheck disable=SC2086
@@ -176,15 +187,10 @@ program=
 case "$app_source" in
   apt)
     package=$app_package
-    list="/etc/apt/sources.list.d/desktop-app-$app_id.list"
-    keyring="/usr/share/keyrings/desktop-app-$app_id.gpg"
-    # Once the vendor's package has configured the same repository, it is the
-    # one apt uses: two entries with different keyrings make apt refuse both.
-    # That package came from the repository verified below, so its keyring is
-    # the vendor's own.
-    vendor_source=$(sudo grep -rlsF -- "$app_repository" /etc/apt/sources.list.d 2>/dev/null | grep -vxF "$list" || :)
+    # The vendor's package came from the repository verified below, so the
+    # keyring of its entry (vendor_source) is the vendor's own.
     step source
-    if [[ -z $vendor_source ]]; then
+    if [[ -z $(vendor_source) ]]; then
       printf '正在验证官方安装源…\n'
       cage_curl_download "$temporary/key" --proto '=https' --proto-redir '=https' -fSL --connect-timeout 15 "$app_key" -o "$temporary/key"
       mkdir -m 0700 "$temporary/gnupg"
@@ -208,7 +214,7 @@ case "$app_source" in
     apt_get install -y --no-install-recommends ${app_reinstall:+--reinstall} "$package"
     created_apt_list=
     created_apt_keyring=
-    if sudo grep -rlsF -- "$app_repository" /etc/apt/sources.list.d 2>/dev/null | grep -vqxF "$list"; then
+    if [[ -n $(vendor_source) ]]; then
       if sudo test -e "$list"; then
         sudo rm -f "$list" "$keyring"
         declare -F cage_refresh_apt_sources >/dev/null && cage_refresh_apt_sources || :
