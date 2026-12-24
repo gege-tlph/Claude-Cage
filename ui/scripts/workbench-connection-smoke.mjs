@@ -20,13 +20,13 @@ const GONE = { status: 502, contentType: "text/plain; charset=utf-8", body: "与
 const cases = [];
 const run = (name, options, scenario) => { if (!only || name.includes(only)) cases.push([name, options, scenario]); };
 async function play([name, { lang = "zh-CN", scheme = "light", width = 1280, reduced = false }, scenario]) {
-  const tray = [];
+  const tray = [], actions = [];
   // What the backend does to a request: false lets it through.
   let backend = () => false;
   const { browser, page, state, errors } = await createWorkbench({
     viewport: { width, height: 820 },
     clientContext: { mode: "local", connection_id: "local", client_platform: "windows", server_platform: "windows", connection: { state: "disconnected" } },
-    nativeRequest: async ({ action, environment, status }) => { if (action === "trayState") tray.push(`${environment} ${status}`); return null; },
+    nativeRequest: async ({ action, environment, status }) => { actions.push(action); if (action === "trayState") tray.push(`${environment} ${status}`); return null; },
     async beforeNavigate(page, state) {
       page.setDefaultTimeout(12000);
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: reduced ? "reduce" : "no-preference" });
@@ -94,7 +94,7 @@ async function play([name, { lang = "zh-CN", scheme = "light", width = 1280, red
     await page.locator(".status-network").waitFor();
     await page.locator(".startup-splash").waitFor({ state: "detached" });
     await page.waitForTimeout(300);
-    await scenario({ page, state, tray, veil, watch, looks, until, shot, breaks, mend: (then = false) => { backend = () => then; }, answer: (next) => { backend = next; } });
+    await scenario({ page, state, tray, actions, veil, watch, looks, until, shot, breaks, mend: (then = false) => { backend = () => then; }, answer: (next) => { backend = next; } });
     assert.deepEqual(errors, []);
     console.log("PASS: " + name);
   } catch (error) {
@@ -225,6 +225,38 @@ run("a lasting break is named everywhere at once, and gone everywhere at once", 
   assert.equal(seen.at(-1).notice, "", "the return was announced");
   await until(() => tray.length === said + 2, "the tray's report");
 });
+
+// The settings lie over the workbench, which is inert then: the veil lies over
+// them, beside their sidebar, and its button is pressed there too.
+for (const [lang, scheme, words] of [["zh-CN", "light", "重新连接工作台"], ["en", "dark", "Reconnect workbench"]])
+  run(`the veil's button works over the settings (${lang})`, { lang, scheme }, async ({ page, actions, veil, shot, breaks, mend }) => {
+    await breaks(GONE);
+    await veil.waitFor({ timeout: 8000 });
+    // Opened while the veil is there, and closed: it is where it was.
+    const over = () => page.evaluate(() => {
+      const button = document.querySelector(".workbench-veil:not(.leaving) button"), box = button?.getBoundingClientRect();
+      const top = box && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return { pressed: Boolean(top && button.contains(top)), inert: Boolean(button?.closest("[inert]")), count: document.querySelectorAll(".workbench-veil").length };
+    });
+    await openSettings(page, { lang });
+    await page.locator(".settings-page").waitFor();
+    await page.waitForTimeout(500);
+    assert.deepEqual(await over(), { pressed: true, inert: false, count: 1 });
+    await shot("lost-settings");
+    const [left, edge] = await page.evaluate(() => [document.querySelector(".workbench-veil").getBoundingClientRect().left, document.querySelector(".settings-sidebar").getBoundingClientRect().right]);
+    assert.ok(Math.abs(left - edge) < 1, `the veil starts at ${left}, the sidebar ends at ${edge}`);
+    assert.ok(!actions.includes("reconnect"));
+    await page.getByRole("button", { name: words, exact: true }).click({ timeout: 3000 });
+    await page.waitForTimeout(100);
+    assert.equal(actions.filter((action) => action === "reconnect").length, 1);
+    await page.locator("#settings-back").click();
+    await page.locator(".settings-page").waitFor({ state: "detached" });
+    assert.deepEqual(await over(), { pressed: true, inert: false, count: 1 });
+    // Back while the settings are open: gone, and they are in use again.
+    await openSettings(page, { lang });
+    mend();
+    await page.locator(".workbench-veil").waitFor({ state: "detached", timeout: 8000 });
+  });
 
 run("without motion the veil goes at once", { reduced: true, lang: "en", scheme: "dark", width: 820 }, async ({ page, veil, shot, breaks, mend }) => {
   await breaks(GONE);
