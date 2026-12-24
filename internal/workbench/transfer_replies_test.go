@@ -176,6 +176,7 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 		excluded       string
 		failure        string
 		web            bool // the window says that claude.ai's sign-in is there
+		unconfirmed    bool // Claude Code's is there, and there is no account to try it with
 	}{
 		"a Chrome profile, whole": {
 			content: with(map[string]any{"imported_exit": map[string]any{"name": "n", "ip": "192.0.2.1"}}),
@@ -295,8 +296,29 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 			content: with(map[string]any{"cookies": "pending", "code": "pending", "browser_state": nil}),
 			record: recordOf("1", "restore", map[string]any{"result": "failed", "code": "browser_used", "browser": "failed", "claude_code": "restored",
 				"failures": map[string]any{"browser": "browser_used"}}),
-			want:    with(map[string]any{"cookies": "pending", "code": "pending", "browser_state": false}),
+			want:        with(map[string]any{"cookies": "pending", "code": "restored", "browser_state": false}),
+			failure:     "恢复浏览器登录数据失败，原因是此账号的浏览器里已经有数据，没有覆盖。解决建议：在此账号的浏览器里直接登录。",
+			unconfirmed: true,
+		},
+		"the browser was used, the rest was there or failed": {
+			content: with(map[string]any{"cookies": "pending", "code": "pending", "desktop": "pending", "browser_state": nil}),
+			record: recordOf("1", "restore", map[string]any{"result": "failed", "code": "browser_used", "browser": "failed", "claude_code": "failed", "desktop": "restored",
+				"failures": map[string]any{"browser": "browser_used", "claude_code": "code_used"}}),
+			want:    with(map[string]any{"cookies": "pending", "code": "failed", "desktop": "restored", "browser_state": false}),
 			failure: "恢复浏览器登录数据失败，原因是此账号的浏览器里已经有数据，没有覆盖。解决建议：在此账号的浏览器里直接登录。",
+		},
+		"nothing was done, a window is open": {
+			content: with(map[string]any{"cookies": "pending", "code": "pending", "desktop": "pending", "browser_state": nil}),
+			record:  recordOf("1", "restore", map[string]any{"result": "failed", "code": "window_open"}),
+			want:    with(map[string]any{"cookies": "pending", "code": "pending", "desktop": "pending", "browser_state": false}),
+			failure: "导入账号数据失败，原因是此账号的浏览器或 Desktop 还开着。",
+		},
+		"the browser was used, the package has no sign-in to Desktop": {
+			content: with(map[string]any{"cookies": "pending", "desktop": "pending", "browser_state": nil}),
+			record: recordOf("1", "restore", map[string]any{"result": "failed", "code": "browser_used", "browser": "failed", "desktop": "missing",
+				"failures": map[string]any{"browser": "browser_used"}}),
+			want:    with(map[string]any{"cookies": "pending", "desktop": "pending", "browser_state": false}),
+			failure: "恢复浏览器登录数据失败，原因是此账号的浏览器里已经有数据，没有覆盖。解决建议：删除这张账号卡片，再用同一个环境包导入。",
 		},
 		"the Desktop was used, the rest is there": {
 			content: with(map[string]any{"cookies": "kept", "browser_state": nil, "desktop": "failed"}),
@@ -350,7 +372,7 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 				t.Errorf("got  %v\nwant %v", reply.Content, want)
 			}
 			notice := reply.notice(t)
-			if leftKinds(notice.Excluded) != c.excluded || notice.CodeUnconfirmed || strings.Contains(reply.body, `"claude_web":true`) != c.web {
+			if leftKinds(notice.Excluded) != c.excluded || notice.CodeUnconfirmed != c.unconfirmed || strings.Contains(reply.body, `"claude_web":true`) != c.web {
 				t.Errorf("notice %+v: %s", notice, reply.body)
 			}
 			if (notice.Failure != nil) != (c.failure != "") || notice.Failure != nil && !strings.HasPrefix(notice.Failure.Error(), c.failure) {
@@ -417,6 +439,31 @@ func TestImportConfirmsTheCodeSignIn(t *testing.T) {
 			}
 		})
 	}
+	t.Run("in place, but its browser was used", func(t *testing.T) {
+		h := newTransferTest(t)
+		h.ready = true
+		if err := h.saveClaudeAccounts(claudeAccountList{Accounts: []claudeAccount{{ID: "abcdef0123456789abcdef01", Source: "managed", BrowserProfile: true, BrowserInstanceID: id}}}); err != nil {
+			t.Fatal(err)
+		}
+		checks := 0
+		h.claudeAccounts.usageProbe = func(context.Context, string, string) (claudeGuestSnapshot, error) {
+			checks++
+			return claudeGuestSnapshot{LoggedIn: true, Email: "a@example.org", UsageStatus: "reported"}, nil
+		}
+		h.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) {
+			return claudeGuestSnapshot{LoggedIn: true, Email: "a@example.org"}, nil
+		}
+		h.answer("import_here", transferTestAnswer{Content: map[string]any{"cookies": "pending", "code": "pending"},
+			Record: recordOf("1", "restore", map[string]any{"account": id, "result": "failed", "code": "browser_used", "browser": "failed", "claude_code": "restored",
+				"failures": map[string]any{"browser": "browser_used"}})})
+		reply := h.call("import_here", "{}")
+		if notice := reply.notice(t); reply.Content["code"] != "restored" || notice.CodeUnconfirmed || notice.Failure == nil || checks != 1 {
+			t.Errorf("%d checks: %s", checks, reply.body)
+		}
+		if list, err := h.loadClaudeAccounts(); err != nil || !list.Accounts[0].Enabled {
+			t.Errorf("%+v %v", list.Accounts, err)
+		}
+	})
 	h := newTransferTest(t)
 	h.answer("import_here", transferTestAnswer{Content: map[string]any{"cookies": "empty", "code": "restored"},
 		Record: recordOf("1", "restore", map[string]any{"account": id, "claude_code": "restored"})})

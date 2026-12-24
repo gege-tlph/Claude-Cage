@@ -798,13 +798,14 @@ func (s *Server) importAnswer(ctx context.Context, result *mcp.CallToolResult, m
 	answer["browser_state"] = answer["browser_state"] == true && record.Storage &&
 		!slices.ContainsFunc(record.Excluded, func(left LoginTransferLeft) bool { return left.Kind != "session_cookies" })
 	for name, state := range map[string]string{"code": record.ClaudeCode, "desktop": record.Desktop} {
-		if !claims(name) {
-			continue
-		}
-		switch state {
-		case "restored", "kept":
+		// After a browser that failed the plugin was told of no part, and calls
+		// each pending: only what the record says was done is known.
+		pending := answer[name] == "pending"
+		switch {
+		case !claims(name) && !pending:
+		case state == "restored" || state == "kept":
 			answer[name] = "restored"
-		default:
+		case !pending || state == "failed":
 			answer[name] = "failed"
 		}
 	}
