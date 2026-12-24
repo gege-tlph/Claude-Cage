@@ -210,21 +210,27 @@ func TestNetworkRecoveryAdmissionRequiresObservedPressureToDefer(t *testing.T) {
 		wantJob bool
 		// since, when set, is how long pressure has already postponed it.
 		since time.Duration
+		// failed is how many rechecks have failed before.
+		failed int
 	}{
-		{"memory target could not be applied", cage.ResourceStatus{ObservedAt: now, Error: "内存目标未能应用，保持当前配置"}, true, 0},
-		{"failed sample retains stale guest pressure", cage.ResourceStatus{ObservedAt: now.Add(-time.Minute), Error: "资源采样暂时不可用，已暂停内存回收", Pressure: true}, true, 0},
-		{"current guest pressure", cage.ResourceStatus{ObservedAt: now, Pressure: true}, false, 0},
-		{"current host pressure", cage.ResourceStatus{HostPressure: true}, false, 0},
-		{"stale host pressure", cage.ResourceStatus{HostPressure: true, UpdatedAt: now.Add(-time.Minute)}, true, 0},
-		{"host pressure past the wait limit", cage.ResourceStatus{HostPressure: true}, true, hostPressureMaxWait},
-		{"guest pressure past the host wait limit", cage.ResourceStatus{ObservedAt: now, Pressure: true, HostPressure: true}, false, hostPressureMaxWait},
-		{"guest pressure just under its wait limit", cage.ResourceStatus{ObservedAt: now, Pressure: true}, false, guestPressureMaxWait - 10*time.Second},
-		{"guest pressure past its wait limit", cage.ResourceStatus{ObservedAt: now, Pressure: true}, true, guestPressureMaxWait},
-		{"guest and host pressure past the guest wait limit", cage.ResourceStatus{ObservedAt: now, Pressure: true, HostPressure: true}, true, guestPressureMaxWait},
+		{"memory target could not be applied", cage.ResourceStatus{ObservedAt: now, Error: "内存目标未能应用，保持当前配置"}, true, 0, 0},
+		{"failed sample retains stale guest pressure", cage.ResourceStatus{ObservedAt: now.Add(-time.Minute), Error: "资源采样暂时不可用，已暂停内存回收", Pressure: true}, true, 0, 0},
+		{"current guest pressure", cage.ResourceStatus{ObservedAt: now, Pressure: true}, false, 0, 0},
+		{"host pressure, environment unknown", cage.ResourceStatus{HostPressure: true}, false, 0, 0},
+		{"host pressure, environment sample stale", cage.ResourceStatus{ObservedAt: now.Add(-time.Minute), Guest: &cage.ResourceSample{}, HostPressure: true}, false, 0, 0},
+		{"host pressure, environment has room", cage.ResourceStatus{ObservedAt: now, Guest: &cage.ResourceSample{}, HostPressure: true}, true, 0, 0},
+		{"host pressure, environment has room, one failed", cage.ResourceStatus{ObservedAt: now, Guest: &cage.ResourceSample{}, HostPressure: true}, false, 0, 1},
+		{"host pressure, environment short", cage.ResourceStatus{ObservedAt: now, Guest: &cage.ResourceSample{}, Pressure: true, HostPressure: true}, false, 0, 0},
+		{"stale host pressure", cage.ResourceStatus{HostPressure: true, UpdatedAt: now.Add(-time.Minute)}, true, 0, 0},
+		{"host pressure past the wait limit", cage.ResourceStatus{HostPressure: true}, true, hostPressureMaxWait, 0},
+		{"guest pressure past the host wait limit", cage.ResourceStatus{ObservedAt: now, Pressure: true, HostPressure: true}, false, hostPressureMaxWait, 0},
+		{"guest pressure just under its wait limit", cage.ResourceStatus{ObservedAt: now, Pressure: true}, false, guestPressureMaxWait - 10*time.Second, 0},
+		{"guest pressure past its wait limit", cage.ResourceStatus{ObservedAt: now, Pressure: true}, true, guestPressureMaxWait, 0},
+		{"guest and host pressure past the guest wait limit", cage.ResourceStatus{ObservedAt: now, Pressure: true, HostPressure: true}, true, guestPressureMaxWait, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, gate := failedMonitoringServer(t)
-			s.recovery.Next = time.Now().Add(-time.Second)
+			s.recovery.Next, s.recovery.Attempts = time.Now().Add(-time.Second), tc.failed
 			if tc.since > 0 {
 				s.recovery.pressureSince = time.Now().Add(-tc.since)
 			}
@@ -258,7 +264,7 @@ func TestMemoryWaitRunsAlongsideTheRetryDelay(t *testing.T) {
 		return cage.ResourceStatus{Version: 1, UpdatedAt: now, ObservedAt: now, Pressure: true}
 	}
 	host := func(now time.Time) cage.ResourceStatus {
-		return cage.ResourceStatus{Version: 1, UpdatedAt: now, HostPressure: true}
+		return cage.ResourceStatus{Version: 1, UpdatedAt: now, ObservedAt: now, Guest: &cage.ResourceSample{}, HostPressure: true}
 	}
 	for _, tc := range []struct {
 		name     string
