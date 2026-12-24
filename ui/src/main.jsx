@@ -1169,7 +1169,10 @@ function App() {
     setHome(false);
     if (tab?.kind === "browser-settings") setLayout({ active: id });
     else setActive(id);
-    if (tab?.kind === "terminal") setSelectedProject(tab.workspace);
+    if (tab?.kind === "terminal") {
+      setSelectedProject(tab.workspace);
+      if (focusContent) terminalControls.current.get(id)?.focus();
+    }
     tabChoice.current = null;
     if (tab && tab.kind !== "terminal") {
       const choice = tabChoice.current = { id, until: Infinity, held: "" };

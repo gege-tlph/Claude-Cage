@@ -44,6 +44,8 @@ import { beginWait } from "./wait-sign.mjs";
 import { PausedSession } from "./paused-session";
 import { isBrowserFailure } from "./window-failure.mjs";
 import { useAfterUnlock } from "./account-lock.js";
+import { afterDialogs, modalOpen } from "./modal";
+import { typingElsewhere } from "./typing-focus.js";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import "@xterm/xterm/css/xterm.css";
 import { useTranslation, translate } from "./interface-language.mjs";
@@ -388,6 +390,16 @@ export function TerminalView({ session, visible, focused = true, stopping = fals
   visibleRef.current = visible;
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
+  // The terminal takes the keyboard on its own when it is ready, connected
+  // again or shown (the window back from the taskbar too): once no dialog is
+  // open, and not from a field typed in elsewhere.
+  const callOff = useRef();
+  const takeKeyboard = () => {
+    callOff.current?.();
+    callOff.current = afterDialogs(() => {
+      if (visibleRef.current && focusedRef.current && !typingElsewhere()) instance.current?.focus();
+    });
+  };
   // The account browser opens for the link, or why it was refused
   // (desktop-opening.mjs).
   const loginTabRef = useRef(onLoginTab);
@@ -493,7 +505,7 @@ export function TerminalView({ session, visible, focused = true, stopping = fals
       startupVisible = true;
       clearTimeout(startupTimer);
       setPreparing(false);
-      if (visibleRef.current && focusedRef.current) terminal.focus();
+      takeKeyboard();
     };
     revealStartup.current = reveal;
     // A stalled launch or login prompt must remain accessible. The output is
@@ -655,7 +667,7 @@ export function TerminalView({ session, visible, focused = true, stopping = fals
         clearTimeout(noticeTimer);
         setConnected(true);
         resize();
-        if (startupVisible && visibleRef.current && focusedRef.current) terminal.focus();
+        if (startupVisible) takeKeyboard();
       };
       current.onmessage = (event) => { if (!disposed && current === ws) receive(event); };
       current.onclose = () => dropped(current);
@@ -792,6 +804,12 @@ export function TerminalView({ session, visible, focused = true, stopping = fals
     };
     host.addEventListener("copy", onCopy, true);
     onControls?.({
+      // The user went to this terminal: at once, or when it shows, which a
+      // field left behind does not hold up.
+      focus() {
+        if (!modalOpen() && typingElsewhere()) document.activeElement.blur();
+        takeKeyboard();
+      },
       edit(action) {
         if (!box.current?.contains(document.activeElement)) return false;
         if (action === "copy") {
@@ -875,6 +893,7 @@ export function TerminalView({ session, visible, focused = true, stopping = fals
       host.removeEventListener("dragover", onDragOver);
       host.removeEventListener("drop", onDrop);
       onControls?.(null);
+      callOff.current?.();
       observer.disconnect();
       clearTimeout(reconnectTimer);
       clearTimeout(noticeTimer);
@@ -896,7 +915,7 @@ export function TerminalView({ session, visible, focused = true, stopping = fals
     if (visible) {
       restoreRenderer.current?.();
       resizeTerminal.current?.();
-      if (focused && !preparing) instance.current?.focus();
+      if (focused && !preparing) takeKeyboard();
     }
   }, [visible, focused, preparing, session.host_input]);
   useEffect(() => {
@@ -906,8 +925,15 @@ export function TerminalView({ session, visible, focused = true, stopping = fals
     instance.current.options.fontSize = appearance.codeFontSize;
     resizeTerminal.current?.();
   }, [theme, variant, appearance.codeFontSize]);
+  // The room around the text and below its last line is the terminal's too: a
+  // press there leaves the keyboard, and what an input method composes, in it.
+  const pressAround = (event) => {
+    if (event.target !== event.currentTarget && event.target !== box.current) return;
+    event.preventDefault();
+    if (!box.current.contains(document.activeElement)) instance.current?.focus();
+  };
   return (
-    <div className={`terminal-view ${visible ? "" : "concealed"}`}>
+    <div className={`terminal-view ${visible ? "" : "concealed"}`} onMouseDown={pressAround}>
       {session.workspace_notice && <p className="connection-banner" role="status">{session.workspace_notice}</p>}
       {session.paused && <PausedSession id={session.cli_session_id} request={terminalAccountRequest} onContinued={onContinued} disabled={!connected} />}
       {session.host_input && <p className="connection-banner" role="status">{tr("本机终端输入中")}</p>}
