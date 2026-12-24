@@ -3597,7 +3597,7 @@ function App() {
           )}
           {/* The workbench's own connection: a veil over every page, which
               all show what was read before it ended. */}
-          <WorkbenchLost reason={connectionError} />
+          <WorkbenchLost reason={connectionError} overSettings={settingsOpen} />
           {managementPage && (
             <main className="management-page" aria-labelledby={appPageOpen ? undefined : managementPage + "-title"}
               aria-label={appPageOpen ? openPage.app.title || openPage.app.id : undefined}>

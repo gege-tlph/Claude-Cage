@@ -1,4 +1,6 @@
 /* The workbench's lost connection, over every page and its floating panels. */
 .workbench-lost { display: contents; }
 .environment-veil.workbench-veil { z-index: 30; }
+/* Over the settings page (z-index 20) and the status bar beside its sidebar. */
+.over-settings > .environment-veil.workbench-veil { position: fixed; left: var(--settings-sidebar-edge, 0px); }
 .environment-veil.workbench-veil.leaving { opacity: 0; pointer-events: none; transition: opacity 150ms ease-out; }
