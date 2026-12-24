@@ -130,7 +130,7 @@ while sleep 30; do
 done
 SCRIPT
 sudo chmod 0755 /usr/local/libexec/memory-trim
-sudo tee /etc/systemd/system/memory-reserve.service >/dev/null <<'UNIT'
+guest_unit /etc/systemd/system/memory-reserve.service <<'UNIT'
 [Unit]
 Description=Compressed memory
 After=systemd-modules-load.service
@@ -142,7 +142,7 @@ ExecStart=/usr/local/libexec/memory-reserve
 [Install]
 WantedBy=multi-user.target
 UNIT
-sudo tee /etc/systemd/system/memory-trim.service >/dev/null <<'UNIT'
+guest_unit /etc/systemd/system/memory-trim.service <<'UNIT'
 [Unit]
 Description=Return cold memory
 After=memory-reserve.service
@@ -155,8 +155,11 @@ Nice=19
 [Install]
 WantedBy=multi-user.target
 UNIT
-sudo systemctl daemon-reload
-sudo systemctl enable memory-reserve.service memory-trim.service >/dev/null
+if [ -n "$guest_units_changed" ] || ! systemctl is-enabled --quiet memory-reserve.service 2>/dev/null || ! systemctl is-enabled --quiet memory-trim.service 2>/dev/null; then
+  sudo systemctl enable --no-reload memory-reserve.service memory-trim.service >/dev/null
+  guest_units_changed=1
+fi
+guest_units_load
 if ! sudo systemctl start memory-reserve.service; then
   printf 'Compressed memory reserve unavailable; automatic host memory management remains enabled.\n' >&2
 fi

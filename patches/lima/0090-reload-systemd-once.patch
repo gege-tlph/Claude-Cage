@@ -1,0 +1,70 @@
+Subject: [PATCH] cidata: reload systemd only when the cgroup delegation is written
+
+20-rootless-base.sh runs at every boot and always ended this step with
+systemctl daemon-reload, although the drop-in it writes is there from the
+first boot on and systemd loads it at boot. Each reload runs every generator
+and takes about 0.2 s before the host may connect.
+
+diff --git a/pkg/cidata/cidata.TEMPLATE.d/boot.Linux/20-rootless-base.sh b/pkg/cidata/cidata.TEMPLATE.d/boot.Linux/20-rootless-base.sh
+index b6639c84a..0b8f49884 100644
+--- a/pkg/cidata/cidata.TEMPLATE.d/boot.Linux/20-rootless-base.sh
++++ b/pkg/cidata/cidata.TEMPLATE.d/boot.Linux/20-rootless-base.sh
+@@ -51,8 +51,10 @@ if [ ! -e "/etc/systemd/system/user@.service.d/lima.conf" ]; then
+ [Service]
+ Delegate=yes
+ EOF
++	# Every boot runs this script. systemd has already loaded a file from an
++	# earlier boot, and loading every unit again takes about 0.2 s.
++	systemctl daemon-reload
+ fi
+-systemctl daemon-reload
+ 
+ # Set up sysctl
+ sysctl_conf="/etc/sysctl.d/99-lima.conf"
+diff --git a/pkg/cidata/rootless_base_test.go b/pkg/cidata/rootless_base_test.go
+new file mode 100644
+index 000000000..8ef0fd66e
+--- /dev/null
++++ b/pkg/cidata/rootless_base_test.go
+@@ -0,0 +1,41 @@
++// SPDX-FileCopyrightText: Copyright The Lima Authors
++// SPDX-License-Identifier: Apache-2.0
++
++package cidata
++
++import (
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"gotest.tools/v3/assert"
++)
++
++// The boot script makes systemd load its units again only at the boot that
++// writes the cgroup delegation; at the later ones the file is loaded already.
++func TestRootlessBaseReloadsSystemdOnce(t *testing.T) {
++	shell, err := exec.LookPath("sh")
++	if err != nil {
++		t.Skip("sh unavailable")
++	}
++	b, err := templateFS.ReadFile("cidata.TEMPLATE.d/boot.Linux/20-rootless-base.sh")
++	assert.NilError(t, err)
++	_, step, ok := strings.Cut(strings.ReplaceAll(string(b), "\r\n", "\n"), "# Enable cgroup delegation")
++	assert.Assert(t, ok, "cgroup delegation step missing")
++	step, _, ok = strings.Cut(step, "\n# Set up sysctl\n")
++	assert.Assert(t, ok, "cgroup delegation step unterminated")
++	_, step, _ = strings.Cut(step, "\n")
++	root := filepath.ToSlash(t.TempDir())
++	step = strings.ReplaceAll(step, "/etc/systemd/system", root+"/etc/systemd/system")
++	for boot, want := range []string{"systemctl daemon-reload\n", ""} {
++		cmd := exec.Command(shell, "-c", "set -eu\nsystemctl() { echo \"systemctl $*\"; }\n"+step)
++		out, err := cmd.CombinedOutput()
++		assert.NilError(t, err, string(out))
++		assert.Equal(t, string(out), want, "boot %d", boot+1)
++		conf, err := os.ReadFile(filepath.Join(root, "etc/systemd/system/user@.service.d/lima.conf"))
++		assert.NilError(t, err)
++		assert.Equal(t, string(conf), "[Service]\nDelegate=yes\n")
++	}
++}
