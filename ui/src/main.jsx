@@ -74,7 +74,7 @@ import { useCLISessions, desktopSessionRequest, sessionsChanged } from "./cli-se
 import { SessionAccount } from "./session-account";
 import { TerminalMenu } from "./terminal-menu";
 import { HostListInSidebar } from "./remote-hosts";
-import { TERMINAL_LIMIT, endedTerminalTargets, liveTerminalCount, runningTerminalTargets, terminalResultMatches } from "./session-order.mjs";
+import { TERMINAL_LIMIT, archiveLeavesRunning, endedTerminalTargets, liveTerminalCount, runningTerminalTargets, terminalResultMatches } from "./session-order.mjs";
 import { InitializationGate } from "./initialization";
 import { EnvironmentStorage } from "./environment-storage";
 import { ProjectRecovery } from "./project-recovery";
@@ -1655,7 +1655,9 @@ function App() {
     else void openSessionTerminal(session);
   };
   const archiveSession = async (session, anchor) => {
-    await confirm({title:"归档这段会话？", body:"此关联的终端将会关闭，归档的会话可在 设置 › 已归档会话 中恢复。", confirm:"归档会话", pendingLabel:"正在归档…", anchor,
+    const body = archiveLeavesRunning(session, tabs) ? "会话仍在其他窗口运行，归档后不会停止，可在 设置 › 已归档会话 中恢复。"
+      : "此关联的终端将会关闭，归档的会话可在 设置 › 已归档会话 中恢复。";
+    await confirm({title:"归档这段会话？", body, confirm:"归档会话", pendingLabel:"正在归档…", anchor,
       submit: async () => {
         await api("/cli/sessions/" + session.id + "/archive", {});
         terminalListRevision.current++;
