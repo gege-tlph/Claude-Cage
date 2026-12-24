@@ -2,8 +2,9 @@
 // or in the tray: its connection stays for a minute, so a short absence costs
 // nothing; then it ends, so that the guest's browser does not go on drawing
 // for nobody, and comes back with the window. Never a word of a lost or
-// returning connection, the keyboard back where it was. On the browser page
-// and on two Desktops side by side, over a real RFB server and Playwright's
+// returning connection, the keyboard back where it was. A Desktop's app draws
+// on without a viewer, so its connection just stays. On the browser page and
+// on a Desktop beside an account's browser, over a real RFB server and Playwright's
 // page clock; the shell and the backend are stand-ins.
 import assert from "node:assert/strict";
 import { createWorkbench, splitDesktopRight } from "./workbench-fixture.mjs";
@@ -13,7 +14,8 @@ const ids = ["a".repeat(24), "b".repeat(24)];
 const accounts = ids.map((id, index) => ({ id, number: index + 1, label: ["工作", "实验室"][index], status: "ready", enabled: true }));
 const instances = [
   { id: "default", number: 0, label: "默认 Desktop", running: false },
-  ...ids.map((id, index) => ({ id, account_id: id, number: index + 1, label: accounts[index].label, running: true, generation: 1 })),
+  ...ids.map((id, index) => ({ id, account_id: id, number: index + 1, label: accounts[index].label, running: true, generation: 1,
+    ...(index ? { browser_profile: true, browser_standalone: true, browser_only: true, browser_running: true, account_bound: true } : {}) })),
 ];
 const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5198", { frameInterval: 200, accountScreens: true, name: "gpu-head-0" });
 const { browser, page, errors } = await createWorkbench({
@@ -70,8 +72,9 @@ const screens = async (scope, count) => {
 };
 const typed = (key) => display.stats.events.filter((event) => event.type === "key" && event.down && event.symbol === key.charCodeAt(0)).map((event) => event.connection);
 
-// One place with count screens. hide: how the window goes and comes.
-async function absences(name, scope, count, hide) {
+// One place with count screens. hide: how the window goes and comes; kept: how
+// many of the screens stay connected however long it is away.
+async function absences(name, scope, count, hide, kept = 0) {
   await screens(scope, count);
   await pass(1500);
   const made = display.stats.connections;
@@ -95,12 +98,12 @@ async function absences(name, scope, count, hide) {
   assert.equal(display.stats.connections, made, `${name}: a short absence made a new connection`);
   assert.equal(await focusedPane(), pane, `${name}: the keyboard left the screen`);
 
-  // Away for longer: every one ends, and none is tried again meanwhile.
+  // Away for longer: every one that rests ends, and none is tried again meanwhile.
   await hide(false);
   await pass(59_000);
   assert.equal(open(), count);
   await pass(1500);
-  assert.equal(open(), 0, `${name}: the screen is still connected after a minute`);
+  assert.equal(open(), kept, `${name}: screens connected after a minute`);
   await page.clock.fastForward(600_000);
   await settle();
   assert.equal(display.stats.connections, made, `${name}: a hidden window connected again`);
@@ -108,7 +111,7 @@ async function absences(name, scope, count, hide) {
   await screens(scope, count);
   await pass(1500);
   assert.equal(open(), count);
-  assert.equal(display.stats.connections, made + count, `${name}: one new connection for each screen`);
+  assert.equal(display.stats.connections, made + count - kept, `${name}: one new connection for each screen that rested`);
   assert.equal(await focusedPane(), pane, `${name}: the keyboard did not come back to the screen`);
   const key = name.at(-1);
   await page.keyboard.press(key);
@@ -121,7 +124,7 @@ async function absences(name, scope, count, hide) {
   assert.equal(open(), count, `${name}: the next absence is cut short`);
   await hide(true);
   await pass(500);
-  assert.equal(display.stats.connections, made + count);
+  assert.equal(display.stats.connections, made + count - kept);
 }
 
 try {
@@ -148,11 +151,11 @@ try {
   await pane.locator(".remote-canvas canvas").waitFor();
   await splitDesktopRight(page, pane, /实验室/);
   await pass(3000);
-  await absences("two Desktops c", ".account-desktop-pane", 2, shell);
+  await absences("Desktop and account browser c", ".account-desktop-pane", 2, shell, 1);
 
   assert.deepEqual(await page.evaluate(() => window.said), [], "the screens spoke of their connection");
   assert.deepEqual(errors, []);
-  console.log("A GPU output's connection outlives a hidden window by a minute, each time anew; after that it ends without a word and is back with the window, the keyboard with it, on the browser page and two Desktops side by side.");
+  console.log("A GPU output's connection outlives a hidden window by a minute, each time anew; after that it ends without a word and is back with the window, the keyboard with it, on the browser page and in an account's browser; a Desktop beside it stays connected.");
 } finally {
   await browser.close();
   await display.close();
