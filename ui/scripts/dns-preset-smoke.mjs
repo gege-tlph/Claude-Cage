@@ -106,6 +106,8 @@ async function exercise(page, scope, { saved, checks, shot }) {
   if (shot) await shot("check");
   await failure.getByRole("button", { name: "改用 Quad9", exact: true }).click();
   await failure.waitFor({ state: "detached" });
+  // The old results go at once, the new ones come with the answer.
+  await results.locator("strong").first().waitFor();
   assert.equal(await primary.inputValue(), QUAD9);
   assert.equal(await fallback.inputValue(), QUAD9_ALT);
   assert.deepEqual([checks.at(-1).dns_url, checks.at(-1).dns_fallback_urls], [QUAD9, [QUAD9_ALT]]);
