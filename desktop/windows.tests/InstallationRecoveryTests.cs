@@ -261,6 +261,15 @@ internal static class InstallationRecoveryTests
         {
             view = new View((_, _, _) => false);
             Check(await InstallationRecovery.Repair(target, Host(view, _ => opened++)) == 1 && opened == 1 && view.Closed, "a closed window opened the App");
+            // On a real installation each try takes seconds: time ends them too.
+            var limit = UpdateInstaller.InUseLimit;
+            UpdateInstaller.InUseLimit = TimeSpan.FromSeconds(1);
+            try
+            {
+                var settled = UpdateInstaller.SettleInterrupted(target, attempts: 1000);
+                Check(await Task.WhenAny(settled, Task.Delay(TimeSpan.FromSeconds(45))) == settled && settled.Result.Outcome == "in_use", "a file that stays in use is not reported");
+            }
+            finally { UpdateInstaller.InUseLimit = limit; }
         }
         Check(Launcher(target) == "new" && UpdateRecovery.Pending(target), "the next start would not repair the installation");
 
