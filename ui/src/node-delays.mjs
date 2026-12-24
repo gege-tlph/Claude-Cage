@@ -3,8 +3,10 @@ import { translate } from "./message-catalog.mjs";
 // The most nodes a request may name (proxyDelayMaxIDs).
 const MOST = 300;
 
-// How long a request goes on starting nodes: the first for a short time, so
-// that rows fill soon.
+// The first request of a longer list is answered after three seconds, so that
+// rows fill soon; a node that had not answered by then is measured again after
+// the others.
+// The next ones go on starting nodes for ten seconds and end each.
 const FIRST_MS = 3000, NEXT_MS = 10_000;
 
 // Nodes in a request to a backend that knows no such bounds, as many as its
@@ -73,10 +75,11 @@ export async function measureNodes(api, ids, { settle = SETTLE_MS, limit = TEST_
       const time = Math.min(...ends) - since;
       if (time <= 0) return;
       const asked = left.slice(0, bounded ? MOST : alone ? 1 : TOGETHER);
+      const soon = bounded && !asks && asked.length > TOGETHER;
       const bounds = !bounded ? {} : {
-        within_ms: asks ? NEXT_MS : FIRST_MS,
+        ...(soon ? {} : { within_ms: NEXT_MS }),
         ...(settle && !settled ? { settle_ms: settle } : {}),
-        ...(ends.length ? { by_ms: time } : {}),
+        ...(soon || ends.length ? { by_ms: Math.min(time, soon ? FIRST_MS : time) } : {}),
       };
       let answers;
       try {
@@ -94,6 +97,9 @@ export async function measureNodes(api, ids, { settle = SETTLE_MS, limit = TEST_
       alone = Math.max(0, alone - 1);
       const told = new Set(answers.map((result) => result.node_id));
       left = left.filter((id) => !told.has(id));
+      // Those before the last one told had their turn: after the others.
+      const passed = new Set(asked.slice(0, asked.findLastIndex((id) => told.has(id)) + 1));
+      left = [...left.filter((id) => !passed.has(id)), ...left.filter((id) => passed.has(id))];
       for (const result of answers) {
         // Not measured: the core was gone.
         if (result.failure === "core") { failure = new Error(result.error); continue; }
@@ -101,7 +107,7 @@ export async function measureNodes(api, ids, { settle = SETTLE_MS, limit = TEST_
         onResult?.(result);
         if (result.delay > 0 && (!best || result.delay < best.delay)) best = result;
       }
-      if (failure || !told.size) return;
+      if (failure || !soon && !told.size) return;
       // The first one worked within the request, not at its end.
       if (best && settle && !settled) {
         settled = Math.min(Date.now(), since + best.delay) + settle;
