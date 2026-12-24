@@ -158,6 +158,9 @@ export function useHostPlugins(active) {
   // What was typed in a plugin's settings and not saved, while another page is
   // shown: { values, secrets, cleared }. In memory only: a secret can be in it.
   const unsavedSettings = useRef(new Map());
+  // Counts the saves: the form shown then starts over from what was saved,
+  // also one opened while the save was running.
+  const [settingsSaved, setSettingsSaved] = useState(0);
   const mounted = useRef(true), revision = useRef(0), marketRevision = useRef(0), marketStatsRevision = useRef(0), draftsRevision = useRef(0), busyRef = useRef("");
   const beginBusy = useCallback((key) => {
     busyRef.current = key;
@@ -275,13 +278,15 @@ export function useHostPlugins(active) {
   // change sends one request; key names what is in progress, for the buttons.
   const change = useCallback(async (body, key = "change") => {
     beginBusy(key); setActionError(""); revision.current++;
+    const settled = body.settings ? unsavedKey(body.plugin) : body.remove ? unsavedKey(body.remove) : "";
     try {
       const value = await api("/host-tools", body);
+      if (settled) unsavedSettings.current.delete(settled);
       if (mounted.current) {
         setView(value);
         setLoadError("");
+        if (body.settings) setSettingsSaved(count => count + 1);
       }
-      if (body.remove) unsavedSettings.current.delete(unsavedKey(body.remove));
       if (body.install || body.remove || body.restore_default) void loadMarket();
       return true;
     } catch (e) { if (mounted.current) setActionError(e.message); return false; }
@@ -363,7 +368,7 @@ export function useHostPlugins(active) {
   }, [beginBusy, endBusy]);
   const error = actionError || loadError;
   return { view, error, busy, change, removeWithApps, market, marketStats, loadMarket, drafts, loadDrafts, readDraftFile, installDraft, discardDraft, syncStatus, bridgeStatus, triggerSync, toggleBridge,
-    clientGrants, revokeClientGrant, refreshAfterGrant, unsavedSettings: unsavedSettings.current };
+    clientGrants, revokeClientGrant, refreshAfterGrant, unsavedSettings: unsavedSettings.current, settingsSaved };
 }
 
 // pluginEntries merges what is installed with what can be installed, so the
@@ -1026,7 +1031,6 @@ function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
       body: translate("这个插件在环境中运行，密钥会离开这台电脑，以环境变量交给它的程序。环境内以同一用户运行的其他程序，包括 Claude，也可能读取到它。只在你信任这个插件时继续。") })) return;
     const saved = await change({ plugin: plugin.name, settings: body, ...(guest && giving ? { confirm_guest_secrets: true } : {}) }, key);
     setFailed(!saved);
-    if (saved) { unsavedSettings.delete(unsavedKey(plugin.name)); setSecrets({}); setCleared([]); }
   };
   const set = (id, value) => setValues(previous => ({ ...previous, [id]: value }));
   return (
@@ -1207,7 +1211,7 @@ function Detail({ model, name, status, onConfirm, onPage }) {
       <div className="plugin-page-body">
         <div className="plugin-page-main" role="tabpanel">
           {plugin?.settings?.length > 0 && (
-            <PluginSettings key={plugin.name} model={model} plugin={plugin} onConfirm={onConfirm} hidden={tab !== "settings"} />
+            <PluginSettings key={`${plugin.name}:${model.settingsSaved}`} model={model} plugin={plugin} onConfirm={onConfirm} hidden={tab !== "settings"} />
           )}
           {tab === "settings" && plugin?.settings?.length ? null
           : tab === "contributions" && added.length ? <>

@@ -89,6 +89,17 @@ try {
   await page.waitForTimeout(300);
   assert.deepEqual(posts, [{ endpoint: "my-draft", other: "server-3", key: "sk-typed" }]);
   assert.deepEqual(await back(), ["my-draft", "server-3", ""], "a saved draft came back");
+  // Back on the page before the save ends: the same.
+  await key.fill("sk-again");
+  const again = page.waitForResponse(response => response.request().method() === "POST" && response.url().includes("/api/host-tools"));
+  await form.getByRole("button", { name: "保存", exact: true }).click();
+  await row("笔记").click();
+  assert.equal((await back())[2], "sk-again", "the save ended too early for this check");
+  await again;
+  await page.waitForTimeout(300);
+  assert.deepEqual([await input.inputValue(), await key.inputValue()], ["my-draft", ""], "a key saved meanwhile shows as unsaved");
+  assert.ok(await form.getByRole("button", { name: "保存", exact: true }).isDisabled());
+  posts.length = 1;
 
   // Uninstalled: installed again, it starts with nothing typed.
   await key.fill("sk-second");
