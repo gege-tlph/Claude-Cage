@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 	"unicode"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/remotehost"
 )
 
 func TestRemoteHostManagementKeepsLocalSessionAndOriginBoundary(t *testing.T) {
@@ -120,6 +122,32 @@ func TestGatewayNamesWhyTheLocalBackendFailed(t *testing.T) {
 	}
 	if message, status := gatewayFailure(true, io.ErrUnexpectedEOF); status != http.StatusBadGateway || !strings.Contains(message, "远程连接已中断") {
 		t.Errorf("remote: %d %s", status, message)
+	}
+}
+
+// A request waited for with LongAnswerWait ends with the workbench's own
+// answer: every limit the workbench has on one is below it. The addresses
+// listed there are the workbench's.
+func TestLongAnswerWaitOutlastsTheWorkbenchsOwnLimits(t *testing.T) {
+	for name, limit := range map[string]time.Duration{
+		"the call of a plugin's page, with its approval": hostApprovalWait + hostViewCallWait,
+		"an application's update check":                  desktopAppCheckLimit,
+	} {
+		if remotehost.LongAnswerWait < limit+30*time.Second {
+			t.Errorf("%s may take %v, the window waits %v", name, limit, remotehost.LongAnswerWait)
+		}
+	}
+	s := testServer(t)
+	installTestDesktopAppPlugin(t, s, "workshop", "repo-app", "Repo App")
+	for _, path := range []string{
+		"/api/host-tools/call", "/api/desktop-apps/workshop/repo-app/check", "/api/claude-desktop/check",
+		"/api/environment/cache/inventory", "/api/environment/cache/clean", "/api/environment/cache/restore",
+		"/api/environment/device-reset/restore", "/api/environment/disk-space", "/api/ferry/devices/revoke",
+		"/api/settings/dns-check",
+	} {
+		if w := request(s, http.MethodPost, path, s.origin, "{}", true); w.Code == http.StatusNotFound || w.Code == http.StatusMethodNotAllowed {
+			t.Errorf("the workbench has no POST %s: %d %s", path, w.Code, w.Body)
+		}
 	}
 }
 

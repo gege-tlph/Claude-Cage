@@ -222,7 +222,7 @@ func (e MarketEntry) Unavailable(engine string) string {
 	if len(e.Unread) > 0 {
 		return NeedsFeature
 	}
-	return Manifest{Kind: e.Kind, Engines: e.Engines, Contributes: e.Contributes}.Unavailable(engine, true)
+	return Manifest{Name: e.Name, Kind: e.Kind, Engines: e.Engines, Contributes: e.Contributes}.Unavailable(engine, true)
 }
 
 // UnmarshalJSON reads an entry and notes the contribution kinds it gives that
