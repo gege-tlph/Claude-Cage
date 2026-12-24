@@ -427,6 +427,14 @@ func TestRemotePluginAutoSyncIncrementalAndDataPreservation(t *testing.T) {
 	writeRemoteTestPlugin(t, localPlugins, "guest-ok", "1.2.0", hostbridge.KindGuest, []string{}, nil, "print('v2')\n")
 	writeRemoteTestPlugin(t, localPlugins, "host-cli", "0.5.0", hostbridge.KindHost, []string{"commands"}, []string{runtime.GOOS}, "print('cli')\n")
 	writeRemoteTestPlugin(t, localPlugins, "host-gui", "0.5.0", hostbridge.KindHost, []string{"screen"}, []string{runtime.GOOS}, "print('gui')\n")
+	// This application runs it beyond its plugin format; whether the remote
+	// does is for the remote's format to say, which its range is above.
+	if err := os.MkdirAll(filepath.Join(localPlugins, "chrome-app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localPlugins, "chrome-app", hostbridge.ManifestFile), []byte(chromeAppManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	runner := newClientPluginSyncRunner(session, localPlugins)
 	defer runner.close()
@@ -449,8 +457,11 @@ func TestRemotePluginAutoSyncIncrementalAndDataPreservation(t *testing.T) {
 	if len(st.Synced) != 2 {
 		t.Fatalf("expected 2 synced plugins (guest-ok, host-cli), got %+v", st.Synced)
 	}
-	if len(st.Skipped) != 1 || st.Skipped[0].Name != "host-gui" {
+	if len(st.Skipped) != 2 || st.Skipped[1].Name != "host-gui" {
 		t.Fatalf("expected host-gui skipped on headless remote, got %+v", st.Skipped)
+	}
+	if st.Skipped[0].Name != "chrome-app" || st.Skipped[0].Reason != "远程 Cage lite 版本暂不兼容此插件" {
+		t.Fatalf("expected chrome-app skipped for the remote's plugin format, got %+v", st.Skipped)
 	}
 
 	// Verify remote-only plugin was preserved (incremental, non-destructive).

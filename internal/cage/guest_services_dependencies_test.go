@@ -181,7 +181,9 @@ func TestGuestAPTInstallStepsRefreshIndexesAndPreserveStdin(t *testing.T) {
 					"apt-get": `set -eu
 cat >/dev/null
 [ "${DEBIAN_FRONTEND:-}" = noninteractive ]
-[ "${APT_CONFIG:-}" = "$WANT_APT_CONFIG" ]
+[ "$1" = -c ]
+[ "$2" = "$WANT_APT_CONFIG" ]
+shift 2
 [ "$1" = -o ]
 case "$2" in DPkg::Lock::Timeout=*) ;; *) exit 92;; esac
 action=""
