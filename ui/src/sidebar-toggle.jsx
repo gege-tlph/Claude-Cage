@@ -32,7 +32,13 @@ export function SidebarToggle({ state, onClick, label, size, className, children
   const button = useRef(null);
   // Clicked, the button before this one was under the pointer: so is this one.
   const [clicked] = useState(() => Boolean(shown) && shown !== state && !handOver);
-  useLayoutEffect(() => { if (handOver) button.current?.focus(); handOver = false; }, []);
+  // The sidebar's own button stays in the page while the sidebar is out of
+  // sight, where nothing can have the focus.
+  useLayoutEffect(() => {
+    if (!handOver || button.current.closest("[inert]")) return;
+    handOver = false;
+    button.current.focus();
+  }, [state]);
   return (
     <button type="button" ref={button} data-clicked={clicked ? "" : undefined} aria-label={label} className={className} {...rest}
       onClick={(event) => { handOver = event.detail === 0; onClick(event); }}>

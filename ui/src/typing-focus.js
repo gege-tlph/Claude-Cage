@@ -14,7 +14,7 @@ const areas = ".workspace-sidebar, .status-bar, .sidebar-toggle";
 const beside = (event) => event.button === 0 ? event.target.closest?.(buttons)
   : event.button === 2 && event.target.closest?.(areas) && !event.target.closest("input, textarea");
 
-const toggles = ".sidebar-toggle, .status-sidebar-reveal";
+const toggles = ".sidebar-toggle, .sidebar-corner-tab";
 
 // What takes the keyboard shows it in every case, however it got it.
 const field = "input, textarea, select, [contenteditable]";

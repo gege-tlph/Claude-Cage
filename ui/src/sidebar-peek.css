@@ -1,32 +1,28 @@
 /* The sidebar's wrapper (sidebar-peek.mjs). Beside the page it adds nothing. */
 .sidebar-docked { display: contents; }
-/* Collapsed: over the page, from under the page's header down to the status
-   bar, where its button is on a page without a header. No shadow: over a
-   guest's screen one would be cut out of the picture with it. */
+/* Collapsed: over the page as it stands beside it, from the top down to the
+   status bar. No shadow: over a guest's screen one would be cut out of the
+   picture with it. */
 .sidebar-peek {
   position: absolute;
   z-index: 24;
-  top: var(--workbench-header-height);
+  top: 0;
   bottom: var(--status-bar-height, 0px);
   left: 0;
   display: flex;
   overflow: hidden;
-  border-top: 1px solid var(--line);
-  border-top-right-radius: 10px;
   background: var(--chrome);
   opacity: 0;
   visibility: hidden;
 }
 .sidebar-peek.used { transition: opacity 200ms var(--ease-out), visibility 0s 200ms; }
 .sidebar-peek.open { opacity: 1; visibility: visible; transition-delay: 0s; }
-.sidebar-peek .workspace-sidebar { border-top-right-radius: 9px; }
 
 /* Something in the collapsed sidebar waits: on 展开侧栏, and on the row. */
-.sidebar-expand, .status-bar button.status-sidebar-reveal { position: relative; }
+.sidebar-expand { position: relative; }
 .sidebar-mark { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .sidebar-mark.approval { background: var(--warning); }
 .sidebar-expand > .sidebar-mark { position: absolute; top: 3px; right: 3px; }
-.status-sidebar-reveal > .sidebar-mark { position: absolute; top: 4px; right: 3px; }
 .sidebar-tab .sidebar-mark, .project-disclosure > .sidebar-mark { margin-left: auto; }
 .session-activity + .sidebar-mark { margin-left: 0; }
 
