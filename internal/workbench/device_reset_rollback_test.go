@@ -583,8 +583,12 @@ func TestRestoreProfileOnlyContainerArchive(t *testing.T) {
 	archiveDir := writeStagingArchive(t, s, deviceResetArchive{ID: "ab12ab12ab12ab12", State: archiveReady, CreatedAt: 1, RuntimeKind: "container",
 		HasGuestProfile: true}, "guest-profile.json")
 
+	noted := keepImportNote(t, s)
 	if err := s.restoreDeviceArchive("ab12ab12ab12ab12"); err != nil {
 		t.Fatalf("restore: %v", err)
+	}
+	if !noted() {
+		t.Error("the container stayed, the notes of its packages did not")
 	}
 	if got := readFileForTest(t, profile); got != "old" {
 		t.Fatalf("profile after restore: %q", got)

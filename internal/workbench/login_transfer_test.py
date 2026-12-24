@@ -456,6 +456,21 @@ class Places(Transfer):
         self.assertEqual((result["browser"], result["cookies"], result["result"]), ("kept", 0, "ok"))
         self.assertEqual(self.tree(), before)
 
+    def test_a_browser_that_is_not_asked_for_is_looked_for(self):
+        """The plugin does not send the browser again once it was put there, or
+        should have been, and tells the page that it was kept."""
+        rest = {"desktop_auth": self.package()["desktop_auth"]}
+        self.assertEqual(self.put(**rest)[1]["browser"], "")
+        (self.profile / "Default").mkdir(parents=True)
+        (self.profile / "Default/Cookies").write_bytes(b"the user's own")
+        self.assertEqual(self.put(**rest)[1]["browser"], "")
+        shutil.rmtree(self.profile)
+        self.put(**self.package())
+        reply, result = self.put(**rest)
+        self.assertEqual((reply["desktop"], result["browser"], result["cookies"], result["result"]), ("restored", "kept", 0, "ok"))
+        shutil.rmtree(self.profile)
+        self.assertEqual(self.put(**rest)[1]["browser"], "")
+
     def test_data_that_is_there_is_never_replaced(self):
         for path in (self.profile / "Default/Preferences", self.data / "config.json"):
             path.parent.mkdir(parents=True)

@@ -14,6 +14,9 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
 // A login transfer is a `cage run` of the migration plugin: it reads one
@@ -91,7 +94,8 @@ type LoginTransfer struct {
 	// What became of each part: "included" or "missing" in a package;
 	// "restored", "kept" (this package was there before), "missing" (the
 	// package has no sign-in for it) or "failed" in an account; empty when it
-	// was not asked for.
+	// was not asked for. The browser is "kept" also when it was not asked for
+	// and has what a package brought.
 	Browser    string `json:"browser"`
 	ClaudeCode string `json:"claude_code"`
 	Desktop    string `json:"desktop"`
@@ -218,6 +222,29 @@ func (t *LoginTransfer) Summary() string {
 		text += fmt.Sprintf(", line %d", t.Line)
 	}
 	return text
+}
+
+// forgetImports removes the notes of the packages the migration plugin put into
+// this environment: its own, by which it calls a package imported whatever the
+// environment holds, and the last record. Once the sign-ins are gone, or others
+// took their place, a package that was kept can be imported again.
+func (s *Server) forgetImports() error {
+	err := os.Remove(filepath.Join(s.profile, loginTransferFile))
+	if os.IsNotExist(err) {
+		err = nil
+	}
+	if notes := host.RemoveAllWritable(filepath.Join(s.profile, "browser-imports")); notes != nil && !os.IsNotExist(notes) {
+		err = errors.Join(err, notes)
+	}
+	return err
+}
+
+// importsGone forgets the imports after a change of the environment that is
+// done whether or not the notes go.
+func (s *Server) importsGone() {
+	if err := s.forgetImports(); err != nil {
+		diagnostics.Log("warn", "device-reset", "the notes of imported packages stay: "+diagnostics.Redact(err.Error()))
+	}
 }
 
 // loadLoginTransfer is how the last login transfer ended, nil when there was

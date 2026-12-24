@@ -579,11 +579,11 @@ func (s *Server) importAnswer(ctx context.Context, result *mcp.CallToolResult, m
 	claims := func(name string) bool { return answer[name] == "restored" || answer[name] == "queued" }
 	record := s.transferredSince(mark)
 	if record == nil || record.Op != "restore" {
-		if !claims("cookies") && !claims("code") && !claims("desktop") && answer["cookies"] != "pending" {
+		if !claims("cookies") && !claims("code") && !claims("desktop") && answer["cookies"] != "pending" && answer["cookies"] != "kept" {
 			return &transferNotice{} // the package has no sign-ins: nothing was transferred
 		}
 		for _, name := range []string{"cookies", "code", "desktop"} {
-			if claims(name) {
+			if claims(name) || answer[name] == "kept" {
 				answer[name] = "pending"
 			}
 		}
@@ -600,6 +600,9 @@ func (s *Server) importAnswer(ctx context.Context, result *mcp.CallToolResult, m
 		default:
 			answer["cookies"] = "pending"
 		}
+	} else if answer["cookies"] == "kept" && record.Browser != "kept" {
+		// By the plugin's own note, which holds also when nothing was put there.
+		answer["cookies"] = "empty"
 	}
 	answer["browser_state"] = answer["browser_state"] == true && record.Storage && len(record.Excluded) == 0
 	for name, state := range map[string]string{"code": record.ClaudeCode, "desktop": record.Desktop} {

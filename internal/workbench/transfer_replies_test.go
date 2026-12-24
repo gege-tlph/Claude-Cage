@@ -175,6 +175,16 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 			record:  recordOf("1", "restore", map[string]any{"browser": "kept", "cookies": 7, "storage": true}),
 			want:    with(map[string]any{"cookies": "kept"}),
 		},
+		"the plugin asked for the rest alone, its browser is there": {
+			content: with(map[string]any{"cookies": "kept", "browser_state": nil, "desktop": "restored"}),
+			record:  recordOf("1", "restore", map[string]any{"browser": "kept", "desktop": "restored"}),
+			want:    with(map[string]any{"cookies": "kept", "browser_state": false, "desktop": "restored"}),
+		},
+		"the plugin asked for the rest alone, its browser is not there": {
+			content: with(map[string]any{"cookies": "kept", "browser_state": nil, "desktop": "restored"}),
+			record:  recordOf("1", "restore", map[string]any{"desktop": "restored"}),
+			want:    with(map[string]any{"cookies": "empty", "browser_state": false, "desktop": "restored"}),
+		},
 		"none of the package's cookies is of use any more": {
 			content:  restored,
 			record:   recordOf("1", "restore", map[string]any{"browser": "missing", "excluded": leftOf("session_cookies", 4)}),
@@ -190,6 +200,11 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 		"no record": {
 			content: with(map[string]any{"code": "restored", "desktop": "queued"}),
 			want:    with(map[string]any{"cookies": "pending", "code": "pending", "desktop": "pending"}),
+			failure: "导入账号数据失败，原因是没有读到登录数据的恢复结果。",
+		},
+		"no record, and a browser the plugin calls kept": {
+			content: with(map[string]any{"cookies": "kept", "browser_state": nil, "desktop": "restored"}),
+			want:    with(map[string]any{"cookies": "pending", "browser_state": nil, "desktop": "pending"}),
 			failure: "导入账号数据失败，原因是没有读到登录数据的恢复结果。",
 		},
 		"the record of an earlier transfer": {
@@ -225,7 +240,7 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 		"a part the record does not name": {
 			content: with(map[string]any{"cookies": "kept", "browser_state": nil, "code": "restored", "desktop": "restored"}),
 			record:  recordOf("1", "restore", map[string]any{"desktop": "restored"}),
-			want:    with(map[string]any{"cookies": "kept", "browser_state": false, "code": "failed", "desktop": "restored"}),
+			want:    with(map[string]any{"cookies": "empty", "browser_state": false, "code": "failed", "desktop": "restored"}),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
