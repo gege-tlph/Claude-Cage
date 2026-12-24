@@ -984,7 +984,7 @@ func (s *Server) locationForIP(ctx context.Context, cfg cage.Config, ip string) 
 	if ok && age < time.Hour && loc.CountryCode != "" && (age < disagreeingAnswerReuse || !s.placementDisagrees(cfg.ExitPolicy, ip, loc)) {
 		return loc, nil
 	}
-	loc, err := probeLocationForIP(ctx, cfg, ip, s.locationOptions(prefs, cfg.ExitPolicy))
+	loc, err := probeLocationForIP(ctx, cfg, ip, s.locationOptions(prefs, cfg, false))
 	if err != nil {
 		return Location{}, err
 	}
@@ -1173,7 +1173,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 		s.mu.Lock()
 		prefs := s.preferences
 		s.mu.Unlock()
-		loc, err := probeLocation(ctx, cfg, s.locationOptions(prefs, cfg.ExitPolicy))
+		loc, err := probeLocation(ctx, cfg, s.locationOptions(prefs, cfg, false))
 		if err != nil {
 			return err
 		}
