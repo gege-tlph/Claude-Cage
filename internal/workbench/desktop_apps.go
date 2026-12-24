@@ -981,7 +981,7 @@ func desktopAppInstallFailure(title, action string, cause error, output string) 
 		f = desktopAppScriptFailure(stage, cause, output)
 	}
 	if f == nil {
-		f = aptFailure(stage, cause, output)
+		f = desktopAPTFailure(stage, cause, output)
 	}
 	if f == nil {
 		f = downloadFailure(stage, cause, output)

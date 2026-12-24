@@ -7539,6 +7539,7 @@
   "启动 Claude Code 失败，原因是环境里找不到完整的 Claude Code，聊天记录已保留。解决建议：在「设置 › 关于」点「更新环境工具」。": "Starting Claude Code failed: no complete Claude Code was found in the environment. The chat history is kept. Suggestion: Click \"Update environment tools\" in Settings › About.",
   "原因是环境里找不到完整的 Claude Code，聊天记录已保留": "no complete Claude Code was found in the environment; the chat history is kept",
   "在「设置 › 关于」点「更新环境工具」": "Click \"Update environment tools\" in Settings › About",
+  "在「设置 › 关于」点「更新环境工具」后重试，不要手动删除 dpkg 的状态文件": "Click \"Update environment tools\" in Settings › About, then retry; don't delete dpkg's state files by hand",
   "打开会话": "Open session",
   "原因是独立工作树名称只能用英文字母、数字、- 和 _，要以字母或数字开头，最多 64 个字符，且不能全是数字": "a separate worktree name may use only English letters, digits, - and _, must start with a letter or digit, can be at most 64 characters long and can't be all digits",
   "改一个符合规则的名称，或留空自动生成": "Use a name that follows these rules, or leave it blank to have one generated",

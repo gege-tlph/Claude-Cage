@@ -52,6 +52,32 @@ func TestDesktopInstallFailureRetriesItself(t *testing.T) {
 	}
 }
 
+// A package left half installed without an archive stops every other try the
+// same way, so the advice is 更新环境工具, which completes it: its button comes
+// first, then the installation's own. A setup, whose environment cannot run
+// 更新环境工具 yet, goes on as before.
+func TestDesktopInstallFailureNamesTheToolsUpdate(t *testing.T) {
+	cause := errors.New("exit status 1")
+	const output = "E: The package google-chrome-stable needs to be reinstalled, but I can't find an archive for it.\nAPT_FAILED exit=100 command=apt-get install -y curl\n"
+	const next = "在「设置 › 关于」点「更新环境工具」后重试，不要手动删除 dpkg 的状态文件"
+	for _, tc := range []struct {
+		err    error
+		reason string
+		tools  []string
+	}{
+		{desktopInstallFailure(false, cause, output), "原因是下载并安装 Claude Desktop 时，软件包 google-chrome-stable 停在上次被打断的半安装状态，软件源里没有它的安装包", []string{"update-tools", "install-desktop", "log"}},
+		{desktopChangeFailure("update", cause, output), "原因是下载并更新 Claude Desktop 时，软件包 google-chrome-stable 停在上次被打断的半安装状态，软件源里没有它的安装包", []string{"update-tools", "update-desktop", "log"}},
+		{desktopAppInstallFailure("Firefox", "install", cause, output), "原因是下载并安装 Firefox 时，软件包 google-chrome-stable 停在上次被打断的半安装状态，软件源里没有它的安装包", []string{"update-tools", "install-app", "log"}},
+	} {
+		if f, ok := usererror.AsFailure(tc.err); !ok || f.Reason != tc.reason || f.Next != next || !reflect.DeepEqual(f.Tools, tc.tools) {
+			t.Errorf("%+v, want %q %v", f, tc.reason, tc.tools)
+		}
+	}
+	if f := aptFailure("安装 Linux 基础软件包", cause, output); f.Next != "继续安装，不要手动删除 dpkg 的状态文件" || !reflect.DeepEqual(f.Tools, []string{"start", "log"}) {
+		t.Errorf("setup: %+v", f)
+	}
+}
+
 // File transfer: the user's steps are notices; HTTP errors are failures
 // (F3, F4).
 func TestFileTransferFailures(t *testing.T) {

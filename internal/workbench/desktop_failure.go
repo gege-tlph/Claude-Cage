@@ -77,7 +77,7 @@ func desktopChangeFailure(action string, cause error, output string) error {
 		stage, tool = "重新安装 Claude Desktop", usererror.ToolRepairDesktop
 	}
 	stage = spaced(stage)
-	f := aptFailure(stage, cause, output)
+	f := desktopAPTFailure(stage, cause, output)
 	if f == nil {
 		f = downloadFailure(stage, cause, output)
 	}
@@ -94,6 +94,21 @@ func desktopChangeFailure(action string, cause error, output string) error {
 		}
 	}
 	f.Next = strings.ReplaceAll(f.Next, "继续安装", "重试")
+	return f
+}
+
+// desktopHalfInstalledNext: installing the application again meets the same
+// package. 更新环境工具 completes it: it reads every source the environment
+// has, this installation only those it may reach.
+const desktopHalfInstalledNext = "在「设置 › 关于」点「更新环境工具」后重试，不要手动删除 dpkg 的状态文件"
+
+// desktopAPTFailure is aptFailure for an application's installation, whose
+// environment is ready for 更新环境工具.
+func desktopAPTFailure(stage string, cause error, output string) *usererror.Failure {
+	f := aptFailure(stage, cause, output)
+	if f != nil && f.Next == aptHalfInstalledNext {
+		f.Next, f.Tools = desktopHalfInstalledNext, []string{usererror.ToolUpdateTools, usererror.ToolStart, usererror.ToolLog}
+	}
 	return f
 }
 
