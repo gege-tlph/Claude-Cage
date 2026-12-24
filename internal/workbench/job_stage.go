@@ -54,6 +54,7 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("环境存储已重建"), "重建存储"},
 	{messagePrefix("正在重建环境存储"), "重建存储"},
 	{messagePrefix("正在检查环境存储"), "检查存储"},
+	{messagePrefix("正在等待基础模板压缩完成"), "等待模板压缩"},
 	// Device reset.
 	{messagePrefix("正在读取当前环境身份"), "生成身份"},
 	{messagePrefix("正在环境内停止客户端"), "清理数据"},
