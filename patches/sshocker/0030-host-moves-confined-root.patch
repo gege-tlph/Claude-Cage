@@ -1,0 +1,672 @@
+Subject: [PATCH] reversesshfs: let the Windows host move or delete a project folder
+
+os.OpenRoot opens a directory without FILE_SHARE_DELETE, so a folder could be
+neither renamed nor deleted while it was shared. ServeConfined and
+ServeConfinedAs now open it with delete sharing, refuse requests once it is no
+longer where it was opened, and return ErrDirectoryGone within a second. The
+client of another share still cannot move or replace it. The mounts of the VM
+itself keep their directory as before.
+
+diff --git a/pkg/reversesshfs/host_moves_windows_test.go b/pkg/reversesshfs/host_moves_windows_test.go
+new file mode 100644
+index 000000000..53fdc93cf
+--- /dev/null
++++ b/pkg/reversesshfs/host_moves_windows_test.go
+@@ -0,0 +1,342 @@
++package reversesshfs
++
++import (
++	"errors"
++	"io"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/lima-vm/sshocker/pkg/util"
++	"github.com/pkg/sftp"
++	"golang.org/x/sys/windows"
++)
++
++// serveConfined runs serve on the pipes a project share has: the workbench
++// holds one end of each, and its ssh process the other.
++func serveConfined(t *testing.T, serve func(io.ReadWriteCloser) error) (*sftp.Client, <-chan error) {
++	t.Helper()
++	requests, clientOut, err := os.Pipe()
++	if err != nil {
++		t.Fatal(err)
++	}
++	clientIn, replies, err := os.Pipe()
++	if err != nil {
++		t.Fatal(err)
++	}
++	done := make(chan error, 1)
++	go func() {
++		err := serve(&util.RWC{ReadCloser: requests, WriteCloser: replies})
++		requests.Close()
++		replies.Close()
++		done <- err
++		close(done)
++	}()
++	t.Cleanup(func() { clientOut.Close(); clientIn.Close(); <-done })
++	client, err := sftp.NewClientPipe(clientIn, clientOut)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { client.Close() })
++	return client, done
++}
++
++var confinedServers = map[string]func(io.ReadWriteCloser, string) error{
++	"confined": func(rwc io.ReadWriteCloser, root string) error {
++		return ServeConfined(rwc, root, false, []string{".git"})
++	},
++	"confined as owner": func(rwc io.ReadWriteCloser, root string) error {
++		return ServeConfinedAs(rwc, root, Owner{UID: 1000, GID: 1000}, false, []string{".git"})
++	},
++}
++
++func writeFile(t *testing.T, path, data string) {
++	t.Helper()
++	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
++		t.Fatal(err)
++	}
++}
++
++// The mounts of the VM itself, which it cannot run without, keep the
++// directory they were given.
++func TestRootedKeepsItsDirectory(t *testing.T) {
++	parent := t.TempDir()
++	root := filepath.Join(parent, "base")
++	if err := os.Mkdir(root, 0o700); err != nil {
++		t.Fatal(err)
++	}
++	client, _, _ := serveRooted(t, root, false)
++	if _, err := client.Stat(root); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Rename(root, filepath.Join(parent, "renamed")); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
++		t.Errorf("rename of the mounted directory: %v", err)
++	}
++	if err := os.Remove(root); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
++		t.Errorf("removal of the mounted directory: %v", err)
++	}
++	time.Sleep(1200 * time.Millisecond)
++	f, err := client.Create(filepath.Join(root, "file"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	f.Close()
++	if err := os.RemoveAll(root); err == nil {
++		t.Error("the mounted directory was removed")
++	}
++	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
++		t.Fatalf("mounted directory: %v, %v", fi, err)
++	}
++	if err := client.Mkdir(filepath.Join(root, "dir")); err != nil {
++		t.Fatalf("the mount no longer works: %v", err)
++	}
++}
++
++func TestConfinedRootMovedByHost(t *testing.T) {
++	for name, serve := range confinedServers {
++		t.Run(name, func(t *testing.T) {
++			parent := t.TempDir()
++			root, moved := filepath.Join(parent, "demo"), filepath.Join(parent, "renamed")
++			if err := os.Mkdir(root, 0o700); err != nil {
++				t.Fatal(err)
++			}
++			note := filepath.Join(root, "note.txt")
++			writeFile(t, note, "original")
++			client, done := serveConfined(t, func(rwc io.ReadWriteCloser) error { return serve(rwc, root) })
++			if _, err := client.Stat(note); err != nil {
++				t.Fatal(err)
++			}
++			if err := os.Rename(root, moved); err != nil {
++				t.Fatalf("the shared folder cannot be renamed: %v", err)
++			}
++			// Writes are refused from the first one on, and leave nothing.
++			if f, err := client.Create(filepath.Join(root, "late")); err == nil {
++				f.Close()
++				t.Error("wrote to a folder that was moved away")
++			}
++			if err := client.Mkdir(filepath.Join(root, "late")); err == nil {
++				t.Error("created a directory in a folder that was moved away")
++			}
++			if err := client.Remove(note); err == nil {
++				t.Error("removed a file of a folder that was moved away")
++			}
++			// Another folder of the same name was not shared.
++			if err := os.Mkdir(root, 0o700); err != nil {
++				t.Fatal(err)
++			}
++			writeFile(t, note, "replacement")
++			time.Sleep(250 * time.Millisecond)
++			if f, err := client.Open(note); err == nil {
++				data, _ := io.ReadAll(f)
++				f.Close()
++				t.Errorf("read %q from a folder that was moved away", data)
++			}
++			if _, err := client.ReadDir(root); err == nil {
++				t.Error("listed a folder that was moved away")
++			}
++			select {
++			case err := <-done:
++				if !errors.Is(err, ErrDirectoryGone) {
++					t.Errorf("the share of a moved folder ended with %v", err)
++				}
++			case <-time.After(5 * time.Second):
++				t.Fatal("the share of a moved folder does not end")
++			}
++			for dir, want := range map[string]string{root: "replacement", moved: "original"} {
++				entries, err := os.ReadDir(dir)
++				if err != nil || len(entries) != 1 {
++					t.Errorf("%s has %v, %v", dir, entries, err)
++				}
++				if data, err := os.ReadFile(filepath.Join(dir, "note.txt")); err != nil || string(data) != want {
++					t.Errorf("%s: %q, %v", dir, data, err)
++				}
++			}
++		})
++	}
++}
++
++func TestConfinedRootDeletedByHost(t *testing.T) {
++	posix := func(root string) error { return os.RemoveAll(root) }
++	// As FAT32 and older programs delete: the name stays until the last
++	// handle of the directory is closed.
++	pending := func(root string) error {
++		if err := os.Remove(filepath.Join(root, "note.txt")); err != nil {
++			return err
++		}
++		name, err := windows.UTF16PtrFromString(root)
++		if err != nil {
++			return err
++		}
++		fh, err := windows.CreateFile(name, windows.DELETE, fileShareAll, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
++		if err != nil {
++			return err
++		}
++		defer windows.CloseHandle(fh)
++		deleteFile := uint8(1)
++		return windows.SetFileInformationByHandle(fh, windows.FileDispositionInfo, &deleteFile, 1)
++	}
++	for how, remove := range map[string]func(string) error{"posix": posix, "pending": pending} {
++		for name, serve := range confinedServers {
++			t.Run(name+" "+how, func(t *testing.T) {
++				root := filepath.Join(t.TempDir(), "demo")
++				if err := os.Mkdir(root, 0o700); err != nil {
++					t.Fatal(err)
++				}
++				writeFile(t, filepath.Join(root, "note.txt"), "original")
++				client, done := serveConfined(t, func(rwc io.ReadWriteCloser) error { return serve(rwc, root) })
++				if _, err := client.ReadDir(root); err != nil {
++					t.Fatal(err)
++				}
++				if err := remove(root); err != nil {
++					t.Fatalf("the shared folder cannot be deleted: %v", err)
++				}
++				select {
++				case err := <-done:
++					if !errors.Is(err, ErrDirectoryGone) {
++						t.Errorf("the share of a deleted folder ended with %v", err)
++					}
++				case <-time.After(5 * time.Second):
++					t.Fatal("the share of a deleted folder does not end")
++				}
++				if err := os.Mkdir(root, 0o700); err != nil {
++					t.Fatalf("the name of the deleted folder is still taken: %v", err)
++				}
++			})
++		}
++	}
++}
++
++// A share that ends the usual way leaves nothing that watches the folder.
++func TestConfinedRootReleasedAfterDisconnect(t *testing.T) {
++	root := filepath.Join(t.TempDir(), "demo")
++	if err := os.Mkdir(root, 0o700); err != nil {
++		t.Fatal(err)
++	}
++	client, done := serveConfined(t, func(rwc io.ReadWriteCloser) error { return ServeConfined(rwc, root, false, nil) })
++	if _, err := client.Stat(root); err != nil {
++		t.Fatal(err)
++	}
++	client.Close()
++	select {
++	case err := <-done:
++		if errors.Is(err, ErrDirectoryGone) {
++			t.Error("a share that lost its transport says its folder went away")
++		}
++	case <-time.After(5 * time.Second):
++		t.Fatal("the share does not end with its transport")
++	}
++	if err := os.Remove(root); err != nil {
++		t.Fatal(err)
++	}
++}
++
++// Sharing the folder for deletion opens nothing to the client: protected names
++// stay as they are, and neither names nor junctions lead out of the folder.
++func TestConfinedRootStaysConfined(t *testing.T) {
++	for name, serve := range confinedServers {
++		t.Run(name, func(t *testing.T) {
++			parent := t.TempDir()
++			root, outside := filepath.Join(parent, "root"), filepath.Join(parent, "outside")
++			for _, dir := range []string{filepath.Join(root, ".git", "hooks"), filepath.Join(root, "src"), outside} {
++				if err := os.MkdirAll(dir, 0o700); err != nil {
++					t.Fatal(err)
++				}
++			}
++			for _, file := range []string{filepath.Join(root, ".git", "config"), filepath.Join(root, "src", "main.go"), filepath.Join(outside, "secret")} {
++				writeFile(t, file, "orig")
++			}
++			for link, target := range map[string]string{"out": outside, "gitlink": filepath.Join(root, ".git")} {
++				if out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(root, link), target).CombinedOutput(); err != nil {
++					t.Fatalf("mklink: %v: %s", err, out)
++				}
++			}
++			c, _ := serveConfined(t, func(rwc io.ReadWriteCloser) error { return serve(rwc, root) })
++			p := func(s string) string { return filepath.Join(root, s) }
++			open := func(s string, flags int) error {
++				f, err := c.OpenFile(p(s), flags)
++				if err == nil {
++					f.Close()
++				}
++				return err
++			}
++			create := func(s string) error { return open(s, os.O_RDWR|os.O_CREATE|os.O_TRUNC) }
++			for attempt, f := range map[string]func() error{
++				"write protected file":       func() error { return open(".git/config", os.O_WRONLY) },
++				"create in protected folder": func() error { return create(".git/hooks/pre-commit") },
++				"protected short name":       func() error { return create("GIT~1/hooks/pre-commit") },
++				"nested protected name":      func() error { return c.Mkdir(p("src/.GIT")) },
++				"through junction":           func() error { return create("gitlink/hooks/pre-commit") },
++				"rename protected folder":    func() error { return c.PosixRename(p(".git"), p("old")) },
++				"rename into protected":      func() error { return c.PosixRename(p("src/main.go"), p(".git/hooks/x")) },
++				"remove protected file":      func() error { return c.Remove(p(".git/config")) },
++				"chmod protected file":       func() error { return c.Chmod(p(".git/config"), 0o777) },
++				"truncate protected file":    func() error { return c.Truncate(p(".git/config"), 0) },
++				"read outside":               func() error { return open("../outside/secret", os.O_RDONLY) },
++				"write outside":              func() error { return create("../outside/secret") },
++				"read through junction":      func() error { return open("out/secret", os.O_RDONLY) },
++				"list through junction":      func() error { _, err := c.ReadDir(p("out")); return err },
++				"write through junction":     func() error { return create("out/secret") },
++				"rename out of the root":     func() error { return c.PosixRename(p("src/main.go"), p("../outside/main.go")) },
++				"rename the root":            func() error { return c.PosixRename(root, p("../moved")) },
++				"remove the root":            func() error { return c.RemoveDirectory(root) },
++			} {
++				if err := f(); err == nil {
++					t.Errorf("%s: expected an error", attempt)
++				}
++			}
++			for file, n := range map[string]int{filepath.Join(root, ".git", "config"): 2, filepath.Join(outside, "secret"): 1} {
++				if data, err := os.ReadFile(file); err != nil || string(data) != "orig" {
++					t.Errorf("%s changed: %q, %v", file, data, err)
++				}
++				if entries, err := os.ReadDir(filepath.Dir(file)); err != nil || len(entries) != n {
++					t.Errorf("%s has %v, %v", filepath.Dir(file), entries, err)
++				}
++			}
++			if err := create("src/main.go"); err != nil {
++				t.Errorf("an ordinary write failed: %v", err)
++			}
++		})
++	}
++}
++
++// The host may move a folder that is being shared. The client of another share
++// may not move, replace or delete it, nor a folder above it.
++func TestConfinedRootInsideAnotherShare(t *testing.T) {
++	outer := filepath.Join(t.TempDir(), "outer")
++	middle := filepath.Join(outer, "middle")
++	inner := filepath.Join(middle, "inner")
++	for _, dir := range []string{inner, filepath.Join(outer, "other")} {
++		if err := os.MkdirAll(dir, 0o700); err != nil {
++			t.Fatal(err)
++		}
++	}
++	client, _ := serveConfined(t, func(rwc io.ReadWriteCloser) error { return ServeConfined(rwc, outer, false, nil) })
++	innerClient, _ := serveConfined(t, func(rwc io.ReadWriteCloser) error { return ServeConfined(rwc, inner, false, nil) })
++	if _, err := innerClient.Stat(inner); err != nil {
++		t.Fatal(err)
++	}
++	away := filepath.Join(outer, "away")
++	for attempt, f := range map[string]func() error{
++		"rename":            func() error { return client.PosixRename(inner, away) },
++		"rename no replace": func() error { return client.Rename(inner, away) },
++		"rename the parent": func() error { return client.PosixRename(middle, away) },
++		"replace":           func() error { return client.PosixRename(filepath.Join(outer, "other"), inner) },
++		"remove":            func() error { return client.RemoveDirectory(inner) },
++	} {
++		if err := f(); err == nil {
++			t.Fatalf("%s: moved the folder of another share", attempt)
++		}
++	}
++	// Everything else goes on, inside and beside it.
++	if err := client.Mkdir(filepath.Join(inner, "dir")); err != nil {
++		t.Error(err)
++	}
++	if err := client.PosixRename(filepath.Join(inner, "dir"), filepath.Join(middle, "dir")); err != nil {
++		t.Error(err)
++	}
++	if err := client.RemoveDirectory(filepath.Join(middle, "dir")); err != nil {
++		t.Error(err)
++	}
++}
+diff --git a/pkg/reversesshfs/rooted.go b/pkg/reversesshfs/rooted.go
+index ad8f128c0..c4dc33616 100644
+--- a/pkg/reversesshfs/rooted.go
++++ b/pkg/reversesshfs/rooted.go
+@@ -102,9 +102,16 @@ func (h *rootedHandlers) Close() error {
+ 	return errors.Join(h.root.Close(), h.rootedSys.close())
+ }
+ 
++// rootInPlaceFor is how long requests that only read rely on the last look at
++// where the root is: git status alone sends one for every file.
++const rootInPlaceFor = 200 * time.Millisecond
++
+ // rel maps a request path to a path relative to the root.
+ // The result has no "." or ".." component, except "." for the root itself.
+ func (h *rootedHandlers) rel(p string) (string, error) {
++	if !h.rootInPlace(rootInPlaceFor) {
++		return "", errDenied
++	}
+ 	if !path.IsAbs(p) {
+ 		p = path.Join(h.rootPath, p)
+ 	}
+@@ -125,7 +132,8 @@ func (h *rootedHandlers) rel(p string) (string, error) {
+ // writableRel is the path relative to the root of the request path p, if it may be written.
+ // entry: see Guard.
+ func (h *rootedHandlers) writableRel(p string, entry bool) (string, error) {
+-	if h.readonly {
++	// A write looks again, as it would leave what it creates in the moved directory.
++	if h.readonly || !h.rootInPlace(0) {
+ 		return "", errDenied
+ 	}
+ 	r, err := h.rel(p)
+diff --git a/pkg/reversesshfs/rooted_unix.go b/pkg/reversesshfs/rooted_unix.go
+index 489a8693c..55c7aa99d 100644
+--- a/pkg/reversesshfs/rooted_unix.go
++++ b/pkg/reversesshfs/rooted_unix.go
+@@ -4,10 +4,12 @@ package reversesshfs
+ 
+ import (
+ 	"errors"
++	"io"
+ 	"os"
+ 	"path"
+ 	"path/filepath"
+ 	"strings"
++	"time"
+ 
+ 	"github.com/pkg/sftp"
+ 	"golang.org/x/sys/unix"
+@@ -44,6 +46,14 @@ func (s rootedSys) close() error {
+ 	return unix.Close(s.rootFD)
+ }
+ 
++// An open directory can be renamed and removed here, and the root stays the
++// directory that was opened.
++func (*rootedHandlers) allowHostMoves(io.Closer) {}
++
++func (*rootedHandlers) rootInPlace(time.Duration) bool { return true }
++
++func (*rootedHandlers) hostMoved() bool { return false }
++
+ // slashPath returns the request path of the host path p.
+ func slashPath(p string) string {
+ 	return path.Clean(filepath.ToSlash(p))
+diff --git a/pkg/reversesshfs/rooted_windows.go b/pkg/reversesshfs/rooted_windows.go
+index f4c55d33d..13a374651 100644
+--- a/pkg/reversesshfs/rooted_windows.go
++++ b/pkg/reversesshfs/rooted_windows.go
+@@ -2,13 +2,17 @@ package reversesshfs
+ 
+ import (
+ 	"errors"
++	"io"
+ 	"os"
+ 	"path"
+ 	"path/filepath"
+ 	"runtime"
+ 	"slices"
+ 	"strings"
++	"sync"
++	"sync/atomic"
+ 	"syscall"
++	"time"
+ 	"unsafe"
+ 
+ 	"github.com/pkg/sftp"
+@@ -58,6 +62,7 @@ type rootedSys struct {
+ 	localPath  string
+ 	rootHandle windows.Handle
+ 	rootName   string // normalized path of the root, without the volume and a trailing separator
++	moves      *rootMoves
+ }
+ 
+ func openRootedSys(localPath string) (rootedSys, error) {
+@@ -79,9 +84,144 @@ func openRootedSys(localPath string) (rootedSys, error) {
+ }
+ 
+ func (s rootedSys) close() error {
++	if s.moves != nil {
++		close(s.moves.stop)
++		<-s.moves.stopped
++		movableRoots.Lock()
++		delete(movableRoots.m, s.moves)
++		movableRoots.Unlock()
++	}
+ 	return windows.CloseHandle(s.rootHandle)
+ }
+ 
++// rootMoves belongs to a root the host may move or delete while it is served.
++// It is nil for any other root, which stays where it is for as long as it is open.
++type rootMoves struct {
++	name          string // rootName
++	volume        uint32 // serial number of its volume
++	start         time.Time
++	seen          atomic.Int64 // when the root was last seen in place, since start
++	gone          atomic.Bool  // the transport was closed for it
++	stop, stopped chan struct{}
++}
++
++// movableRoots are the roots of all shares the host may move. Windows does not
++// keep the clients from moving them either, so rejectMovableRoot does.
++var movableRoots = struct {
++	sync.Mutex
++	m map[*rootMoves]struct{}
++}{m: map[*rootMoves]struct{}{}}
++
++// rejectMovableRoot refuses fh, to be moved, deleted or replaced, when it is the
++// root of a share or has one below it.
++func rejectMovableRoot(fh windows.Handle) error {
++	var fi windows.ByHandleFileInformation
++	if err := windows.GetFileInformationByHandle(fh, &fi); err != nil {
++		return err
++	}
++	if fi.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
++		return nil
++	}
++	name, err := normalizedName(fh)
++	if err != nil {
++		return err
++	}
++	movableRoots.Lock()
++	defer movableRoots.Unlock()
++	for m := range movableRoots.m {
++		if m.volume == fi.VolumeSerialNumber && (m.name == name || strings.HasPrefix(m.name, name+`\`)) {
++			return windows.ERROR_SHARING_VIOLATION
++		}
++	}
++	return nil
++}
++
++// allowHostMoves lets the host rename, move and delete the served directory.
++// Once it has, requests are refused, and transport is closed within a second,
++// so that Serve returns and the handles that keep a deleted directory go.
++// It must be called before the server handles requests.
++//
++// os.OpenRoot opens the directory without FILE_SHARE_DELETE, and Windows then
++// refuses all of this to every program. Root.OpenRoot opens it again with
++// delete sharing, as openRootedSys does; the first handle is closed after
++// that, so the directory cannot be replaced in between.
++func (h *rootedHandlers) allowHostMoves(transport io.Closer) {
++	var fi windows.ByHandleFileInformation
++	if err := windows.GetFileInformationByHandle(h.rootHandle, &fi); err != nil {
++		return // served like any other root
++	}
++	root, err := h.root.OpenRoot(".")
++	if err != nil {
++		return
++	}
++	m := &rootMoves{name: h.rootName, volume: fi.VolumeSerialNumber, start: time.Now(),
++		stop: make(chan struct{}), stopped: make(chan struct{})}
++	h.moves = m
++	movableRoots.Lock()
++	movableRoots.m[m] = struct{}{}
++	movableRoots.Unlock()
++	h.root.Close()
++	h.root = root
++	go func() {
++		defer close(m.stopped)
++		ticker := time.NewTicker(time.Second)
++		defer ticker.Stop()
++		for {
++			select {
++			case <-m.stop:
++				return
++			case <-ticker.C:
++				if h.rootGone() {
++					m.gone.Store(true)
++					transport.Close()
++					return
++				}
++			}
++		}
++	}()
++}
++
++// hostMoved reports whether the transport was closed because the host moved or
++// deleted the root.
++func (h *rootedHandlers) hostMoved() bool { return h.moves != nil && h.moves.gone.Load() }
++
++// rootInPlace reports whether the root was where it was opened at most maxAge
++// ago. A place that cannot be told is not the right one.
++func (h *rootedHandlers) rootInPlace(maxAge time.Duration) bool {
++	m := h.moves
++	if m == nil {
++		return true
++	}
++	now := time.Since(m.start)
++	if now-time.Duration(m.seen.Load()) < maxAge {
++		return true
++	}
++	if name, err := normalizedName(h.rootHandle); err != nil || strings.TrimSuffix(name, `\`) != h.rootName {
++		return false
++	}
++	m.seen.Store(int64(now))
++	return true
++}
++
++// rootGone reports whether the root was moved or deleted. An error does not
++// say so: a network drive may answer again.
++func (s rootedSys) rootGone() bool {
++	if name, err := normalizedName(s.rootHandle); err == nil && strings.TrimSuffix(name, `\`) != s.rootName {
++		return true
++	}
++	// Without POSIX semantics a deleted directory keeps its name, and stays
++	// until its last handle is closed. This is FILE_STANDARD_INFO.
++	var info struct {
++		AllocationSize, EndOfFile int64
++		NumberOfLinks             uint32
++		DeletePending, Directory  byte
++		_                         [2]byte
++	}
++	err := windows.GetFileInformationByHandleEx(s.rootHandle, windows.FileStandardInfo,
++		(*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
++	return err == nil && info.DeletePending != 0
++}
++
+ // slashPath returns the request path of the host path p.
+ // sshfs sends the host path it was given, e.g. C:/Users/foo/bar,
+ // which the sftp request server turns into /C:/Users/foo/bar.
+@@ -307,6 +447,9 @@ func (h *rootedHandlers) openChecked(p string, access, options uint32, entry boo
+ 		if err == nil {
+ 			err = h.guardHandle(fh, entry)
+ 		}
++		if err == nil && access&windows.DELETE != 0 {
++			err = rejectMovableRoot(fh)
++		}
+ 		if err != nil {
+ 			windows.CloseHandle(fh)
+ 		}
+@@ -534,6 +677,9 @@ func (h *rootedHandlers) twoPaths(oldPath, newPath string, access, options uint3
+ 		if err == nil {
+ 			err = h.guardHandle(dst, true)
+ 		}
++		if err == nil {
++			err = rejectMovableRoot(dst)
++		}
+ 		windows.CloseHandle(dst)
+ 		if err != nil {
+ 			return err
+diff --git a/pkg/reversesshfs/serve.go b/pkg/reversesshfs/serve.go
+index b38542cdc..bed27727e 100644
+--- a/pkg/reversesshfs/serve.go
++++ b/pkg/reversesshfs/serve.go
+@@ -1,17 +1,39 @@
+ package reversesshfs
+ 
+-import "io"
++import (
++	"errors"
++	"io"
++
++	"github.com/pkg/sftp"
++)
++
++// ErrDirectoryGone is what ServeConfined and ServeConfinedAs return after the
++// host moved or deleted the directory, rather than the transport ending.
++var ErrDirectoryGone = errors.New("the served directory was moved or deleted")
+ 
+ // ServeConfined serves only localPath over an already secured transport. It uses
+ // the same root and metadata protections as builtin reverse-sshfs mounts.
++//
++// The VM needs such a mount for as long as it runs, so on Windows its directory
++// can be neither moved nor deleted. localPath can, and the server then returns
++// ErrDirectoryGone.
+ func ServeConfined(transport io.ReadWriteCloser, localPath string, readonly bool, readonlyNames []string) error {
+ 	server, root, err := newRootedServer(transport, localPath, readonly, readonlyNames)
+ 	if err != nil {
+ 		return err
+ 	}
++	return serveMovable(transport, server, root)
++}
++
++func serveMovable(transport io.Closer, server *sftp.RequestServer, root *rootedHandlers) error {
++	root.allowHostMoves(transport)
+ 	defer root.Close()
+ 	defer server.Close()
+-	return server.Serve()
++	err := server.Serve()
++	if root.hostMoved() {
++		return ErrDirectoryGone
++	}
++	return err
+ }
+ 
+ // Owner 是客端挂载时文件呈现成的属主，即 sshfs 的 -o uid=,gid=。
+@@ -25,9 +47,7 @@ func ServeConfinedAs(transport io.ReadWriteCloser, localPath string, owner Owner
+ 		return err
+ 	}
+ 	root.presentAs(owner)
+-	defer root.Close()
+-	defer server.Close()
+-	return server.Serve()
++	return serveMovable(transport, server, root)
+ }
+ 
+ // ServeConfinedVirtual exposes the selected directory at / without disclosing

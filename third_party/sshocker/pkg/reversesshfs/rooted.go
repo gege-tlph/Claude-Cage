@@ -102,9 +102,16 @@ func (h *rootedHandlers) Close() error {
 	return errors.Join(h.root.Close(), h.rootedSys.close())
 }
 
+// rootInPlaceFor is how long requests that only read rely on the last look at
+// where the root is: git status alone sends one for every file.
+const rootInPlaceFor = 200 * time.Millisecond
+
 // rel maps a request path to a path relative to the root.
 // The result has no "." or ".." component, except "." for the root itself.
 func (h *rootedHandlers) rel(p string) (string, error) {
+	if !h.rootInPlace(rootInPlaceFor) {
+		return "", errDenied
+	}
 	if !path.IsAbs(p) {
 		p = path.Join(h.rootPath, p)
 	}
@@ -125,7 +132,8 @@ func (h *rootedHandlers) rel(p string) (string, error) {
 // writableRel is the path relative to the root of the request path p, if it may be written.
 // entry: see Guard.
 func (h *rootedHandlers) writableRel(p string, entry bool) (string, error) {
-	if h.readonly {
+	// A write looks again, as it would leave what it creates in the moved directory.
+	if h.readonly || !h.rootInPlace(0) {
 		return "", errDenied
 	}
 	r, err := h.rel(p)

@@ -4,10 +4,12 @@ package reversesshfs
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/sys/unix"
@@ -43,6 +45,14 @@ func openRootedSys(localPath string) (rootedSys, error) {
 func (s rootedSys) close() error {
 	return unix.Close(s.rootFD)
 }
+
+// An open directory can be renamed and removed here, and the root stays the
+// directory that was opened.
+func (*rootedHandlers) allowHostMoves(io.Closer) {}
+
+func (*rootedHandlers) rootInPlace(time.Duration) bool { return true }
+
+func (*rootedHandlers) hostMoved() bool { return false }
 
 // slashPath returns the request path of the host path p.
 func slashPath(p string) string {

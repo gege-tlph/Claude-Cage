@@ -60,6 +60,21 @@ func (m ShareMount) Prepare() string {
 		" && sudo chown \"$(id -u):$(id -g)\" -- " + q + " && id -u && id -g"
 }
 
+// Seal gives the directory under the mount to root while the share is up. The
+// guest removes the mount when the share ends, and programs still running
+// there would otherwise go on writing into that directory, on the VM's own
+// disk, where the next mount hides what they wrote. Prepare gives it back.
+//
+// The mount is taken off in a mount namespace that ends with the script, so
+// the share itself is not touched. A directory that is not on the VM's own
+// disk belongs to another share, and to the host. The mode stays, as the
+// mount of another project can be below.
+func (m ShareMount) Seal() string {
+	return "sudo -n unshare -m /bin/sh -c " + shellescape.Quote(`umount -l -- "$1"; `+
+		`[ "$(stat -c %d -- "$1")" = "$(stat -c %d /)" ] && chown 0:0 -- "$1"`) +
+		" sh " + shellescape.Quote(m.target) + " >/dev/null 2>&1"
+}
+
 // Command accepts the trusted SSHFS options built by the controller. Paths
 // are independent, quoted arguments, never part of the option list.
 func (m ShareMount) Command(source, options string) string {
