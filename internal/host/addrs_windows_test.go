@@ -1,4 +1,4 @@
-package netguard
+package host
 
 import (
 	"net"
@@ -25,7 +25,7 @@ func addrSet(t *testing.T, addrs []net.Addr) map[netip.Addr]bool {
 
 // The fast table must never know fewer addresses than net.InterfaceAddrs:
 // one it missed would count as off this machine.
-func TestHostAddrsCoverInterfaceAddrs(t *testing.T) {
+func TestInterfaceAddrsCoverStandardList(t *testing.T) {
 	var missing []netip.Addr
 	// Addresses can change between the two reads; a real gap persists.
 	for attempt := 0; attempt < 5; attempt++ {
@@ -33,7 +33,7 @@ func TestHostAddrsCoverInterfaceAddrs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fast, err := hostAddrs()
+		fast, err := InterfaceAddrs()
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -67,34 +67,52 @@ func windowsPhysicalAdapters(ctx context.Context) (map[uint32]windowsPhysicalAda
 	return windowsUplinkAdapters(up), nil
 }
 
-// windowsAdapterInfos reads every adapter the IP Helper reports, connected
-// or not; up tells which are.
-func windowsAdapterInfos(ctx context.Context) ([]windowsAdapterInfo, error) {
+// skipAdapterDNSInfo is GAA_FLAG_SKIP_DNS_INFO: it leaves out the DNS suffixes,
+// which nothing here reads. Windows asks its DNS service for them, and that is
+// most of what a call costs.
+const skipAdapterDNSInfo = 0x800
+
+var getAdaptersAddresses = windows.GetAdaptersAddresses
+
+// readWindowsAdapters returns the first of the adapters the IP Helper
+// reports, connected or not, with their unicast addresses; nil without any.
+func readWindowsAdapters(ctx context.Context) (*windows.IpAdapterAddresses, error) {
 	size := uint32(15000) // Recommended initial buffer for GetAdaptersAddresses.
-	flags := uint32(windows.GAA_FLAG_SKIP_ANYCAST | windows.GAA_FLAG_SKIP_MULTICAST | windows.GAA_FLAG_SKIP_DNS_SERVER)
-	var buffer []byte
-	var first *windows.IpAdapterAddresses
+	flags := uint32(windows.GAA_FLAG_SKIP_ANYCAST | windows.GAA_FLAG_SKIP_MULTICAST | windows.GAA_FLAG_SKIP_DNS_SERVER | skipAdapterDNSInfo)
 	for attempts := 0; ; attempts++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		buffer = make([]byte, size)
-		first = (*windows.IpAdapterAddresses)(unsafe.Pointer(&buffer[0]))
+		buffer := make([]byte, size)
+		first := (*windows.IpAdapterAddresses)(unsafe.Pointer(&buffer[0]))
 		// AF_UNSPEC also lists hardware adapters whose IPv4 binding moved to a
 		// Hyper-V external switch; IPv4 eligibility is checked per adapter.
-		err := windows.GetAdaptersAddresses(windows.AF_UNSPEC, flags, 0, first, &size)
+		err := getAdaptersAddresses(windows.AF_UNSPEC, flags, 0, first, &size)
 		if errors.Is(err, windows.ERROR_BUFFER_OVERFLOW) && size > uint32(len(buffer)) && attempts < 3 {
 			continue
 		}
 		if errors.Is(err, windows.ERROR_NO_DATA) {
 			return nil, nil
 		}
-		if err != nil {
+		if err == nil {
+			return first, nil
+		}
+		if flags&skipAdapterDNSInfo == 0 {
 			return nil, err
 		}
-		break
+		// A Windows version may refuse the flag.
+		flags &^= skipAdapterDNSInfo
+		size = max(size, 15000)
 	}
+}
 
+// windowsAdapterInfos reads every adapter the IP Helper reports, connected
+// or not; up tells which are.
+func windowsAdapterInfos(ctx context.Context) ([]windowsAdapterInfo, error) {
+	first, err := readWindowsAdapters(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var list []windowsAdapterInfo
 	var pppoeConnections map[string]bool
 	for adapter := first; adapter != nil; adapter = adapter.Next {
@@ -136,7 +154,7 @@ func windowsAdapterInfos(ctx context.Context) ([]windowsAdapterInfo, error) {
 		}
 		list = append(list, info)
 	}
-	runtime.KeepAlive(buffer)
+	runtime.KeepAlive(first)
 	return list, nil
 }
 

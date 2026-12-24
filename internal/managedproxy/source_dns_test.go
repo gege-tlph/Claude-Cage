@@ -3,8 +3,10 @@ package managedproxy
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -344,6 +346,25 @@ func TestSubscriptionNodeDNSValidatesUntrustedEndpoints(t *testing.T) {
 	s.Selected = s.Sources[0].Nodes[0].ID
 	if _, err := s.Runtime(t.TempDir()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The addresses of this machine are read once per list, on every call.
+func TestFilterNodeDNSReadsHostAddressesOnce(t *testing.T) {
+	previous := localInterfaceAddrs
+	t.Cleanup(func() { localInterfaceAddrs = previous })
+	reads, assigned := 0, "192.0.2.3"
+	localInterfaceAddrs = func() ([]net.Addr, error) {
+		reads++
+		return []net.Addr{&net.IPNet{IP: net.ParseIP(assigned), Mask: net.CIDRMask(24, 32)}}, nil
+	}
+	servers := []string{"https://192.0.2.1/dns-query", "https://192.0.2.2/dns-query", "https://192.0.2.3/dns-query"}
+	if got := FilterNodeDNS(servers); !slices.Equal(got, servers[:2]) || reads != 1 {
+		t.Fatalf("kept %v after reading the addresses %d times", got, reads)
+	}
+	assigned = "192.0.2.1"
+	if got := FilterNodeDNS(servers); !slices.Equal(got, servers[1:]) || reads != 2 {
+		t.Fatalf("after an address change: kept %v, read %d times in all", got, reads)
 	}
 }
 

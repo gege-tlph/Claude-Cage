@@ -34,6 +34,13 @@ var (
 	}
 )
 
+// netHostInterfaces lists this machine's interfaces, and addrs reads the
+// addresses of one of them.
+func netHostInterfaces() (interfaces []net.Interface, addrs func(net.Interface) ([]net.Addr, error), err error) {
+	interfaces, err = listNetInterfaces()
+	return interfaces, netInterfaceAddrs, err
+}
+
 // PhysicalInterface uses the system's preferred reachable IPv4 hardware port.
 // A route through utun is not a physical uplink, even when it is the default.
 //
@@ -430,7 +437,7 @@ func InterfaceAvailable(name string) bool {
 	if name == "" {
 		return false
 	}
-	interfaces, err := listNetInterfaces()
+	interfaces, addrsOf, err := hostInterfaces()
 	if err != nil {
 		return false
 	}
@@ -438,7 +445,7 @@ func InterfaceAvailable(name string) bool {
 		if iface.Name != name || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagRunning == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		addresses, err := netInterfaceAddrs(iface)
+		addresses, err := addrsOf(iface)
 		if err != nil {
 			return false
 		}
