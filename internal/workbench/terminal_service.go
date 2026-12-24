@@ -897,7 +897,9 @@ func (s *Server) readClaudeReportForSubject(ctx context.Context, id, subject, co
 	}
 	data, stderr, err := s.guestControlWithStderr(ctx, command)
 	if err != nil {
-		probeErr := classifyAccountProbeError(err, stderr)
+		// A client stopped by the deadline reports only its exit status. Keep
+		// the deadline too, or the reason reads as a broken guest component.
+		probeErr := classifyAccountProbeError(errors.Join(ctx.Err(), err), stderr)
 		diagnostics.Log("warn", "accounts", fmt.Sprintf("guest account report exec failed: exit=%d err=%v stderr=%q", probeErr.exitCode, err, sanitizeAccountNetworkStderr(stderr)))
 		return snapshot, probeErr
 	}
