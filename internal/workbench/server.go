@@ -67,7 +67,7 @@ type Server struct {
 	versions               *versionsReading
 	desktopLoginWatch      desktopWatchState
 	desktopAction          func(context.Context, string, claudeAccount, string) error
-	accountWindowRun       func(context.Context, string) ([]byte, error)         // runs raiseAccountWindow's script, in tests
+	accountWindowRun       func(context.Context, string) ([]byte, error)         // runs accountWindowScript, in tests
 	desktopAppRunner       func(context.Context, desktopAppTarget, string) error // a plugin desktop application's job, in tests
 	desktopAppOpRunner     func(context.Context, desktopAppTarget, string) error // its opening or closing, in tests
 	desktopAppOps          desktopAppOpManager
@@ -694,6 +694,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/display/refresh", s.displayRefresh)
 	mux.HandleFunc("POST /api/display/gpu", s.gpuDisplaySwitch)
 	mux.HandleFunc("POST /api/claude-desktop/cancel", s.claudeDesktopCancel)
+	mux.HandleFunc("GET /api/claude-desktop/window", s.claudeDesktopWindow)
 	mux.HandleFunc("GET /api/claude-desktop/data", s.claudeDesktopData)
 	mux.HandleFunc("GET /api/claude-desktop/update", s.claudeDesktopUpdate)
 	mux.HandleFunc("POST /api/claude-desktop/{action}", s.claudeDesktopAction)
