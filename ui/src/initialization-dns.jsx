@@ -15,7 +15,7 @@ import { OutboundInterfaceRow } from "./outbound-interface";
 // cut off, the failure offers Quad9 (upstream 9920f8b8). 出口网卡 comes
 // first: a VPN or a second adapter can keep the check from passing on the
 // adapter chosen by route, and the settings page is not reachable yet.
-export function InitializationDNS({ status, disabled, open }) {
+export function InitializationDNS({ status, disabled, open, onDirty }) {
   const tr = useTranslation();
   const [saved, setSaved] = useState(null);
   const [draft, setDraft] = useState(null);
@@ -33,12 +33,17 @@ export function InitializationDNS({ status, disabled, open }) {
     if (status.job.error) setError(status.job.error);
     else load();
   }, [jobId, status.job]);
+  const dirty = Boolean(draft) && ["outbound_interface", "dns_url", "dns_fallback_urls"].some((key) => settingChanged(key, draft, saved));
+  // The install reads the saved settings: the step holds 下一步 meanwhile.
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [onDirty, dirty]);
 
   // The collapsed header holds the block's place while the settings load.
   if (!draft) return error ? <p role="alert" className="error-message"><SafetyMessage message={error} /></p>
     : <details className="initialization-dns" aria-busy="true"><summary>{tr("加密 DNS")}</summary></details>;
   const busy = disabled || dns.checking || Boolean(jobId) || Boolean(status.job?.running);
-  const dirty = ["outbound_interface", "dns_url", "dns_fallback_urls"].some((key) => settingChanged(key, draft, saved));
   const update = (key, value) => {
     setDraft((previous) => ({ ...previous, [key]: value }));
     setError("");
