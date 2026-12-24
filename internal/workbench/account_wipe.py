@@ -44,6 +44,8 @@ OPENING_WAIT = 20
 # A recovery batch in ~/.device-reset-recovery (device_reset.py).
 BATCH_RE = re.compile(r"^[0-9a-f]{32}\Z")
 CLAUDE_CONFIG_KEYS = ("oauthAccount", "primaryApiKey")
+# Sign-ins to other services that an account change set aside (claude-account.py).
+PRIVATE_GRANTS = re.compile(r"private-grants-\d+\Z")
 # In ~/.codex: the ChatGPT or API sign-in, those of MCP servers, and the
 # encrypted store used instead of either.
 CODEX_SIGN_IN = ("auth.json", ".credentials.json", "secrets")
@@ -141,6 +143,12 @@ def clear_claude_folder(root: Path, base: Path, removed: list):
     for folder in list(walk_dirs(root, 3)):
         remove(folder / ".credentials.json", base, removed)
         strip_claude_config(folder / ".claude.json", base, removed)
+        # The backups of that file, Claude Code's own and claude-account.py's.
+        for path in [*folder.glob(".claude.json.backup*"), *folder.glob("claude.json-*")]:
+            strip_claude_config(path, base, removed)
+        for path in list(folder.glob("private-grants-*")):
+            if PRIVATE_GRANTS.match(path.name):
+                remove(path, base, removed)
 
 
 def strip_claude_config(path: Path, base: Path, removed: list):
@@ -244,8 +252,11 @@ PLACES = (
     ("work", ".claude-accounts", "claude_code/2", (clear_claude_folder,)),
     ("work", ".local/share/workbench/claude-accounts", "claude_code/3", (clear_claude_folder,)),
     ("work", ".local/share/cage/claude-accounts", "claude_code/4", (clear_claude_folder,)),
+    ("work", ".local/share/workbench/claude-shared/backups", "", (clear_claude_folder,)),
     ("work", ".config/Claude", "claude_desktop/0", (clear_profiles,)),
     ("work", ".local/share/desktop-profiles", "claude_desktop/3", (clear_claude_folder, clear_desktop_profiles)),
+    # What a restored default Desktop had before.
+    ("work", ".local/share/desktop-archives", "", (clear_profiles,)),
     # The keyrings are sealed with the old account key: the new one cannot
     # open them, and the Desktop would not start with them in place.
     ("work", ".local/share/keyrings", "claude_desktop/4", (remove,)),
