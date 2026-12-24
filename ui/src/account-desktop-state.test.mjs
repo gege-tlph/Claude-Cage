@@ -5,6 +5,7 @@ import {
   CLAUDE_DESKTOP_UPDATE_CONFIRM,
   canDeleteDesktop,
   claudeDesktopUpdateEventAction,
+  desktopAlone,
   desktopClipboardState,
   desktopDialogTitles,
   desktopInstances,
@@ -367,6 +368,18 @@ test("an account browser's own display is no Desktop instance (upstream b1b9c671
   // A Desktop opened on the browser's display shares it, and counts.
   const shared = { ...catalog, instances: [defaultEntry, { ...browser, browser_standalone: false }] };
   assert.equal(visibleDesktopCount(shared), 2);
+});
+
+test("only a running Desktop without its account's browser is shown by its page alone", () => {
+  const entry = { id: "d".repeat(24), number: 4, label: "实验室", running: true };
+  assert.equal(desktopAlone(entry), true);
+  // Its account's browser opens on the same display and can cover it.
+  assert.equal(desktopAlone({ ...entry, browser_profile: true }), false);
+  assert.equal(desktopAlone({ ...entry, browser_profile: true, browser_running: true }), false);
+  // The browser runs in its place, or nothing does: it has to start.
+  assert.equal(desktopAlone({ ...entry, browser_profile: true, browser_only: true }), false);
+  assert.equal(desktopAlone({ ...entry, running: false }), false);
+  assert.equal(desktopAlone(undefined), false);
 });
 
 test("the sole Desktop's tooltip and the Desktop confirm titles follow the privacy mask, numbers kept", () => {
