@@ -17,7 +17,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import RFB from "../.generated/novnc/core/rfb.js";
 import { api, cliRequest, writeClipboard, nativeAvailable } from "./api";
-import { ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
+import { ScreenCover, useKeptOnHead, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { Veil } from "./environment-veil.jsx";
 import { runtimeSocketURL } from "./client-context.mjs";
 import { readClipboardContent, transferFiles, hasFiles, imagePayload, prepareClipboardPaste, sendImage } from "./image-transfer";
@@ -78,10 +78,7 @@ export const RemoteView = forwardRef(function RemoteView(
   const { attempt, shown } = screen;
   const [warm, setWarm] = useState(false);
   const retain = retainWhileHidden && windowVisible && shown.connected;
-  // A GPU output's connection carries no picture (the shell shows it): it
-  // stays while the window is minimized or in the tray, so the picture is
-  // back as soon as the window is.
-  const keptOnHead = visible && !windowVisible && screen.onHead && shown.connected;
+  const keptOnHead = useKeptOnHead(screen, visible, windowVisible);
   const streamWanted = screenVisible || keptOnHead || (retain && warm);
   useScreenWanted(screen, streamWanted);
   useEffect(() => {
