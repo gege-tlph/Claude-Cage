@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { F11, guestKeys } from "./guest-keys.mjs";
+import { isWindows } from "./platform.mjs";
 
 const SHIFT = [0xffe1, "ShiftLeft"], CONTROL = [0xffe3, "ControlLeft"];
 
-// A clock the test advances by hand.
-function setup(withheld) {
+// A clock the test advances by hand. The timer repeats, whatever computer the
+// tests run on; hostRepeats: the host's own repeats do, as on Windows.
+function setup(withheld, { hostRepeats = false } = {}) {
   const sent = [], pending = [];
   let now = 0, next = 1;
   const timers = {
@@ -23,7 +25,7 @@ function setup(withheld) {
     }
     now = end;
   };
-  const keys = guestKeys((keysym, code, down) => sent.push([keysym, code, down]), timers, withheld);
+  const keys = guestKeys((keysym, code, down) => sent.push([keysym, code, down]), timers, withheld, hostRepeats);
   return { keys, sent, advance, waiting: () => pending.length };
 }
 
@@ -63,6 +65,36 @@ test("only the key pressed last repeats, and modifiers never do", () => {
   const before = sent.length;
   advance(200);
   assert.equal(sent.length, before + 5);
+});
+
+test("where the host repeats every key, a held key repeats with it and never by itself", () => {
+  const { keys, sent, advance, waiting } = setup(undefined, { hostRepeats: true });
+  keys.sendKey(...CONTROL, true);
+  keys.sendKey(0x5a, "KeyZ", true);
+  advance(5000);
+  assert.equal(waiting(), 0);
+  assert.deepEqual(sent, [[...CONTROL, true], [0x7a, "KeyZ", true]]);
+  // A repeat is the symbol that was pressed, whatever the modifiers do since.
+  keys.sendKey(...CONTROL, true);
+  keys.sendKey(0x5a, "KeyZ", true);
+  keys.sendKey(...CONTROL, false);
+  keys.sendKey(0x5a, "KeyZ", true);
+  assert.deepEqual(sent.slice(2), [[0x7a, "KeyZ", true], [...CONTROL, false], [0x7a, "KeyZ", true]]);
+  // Only the key pressed last repeats.
+  keys.sendKey(0x61, "KeyA", true);
+  keys.sendKey(0x5a, "KeyZ", true);
+  assert.deepEqual(sent.slice(5), [[0x61, "KeyA", true]]);
+  keys.sendKey(0x61, "KeyA", false);
+  keys.sendKey(0x5a, "KeyZ", false);
+  keys.sendKey(0x7a, "KeyZ", true);
+  assert.deepEqual(sent.slice(6), [[0x61, "KeyA", false], [0x7a, "KeyZ", false], [0x7a, "KeyZ", true]]);
+});
+
+test("Windows follows the host's repeats, every other computer keeps the timer", () => {
+  const pending = [];
+  const keys = guestKeys(() => {}, { setTimeout: run => pending.push(run), clearTimeout() {} });
+  keys.sendKey(0x61, "KeyA", true);
+  assert.equal(pending.length, isWindows ? 0 : 1);
 });
 
 test("a press and release sent together does not start a repeat", () => {

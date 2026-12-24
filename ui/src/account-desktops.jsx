@@ -29,6 +29,7 @@ import { copiedByHand } from "./guest-hand.mjs";
 import { accountTextInput } from "./desktop-text-input.mjs";
 import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { installRemoteInput } from "./remote-input";
+import { sendComposition } from "./composition-begin.mjs";
 import { F11, guestKeys } from "./guest-keys.mjs";
 import { DESKTOP_MIN_WIDTH, followDisplaySize } from "./remote-display.mjs";
 import { clientStorageKey, isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
@@ -1124,13 +1125,13 @@ export function DesktopPane({
               },
               caretRect: native_input ? (session) => request({ mode: "status", session }) : undefined,
               insertComposition: native_input
-                ? (_id, value) => client.cageRunInput(async () => {
+                ? (_id, value) => client.cageRunInput(() => sendComposition(async (value) => {
                     const result = await request(value);
                     if (value.mode !== "cancel" && !result.available) {
                       throw new Error("输入位置已失去焦点，请重新点击输入框");
                     }
                     return result;
-                  }, value)
+                  }, value), value)
                 : undefined,
               // A confirmed batch may finish after another pane gains focus.
               // Both transports here belong to this account and connection.
