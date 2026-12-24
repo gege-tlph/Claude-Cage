@@ -42,6 +42,34 @@ func TestCoreLogNamesTheStepADialStoppedAt(t *testing.T) {
 		w.WriteHeader(http.StatusFound)
 	}))
 	t.Cleanup(redirect.Close)
+	answering := func(status int) net.Addr {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		t.Cleanup(server.Close)
+		return server.Listener.Addr()
+	}
+	// answers are what the SOCKS5 server says to the greeting and to the
+	// password that may follow.
+	socks := func(answers ...[]byte) net.Addr {
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				for _, answer := range answers {
+					_, _ = conn.Read(make([]byte, 512))
+					_, _ = conn.Write(answer)
+				}
+				_ = conn.Close()
+			}
+		}()
+		return listener.Addr()
+	}
 	secure := httptest.NewUnstartedServer(http.NotFoundHandler())
 	secure.Config.ErrorLog = log.New(io.Discard, "", 0) // every handshake here is refused by the core
 	secure.StartTLS()
@@ -98,6 +126,11 @@ func TestCoreLogNamesTheStepADialStoppedAt(t *testing.T) {
 		{"certificate", fmt.Sprintf("{type: trojan, server: %s, port: %d, password: x, sni: %s}", protocolHost, port(secure.Listener.Addr()), protocolHost), DialStageHandshake, "certificate"},
 		{"not-tls", fmt.Sprintf("{type: trojan, server: %s, port: %d, password: x, skip-cert-verify: true}", protocolHost, port(web.Listener.Addr())), DialStageHandshake, "not-tls"},
 		{"redirect", fmt.Sprintf("{type: http, server: %s, port: %d}", protocolHost, port(redirect.Listener.Addr())), DialStageHandshake, "http-302"},
+		{"http-auth", fmt.Sprintf("{type: http, server: %s, port: %d, username: u, password: x}", protocolHost, port(answering(http.StatusProxyAuthRequired))), DialStageHandshake, DialCauseProxyAuth},
+		{"http-limit", fmt.Sprintf("{type: http, server: %s, port: %d}", protocolHost, port(answering(http.StatusTooManyRequests))), DialStageHandshake, DialCauseProxyLimit},
+		{"http-forbidden", fmt.Sprintf("{type: http, server: %s, port: %d}", protocolHost, port(answering(http.StatusForbidden))), DialStageHandshake, DialCauseProxyDenied},
+		{"socks-method", fmt.Sprintf("{type: socks5, server: %s, port: %d}", protocolHost, port(socks([]byte{5, 0xff}))), DialStageHandshake, DialCauseProxyAuth},
+		{"socks-password", fmt.Sprintf("{type: socks5, server: %s, port: %d, username: u, password: x}", protocolHost, port(socks([]byte{5, 2}, []byte{1, 1}))), DialStageHandshake, DialCauseProxyAuth},
 		{"silent", fmt.Sprintf("{type: trojan, server: %s, port: %d, password: x, skip-cert-verify: true}", protocolHost, port(silent.Addr())), DialStageHandshake, "timeout"},
 		{"rejected", fmt.Sprintf("{type: hysteria2, server: %s, port: %d, password: wrong, sni: %s, skip-cert-verify: true}", protocolHost, hysteria, protocolHost), DialStageHandshake, "rejected"},
 		{"not-found", fmt.Sprintf("{type: trojan, server: %s, port: 443, password: x}", missing), DialStageResolve, "not-found"},

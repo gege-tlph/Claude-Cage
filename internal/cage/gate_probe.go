@@ -301,7 +301,7 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 	// Through the applied route only a failure at one of its hops counts: the
 	// core dials other nodes meanwhile (speed tests, other accounts' exits,
 	// an auto 前置's health checks), and their failures are not this probe's.
-	failure, dialLogged, onlyCoreTimeouts := coreDialFailure(probeStarted, selected)
+	failure, dialLogged, onlyCoreTimeouts := coreDialFailure(probeStarted, selected, allHandshakeInterruptions)
 	if failure.Stage != "" && !targetAnswered {
 		// The core never reached the node, so the tunnel carried nothing to a
 		// target site: any timeout or EOF seen by the services is a
@@ -388,10 +388,12 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 // since the probe started: the failure it logged most often, the earliest one
 // among equals, and its hop when every record of it names the same one. With
 // onRoute only failures at a hop of the applied route count. logged reports
-// whether the core logged any failed dial at all.
+// whether the core logged any failed dial at all. answers has the answers of
+// an HTTP or SOCKS5 node count (managedproxy.DialFailure.ProxyAnswered), for a
+// caller whose requests were all cut off; else they are left out of all three.
 //
 // onlyTimeouts reports that every counted failure was a timeout.
-func coreDialFailure(since time.Time, onRoute bool) (failure managedproxy.DialFailure, logged, onlyTimeouts bool) {
+func coreDialFailure(since time.Time, onRoute, answers bool) (failure managedproxy.DialFailure, logged, onlyTimeouts bool) {
 	store := diagnostics.Default()
 	if store == nil {
 		return failure, false, false
@@ -409,7 +411,7 @@ func coreDialFailure(since time.Time, onRoute bool) (failure managedproxy.DialFa
 	onlyTimeouts = true
 	for _, event := range events {
 		record, ok := managedproxy.ParseDialFailure(event.Message)
-		if !ok {
+		if !ok || !answers && record.ProxyAnswered() {
 			continue
 		}
 		logged = true

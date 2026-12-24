@@ -24,6 +24,13 @@ func TestClassifyDialFailure(t *testing.T) {
 		{"session broken pipe", dial + "failed to create session: write tcp 192.0.2.7:8888->192.0.2.1:443: write: broken pipe", DialStageHandshake, "session-closed"},
 		{"HTTP redirect", dial + "203.0.113.5:443 connect error: unexpected status: 302 Moved temporarily", DialStageHandshake, "http-302"},
 		{"HTTP CONNECT redirect", dial + "can not connect remote err code: 302", DialStageHandshake, "http-302"},
+		// An HTTP or SOCKS5 node's answers, as v1.19.33 words them.
+		{"HTTP password", dial + `HTTP need auth"`, DialStageHandshake, "proxy-auth"},
+		{"SOCKS5 without a common method", dial + `SOCKS need auth"`, DialStageHandshake, "proxy-auth"},
+		{"SOCKS5 password", dial + `rejected username/password"`, DialStageHandshake, "proxy-auth"},
+		{"HTTP limit", dial + `can not connect remote err code: 429"`, DialStageHandshake, "proxy-limit"},
+		{"HTTP forbidden", dial + `can not connect remote err code: 403"`, DialStageHandshake, "proxy-denied"},
+		{"HTTP relay password", dial + `203.0.113.5:443 connect error: HTTP need auth"`, DialStageHandshake, "proxy-auth"},
 		{"SSH host key algorithms", dial + "ssh: handshake failed: ssh: no common algorithm for host key", DialStageHandshake, "host-key"},
 		{"SSH verification", dial + "ssh: handshake failed: host key verification failed", DialStageHandshake, "host-key"},
 		{"peer domain timed out", dial + "resolve endpoint domain: context deadline exceeded", DialStageResolve, "unavailable"},
@@ -83,6 +90,7 @@ func TestClassifyDialFailure(t *testing.T) {
 		dial + "198.51.100.1:443 connect error: dns resolve failed: all DNS requests failed",
 		dial + "outer.example.com:443 connect error: [2001:db8::1]:443 connect error: dns resolve failed",
 		dial + "target site.example.com:443 connect error: dns resolve failed",
+		dial + "can not connect remote err code: 404",
 		dial + `203.0.113.5:443 connect error: something this table has never seen"`,
 	} {
 		if failure, ok := ClassifyDialFailure(line); ok {
@@ -197,6 +205,24 @@ func TestCoreLogStreamNamesOnlyTheConfirmedHop(t *testing.T) {
 		{"AnyTLS other connection", strings.Replace(single("node.example.com"), "type: vless", "type: anytls", 1),
 			"[TCP] dial CAGE --> site.example.test:443 error: read tcp 192.0.2.2:5020->192.0.2.1:443: read: connection reset by peer",
 			DialFailure{DialStageConnect, "reset", "", false}},
+		// An HTTP or SOCKS5 node's answer never names the node: a wrapper in
+		// front of it is the next hop.
+		{"single answered", single("198.51.100.1"), "[TCP] dial CAGE (match InUser/cage) 127.0.0.1:5000 --> ipv4.icanhazip.com:443 error: HTTP need auth",
+			DialFailure{DialStageHandshake, "proxy-auth", RouteHopSingle, false}},
+		{"exit answered", chain, "[TCP] dial CAGE (match InUser/cage) 127.0.0.1:5000 --> ipv4.icanhazip.com:443 error: rejected username/password",
+			DialFailure{DialStageHandshake, "proxy-auth", RouteHopExit, false}},
+		{"exit answered behind relay group", relayGroupChain, "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: can not connect remote err code: 403",
+			DialFailure{DialStageHandshake, "proxy-denied", RouteHopExit, false}},
+		{"relay answered", chain, "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: exit.example.com:8443 connect error: can not connect remote err code: 429",
+			DialFailure{DialStageHandshake, "proxy-limit", RouteHopRelay, false}},
+		{"relay group answered", relayGroupChain, "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: exit.example.com:8443 connect error: HTTP need auth",
+			DialFailure{DialStageHandshake, "proxy-auth", RouteHopRelay, false}},
+		{"another node answered", single("198.51.100.1"), "[TCP] dial " + relay + " --> ipv4.icanhazip.com:443 error: HTTP need auth",
+			DialFailure{DialStageHandshake, "proxy-auth", "", false}},
+		{"another chain's relay answered", chain, "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: 192.0.2.9:443 connect error: HTTP need auth",
+			DialFailure{DialStageHandshake, "proxy-auth", "", false}},
+		{"no hop before the first node", single("198.51.100.1"), "[TCP] dial CAGE --> ipv4.icanhazip.com:443 error: 198.51.100.1:443 connect error: rejected username/password",
+			DialFailure{DialStageHandshake, "proxy-auth", "", false}},
 		{"no endpoint", single("198.51.100.1"), "REALITY authentication failed",
 			DialFailure{DialStageHandshake, "reality", "", false}},
 	} {
