@@ -125,6 +125,14 @@ func TestForgotResetClearsEverySignInAndKeepsTheRest(t *testing.T) {
 	if err := os.WriteFile(keep, []byte(`{"projects":[]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// What the migration plugin notes of a package it imported.
+	imports := filepath.Join(s.profile, "browser-imports", strings.Repeat("a", 64)+".json")
+	if err := writePrivate(imports, map[string]any{"complete": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BeginLoginTransfer(s.profile); err != nil {
+		t.Fatal(err)
+	}
 	trusted := trustedCredentialIDs(s.account.record)
 	if len(trusted) != 1 {
 		t.Fatal("记住我 not enabled", trusted)
@@ -150,7 +158,7 @@ func TestForgotResetClearsEverySignInAndKeepsTheRest(t *testing.T) {
 	if s.systemProofs.consume(proof) {
 		t.Fatal("system proof accepted twice")
 	}
-	for _, name := range []string{"password-vault.json", pluginSecretsFile} {
+	for _, name := range []string{"password-vault.json", pluginSecretsFile, "browser-imports", loginTransferFile} {
 		if _, err := os.Stat(filepath.Join(s.profile, name)); !os.IsNotExist(err) {
 			t.Fatal(name, "kept", err)
 		}

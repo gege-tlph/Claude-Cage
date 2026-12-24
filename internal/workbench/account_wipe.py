@@ -44,6 +44,14 @@ OPENING_WAIT = 20
 # A recovery batch in ~/.device-reset-recovery (device_reset.py).
 BATCH_RE = re.compile(r"^[0-9a-f]{32}\Z")
 CLAUDE_CONFIG_KEYS = ("oauthAccount", "primaryApiKey")
+# Claude Desktop's own in its config.json. One that came with a migration
+# package (login_transfer.py) opens without the keyring until Desktop renews it.
+DESKTOP_GRANTS = ("oauth:tokenCache", "oauth:tokenCacheV2", "oauth:staleSessionLatch",
+                  "oauth:everydayRevokeOwed", "oauth:everydayRevokeOwedUnreadable")
+# What login_transfer.py names its working folder, which holds sign-ins when an
+# import is cut short, and its note of the package a folder came from.
+IMPORT_STAGING = ".login-import"
+IMPORT_MARKER = ".login-import.json"
 # Sign-ins to other services that an account change set aside (claude-account.py).
 PRIVATE_GRANTS = re.compile(r"private-grants-\d+\Z")
 # In ~/.codex: the ChatGPT or API sign-in, those of MCP servers, and the
@@ -143,6 +151,10 @@ def clear_claude_folder(root: Path, base: Path, removed: list):
     for folder in list(walk_dirs(root, 3)):
         remove(folder / ".credentials.json", base, removed)
         strip_claude_config(folder / ".claude.json", base, removed)
+        # An import cut short, and the note that keeps the same package from
+        # being imported again.
+        for path in [*folder.glob(".import-*"), folder / ".authorization-imported.json"]:
+            remove(path, base, removed)
         # The backups of that file, Claude Code's own and claude-account.py's.
         for path in [*folder.glob(".claude.json.backup*"), *folder.glob("claude.json-*")]:
             strip_claude_config(path, base, removed)
@@ -151,7 +163,7 @@ def clear_claude_folder(root: Path, base: Path, removed: list):
                 remove(path, base, removed)
 
 
-def strip_claude_config(path: Path, base: Path, removed: list):
+def strip_claude_config(path: Path, base: Path, removed: list, keys=CLAUDE_CONFIG_KEYS):
     """The signed-in account in a Claude Code config file; the rest stays
     (its projects, trust and settings)."""
     if not inside(path, base) or not path.is_file():
@@ -160,9 +172,9 @@ def strip_claude_config(path: Path, base: Path, removed: list):
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return
-    if not isinstance(data, dict) or not any(key in data for key in CLAUDE_CONFIG_KEYS):
+    if not isinstance(data, dict) or not any(key in data for key in keys):
         return
-    for key in CLAUDE_CONFIG_KEYS:
+    for key in keys:
         data.pop(key, None)
     info = path.stat()
     temporary = path.with_name(path.name + ".account-wipe")
@@ -174,11 +186,39 @@ def strip_claude_config(path: Path, base: Path, removed: list):
     removed.append(str(path) + "#account")
 
 
+def clear_desktop_grants(data: Path, base: Path, removed: list):
+    """Claude Desktop's sign-ins in config.json of its data folder, and its
+    notes of those it could not delete. Its settings stay. A file that cannot
+    be read goes, as do the copies Desktop sets aside: it starts without them,
+    and nobody can tell what they still say."""
+    if not data.is_dir() or not inside(data, base):
+        return
+    for path in [*data.glob("wipe-owed-*"), *data.glob("config.json.*"), data / IMPORT_MARKER]:
+        remove(path, base, removed)
+    config = data / "config.json"
+    strip_claude_config(config, base, removed, DESKTOP_GRANTS)
+    if inside(config, base) and config.is_file():
+        try:
+            json.loads(config.read_text(encoding="utf-8"))
+        except ValueError:
+            remove(config, base, removed)
+
+
+def clear_desktop_archives(archives: Path, base: Path, removed: list):
+    if archives.is_dir() and inside(archives, base):
+        for entry in sorted(archives.iterdir()):
+            clear_desktop_grants(entry / ".config" / "Claude", base, removed)
+    clear_profiles(archives, base, removed)
+
+
 def clear_desktop_profiles(profiles: Path, base: Path, removed: list):
     if profiles.is_dir() and inside(profiles, base):
         for entry in sorted(profiles.iterdir()):
             if entry.is_dir() and not entry.is_symlink():
+                remove(entry / IMPORT_STAGING, base, removed)
+                remove(entry / "home" / ".config" / "chromium" / IMPORT_MARKER, base, removed)
                 remove(entry / "home" / ".local" / "share" / "keyrings", base, removed)
+                clear_desktop_grants(entry / "data", base, removed)
                 clear_profiles(entry / "data", base, removed)
                 clear_profiles(entry / "home" / ".config", base, removed)
 
@@ -253,10 +293,10 @@ PLACES = (
     ("work", ".local/share/workbench/claude-accounts", "claude_code/3", (clear_claude_folder,)),
     ("work", ".local/share/cage/claude-accounts", "claude_code/4", (clear_claude_folder,)),
     ("work", ".local/share/workbench/claude-shared/backups", "", (clear_claude_folder,)),
-    ("work", ".config/Claude", "claude_desktop/0", (clear_profiles,)),
+    ("work", ".config/Claude", "claude_desktop/0", (clear_desktop_grants, clear_profiles)),
     ("work", ".local/share/desktop-profiles", "claude_desktop/3", (clear_claude_folder, clear_desktop_profiles)),
     # What a restored default Desktop had before.
-    ("work", ".local/share/desktop-archives", "", (clear_profiles,)),
+    ("work", ".local/share/desktop-archives", "", (clear_desktop_archives,)),
     # The keyrings are sealed with the old account key: the new one cannot
     # open them, and the Desktop would not start with them in place.
     ("work", ".local/share/keyrings", "claude_desktop/4", (remove,)),

@@ -27,6 +27,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 	"github.com/Lee-xeo/Claude-Cage/internal/uilocale"
+	"github.com/Lee-xeo/Claude-Cage/internal/vm"
 	"github.com/Lee-xeo/Claude-Cage/internal/workbench"
 	"io"
 	"os/signal"
@@ -661,6 +662,13 @@ func run() int {
 		return 0
 	}
 	if args[0] == "run" {
+		if token := takeTransferToken(); token != "" {
+			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer cancel()
+			return loginTransfer(ctx, profile, token, args, cli.Stdio(), func() (transferGuest, error) {
+				return vm.NewLima(os.Getenv("AGENT_VM_LIMA_HOME"), state)
+			})
+		}
 		// Resolve the guest workdir from the caller before selecting the VM.
 		here, hereErr := os.Getwd()
 		if args, err = followRunDirectory(path, args, here, hereErr, os.Stderr, terminalConfirm(os.Stdin, os.Stderr)); err != nil {
