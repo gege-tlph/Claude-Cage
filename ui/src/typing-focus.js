@@ -7,9 +7,10 @@ export const typingIn = () => {
 };
 
 // What the mouse is pressed on beside a terminal: the buttons of the sidebar
-// and the status bar, and the one that shows the sidebar again. A right click,
-// which opens a menu or nothing, counts anywhere on the two but in a field.
-const buttons = ':is(.workspace-sidebar, .status-bar) :is(button, a[href], [role="button"]), .sidebar-toggle';
+// and the status bar, and the one that shows the sidebar again, with the
+// corner around it. A right click, which opens a menu or nothing, counts
+// anywhere on the two but in a field.
+const buttons = ':is(.workspace-sidebar, .status-bar) :is(button, a[href], [role="button"]), .sidebar-toggle, [data-sidebar-peek]';
 const areas = ".workspace-sidebar, .status-bar, .sidebar-toggle";
 const beside = (event) => event.button === 0 ? event.target.closest?.(buttons)
   : event.button === 2 && event.target.closest?.(areas) && !event.target.closest("input, textarea");
