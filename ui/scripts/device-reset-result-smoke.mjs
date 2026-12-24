@@ -3,8 +3,10 @@ import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const en = process.env.SMOKE_LANG === "en";
 const labels = en
-  ? { recovery: "Environment and recovery", tab: "New device", incomplete: "Quick switch incomplete", stage: "Write hardware identity", complete: "Quick switch complete", skipped: "Uncleaned items", browser: "Full browser profile and sign-ins" }
-  : { recovery: "环境与恢复", tab: "换机", incomplete: "快速换机未完成", stage: "写入硬件身份", complete: "快速换机完成", skipped: "未清理项目", browser: "浏览器完整资料与登录态" };
+  ? { recovery: "Environment and recovery", tab: "New device", incomplete: "Quick switch incomplete", stage: "Write hardware identity", complete: "Quick switch complete", skipped: "Uncleaned items", browser: "Full browser profile and sign-ins",
+      importIncomplete: "Device information not fully replaced", importStage: "Verify device information", importComplete: "Device information replaced" }
+  : { recovery: "环境与恢复", tab: "换机", incomplete: "快速换机未完成", stage: "写入硬件身份", complete: "快速换机完成", skipped: "未清理项目", browser: "浏览器完整资料与登录态",
+      importIncomplete: "覆盖设备信息未完成", importStage: "核对设备信息", importComplete: "覆盖设备信息完成" };
 const info = {
   supported: true, ready: true, vm_running: true, runtime_kind: "qemu", host_os: "windows",
   current: { hostname: "ORIGINAL" }, targets: [{ id: "browser_profile", title: "浏览器完整资料与登录态" }], protected: [], archives: [], recovery_batches: [], audio_models: [],
@@ -56,8 +58,21 @@ try {
   assert.ok((await partial.textContent()).includes(labels.skipped));
   assert.ok((await partial.textContent()).includes(labels.browser));
   assert.equal((await partial.textContent()).includes(labels.complete), false);
+  // A migration package's identity is not called a quick switch, and brings no
+  // advice to change the exit.
+  const imported = { ...info.last_result, mode: "import", skipped_items: [], cleaned_items: [], excluded: ["cpu_model", "region"] };
+  info.last_result = { ...imported, incomplete: true, stage: "核对设备信息", completed_at: 0 };
+  await page.reload();
+  const importing = await openSummary();
+  assert.equal(await importing.locator("strong").first().textContent(), labels.importIncomplete);
+  await importing.getByText(labels.importStage, { exact: true }).waitFor();
+  info.last_result = { ...imported, incomplete: false, stage: "", completed_at: 1806422400 };
+  await page.reload();
+  const importDone = await openSummary();
+  assert.ok((await importDone.locator("strong").first().textContent()).includes(labels.importComplete));
+  assert.equal(await importDone.locator(".device-reset-proxy-tip").count(), 0);
   assert.deepEqual(errors, []);
-  console.log(`${en ? "en" : "zh"}: incomplete and partial resets stay incomplete after reload; completed reset shows its committed identity.`);
+  console.log(`${en ? "en" : "zh"}: incomplete and partial resets stay incomplete after reload; completed reset shows its committed identity; an import has its own name.`);
 } finally {
   await browser.close();
 }

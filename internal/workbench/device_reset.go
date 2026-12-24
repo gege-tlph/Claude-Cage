@@ -167,6 +167,9 @@ type deviceResetResult struct {
 	VZIdentifierReset bool               `json:"vz_identifier_reset,omitempty"`
 	SMBIOSRotated     bool               `json:"smbios_rotated,omitempty"`
 	OSRotated         bool               `json:"os_rotated,omitempty"`
+	// Excluded: what an import (Mode "import") did not take over from the
+	// package's device (importedDevice.excluded).
+	Excluded []string `json:"excluded,omitempty"`
 }
 
 type deviceResetStatus struct {
@@ -309,6 +312,7 @@ func (s *Server) registerDeviceReset(mux *discoverableMux) {
 	mux.HandleFunc("GET /api/environment/device-reset", s.deviceResetStatusHandler)
 	mux.HandleFunc("POST /api/environment/device-reset/preview", s.deviceResetPreviewHandler)
 	mux.HandleFunc("POST /api/environment/device-reset/execute", s.deviceResetExecuteHandler)
+	mux.HandleFunc("POST /api/environment/device-reset/import", s.deviceImportHandler)
 	mux.HandleFunc("POST /api/environment/device-reset/restore", s.deviceResetRestoreHandler)
 	mux.HandleFunc("POST /api/environment/device-reset/delete-archive", s.deviceResetDeleteArchiveHandler)
 }
@@ -1094,8 +1098,25 @@ func (s *Server) deviceResetExecuteHandler(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) error {
+	return s.switchDeviceInPlace(items, irreversible, nil)
+}
+
+// switchDeviceInPlace gives the environment another identity and keeps its
+// disk: a random one, the quick switch, or with imported the one of a
+// migration package (importDevice).
+func (s *Server) switchDeviceInPlace(items []string, irreversible bool, imported *importedDevice) error {
 	ctx := s.operationContext()
-	s.setMessage("正在读取当前环境身份并生成新硬件与系统指纹…")
+	mode := "quick"
+	if imported != nil {
+		mode = "import"
+	}
+	say := func(quick, importing string) {
+		if imported != nil {
+			quick = importing
+		}
+		s.setMessage(quick)
+	}
+	say("正在读取当前环境身份并生成新硬件与系统指纹…", "正在读取当前环境身份…")
 
 	oldProfile, err := guestprofile.Load(s.profile)
 	if err != nil {
@@ -1135,8 +1156,12 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	if nextProfile != nil {
 		nextIdentity.Hostname = nextProfile.Hostname
 	}
+	machineID := nextIdentity.MachineID()
+	if imported != nil {
+		nextIdentity, nextProfile, machineID = &imported.hardware, imported.profile, imported.machineID
+	}
 
-	s.setMessage("正在环境内停止客户端、轮换系统标识并清理所选数据…")
+	say("正在环境内停止客户端、轮换系统标识并清理所选数据…", "正在更新环境内的系统标识…")
 	guestReq := map[string]any{
 		"action":       "reset",
 		"items":        items,
@@ -1144,7 +1169,7 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 		"rotate_os":    true,
 		"rotate_ssh":   runtimeKind != "container",
 		"hostname":     nextIdentity.Hostname,
-		"machine_id":   nextIdentity.MachineID(),
+		"machine_id":   machineID,
 	}
 	if oldIdentity != nil && oldIdentity.MACAddress != "" && runtimeKind != "container" {
 		guestReq["old_mac"] = oldIdentity.MACAddress
@@ -1152,6 +1177,14 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	}
 	if oldProfile != nil && oldProfile.ExtensionSuffix != "" {
 		guestReq["old_extension_suffix"] = oldProfile.ExtensionSuffix
+	}
+	if imported != nil {
+		// The package names neither: the keys and the control extension stay.
+		guestReq["rotate_ssh"] = false
+		delete(guestReq, "old_extension_suffix")
+		if err := s.recordDeviceImport(beforeSummary); err != nil {
+			return err
+		}
 	}
 	release := s.holdClaudeData(ctx)
 	rawOutcome, err := s.runGuestDeviceReset(ctx, guestReq)
@@ -1163,7 +1196,8 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	}
 	var outcome guestResetActionResponse
 	if json.Unmarshal(rawOutcome, &outcome) != nil || outcome.Irreversible || (outcome.Status != "ok" && outcome.Status != "partial") ||
-		(outcome.BatchID != "" && (len(outcome.BatchID) != 32 || !deviceResetIDPattern.MatchString(outcome.BatchID))) {
+		(outcome.BatchID != "" && (len(outcome.BatchID) != 32 || !deviceResetIDPattern.MatchString(outcome.BatchID))) ||
+		imported != nil && (outcome.Status != "ok" || !outcome.OSRotated || outcome.BatchID != "") {
 		return usererror.Fail("快速换机", "原因是环境内重置返回了无效结果", "重启环境后核对恢复批次", nil, usererror.ToolRestart, usererror.ToolLog)
 	}
 	if outcome.BatchID == "" {
@@ -1176,9 +1210,9 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	// Each stage is recorded before it runs, so an interrupted reset is shown
 	// as unfinished at that stage, never as completed.
 	result := &deviceResetResult{
-		Mode: "quick", Incomplete: true, Stage: "停止环境",
+		Mode: mode, Incomplete: true, Stage: "停止环境",
 		BatchID: outcome.BatchID, Before: beforeSummary, OSRotated: outcome.OSRotated,
-		CleanedItems: []string{}, SkippedItems: []string{},
+		CleanedItems: []string{}, SkippedItems: []string{}, Excluded: imported.excluded(runtimeKind),
 	}
 	for _, o := range outcome.Outcomes {
 		if o.Status == "cleaned" {
@@ -1225,6 +1259,9 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 		instName := cage.InstanceName(s.profile, s.environmentDir())
 		var rotErr error
 		_, vzReset, rotErr = s.hookRotateLima(ctx, instName, nextIdentity)
+		if rotErr != nil && imported != nil {
+			return usererror.Fail(deviceImportAction, "原因是写入硬件身份失败", "启动环境后，用同一个环境包重试", rotErr, usererror.ToolStart, usererror.ToolLog)
+		}
 		if rotErr != nil {
 			return fmt.Errorf("写入新虚拟机硬件身份失败：%w", rotErr)
 		}
@@ -1241,14 +1278,22 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	}
 
 	result.Stage = "重新启动环境"
-	result.After = buildDeviceSummary(nextProfile, nextIdentity, runtimeKind, nextIdentity.Hostname, prefixOf(nextIdentity.MachineID(), 8))
+	result.After = buildDeviceSummary(nextProfile, nextIdentity, runtimeKind, nextIdentity.Hostname, prefixOf(machineID, 8))
 	s.saveLastDeviceResetResult(result)
-	s.setMessage("正在以全新身份重新启动环境…")
+	say("正在以全新身份重新启动环境…", "正在以包内的设备信息重新启动环境…")
 	if err := s.hookStartEnv(false); err != nil {
 		return quickResetFailure(err, "原因是环境重新启动后的验证未通过", "启动环境后核对恢复批次", usererror.ToolStart, usererror.ToolLog)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if imported != nil {
+		result.Stage = "核对设备信息"
+		s.saveLastDeviceResetResult(result)
+		s.setMessage("正在核对设备信息…")
+		if err := s.verifyImportedDevice(ctx, imported); err != nil {
+			return err
+		}
 	}
 	if irreversible && result.BatchID != "" {
 		// A lost reply cannot certify whether the guest completed deletion.
@@ -1281,7 +1326,7 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	if err := s.saveLastDeviceResetResult(result); err != nil {
 		return fmt.Errorf("保存换机结果失败：%w", err)
 	}
-	diagnostics.Log("info", "device-reset", fmt.Sprintf("quick reset completed mode=quick runtime=%s irreversible=%v", runtimeKind, irreversible))
+	diagnostics.Log("info", "device-reset", fmt.Sprintf("quick reset completed mode=%s runtime=%s irreversible=%v", mode, runtimeKind, irreversible))
 	return nil
 }
 
