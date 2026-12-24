@@ -3956,8 +3956,9 @@ function App() {
                   )}
                   {failureCard && endedJob.failure && <FailureCard failure={endedJob.failure} onTool={failureTool} busy={Boolean(connectionError)} onClose={trouble?.id === endedJob.id ? trouble.close : undefined} />}
                   {trouble?.ended && !storageRecovery && !setupProgress && <FailureCard key={trouble.id} failure={trouble.failure} onTool={failureTool} busy={Boolean(connectionError)} onClose={trouble.close} />}
-                  {status.settings_notice && <FailureCard failure={status.settings_notice} />}
                   {homeNotice && <FailureCard failure={homeNotice} onTool={failureTool} busy={Boolean(connectionError || network.rechecking)} />}
+                  {/* After what the environment waits for: the settings wait for the user. */}
+                  {status.settings_notice && <FailureCard failure={status.settings_notice} />}
                   {failureCard && !endedJob.failure && (() => {
                     const heading = endedJob.message ? localizeBackendMessage(endedJob.message, tr) : tr("本次操作未完成");
                     return <div className="start-error" role="alert">
