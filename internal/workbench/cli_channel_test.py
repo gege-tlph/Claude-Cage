@@ -1647,9 +1647,16 @@ class ChannelTests(unittest.TestCase):
         return watcher
 
     def read_event(self, watcher, timeout=5):
-        ready = select.select([watcher.stdout], [], [], timeout)[0]
-        self.assertTrue(ready, "watcher produced no event")
-        return json.loads(watcher.stdout.readline())
+        # Several events can come at once. Read from the pipe itself: a reader
+        # would keep the lines behind the first, where select does not see them.
+        unread = getattr(watcher, "unread", b"")
+        while b"\n" not in unread:
+            self.assertTrue(select.select([watcher.stdout], [], [], timeout)[0], "watcher produced no event")
+            data = os.read(watcher.stdout.fileno(), 65536)
+            self.assertTrue(data, "the watcher ended")
+            unread += data
+        line, watcher.unread = unread.split(b"\n", 1)
+        return json.loads(line)
 
     def test_watch_streams_fresh_events_for_active_connections(self):
         for inotify in (True, False):
