@@ -97,6 +97,11 @@ printf '%s\n' "$*" >> "$ROOT/apt-requests"
 shift 2
 while [[ $1 == -o ]]; do shift 2; done
 if [[ $1 == update ]]; then
+  key=$ROOT/usr/share/keyrings/claude-desktop-archive-keyring.asc
+  if [[ -e $key && $(<"$key") == old ]] && has claude-desktop "$config"; then
+    echo 'E: The repository is not signed.' >&2
+    exit 100
+  fi
   if [[ -e $ROOT/refreshed && -e $ROOT/packages/google-chrome-stable ]]; then reach after; fi
   exit 0
 fi
@@ -532,4 +537,33 @@ func TestStoppedClaudeDesktopInstallation(t *testing.T) {
 			}
 		})
 	}
+	// An update cut off in the unpack stays half installed, and trying again
+	// finishes it: the first package command reads its source already.
+	t.Run("update", func(t *testing.T) {
+		t.Parallel()
+		e := newPackageEnvironment(t)
+		e.installed("claude-desktop", "usr/bin/claude-desktop")
+		e.write("etc/apt/sources.list.d/claude-desktop.list", "deb https://downloads.claude.ai/claude-desktop/apt/stable stable main\n")
+		e.write("usr/share/keyrings/claude-desktop-archive-keyring.asc", "key\n")
+		if out, err := e.installClaudeDesktop("STOP_AT=unpack", "NEWER=1"); err == nil || e.read("packages/claude-desktop") != "iHR 2.0\n" ||
+			!e.exists("etc/apt/sources.list.d/claude-desktop.list") || !e.exists("usr/share/keyrings/claude-desktop-archive-keyring.asc") || e.exists("dpkg-requests") {
+			t.Fatalf("the update that was cut off: %v, package %q\n%s", err, e.read("packages/claude-desktop"), out)
+		}
+		_ = os.Remove(filepath.Join(e.root, "var/lib/dpkg/updates/0001"))
+		if out, err := e.installClaudeDesktop(); err != nil || e.read("packages/claude-desktop") != "ii 2.0\n" || e.exists("dpkg-requests") {
+			t.Fatalf("trying again: %v, package %q\n%s", err, e.read("packages/claude-desktop"), out)
+		}
+	})
+	// A key that no longer fits the source is replaced on the way: reading the
+	// source before that must not end the update.
+	t.Run("update with a former key", func(t *testing.T) {
+		t.Parallel()
+		e := newPackageEnvironment(t)
+		e.installed("claude-desktop", "usr/bin/claude-desktop")
+		e.write("etc/apt/sources.list.d/claude-desktop.list", "deb https://downloads.claude.ai/claude-desktop/apt/stable stable main\n")
+		e.write("usr/share/keyrings/claude-desktop-archive-keyring.asc", "old\n")
+		if out, err := e.installClaudeDesktop("NEWER=1"); err != nil || e.read("packages/claude-desktop") != "ii 2.0\n" || strings.Contains(out, "APT_FAILED") {
+			t.Fatalf("%v, package %q\n%s", err, e.read("packages/claude-desktop"), out)
+		}
+	})
 }
