@@ -118,6 +118,8 @@ cage_cache_claude() (
   flock -w 60 9
   local mirror="https://cdn.npmmirror.com/packages/%40anthropic-ai/$package/$wanted/$package-$wanted.tgz"
   cage_download_tool "$url" "$checksum" "$cache/$package.tgz" sha512sum "$mirror"
+  # Tells this archive from those of earlier versions (cage_discard_former_downloads).
+  printf '%s\n' "$wanted" > "$cache/version"
   npm cache add --offline --ignore-scripts "$cache/$package.tgz" </dev/null
 )
 
@@ -377,6 +379,108 @@ cage_install_tool_package() {
     cage_apt_get install -y --no-install-recommends "$cache/$artifact" -o Acquire::Retries=3
   fi
 }
+
+# An update keeps the archive of the version now installed, which a repair needs,
+# and removes those of the versions before it: nothing installs them again, and
+# each stayed on the environment's disk for good. It follows the update of
+# TOOL, removes nothing unless the installed program answers with its version,
+# and never fails the update. Only what the downloads above left is removed:
+# the archives in folders named by their checksum, and the copy of a Claude
+# Code archive that npm cache add stored under the same checksum. A partial
+# download stays, and so does everything else in npm's cache.
+cage_discard_former_downloads() (
+  set +e
+  shopt -s nullglob
+  tool="$1" downloads="$HOME/.cache/tool-downloads" removed=0 npm_cache=''
+  hex='^([0-9a-f]{64}|[0-9a-f]{128})$'
+  arch="$(dpkg --print-architecture)" || exit 0
+  case "$tool" in
+    gh) name=GH wanted="$CAGE_GH_VERSION"; files=("$downloads"/*/gh.deb) ;;
+    code-server) name=CODE_SERVER wanted="$CAGE_CODE_SERVER_VERSION"; files=("$downloads"/*/code-server.deb) ;;
+    mise) name=MISE wanted="$CAGE_MISE_VERSION"; files=("$downloads"/*/mise.tar.gz "$downloads"/*/*/mise.tar.gz) ;;
+    claude) files=("$downloads"/*/claude-code-linux-*.tgz) ;;
+    *) exit 0 ;;
+  esac
+  if [ "${#files[@]}" -lt 2 ]; then exit 0; fi
+  case "$tool" in
+    gh) current="$(gh --version | awk '$1 == "gh" && $2 == "version" { print $3 }' | cage_tool_version)" ;;
+    code-server) current="$(code-server --version | cage_tool_version)" ;;
+    mise) current="$(MISE_DISABLE_UPDATE_WARNING=1 "$HOME/.local/bin/mise" --version | cage_tool_version)" ;;
+    claude) current="$(DISABLE_AUTOUPDATER=1 claude --version | cage_tool_version)" ;;
+  esac
+  current="${current#v}"
+  if [ -z "$current" ]; then exit 0; fi
+  # keep: the folder of the version in use.
+  if [ "$tool" = claude ]; then
+    keep="$(grep -lxF -- "$current" /dev/null "$downloads"/*/version | head -n 1)"
+    if [ -z "$keep" ]; then
+      # An archive of an earlier Cage version carries no note of its version.
+      # The one in use is the newest, or close to it.
+      while IFS= read -r file; do
+        if [ "$(tar -xzOf "$file" package/package.json 2>/dev/null | jq -r .version)" = "$current" ]; then
+          keep="${file%/*}/version"
+          printf '%s\n' "$current" > "$keep"
+          break
+        fi
+      done < <(ls -t -- "${files[@]}")
+    fi
+    keep="${keep%/version}"
+    keep="${keep##*/}"
+    npm_cache="$(npm config get cache)"
+  else
+    if ! dpkg --compare-versions "$current" ge "$wanted"; then exit 0; fi
+    keep="CAGE_${name}_${arch^^}_SHA256"
+    keep="${!keep:-}"
+  fi
+  if [ -z "$keep" ]; then exit 0; fi
+  for file in "${files[@]}"; do
+    folder="${file%/*}"
+    sum="${file#"$downloads/"}"
+    sum="${sum%%/*}"
+    directory="$downloads/$sum"
+    if [ "$sum" = "$keep" ] || ! [[ "$sum" =~ $hex && "${folder##*/}" =~ $hex ]]; then continue; fi
+    if [ -L "$directory" ] || [ -L "$folder" ] || [ -L "$file" ] || [ ! -f "$file" ]; then continue; fi
+    # Not while another installation holds the folder.
+    exec 9>>"$directory/lock" || continue
+    flock -n 9 || continue
+    if [ -n "$npm_cache" ]; then
+      rm -f -- "$npm_cache/_cacache/content-v2/sha512/${sum:0:2}/${sum:2:2}/${sum:4}" || continue
+    fi
+    rm -f -- "$file" "$directory/version" || continue
+    removed=$((removed + 1))
+    # The folder goes with its archive unless it holds more, such as a
+    # partial download.
+    if [ "$folder" != "$directory" ]; then rmdir -- "$folder" 2>/dev/null; fi
+    rest=("$directory"/*)
+    if [ "${rest[*]}" = "$directory/lock" ]; then rm -f -- "$directory/lock" && rmdir -- "$directory"; fi
+  done
+  if (( removed > 0 )); then printf 'Removed %s archives of earlier %s versions.\n' "$removed" "$tool"; fi
+) </dev/null
+
+# The same for repository packages: APT keeps every archive it downloaded. For
+# each PACKAGE that is installed the archives of its earlier versions go. One
+# of a later version, not installed yet, stays, and so does any file that is
+# not named as APT names it.
+cage_discard_former_packages() (
+  set +e
+  shopt -s nullglob
+  removed=0
+  eval "$(APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-config shell cache Dir::Cache::archives/d)"
+  cache="${cache:-}"
+  if [ -z "$cache" ]; then exit 0; fi
+  for package in "$@"; do
+    while IFS=$'\t' read -r state installed installed_arch; do
+      if [ "$state" != installed ]; then continue; fi
+      for file in "${cache%/}/$package"_*.deb; do
+        if [ -L "$file" ] || [ ! -f "$file" ]; then continue; fi
+        IFS=$'\t' read -r name version arch < <(dpkg-deb -W --showformat='${Package}\t${Version}\t${Architecture}\n' "$file" 2>/dev/null) || continue
+        if [ "$name" != "$package" ] || [ "$arch" != "$installed_arch" ] || [ "${file##*/}" != "${name}_${version//:/%3a}_$arch.deb" ]; then continue; fi
+        if dpkg --compare-versions "$version" lt "$installed" && sudo rm -f -- "$file"; then removed=$((removed + 1)); fi
+      done
+    done < <(dpkg-query -W -f='${db:Status-Status}\t${Version}\t${Architecture}\n' "$package" 2>/dev/null)
+  done
+  if (( removed > 0 )); then printf 'Removed %s archives of earlier package versions.\n' "$removed"; fi
+) </dev/null
 
 # A power cut or a killed environment while dpkg unpacks code-server or gh
 # leaves the package half installed (dpkg status H, reinstall required).

@@ -549,16 +549,21 @@ cage_apt_get update
 cage_complete_interrupted_packages
 echo 'CAGE_STEP chromium'
 cage_install_chromium
+if timeout 60 chromium --version </dev/null >/dev/null 2>&1; then cage_discard_former_packages chromium chromium-common chromium-l10n chromium-sandbox || :; fi
 echo 'CAGE_STEP display'
 cage_apt_get install -y --no-install-recommends python3-xlib || echo 'python3-xlib is unavailable; displays keep their full refresh rate.' >&2
 cage_apt_get install -y --no-install-recommends xsettingsd || echo 'xsettingsd is unavailable; displays keep their configured density.' >&2
 echo 'CAGE_STEP devtools'
 cage_install_tool mise
+cage_discard_former_downloads mise || :
 cage_install_tool gh
+cage_discard_former_downloads gh || :
 echo 'CAGE_STEP editor'
 cage_install_tool code-server
+cage_discard_former_downloads code-server || :
 echo 'CAGE_STEP claude'
 cage_install_tool claude
+cage_discard_former_downloads claude || :
 # dpkg syncs what it installs; npm and the mise and Claude Code downloads do
 # not. A VM killed within half a minute of an update left a Claude Code that
 # crashed on start (exit-during-update check K4: claude --version, rc 139).

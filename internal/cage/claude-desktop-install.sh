@@ -56,5 +56,6 @@ printf '正在下载并安装 Claude Desktop…\n'
 # 修复 (CAGE_DESKTOP_REINSTALL) puts the package's files in place again.
 apt_get install -y --no-install-recommends ${CAGE_DESKTOP_REINSTALL:+--reinstall} claude-desktop
 test "$(dpkg-query -W -f='${Status}' claude-desktop)" = 'install ok installed'
+cage_discard_former_packages claude-desktop || :
 printf 'Claude Desktop 已安装。\n'
 printf 'CAGE_DESKTOP_STEP setup\n'
