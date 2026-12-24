@@ -54,8 +54,8 @@ type hostPluginView struct {
 	Prompts []hostbridge.PromptInfo `json:"prompts,omitempty"`
 	// Problem is why the plugin's folder cannot be used.
 	Problem string `json:"problem,omitempty"`
-	// NeedsFeature says the plugin contributes something this application
-	// does not read.
+	// NeedsFeature says the plugin uses something this application does not
+	// read (hostPluginNeedsFeature).
 	NeedsFeature bool `json:"needs_feature,omitempty"`
 	// MissingProgram names the host program (such as uv, uvx, npx, node or
 	// python3) that was not found on PATH when starting the plugin.
@@ -141,16 +141,21 @@ func hostContributes(c *hostbridge.Contributes) *hostContributesView {
 	return view
 }
 
+// hostPluginNeedsFeature: the plugin uses what this application does not read,
+// said by name or by an engines range above version.PluginEngine. That format
+// does not rise with every release, so an update is not named as the way out.
+func hostPluginNeedsFeature(reason string) bool {
+	return reason == hostbridge.NeedsFeature || reason == hostbridge.NeedsNewerApplication
+}
+
 // hostPluginUnavailable says, for the user, why a plugin is not started.
 func hostPluginUnavailable(reason string) string {
 	switch reason {
-	case hostbridge.NeedsNewerApplication:
-		return "需要更新 Cage lite 才能使用这个插件"
 	case hostbridge.GuestNotSupported:
 		return "这类插件暂不支持，需要更新 Cage lite"
 	case hostbridge.TooManyServers:
 		return "暂只支持一个 MCP 服务"
-	case hostbridge.NeedsFeature:
+	case hostbridge.NeedsFeature, hostbridge.NeedsNewerApplication:
 		return "Cage lite 暂不支持这个插件用到的功能"
 	}
 	return ""
@@ -269,7 +274,7 @@ func (s *Server) hostToolsView() hostToolsView {
 			Categories:  hostbridge.ShownCategories(manifest.Categories),
 			Permissions: manifest.Permissions, Kind: manifest.Kind, Contributes: hostContributes(manifest.Contributes),
 			Default: isDefault, DefaultUpdate: defaultPluginUpdateVersion(manifest.Name, manifest.Version),
-			Supported: manifest.Supported() && unavailable == "", Icon: manifest.Icon != "", Enabled: !slices.Contains(off, entry.Name())}
+			Supported: manifest.Supported() && unavailable == "", NeedsFeature: hostPluginNeedsFeature(unavailable), Icon: manifest.Icon != "", Enabled: !slices.Contains(off, entry.Name())}
 		if manifest.Name == entry.Name() {
 			installedNames = append(installedNames, manifest.Name)
 			declared[manifest.Name] = manifest.Permissions
@@ -779,8 +784,8 @@ type hostMarketEntryView struct {
 	// Problem is why the plugin cannot be used with this application.
 	Problem   string `json:"problem,omitempty"`
 	Supported bool   `json:"supported"`
-	// NeedsFeature says the plugin contributes something this application
-	// does not read.
+	// NeedsFeature says the plugin uses something this application does not
+	// read (hostPluginNeedsFeature).
 	NeedsFeature bool  `json:"needs_feature,omitempty"`
 	Bytes        int64 `json:"bytes"`
 	// InstalledVersion is empty when the plugin is not installed.
@@ -891,7 +896,7 @@ func (s *Server) getHostMarket(w http.ResponseWriter, r *http.Request) {
 		if !entry.Supported() && item.InstalledVersion == "" {
 			continue
 		}
-		item.NeedsFeature = unavailable == hostbridge.NeedsFeature
+		item.NeedsFeature = hostPluginNeedsFeature(unavailable)
 		view.Entries = append(view.Entries, item)
 	}
 	if err == nil && len(entries) > 0 {
@@ -933,11 +938,8 @@ func (s *Server) installFromMarket(ctx context.Context, name string, replace boo
 	if !entries[index].Supported() {
 		return errors.New("这个插件不支持此系统")
 	}
-	switch entries[index].Unavailable(version.PluginEngine) {
-	case hostbridge.NeedsFeature:
-		return errors.New("Cage lite 暂不支持这个插件用到的功能")
-	case hostbridge.NeedsNewerApplication:
-		return errors.New("需要更新 Cage lite 才能安装这个插件")
+	if reason := entries[index].Unavailable(version.PluginEngine); hostPluginNeedsFeature(reason) {
+		return errors.New(hostPluginUnavailable(reason))
 	}
 	aside := ""
 	if _, statErr := os.Lstat(filepath.Join(s.hostPluginDir(), name)); statErr == nil {

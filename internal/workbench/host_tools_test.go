@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
 func TestHostToolDirsListsTheCurrentProjectFirst(t *testing.T) {
@@ -342,6 +343,73 @@ func TestMarketViewHidesOtherSystemsAndMarksUnreadFeatures(t *testing.T) {
 	if want := []string{"here", "elsewhere-installed", "desk"}; !slices.Equal(names, want) {
 		t.Fatalf("entries = %v, want %v", names, want)
 	}
+}
+
+// A plugin whose engines range starts above version.PluginEngine says what one
+// with an unread feature does: a newer Cage lite need not read it either.
+func TestPluginOfALaterFormatIsNotSupportedYet(t *testing.T) {
+	const problem = "Cage lite 暂不支持这个插件用到的功能"
+	type view struct {
+		Name         string `json:"name"`
+		Supported    bool   `json:"supported"`
+		NeedsFeature bool   `json:"needs_feature"`
+		Problem      string `json:"problem"`
+	}
+	check := func(where string, list []view, others map[string]string) {
+		t.Helper()
+		seen := map[string]view{}
+		for _, item := range list {
+			seen[item.Name] = item
+		}
+		if got := seen["later"]; got.Supported || !got.NeedsFeature || got.Problem != problem {
+			t.Errorf("%s: later = %+v, want needs_feature with %q", where, got, problem)
+		}
+		for name, problem := range others {
+			if got := seen[name]; got.Name == "" || got.NeedsFeature || got.Problem != problem {
+				t.Errorf("%s: %s = %+v, want no needs_feature and %q", where, name, got, problem)
+			}
+		}
+	}
+	s := &Server{profile: t.TempDir()}
+	s.hostMarket.fetched = time.Now()
+	s.hostMarket.entries = []hostbridge.MarketEntry{
+		{Name: "here", Kind: hostbridge.KindHost, Engines: &hostbridge.Engines{Cage: ">=" + version.PluginEngine}},
+		{Name: "later", Kind: hostbridge.KindHost, Engines: &hostbridge.Engines{Cage: ">=99.0.0"}},
+		{Name: "servers", Kind: hostbridge.KindHost, Contributes: &hostbridge.Contributes{MCPServers: []hostbridge.MCPServer{{ID: "a"}, {ID: "b"}}}},
+	}
+	recorder := httptest.NewRecorder()
+	s.getHostMarket(recorder, httptest.NewRequest(http.MethodGet, "/api/host-tools/market", nil))
+	var market struct {
+		Entries []view `json:"entries"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &market); err != nil {
+		t.Fatal(err)
+	}
+	check("market", market.Entries, map[string]string{"here": "", "servers": "暂只支持一个 MCP 服务"})
+	if err := s.installFromMarket(t.Context(), "later", false); err == nil || err.Error() != problem {
+		t.Errorf("installing it: %v, want %q", err, problem)
+	}
+
+	for name, engine := range map[string]string{"here": version.PluginEngine, "later": "99.0.0"} {
+		dir := filepath.Join(s.hostPluginDir(), name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		manifest := `{"name":"` + name + `","version":"1.0.0","description":"A plugin.","permissions":[],"engines":{"cage":">=` + engine + `"},"kind":"guest",
+			"contributes":{"mcpServers":[{"id":"main","command":["x"]}]}}`
+		if err := os.WriteFile(filepath.Join(dir, hostbridge.ManifestFile), []byte(manifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := json.Marshal(s.hostToolsView().Plugins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var installed []view
+	if err := json.Unmarshal(data, &installed); err != nil {
+		t.Fatal(err)
+	}
+	check("installed", installed, map[string]string{"here": ""})
 }
 
 func TestInstallFromMarketReplacesAndRestores(t *testing.T) {
