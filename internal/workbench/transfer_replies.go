@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -74,8 +76,10 @@ type transferSession struct {
 	// asked to use it, and the environment's is used instead.
 	packageExit, exitLeft bool
 	// refusal is what the workbench last answered a program of the plugin
-	// with, when it refused.
+	// with, when it refused. job is the last job such a program asked about
+	// that did not end well.
 	refusal *transferRefusal
+	job     *Job
 	// deviceSince is when the last device migration began, deviceDone whether
 	// that of this package has ended well.
 	deviceSince time.Time
@@ -203,6 +207,11 @@ const (
 	pluginSaysTimeout  = "操作超时，请检查工作台任务状态。"
 	pluginSaysDeadline = "操作超时，请检查当前网络设置。"
 	pluginSaysNothing  = "操作未完成。"
+	// Its program was started again and knows nothing of the export.
+	pluginSaysForgotten = "未找到账号导出任务，请核对保存文件。"
+	// pluginDialog is where the plugin waits for a system dialog. All else it
+	// waits for in that file is `cage info`.
+	pluginDialog = "location=native.py:98"
 )
 
 var (
@@ -217,6 +226,32 @@ var (
 	pluginSaysJob = []string{
 		"账号窗口任务未完成，未导出登录态。",
 		"未确认设备迁移完成，请检查工作台任务并使用同一环境包重试。",
+	}
+	// The plugin names the cause itself, but neither the step nor, for most,
+	// what to do.
+	pluginSaysCause = map[string][2]string{
+		"请安装 zenity 或 kdialog 后再导入。":             {"原因是这台电脑没有 zenity 或 kdialog", "安装其中一个后重试"},
+		"无法打开系统对话框，请检查桌面权限。":                     {"原因是系统窗口没有打开", "检查桌面权限后重试"},
+		"请选择新的文件名，已有文件不会被覆盖。":                    {"原因是已经有同名文件，没有覆盖", "换一个文件名保存"},
+		"导出密码至少需要 10 个字符。":                       {"原因是密码不到 10 个字符", "重新导出，用至少 10 个字符的密码"},
+		"两次输入的密码不一致，未导出。":                        {"原因是两次输入的密码不一致", "重新导出，两次输入同一个密码"},
+		"导出内容超过轻量包大小限制。":                         {"原因是数据超过环境包的大小限制", "在账号浏览器里清理不用的网站数据后再导出"},
+		"导出包超过 32 MiB。":                          {"原因是环境包超过 32 MiB", "在账号浏览器里清理不用的网站数据后再导出"},
+		"请先启动并解锁当前环境，再导出登录态。":                    {"原因是环境没有运行，或 Cage lite 已锁定", "启动环境并解锁后重试"},
+		"账号信息已变化，请重新选择。":                         {"原因是账号信息变了", "重新选择账号后导出"},
+		"账号信息已变化，请解锁后重新选择。":                      {"原因是账号信息变了，或 Cage lite 已锁定", "解锁并重新选择账号后导出"},
+		"账号信息或解锁状态已变化，未导出。":                      {"原因是账号信息变了，或 Cage lite 已锁定", "解锁并重新选择账号后导出"},
+		"请重新选择本机账号。":                             {"原因是账号列表已经过期", "重新打开导出页，再选择账号"},
+		"无法确认账号窗口状态，未导出。":                        {"原因是没有读到账号的浏览器和 Desktop 是否开着", "重试；仍失败时导出诊断包"},
+		"部分账号窗口未能恢复，未完成导出。请从账号面板重新打开，已有登录数据已保留。": {"原因是账号的浏览器或 Desktop 没有重新打开，文件没有保存", "在账号卡片打开它们，再重新导出"},
+		"本机客户端授权未能完整读取，未导出。请检查账号后重试。":            {"原因是 Claude Code 或 Desktop 的授权没有读完整", "在账号卡片检查登录状态后重试"},
+		"本机账号没有可导出的登录数据，请先完成登录。":                 {"原因是此账号没有可导出的登录数据", "登录此账号后再导出"},
+		"请先解锁本机工作台。":                             {"原因是 Cage lite 已锁定", "解锁后重试"},
+		"请先解锁当前环境。":                              {"原因是 Cage lite 已锁定", "解锁后重试"},
+		"工作台正在处理其他任务，请稍后再试。":                     {"原因是有其他任务正在进行", "等它结束后重试"},
+		"工作台任务仍可能在执行，重试前请核对已保存的线路。":              {"原因是操作没有在限定时间内完成", "等工作台的任务结束后重试"},
+		"工作台连接中断，请先核对上次操作的结果。":                   {"原因是和 Cage lite 后台的连接中断", "重试；仍失败时导出诊断包"},
+		"该环境包已导入，请从当前工作台的「浏览器」打开该账号，无需重复导入。":     {"原因是这个环境包已经导入过", "在账号卡片打开账号浏览器；环境里已经没有这些数据时，先删除账号卡片，再导入"},
 	}
 	// server.py appends these fields to a failure: a closed set of names,
 	// numbers and places in its own files.
@@ -241,6 +276,7 @@ func (s *Server) transferText(tool, text, mark string, since time.Time) string {
 func (s *Server) transferCause(tool, text, detail, mark string, since time.Time) *usererror.Failure {
 	action := transferActions[tool]
 	saving := tool == "export_current" || tool == "export_status" || tool == "export_package"
+	cause, known := pluginSaysCause[text]
 	field := func(names ...string) bool {
 		return slices.ContainsFunc(strings.Split(detail, " · "), func(field string) bool { return slices.Contains(names, field) })
 	}
@@ -254,6 +290,11 @@ func (s *Server) transferCause(tool, text, detail, mark string, since time.Time)
 			return failure
 		}
 		return usererror.Fail(action, "原因是登录数据的搬运程序出错", "重试；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
+	case text == pluginSaysRefused[0] && (field("code=job_failed", "code=job_canceled") || field("operation=job") && field("code=cli_failed")),
+		slices.Contains(pluginSaysJob, text):
+		// `cage agent` ends with an error for a job that did, and the plugin
+		// then looks no further.
+		return s.transferJobCause(action, since)
 	case slices.Contains(pluginSaysRefused, text):
 		s.transfer.mu.Lock()
 		refusal := s.transfer.session.refusal
@@ -265,18 +306,14 @@ func (s *Server) transferCause(tool, text, detail, mark string, since time.Time)
 			return refusal.failure.Doing(action)
 		}
 		return usererror.Unrecognized(action, refusal.text, "按错误处理后重试", nil, usererror.ToolLog)
-	case slices.Contains(pluginSaysJob, text):
-		if job := s.jobs.failedSince(since); job != nil {
-			if job.Failure != nil {
-				return job.Failure.Doing(action)
-			}
-			return usererror.Unrecognized(action, job.Error, "按错误处理后重试", nil, usererror.ToolLog)
-		}
-		return usererror.Fail(action, "原因是工作台的任务没有完成", "看日志里的原因，再重试", nil, usererror.ToolLog)
 	case text == pluginSaysDevice:
 		return usererror.Fail(action, "原因是没有读到这台设备的信息", "启动环境后重试；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
+	case text == pluginSaysTimeout && field(pluginDialog) && tool == "preview_package":
+		return usererror.Fail(action, "原因是系统窗口里的操作没有在 45 秒内完成", "重试，选文件和输密码合计不超过 45 秒", nil)
+	case text == pluginSaysTimeout && field(pluginDialog):
+		return usererror.Fail(action, "原因是系统窗口里的操作没有在 50 秒内完成", "重试，选位置和输两遍密码合计不超过 50 秒", nil)
 	case text == pluginSaysTimeout && strings.Contains(detail, "location=native.py"):
-		return usererror.Fail(action, "原因是系统窗口在 50 秒内没有完成", "重试，在 50 秒内选好文件并输入密码", nil)
+		return usererror.Fail(action, "原因是读取设备信息超时", "重试；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
 	case text == pluginSaysTimeout || text == pluginSaysDeadline:
 		return usererror.Fail(action, "原因是操作没有在限定时间内完成", "等工作台的任务结束后重试", nil, usererror.ToolLog)
 	case text == pluginSaysNothing && field("winerror=112", "winerror=39", "errno=28"):
@@ -288,6 +325,96 @@ func (s *Server) transferCause(tool, text, detail, mark string, since time.Time)
 		return usererror.Fail(action, "原因是没有写入所选文件夹的权限", "换一个文件夹保存", nil)
 	case text == pluginSaysNothing:
 		return usererror.Unrecognized(action, detail, "重试；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
+	case text == pluginSaysForgotten:
+		return transferEnded(tool)
+	case known:
+		return usererror.Fail(action, cause[0], cause[1], nil)
+	case saving:
+		// The window tells how an export ended as well, in its own language.
+		return usererror.Unrecognized(action, text, "重试；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
+	}
+	return nil
+}
+
+// transferJobCause is why the job that the plugin waited for did not end well.
+func (s *Server) transferJobCause(action string, since time.Time) *usererror.Failure {
+	s.transfer.mu.Lock()
+	job := s.transfer.session.job
+	s.transfer.mu.Unlock()
+	if job == nil {
+		job = s.jobs.failedSince(since)
+	}
+	switch {
+	case job == nil:
+		return usererror.Fail(action, "原因是工作台的任务没有完成", "看日志里的原因，再重试", nil, usererror.ToolLog)
+	case job.Canceled:
+		return usererror.Fail(action, "原因是任务已停止", "重试", nil)
+	case job.Failure != nil:
+		return job.Failure.Doing(action)
+	}
+	return usererror.Unrecognized(action, job.Error, "按错误处理后重试", nil, usererror.ToolLog)
+}
+
+// transferJobAsked keeps a job that did not end well when it is a program of
+// the plugin that asks: others may follow it before the plugin gives up.
+func (s *Server) transferJobAsked(r *http.Request, job Job) {
+	if job.Running || job.Error == "" && !job.Canceled || !s.fromTransfer(r) {
+		return
+	}
+	s.transfer.mu.Lock()
+	s.transfer.session.job = &job
+	s.transfer.mu.Unlock()
+}
+
+// transferEnded: the plugin's program ended during tool. What it was doing may
+// have been done or not.
+func transferEnded(tool string) *usererror.Failure {
+	return usererror.Fail(transferActions[tool], "原因是插件程序中途退出", transferAgain(tool), nil, usererror.ToolLog)
+}
+
+func transferAgain(tool string) string {
+	switch tool {
+	case "export_current", "export_status", "export_package":
+		return "删除刚保存的文件（如果有），再重新导出"
+	case "import_here":
+		return "用同一个环境包再导入一次"
+	}
+	return "重试"
+}
+
+// transferBroken is why a call that was let through got no answer. A cause that
+// is told already stays.
+func transferBroken(tool string, err error) error {
+	if _, told := usererror.AsFailure(err); told {
+		return err
+	}
+	if _, refused := errors.AsType[*hostbridge.RefusedError](err); refused {
+		return err
+	}
+	diagnostics.Log("warn", "transfer", fmt.Sprintf("%s got no answer: %v", tool, err))
+	if errors.Is(err, hostbridge.ErrCallTimedOut) {
+		return usererror.Fail(transferActions[tool], fmt.Sprintf("原因是插件在 %d 秒内没有返回结果", int(transferCallWait/time.Second)), transferAgain(tool), nil, usererror.ToolLog)
+	}
+	return transferEnded(tool)
+}
+
+// exportConflict is why the account is not exported: a client of it is signed
+// in to another account, whose sign-in would go out under this one's name.
+func (s *Server) exportConflict(id string) *usererror.Failure {
+	s.claudeAccounts.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.claudeAccounts.mu.Unlock()
+	a := list.find(id)
+	switch {
+	case err != nil || a == nil:
+	case a.DesktopStatus == "identity_conflict" && a.DesktopInstanceID != "":
+		return usererror.Fail("导出账号数据", "原因是此账号的 Desktop 登录的是另一个账号", "在 Desktop 里换回这个账号，再重新导出", nil)
+	case a.Status == "changed":
+		next := "在账号卡片重新授权 Code 或更换绑定账号，再重新导出"
+		if a.Source == "default" {
+			next = "在普通终端重新登录这个账号，再重新导出"
+		}
+		return usererror.Fail("导出账号数据", "原因是此账号的 Claude Code 登录的是另一个账号", next, nil)
 	}
 	return nil
 }
@@ -311,6 +438,11 @@ func (s *Server) callTransfer(ctx context.Context, run *transferRun, name string
 	if work := t.busy(); work != "" && transferWork[name] != "" {
 		return toolFailure(transferBusyError{work}.failure(transferActions[name])), nil
 	}
+	if name == "export_current" {
+		if failure := s.exportConflict(t.chosen(arguments)); failure != nil {
+			return toolFailure(failure), nil
+		}
+	}
 	if err := run.plugin.ApproveFromView(ctx, name, arguments); err != nil {
 		return nil, err
 	}
@@ -325,7 +457,7 @@ func (s *Server) callTransfer(ctx context.Context, run *transferRun, name string
 	signedIn := map[string]bool{}
 	if transferWork[name] != "" {
 		t.mu.Lock()
-		t.session.refusal = nil
+		t.session.refusal, t.session.job = nil, nil
 		if name == "migrate_device" {
 			t.session.deviceSince = since
 		}
@@ -335,8 +467,11 @@ func (s *Server) callTransfer(ctx context.Context, run *transferRun, name string
 		signedIn = s.signedInAccounts()
 	}
 	result, err := run.plugin.CallApproved(ctx, name, arguments, transferCallWait)
-	if err != nil {
-		return nil, err
+	switch {
+	case err != nil && run.ctx.Err() != nil:
+		return nil, errTransferClosed
+	case err != nil:
+		return nil, transferBroken(name, err)
 	}
 	if result.IsError {
 		if name == "migration_status" {
@@ -523,7 +658,7 @@ func (s *Server) watchTransferExport(run *transferRun, mark string, since time.T
 		case err != nil && run.ctx.Err() != nil:
 			finish(transferReply{}, errTransferClosed)
 		case err != nil:
-			finish(transferReply{}, err)
+			finish(transferReply{}, transferBroken("export_status", err))
 		default:
 			finish(s.exportResult(result, mark, since, account), nil)
 		}
@@ -582,12 +717,17 @@ func (s *Server) importAnswer(ctx context.Context, result *mcp.CallToolResult, m
 		if !claims("cookies") && !claims("code") && !claims("desktop") && answer["cookies"] != "pending" && answer["cookies"] != "kept" {
 			return &transferNotice{} // the package has no sign-ins: nothing was transferred
 		}
+		failure := usererror.Fail("导入账号数据", "原因是没有读到登录数据的恢复结果", "确认环境正在运行，再用同一个环境包重试", nil, usererror.ToolLog)
+		if record != nil && record.Op == "" && record.Result == "failed" {
+			// It did not get as far as the environment's side, or not to its end.
+			failure = record.failure("导入账号数据")
+		}
 		for _, name := range []string{"cookies", "code", "desktop"} {
 			if claims(name) || answer[name] == "kept" {
 				answer[name] = "pending"
 			}
 		}
-		return &transferNotice{Failure: usererror.Fail("导入账号数据", "原因是没有读到登录数据的恢复结果", "确认环境正在运行，再用同一个环境包重试", nil, usererror.ToolLog)}
+		return &transferNotice{Failure: failure}
 	}
 	if claims("cookies") {
 		switch record.Browser {
@@ -821,12 +961,13 @@ func (w *transferResponse) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// failedSince is the last job begun since then that failed, nil when none did.
+// failedSince is the last job begun since then that failed or was stopped, nil
+// when none was.
 func (m *jobManager) failedSince(since time.Time) *Job {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, job := range []Job{m.state, m.previous} {
-		if job.Error != "" && !job.Running && !job.started.Before(since) {
+		if (job.Error != "" || job.Canceled) && !job.Running && !job.started.Before(since) {
 			return &job
 		}
 	}
