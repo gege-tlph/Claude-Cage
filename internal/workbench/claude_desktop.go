@@ -108,6 +108,16 @@ func (s *Server) claudeDesktopStatus(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, state)
 }
 
+// claudeDesktopWindow: whether the running Desktop has no window to show
+// (desktopWindowHidden).
+func (s *Server) claudeDesktopWindow(w http.ResponseWriter, r *http.Request) {
+	if !s.vmRunning() {
+		http.Error(w, "请先启动环境", 409)
+		return
+	}
+	jsonReply(w, map[string]bool{"hidden": s.desktopWindowHidden(r.Context(), "default")})
+}
+
 // claudeDesktopAction runs one of the Claude Desktop page's actions: 打开 and
 // 关闭, and 管理's 修复 (an update's steps that reinstall the installed
 // release, repairClaudeDesktop), 检查更新, 更新, 数据管理 (导出 and 清除 of
@@ -149,7 +159,11 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, reply)
 		return
 	}
-	s.launchRequest(w, r, "claude-desktop-"+action, func() error {
+	launch := s.launchRequest
+	if action == "start" {
+		launch = s.launchAccountDesktop
+	}
+	launch(w, r, "claude-desktop-"+action, func() error {
 		s.desktopStatus.invalidate()
 		defer s.desktopStatus.invalidate()
 		switch action {
@@ -476,11 +490,16 @@ func (s *Server) restoreUpdatedDesktops(ctx context.Context, path string, pendin
 	return errors.Join(append(failures, err)...)
 }
 
+// startClaudeDesktop opens the default Desktop. One that runs already only
+// shows its window again.
 func (s *Server) startClaudeDesktop() error {
 	defer func() { s.desktopViews.reset(); s.desktopViews.background(s.changeDesktopVisibility) }()
 	s.desktopStatus.invalidate()
 	defer s.desktopStatus.invalidate()
 	s.setMessage("正在打开 Claude Desktop…")
+	if done, err := s.raiseAccountWindow(s.operationContext(), "default", "start"); done {
+		return err
+	}
 	key, err := s.account.desktopKey()
 	if err != nil {
 		return err

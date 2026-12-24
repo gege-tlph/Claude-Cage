@@ -388,6 +388,14 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     setPanes(paneAdded(pane, false));
     onShow();
   }
+  // A Desktop alone on its display hides its window when it is closed there
+  // (Ctrl+W) and runs on, over an empty picture. Shown again, it is started
+  // again, which only brings the window back. With its window there nothing
+  // is sent.
+  async function bringBack(account) {
+    const { hidden } = await api(entry(account.id) + "/window").catch(() => ({}));
+    if (hidden && showing(account.id)) await act(account, "start");
+  }
   // action: "show" (an entry named after the Desktop: its row, 向右拆分, the
   // guest's callback) shows its pane and starts nothing, a stopped one
   // showing 未启动 and 打开; "start" (打开, 打开 Desktop, 打开 ▾ ›
@@ -400,6 +408,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       onShow();
       if (action === "focus") await refresh();
       focus(account.id);
+      if (action === "show" && account.id !== "default" && desktopAlone(account)) void bringBack(account);
       return true;
     }
     if (lock.current) return undefined;
@@ -407,11 +416,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     try {
       if (action !== "stop") {
         // A unit with the account browser only starts its Desktop on 「Claude
-        // Desktop」 (upstream 3fef1ebc); one that runs beside its account's
-        // browser comes to the front.
-        if (action === "start" && panesRef.current.some(p => p.id === account.id) && desktopAlone(account)) {
-          onShow(); focus(account.id); return true;
-        }
+        // Desktop」 (upstream 3fef1ebc); one that runs comes to the front.
         // create: a Desktop of the account account.id, or of none yet. Made
         // once, also when its start is asked for again.
         let target = account, made = account;
