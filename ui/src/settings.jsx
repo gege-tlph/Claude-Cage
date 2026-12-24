@@ -53,6 +53,7 @@ import { AboutSettings } from "./about-settings";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { usePrivacyMask } from "./privacy-mask.mjs";
 import { StatusIcon } from "./status-icon";
+import { Fold } from "./fold";
 import { isInert } from "./inert.mjs";
 import { languageExitList } from "./language-exit.mjs";
 const sectionGroups = [
@@ -122,7 +123,9 @@ export function SettingsPanel({
     [section, setSection] = useState(String(initialSection).split(":")[0]),
     [probe, setProbe] = useState(null),
     [probing, setProbing] = useState(false),
-    [probeFailed, setProbeFailed] = useState(false),
+    // Why 检测出口 or 现在检测 failed, in the card of the button pressed (where),
+    // until it is tried again or a setting changes: { where, message, failure }.
+    [probeFailure, setProbeFailure] = useState(null),
     [error, setError] = useState(""),
     [failure, setFailure] = useState(null),
     [staticDraftOffer, setStaticDraftOffer] = useState(false),
@@ -208,6 +211,7 @@ export function SettingsPanel({
     if (["dns_url", "dns_fallback_urls", "dns_public_fallback"].includes(key)) setProbe(null);
     setError("");
     setFailure(null);
+    setProbeFailure(null);
     setReverted(null);
   };
   // revert: a save that changed nothing failed; the fields go back to the
@@ -224,6 +228,7 @@ export function SettingsPanel({
     setReverted(null);
     setError("");
     setFailure(null);
+    setProbeFailure(null);
   };
   // ‹ leaves for the page settings was opened from.
   const close = async () => {
@@ -300,11 +305,21 @@ export function SettingsPanel({
     );
     return () => { live = false; };
   }, [status.job, jobId]);
-  // check probes the exit with the draft as it is, unsaved.
-  const check = () => probeWith(draft);
-  const probeWith = async (value) => {
+  // The page's fields are off while it probes, which takes the focus from the
+  // button pressed. It gets it back, so that Enter tries again.
+  const probeButton = useRef(null);
+  useEffect(() => {
+    if (probing) return;
+    const button = probeButton.current;
+    probeButton.current = null;
+    if (button?.isConnected && document.activeElement === document.body) button.focus({ preventScroll: true });
+  }, [probing]);
+  // check probes the exit with the draft as it is, unsaved, for the button at
+  // where, or for a tool of the failure at the page's end (none).
+  const check = async (where, value = draft) => {
+    probeButton.current = document.activeElement?.closest("button");
     setProbing(true);
-    setProbeFailed(false);
+    setProbeFailure(null);
     setError("");
     setFailure(null);
     try {
@@ -320,9 +335,8 @@ export function SettingsPanel({
         }));
       return true;
     } catch (e) {
-      setError(e.message);
-      setFailure(failureOf(e));
-      setProbeFailed(true);
+      if (where) setProbeFailure({ where, message: e.message, failure: failureOf(e) });
+      else { setError(e.message); setFailure(failureOf(e)); }
       return false;
     } finally {
       setProbing(false);
@@ -335,7 +349,8 @@ export function SettingsPanel({
     if (name === "split-retry") {
       const next = { ...draft, tls_client_hello_split: true };
       setDraft(next);
-      if (!(await probeWith(next))) throw new Error("probe");
+      const where = probeFailure?.where;
+      if (!(await (where ? probes[where].run(next) : check("", next)))) throw new Error("probe");
       return;
     }
     if (name === "interface-auto") {
@@ -352,7 +367,8 @@ export function SettingsPanel({
     if (onTool) return onTool(name);
     throw new Error(name);
   };
-  const exitProbe = useAction(check), zoneProbe = useAction(check), languageProbe = useAction(check);
+  const exitProbe = useAction((value) => check("exit", value)), zoneProbe = useAction((value) => check("zone", value)), languageProbe = useAction((value) => check("language", value));
+  const probes = { exit: exitProbe, zone: zoneProbe, language: languageProbe };
   // applyEnded: how the apply ended, begun here or on a page closed since.
   const applyEnded = (apply, { ok, canceled, job, step, error, shown }) => {
     setApplying(null);
@@ -381,6 +397,7 @@ export function SettingsPanel({
   const run = (steps) => {
     setError("");
     setFailure(null);
+    setProbeFailure(null);
     setStaticDraftOffer(false);
     savePhase.start();
     const apply = {
@@ -482,6 +499,7 @@ export function SettingsPanel({
     setProbe(null);
     setError("");
     setFailure(null);
+    setProbeFailure(null);
     setReverted(null);
     proxyPending?.undo();
     resourcePending?.undo();
@@ -522,6 +540,27 @@ export function SettingsPanel({
   // 与出口国家不一致 is about the saved language: not shown while it or
   // 自动语言 waits to be applied.
   const languageExits = settingChanged("auto_language", draft, current) || settingChanged("browser_language", draft, current) ? [] : current.language_exit || [];
+  const staticDraft = draft.exit_policy?.mode === "static" && Boolean(draft.exit_policy?.ip?.trim());
+  const saveDraftButton = <button type="button" className="text-button" disabled={busy} onClick={saveStaticDraft}>
+    {tr("离线保存待验证的静态 IP 草稿")}
+  </button>;
+  // Why the probe a button of this card began failed (where), under its row.
+  const probeNote = (where) => {
+    const shown = probeFailure?.where === where ? probeFailure : null;
+    return <Fold open={Boolean(shown)}>{shown && <div className="settings-beside">
+      {shown.failure
+        ? <FailureCard compact failure={shown.failure} hide={section === "network" ? ["settings:network"] : []} onTool={settingsTool} busy={busy} />
+        : <div className="settings-beside-text" role="alert"><StatusIcon state="fail" size={18} /><div><SafetyMessage message={shown.message} /></div></div>}
+      <div className="settings-failure-actions">
+        {(draft.auto_timezone || draft.auto_language) && <button type="button" className="text-button" disabled={busy} onClick={() => {
+          setDraft((previous) => ({ ...previous, auto_timezone: false, auto_language: false }));
+          setProbeFailure(null);
+          setSection("region");
+        }}>{tr("手动设置时区和语言")}</button>}
+        {staticDraft && saveDraftButton}
+      </div>
+    </div>}</Fold>;
+  };
   const closeRef = useRef(close);
   closeRef.current = close;
   useEffect(() => {
@@ -642,17 +681,19 @@ export function SettingsPanel({
                           </small>
                         </div>
                         <div className="settings-row-control">
-                          <ActionButton phase={exitProbe.phase} busyLabel={tr("检测中")} disabled={busy || !canProbeExit(availability)} onClick={exitProbe.run}>
+                          <ActionButton phase={exitProbe.phase} busyLabel={tr("检测中")} disabled={busy || !canProbeExit(availability)} onClick={() => exitProbe.run()}>
                             {tr("检测出口")}
                           </ActionButton>
                         </div>
                       </div>
+                      {probeNote("exit")}
                     </div>
                   )}
                   status={status}
                   onConfirm={onConfirm}
                   onApplied={async () => {
                     setProbe(null);
+                    setProbeFailure(null);
                     const applied = await api("/settings");
                     if (JSON.stringify(canonicalExitPolicy(applied.exit_policy)) !==
                         JSON.stringify(canonicalExitPolicy(current.exit_policy))) {
@@ -840,7 +881,7 @@ export function SettingsPanel({
                     </span>
                     <span className="settings-row-inline">
                       {draft.auto_timezone && (
-                        <ActionButton className="quiet-button" phase={zoneProbe.phase} busyLabel={tr("检测中")} onClick={zoneProbe.run} disabled={busy || !canProbeExit(availability)}>
+                        <ActionButton className="quiet-button" phase={zoneProbe.phase} busyLabel={tr("检测中")} onClick={() => zoneProbe.run()} disabled={busy || !canProbeExit(availability)}>
                           {tr("现在检测")}
                         </ActionButton>
                       )}
@@ -854,6 +895,7 @@ export function SettingsPanel({
                       />
                     </span>
                   </label>
+                  {probeNote("zone")}
                   <div className="settings-row">
                     <div className="settings-row-copy">
                       <strong>{draft.auto_timezone ? tr("将应用的时区") : tr("系统时区")}</strong>
@@ -882,7 +924,7 @@ export function SettingsPanel({
                     </span>
                     <span className="settings-row-inline">
                       {draft.auto_language && (
-                        <ActionButton className="quiet-button" phase={languageProbe.phase} busyLabel={tr("检测中")} onClick={languageProbe.run} disabled={busy || !canProbeExit(availability)}>
+                        <ActionButton className="quiet-button" phase={languageProbe.phase} busyLabel={tr("检测中")} onClick={() => languageProbe.run()} disabled={busy || !canProbeExit(availability)}>
                           {tr("现在检测")}
                         </ActionButton>
                       )}
@@ -896,6 +938,7 @@ export function SettingsPanel({
                       />
                     </span>
                   </label>
+                  {probeNote("language")}
                   <div className="settings-row">
                     <div className="settings-row-copy">
                       <strong>{tr("系统语言")}</strong>
@@ -1205,35 +1248,7 @@ export function SettingsPanel({
                   {tr("恢复刚才的修改")}
                 </button>
               )}
-              {probeFailed && (draft.auto_timezone || draft.auto_language) && (
-                <button
-                  className="text-button"
-                  disabled={busy}
-                  onClick={() => {
-                    setDraft((previous) => ({
-                      ...previous,
-                      auto_timezone: false,
-                      auto_language: false,
-                    }));
-                    setProbeFailed(false);
-                    setError("");
-                    setSection("region");
-                  }}
-                >
-                  {tr("手动设置时区和语言")}
-                </button>
-              )}
-              {(staticDraftOffer || probeFailed) &&
-                draft.exit_policy?.mode === "static" &&
-                Boolean(draft.exit_policy?.ip?.trim()) && (
-                  <button
-                    className="text-button"
-                    disabled={busy}
-                    onClick={saveStaticDraft}
-                  >
-                    {tr("离线保存待验证的静态 IP 草稿")}
-                  </button>
-                )}
+              {staticDraftOffer && staticDraft && saveDraftButton}
             </div>
           )}
           </div>

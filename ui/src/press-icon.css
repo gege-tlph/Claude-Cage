@@ -1,0 +1,2 @@
+/* The ring takes the icon's colour (press-icon.jsx), as on a main button. */
+.press-icon.status-icon[data-state="busy"] .status-icon-ring { stroke: currentColor; }

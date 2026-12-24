@@ -46,7 +46,7 @@ export function SessionAccount({ id, request, onChanged, onConfirm, compact = fa
     let live=true,timer;
     const load=async()=>{
       try {
-        const result=await current.current.request(path,{body:{action:"inspect"}});
+        const result=await current.current.request(path,{body:{action:"inspect"},read:true});
         if(live) {
           setView(result); setTarget(previous=>result.candidates.some(a=>a.id===previous)?previous:(result.candidates[0]?.id || ""));
           const next=result.session.desktop_terminal_id;

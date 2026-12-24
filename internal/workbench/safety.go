@@ -1637,7 +1637,7 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 				timing.result = "exit_timeout_retry"
 				return
 			}
-			issue = "宿主出口采样失败，外网已暂停：" + diagnostics.Redact(usererror.Display("读取宿主出口", err, "请重新检测。").Error())
+			issue = "宿主出口采样失败：" + diagnostics.Redact(usererror.Display("读取宿主出口", err, "请重新检测。").Error())
 			recoverable = true
 		} else {
 			result, message := s.checkExitPolicy(ctx, cfg, ip)

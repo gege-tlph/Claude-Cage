@@ -55,7 +55,9 @@ for (const platform of ["MacIntel", "Win32", "Linux x86_64"]) {
     assert.deepEqual(writes, [], "replayed OSC 52 must not overwrite the clipboard");
     await drag();
     await copy();
-    await page.getByText("已复制终端选中文本", { exact: true }).first().waitFor();
+    // Read out only: what the keys copied is on screen.
+    await page.locator(".status-announcer").getByText("已复制终端选中文本", { exact: true }).waitFor();
+    assert.equal(await page.locator(".notice").count(), 0);
     assert.deepEqual(writes, ["CopyMe"]);
 
     // Replay while the terminal already owns focus, as on a reconnect. The

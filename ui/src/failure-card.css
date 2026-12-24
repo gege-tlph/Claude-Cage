@@ -57,6 +57,11 @@
   .failure-card-steps:has(> :nth-child(4)) .action-button:not([aria-busy]) .action-button-slot { width: 0; margin-right: 0; }
 }
 
+/* The home page's card is as narrow at any width of the window: three tools
+   and 关闭 on one line. */
+.welcome .failure-card-tools { --failure-gap: 6px; }
+.welcome .failure-card button.failure-tool { padding: 0 10px; }
+
 /* The update button's short notice holds the card itself: no second frame. */
 .app-update-error.card { padding: 0; border: 0; background: transparent; box-shadow: none; }
 .app-update-error.card .failure-card { margin: 0; box-shadow: var(--shadow-md); }

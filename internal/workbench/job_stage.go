@@ -13,7 +13,9 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("代理出口无法通过检查，正在启动离线环境"), "启动环境"},
 	{messagePrefix("正在测试加密 DNS"), "测试 DNS"},
 	{messagePrefix("首次准备 Linux 环境与开发工具"), "准备环境"},
-	{messagePrefix("正在启动浏览器与共享文件"), "启动浏览器"},
+	{messagePrefix("正在启动虚拟机"), "启动环境"},
+	{messagePrefix("正在启动容器"), "启动环境"},
+	{messagePrefix("正在连接浏览器"), "启动浏览器"},
 	{messagePrefix("正在重启环境以加载 VM 外网络门槛"), "重启环境"},
 	{messagePrefix("正在重启环境以启用显示组件"), "重启环境"},
 	{messagePrefix("正在停止环境"), "停止环境"},
@@ -111,6 +113,22 @@ func jobStage(kind, message string) string {
 		}
 	}
 	return jobName(kind)
+}
+
+// stuckStep is the step an unrecognized failure of job was stuck at: its
+// stage, or what the step starts where the stage is only the job's own name
+// (「启动环境失败，卡在启动虚拟机」). "" when the job named no step.
+func stuckStep(job Job) string {
+	message := strings.TrimPrefix(job.Message, "设置已保存，")
+	switch {
+	case strings.HasPrefix(message, "正在启动虚拟机"):
+		return "启动虚拟机"
+	case strings.HasPrefix(message, "正在启动容器"):
+		return "启动容器"
+	case job.Stage == jobName(job.Kind):
+		return ""
+	}
+	return job.Stage
 }
 
 // finishedStage is what the status bar shows once a job has ended: nothing

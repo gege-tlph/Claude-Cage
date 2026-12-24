@@ -145,12 +145,14 @@ InstallerDiagnosticTests.Run();
 await UpdateTimingTests.Run();
 if (args is ["--app-updater-only"]) return;
 TrayStateTests.Run();
+WaitingQuestionsTests.Run();
 
 #if WINDOWS
 NativeInputTests.Run();
 GpuHeadsTests.Run();
 HostRefreshTests.Run();
 TrayMenuTests.Run();
+WaitingQuestionsTests.RunLight();
 await SingleInstanceTests.Run();
 await UpdateWaitTests.Run();
 AppStartTests.Run();

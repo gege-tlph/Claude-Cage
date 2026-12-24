@@ -4,15 +4,21 @@ import { assertConnection, connectionHeaders, getClientContext, isProjectSharesP
 import { installAgentNativeConsumer } from "./agent-native.js";
 import { translate } from "./message-catalog.mjs";
 import { lockBeforeQuit, lockLimitMs } from "./quit-lock.mjs";
+import { unreachable } from "./workbench-connection.mjs";
 
 let sessionRenewal;
 class WorkbenchUnreachable extends Error { unreachable = true; }
+// The desktop gateway's own words for a backend that is gone or stuck
+// (internal/workbench remote_gateway.go gatewayFailure). Any other 502 is the
+// backend's, about something it could not reach itself.
+const GATEWAY_ANSWERS = ["与本机后台的连接已中断", "远程连接已中断", "The backend did not answer in time."];
 async function responseError(response, path, method = "GET") {
   const body = await response.text();
   const error = new Error(
     httpErrorMessage(path, response.status, body, response.headers.get("Content-Type") || "", method, translate),
   );
   error.status = response.status;
+  error.gateway = [502, 504].includes(response.status) && GATEWAY_ANSWERS.some((words) => body.startsWith(words));
   // A delay test names why it failed: unloaded, timeout or upstream.
   if (path === "/proxy/delay") error.delayFailure = response.headers.get("X-Cage-Proxy-Delay") || "";
   // Plugin page calls answer with a JSON-RPC error code and message.
@@ -80,7 +86,43 @@ const untilUnlocked = (signal) => new Promise((resolve, reject) => {
   signal?.addEventListener("abort", abort, { once: true });
   lockHold.then(() => { signal?.removeEventListener("abort", abort); resolve(); });
 });
-export async function api(path, body, method, headers = {}, { signal } = {}) {
+// The workbench's connection while the workbench is up (main.jsx). A read that
+// did not get through waits for the end of the break and is sent again, once:
+// what the pages read by themselves says nothing about a break that is over in
+// a moment. When the connection counts as lost it fails, with lost: the
+// workbench says so itself. What the user sends is never repeated, and fails
+// at once.
+let link = null;
+const followers = new Set();
+const follow = (connection) => {
+  link = connection;
+  for (const changed of followers) changed();
+};
+export function followConnection(connection) {
+  follow(connection);
+  return () => { if (link === connection) follow(null); };
+}
+// Whether a workbench is up to say that its connection is lost.
+export const connectionFollowed = () => Boolean(link);
+export function onConnectionFollowed(changed) {
+  followers.add(changed);
+  return () => followers.delete(changed);
+}
+// signal ends the request. read: a POST that only reads. direct: not to wait
+// for the connection, for the reads that follow it.
+export async function api(path, body, method, headers = {}, { signal, read = false, direct = false } = {}) {
+  try { return await request(path, body, method, headers, signal); }
+  catch (error) {
+    const reads = read || (method || (body === undefined ? "GET" : "POST")) === "GET";
+    if (!unreachable(error) || !reads || direct || !link || !waitsWhileLocked(path) || signal?.aborted) throw error;
+    if (!(await link.back(signal))) throw Object.assign(error, { lost: true });
+    return request(path, body, method, headers, signal);
+  }
+}
+// A request about the environment's Claude sessions, as the parts that also
+// stand on the phone's page make it: { body }, and the options of api().
+export const cliRequest = (path, options = {}) => api("/cli" + path, options.body, undefined, {}, options);
+async function request(path, body, method, headers, signal) {
   const connection = getClientContext().connection_id;
   const options = {
     method: method || (body === undefined ? "GET" : "POST"),

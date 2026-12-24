@@ -59,6 +59,18 @@ test('leaving the first start of an update waits for its confirmation', () => {
   assert.equal(source.match(/await RequestQuit\(\)|_ = RequestQuit\(\)/g)?.length, 2);
 });
 
+test('a question that waits marks the window and never brings it forward', () => {
+  const body = source.match(/case "approvalWaiting":([\s\S]*?)break;/)?.[1] ?? '';
+  assert.match(body, /trayState\.Ask\(/);
+  assert.match(body, /UpdateTrayIcon\(\);/);
+  assert.doesNotMatch(body, /RestoreWindow|Activate|BringToFront|TopMost|\bShow\(|ShowBalloonTip/);
+  // The mark follows the window: to the tray, onto each new taskbar button,
+  // and up when the user leaves a question behind.
+  assert.match(source, /VisibleChanged \+= \(_, _\) => UpdateTrayIcon\(\);/);
+  assert.match(source, /m\.Msg != TaskbarButton\.Created\) return;\s*taskbarMarked = false; UpdateTaskbarMark\(\);/);
+  assert.match(source, /Deactivate \+= [\s\S]{0,400}?trayState\.Questions\.Left\(TaskbarButton\.InFront\(this\)\); UpdateTrayIcon\(\);/);
+});
+
 test('native file replies remain pending beyond four minutes and through the backend deadline', async () => {
   assert.ok(fileActions.length >= 10, 'fileActions not found in BridgeScript');
   for (const action of fileActions) {

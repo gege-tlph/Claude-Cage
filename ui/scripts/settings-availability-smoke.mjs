@@ -10,8 +10,9 @@
 import assert from "node:assert/strict";
 import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
+// Up to ten seconds: the connection counts as lost after five.
 const waitUntil = async (page, check, what) => {
-  for (let i = 0; i < 100 && !(await check()); i++) await page.waitForTimeout(50);
+  for (let i = 0; i < 200 && !(await check()); i++) await page.waitForTimeout(50);
   assert.ok(await check(), what);
 };
 

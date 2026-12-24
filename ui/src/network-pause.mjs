@@ -9,17 +9,21 @@ const midnight = (date, days = 0) => new Date(date.getFullYear(), date.getMonth(
 // The host's clock can run a little ahead of this page's (a remote client).
 const CLOCK_AHEAD = 5 * 60 * 1000;
 
-// pausedTime is when the user paused, on this computer's clock and in the
-// format the status bar's clock has (environment-clock.jsx): 「15:20」 today,
-// 「昨天 15:20」, 「12月21日 15:20」 before that. "" for a time that is
+// clockTime is a moment's hours and minutes, in the format of the status bar's
+// clock (environment-clock.jsx).
+export const clockTime = (date, clock12Hour = false) =>
+  new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: clock12Hour ? "h12" : "h23" })
+    .formatToParts(date).map(({ type, value }) => type === "dayPeriod" ? value.toUpperCase() : value).join("");
+
+// pausedTime is when the user paused, on this computer's clock: 「15:20」
+// today, 「昨天 15:20」, 「12月21日 15:20」 before that. "" for a time that is
 // missing, unreadable or still to come.
 export function pausedTime(pausedAt, { now = Date.now(), language = "zh-CN", clock12Hour = false, tr }) {
   const at = Date.parse(pausedAt || "");
   // Go writes a time never set as the year 1.
   if (!(at > 0) || at > now + CLOCK_AHEAD) return "";
   const date = new Date(at);
-  const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: clock12Hour ? "h12" : "h23" })
-    .formatToParts(date).map(({ type, value }) => type === "dayPeriod" ? value.toUpperCase() : value).join("");
+  const time = clockTime(date, clock12Hour);
   // Days of the calendar: one can have 23 or 25 hours.
   const days = Math.round((midnight(new Date(now)) - midnight(date)) / 86400000);
   if (days <= 0) return time;
@@ -40,6 +44,16 @@ export function checkRequest(status) {
     body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
     confirm: "重启并检查",
   } : null };
+}
+
+// checkNamed is what the button that sends it is called, and how a check that
+// was refused reads. network: before the check (safety-state.mjs networkState).
+export function checkNamed(status, network) {
+  if (network.paused) return { name: "恢复外网", failed: "恢复外网失败，原因是{0}" };
+  if (network.mode === "open") return { name: "暂停外网并重检", failed: "暂停外网并重检失败，原因是{0}" };
+  if (status?.ready && status.safety?.gate) return { name: "重新检测", failed: "重新检测失败，原因是{0}" };
+  return status?.vm_running ? { name: "重启并检查", failed: "重启并检查失败，原因是{0}" }
+    : { name: "启动并检查", failed: "启动并检查失败，原因是{0}" };
 }
 
 const checkRuns = (status) => Boolean(status?.job?.running && status.job.kind === "safety");

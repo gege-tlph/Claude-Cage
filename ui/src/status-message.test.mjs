@@ -3,7 +3,7 @@ import test from "node:test";
 import { announcement, eventLog, jobNames, logGroups, logTime, normalLogLevel, rawLog, simpleLog, statusMessage, unreadFailure } from "./status-message.mjs";
 
 test("the status bar shows the stage, then a failure, then the resting text", () => {
-  const job = { id: "a", running: true, stage: "启动浏览器", message: "正在启动浏览器与共享文件…" };
+  const job = { id: "a", running: true, stage: "启动浏览器", message: "正在连接浏览器…" };
   assert.deepEqual(statusMessage({ job }), { text: "启动浏览器", tone: "busy", raw: "" });
   // A backend without stages still shows its message.
   assert.equal(statusMessage({ job: { running: true, message: "正在准备…" } }).text, "正在准备…");
@@ -20,6 +20,18 @@ test("the status bar shows the stage, then a failure, then the resting text", ()
   assert.equal(statusMessage({ job: { id: "a" }, running: true, ready: false }).text, "环境运行中 · 浏览器待恢复");
   assert.equal(statusMessage({ job: { id: "a" }, running: true, ready: true, remote: true }).text, "文件保存在云端");
   assert.equal(statusMessage({ job: { id: "a" }, running: false }).text, "");
+});
+
+test("what the page on screen says is not said again", () => {
+  const job = { id: "a", kind: "start", running: true, stage: "启动环境" };
+  assert.deepEqual(statusMessage({ job, page: "step" }), { text: "启动环境", tone: "", raw: "" }, "the step rests, without the sweep");
+  assert.equal(statusMessage({ job, page: "failure" }).tone, "busy");
+  const failed = { id: "a", kind: "start", error: "x", stage: "启动环境失败" };
+  assert.deepEqual(statusMessage({ job: failed, page: "failure" }), { text: "", tone: "", raw: "" });
+  assert.equal(statusMessage({ job: failed, running: true, page: "failure" }).text, "环境运行中 · 浏览器待恢复");
+  assert.equal(statusMessage({ job: failed, page: "step" }).tone, "fail");
+  // The log keeps its dot.
+  assert.equal(unreadFailure(failed, ""), true);
 });
 
 test("opening Claude Desktop says its step on the Desktop page only; its install and update here too", () => {
@@ -81,7 +93,7 @@ test("the log groups entries by job and prints the raw output under each job", (
   const at = (s) => new Date(2026, 10, 28, 9, 5, s).toISOString();
   const entries = [
     { time: at(1), job: "a", kind: "start", message: "启动环境" },
-    { time: at(2), job: "a", kind: "start", message: "正在启动浏览器与共享文件…" },
+    { time: at(2), job: "a", kind: "start", message: "正在连接浏览器…" },
     { time: at(3), job: "a", kind: "start", message: "已完成", state: "done" },
     { time: at(4), job: "b", kind: "proxy-route", message: "切换节点" },
   ];

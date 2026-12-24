@@ -60,12 +60,18 @@ import { chooseFerryManual } from "./ferry-chain.mjs";
 import { StatusIcon } from "./status-icon";
 import { onCloseMenus } from "./menu-placement.mjs";
 import { isInert } from "./inert.mjs";
+import { useTypingBack } from "./typing-focus.js";
 import { PageLayer, overPage, useCoversPage } from "./page-layer.js";
 import { useTrayState } from "./tray-page";
 import { gateState } from "./tray-state.mjs";
 import { AccountLockContext } from "./account-lock.js";
 import { VerifyButton } from "./system-verify";
 import { createSessionBootstrapper } from "./workbench-dialog-state.mjs";
+import { stepFailure } from "./error-message.mjs";
+import { lockLimitMs } from "./quit-lock.mjs";
+import { usePress } from "./use-press.js";
+import { useWindowVisibility } from "./window-visibility";
+import { workbenchConnection } from "./workbench-connection.mjs";
 
 const AccountContext = createContext(null);
 export const useAccount = () => useContext(AccountContext);
@@ -106,7 +112,14 @@ export function useProof() {
 
 export function AccountProvider({ children }) {
   const [account, setAccount] = useState(null);
+  // Why the session could not begin or be taken up again (重新连接), and why
+  // the account cannot be read any more: that by the workbench's own rule for
+  // a lost connection, so a break of a second is not said on the lock either.
   const [error, setError] = useState("");
+  const [lost, setLost] = useState("");
+  const link = useRef(null);
+  const windowVisible = useWindowVisibility();
+  useEffect(() => { link.current?.watch(windowVisible); }, [windowVisible]);
   const [deviceCheck, setDeviceCheck] = useState(null);
   const deviceKey = JSON.stringify([account?.device_binding, account?.devices?.automatic, account?.devices?.biometric]);
   const deviceSupport = deviceCheck?.key === deviceKey ? deviceCheck.value : null;
@@ -119,30 +132,46 @@ export function AccountProvider({ children }) {
   const reconnectRef = useRef(null);
   const refresh = async () => {
     const current = ++sequence.current;
-    try {
-      const value = await api("/account");
-      if (sequence.current === current) {
-        setAccount(value);
-        setError("");
-      }
-      return value;
-    } catch (e) {
-      if (sequence.current === current) setError(e.message);
-      throw e;
+    const value = await api("/account");
+    if (sequence.current === current) {
+      setAccount(value);
+      setError("");
     }
+    return value;
   };
-  const act = async (action, input = {}) => {
-    const current = ++sequence.current;
+  // 锁定 covers the workbench from the press on (AccountGate), and the lock
+  // takes the cover's place once the backend has locked. An account read
+  // that left before it still says unlocked: only the answer counts, or a read
+  // that says locked, as the answer can take longer or get lost.
+  const lockPress = usePress();
+  const lockSeen = useRef(null);
+  useEffect(() => { if (account && !account.unlocked) lockSeen.current?.(); }, [account?.unlocked]);
+  const lock = () => lockPress.run(async () => {
     // The workbench's requests wait from now, so the ones the lock cuts short
     // are read again after unlocking (api.js).
-    if (action === "lock") holdWorkbenchRequests({ kept: true, locked: true });
-    let value;
+    holdWorkbenchRequests({ kept: true, locked: true });
+    const request = new AbortController();
+    const seen = new Promise((resolve) => { lockSeen.current = resolve; });
+    // A backend that does not answer keeps nobody behind the cover.
+    const timer = setTimeout(() => request.abort(new Error(translate("后台 {0} 秒内没有回答", lockLimitMs / 1000))), lockLimitMs);
     try {
-      value = await api(`/account/${action}`, input);
+      const view = await Promise.race([api("/account/lock", {}, undefined, {}, { signal: request.signal }), seen]);
+      if (view) { ++sequence.current; setAccount(view); }
     } catch (e) {
-      if (action === "lock") holdWorkbenchRequests({ kept: true, locked: false });
-      throw e;
+      // It is locked already; api() has said so.
+      if (e.status === 423) return;
+      // It can have locked all the same, with only its answer lost.
+      refresh().catch(() => {});
+      throw new Error(stepFailure("锁定失败，原因是{0}", "/account/lock", e.message, translate), { cause: e });
+    } finally {
+      clearTimeout(timer);
+      lockSeen.current = null;
     }
+  });
+  const act = async (action, input = {}) => {
+    if (action === "lock") return lock();
+    const current = ++sequence.current;
+    const value = await api(`/account/${action}`, input);
     const { recovery_key: recoveryKey, ...view } = value;
     if (recoveryKey) {
       // A status read started during this write must not replace its result or
@@ -180,11 +209,21 @@ export function AccountProvider({ children }) {
   useEffect(() => {
     let live = true,
       timer;
+    const connection = link.current = workbenchConnection({
+      send: (signal) => api("/account", undefined, undefined, {}, { signal }),
+      onChange: setLost,
+      watching: windowVisible,
+    });
     const poll = async () => {
+      const current = ++sequence.current;
       try {
-        await refresh();
+        const value = await connection.read();
+        if (sequence.current === current) {
+          setAccount(value);
+          setError("");
+        }
       } catch {
-        /* Keep the last state while disconnected. */
+        /* Keep the last state; the connection says why (lost). */
       }
       if (live) timer = setTimeout(poll, document.hidden ? 10000 : 2500);
     };
@@ -195,7 +234,7 @@ export function AccountProvider({ children }) {
       postSession: (token) => api("/session", { token }),
       clearHash: () => history.replaceState(null, "", location.pathname),
       onReady: () => window.dispatchEvent(new Event("cage-session-ready")),
-      startPolling: async () => { if (live) await poll(); },
+      startPolling: () => { if (live) void poll(); },
       refresh,
       onError: (message) => { if (live) setError(message); },
     });
@@ -218,7 +257,8 @@ export function AccountProvider({ children }) {
       live = false;
       sequence.current++;
       clearTimeout(timer);
-      reconnectRef.current = null;
+      connection.dispose();
+      link.current = reconnectRef.current = null;
       window.removeEventListener("cage-account-locked", locked);
     };
   }, []);
@@ -232,7 +272,7 @@ export function AccountProvider({ children }) {
     void reconnectRef.current?.();
   };
   return (
-    <AccountContext.Provider value={{ account, error, refresh, reconnect, act, deviceSupport, deviceAction, deviceNotice, setDeviceNotice, recovery: recovery?.binding === account?.device_binding ? recovery : null, dismissRecovery: () => setRecovery(null), recheckDevices: () => setDeviceCheck(null) }}>
+    <AccountContext.Provider value={{ account, error: lost || error, refresh, reconnect, act, lockPhase: lockPress.phase, deviceSupport, deviceAction, deviceNotice, setDeviceNotice, recovery: recovery?.binding === account?.device_binding ? recovery : null, dismissRecovery: () => setRecovery(null), recheckDevices: () => setDeviceCheck(null) }}>
       {children}
     </AccountContext.Provider>
   );
@@ -312,7 +352,7 @@ function PasswordField({
 
 export function AccountGate({ children }) {
   const tr = useTranslation();
-  const { account, error: connectionError, refresh, act, deviceSupport, deviceAction, setDeviceNotice, recovery } = useAccount();
+  const { account, error: connectionError, refresh, act, lockPhase, deviceSupport, deviceAction, setDeviceNotice, recovery } = useAccount();
   // The Ferry first run waits here while its new account's recovery key is
   // shown, then goes on with its steps.
   const recoveryWaiters = useRef([]);
@@ -338,25 +378,29 @@ export function AccountGate({ children }) {
   const [kept, setKept] = useState(false);
   useEffect(() => { if (unlocked) setKept(true); }, [unlocked]);
   const covering = !unlocked && kept && Boolean(account?.exists);
+  // 锁定 was pressed and is not answered yet. Not locked, so the workbench
+  // goes on under the veil, but it can be neither seen nor used.
+  const locking = lockPhase !== "idle" && (unlocked || covering);
+  const veiled = covering || locking;
   // The workbench's requests wait under the lock (api.js). Checked again at
   // every account read, so a hold from a stale refusal ends with it.
-  useEffect(() => { holdWorkbenchRequests({ kept: unlocked || covering, locked: covering }); }, [unlocked, covering, account]);
+  useEffect(() => { holdWorkbenchRequests({ kept: unlocked || covering, locked: veiled }); }, [unlocked, covering, veiled, account]);
   useEffect(() => () => holdWorkbenchRequests({ kept: false, locked: false }), []);
   // The veil and a new recovery key are drawn over the whole page, SSH
   // dialogs included (page-layer.js).
   const { place } = useContext(PageLayer);
-  useCoversPage(setupMode !== "ferry" && (covering || (unlocked && Boolean(recovery))));
+  useCoversPage(setupMode !== "ferry" && (veiled || (unlocked && Boolean(recovery))));
   // The veil fades out over the workbench after unlocking.
   const [lifting, setLifting] = useState(false);
-  const wasCovering = useRef(false);
+  const wasVeiled = useRef(false);
   useEffect(() => {
-    const lifted = wasCovering.current && !covering && unlocked;
-    wasCovering.current = covering;
+    const lifted = wasVeiled.current && !veiled && unlocked;
+    wasVeiled.current = veiled;
     if (!lifted) return;
     setLifting(true);
     const timer = setTimeout(() => setLifting(false), 220);
     return () => clearTimeout(timer);
-  }, [covering, unlocked]);
+  }, [veiled, unlocked]);
   useTrayState(gateState({ account, disconnected: Boolean(connectionError), ferrySetup: setupMode === "ferry", recoveryKey: Boolean(recovery) }));
   const automaticAttempt = useRef("");
   const gateAcknowledged = useRef(false);
@@ -448,7 +492,7 @@ export function AccountGate({ children }) {
   // The same two places whether locked or not, so the workbench keeps its
   // state: first the workbench, then the veil over it.
   const workbench = (unlocked || covering) && (
-    <div key="workbench" className="account-workbench" inert={covering || Boolean(recovery) || undefined}>
+    <div key="workbench" className="account-workbench" inert={veiled || Boolean(recovery) || undefined}>
       <AccountLockContext.Provider value={covering}>{children}</AccountLockContext.Provider>
     </div>
   );
@@ -458,6 +502,10 @@ export function AccountGate({ children }) {
   // A new recovery key over the workbench, which keeps its place (设置 →
   // 账户 stays open under it); with no workbench, on its own.
   if (recovery) return workbench ? <>{workbench}{overPage(<RecoveryKeyScreen key="veil" veil />, place, "veil")}</> : <RecoveryKeyScreen />;
+  // The veil is the lock's own: AccountLock then comes into it as it stands.
+  if (locking) return <>{workbench}{overPage(<main key="veil" className="account-gate account-veil">
+    <p className="account-lock-wait" role="status">{lockPhase === "busy" && <><StatusIcon state="busy" />{tr("正在锁定")}</>}</p>
+  </main>, place, "veil")}</>;
   if (unlocked) return <>{workbench}{lifting && overPage(<div key="veil" className="account-gate account-veil lifting" aria-hidden="true" />, place, "veil")}</>;
   if (recovering) return lockFrame(<AccountRecovery onBack={() => setRecovering(false)} onReset={() => { setRecovering(false); setPassword(""); setConfirmation(""); setRememberLogin(false); setError(""); }} />);
   const creating = account && !account.exists;
@@ -1199,7 +1247,7 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
   const tr = useTranslation();
   const { account, act, deviceNotice, setDeviceNotice } = useAccount();
   useEffect(() => {
-    if (deviceNotice) { onStatus(deviceNotice); setDeviceNotice(""); }
+    if (deviceNotice) { onStatus(deviceNotice, "error"); setDeviceNotice(""); }
   }, [deviceNotice]);
   const [open, setOpen] = useState(false);
   const root = useRef();
@@ -1210,6 +1258,8 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
   const language = useLanguageChoice();
   useEffect(() => { if (language.error) onStatus(language.error, "error"); }, [language.error]);
   const go = (section) => { setOpen(false); onSettings(section); };
+  // Before the effect below that takes the focus.
+  useTypingBack(open, root);
   // 本地账户 said nothing most of the time: the words after the name are
   // only a state to mind.
   const subtitle = account.trusted_local ? tr("受信任的本机") : isRemoteClient() ? tr("云端账户") : "";

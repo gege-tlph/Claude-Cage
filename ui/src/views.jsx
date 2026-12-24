@@ -16,12 +16,13 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import RFB from "../.generated/novnc/core/rfb.js";
-import { api, writeClipboard, nativeAvailable } from "./api";
+import { api, cliRequest, writeClipboard, nativeAvailable } from "./api";
 import { ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { Veil } from "./environment-veil.jsx";
 import { runtimeSocketURL } from "./client-context.mjs";
 import { readClipboardContent, transferFiles, hasFiles, imagePayload, prepareClipboardPaste, sendImage } from "./image-transfer";
 import { terminalClipboardText } from "./terminal-clipboard.mjs";
+import { pasteNotice } from "./paste-notice.mjs";
 import { nextLiveControl, pendingControl } from "./terminal-replay.mjs";
 import {
   terminalConnectTimeoutMs, terminalHistoryPlan, terminalLiveness, terminalNoticeDelayMs,
@@ -34,7 +35,11 @@ import { desktopTextInput } from "./desktop-text-input.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { followDisplaySize } from "./remote-display.mjs";
 import { F11, guestKeys } from "./guest-keys.mjs";
-import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
+import { RefreshCw, Clipboard, ArrowUpRight, Play, SquareTerminal } from "lucide-react";
+import { FailureTools } from "./failure-card.jsx";
+import { TOOL_CANCELED } from "./failure-flows.mjs";
+import { StatusIcon } from "./status-icon.jsx";
+import { beginWait } from "./wait-sign.mjs";
 import { PausedSession } from "./paused-session";
 import { isBrowserFailure } from "./window-failure.mjs";
 import { useAfterUnlock } from "./account-lock.js";
@@ -43,7 +48,7 @@ import "@xterm/xterm/css/xterm.css";
 import { useTranslation, translate } from "./interface-language.mjs";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
 
-export const terminalAccountRequest = (path, options) => api("/cli" + path, options.body);
+export const terminalAccountRequest = cliRequest;
 
 // The remote screen (noVNC) of the browser and Claude Desktop pages. What it
 // shows while its connection comes and goes is screen-connection.mjs's call:
@@ -207,7 +212,7 @@ export const RemoteView = forwardRef(function RemoteView(
               catch {
                 if (valid()) {
                   input.current?.cancelCopy();
-                  current.current.onStatus("复制按钮同步暂未就绪，可使用复制快捷键或文本传递");
+                  current.current.onStatus("复制按钮同步暂未就绪，可使用复制快捷键或文本传递", "error");
                 }
                 // A metadata failure must not cancel the user's queued click.
               }
@@ -253,7 +258,7 @@ export const RemoteView = forwardRef(function RemoteView(
             },
             mode: () => current.current.keyboard,
             isActive: () => current.current.visible,
-            onStatus: (text, tone) => current.current.onStatus(text, tone),
+            onStatus: (...said) => current.current.onStatus(...said),
             onFallback: (...args) => current.current.onFallback(...args),
           });
           if (current.current.visible && link.focusNow()) client.focus();
@@ -305,7 +310,54 @@ export const RemoteView = forwardRef(function RemoteView(
   );
 });
 
-export function TerminalView({ session, visible, focused = true, onStatus, onControls, onLoginTab, onLoginFailure, onOpenPage, onContinued }) {
+const signIn = (session) => (session.terminalKind || session.kind) === "claude-login";
+
+// EndedNote is what a terminal that ended says over its last output, with the
+// one thing to do next: 继续会话 for a Claude Code session, 新建终端 for a
+// plain one. onReopen does it, and throws why it could not: the reason takes
+// the note's place, with onTool for its tools. The button takes one press at
+// a time. held: why it waits, "" when it can be pressed. A sign-in's terminal
+// has no button: what comes after it opens by itself.
+function EndedNote({ session, onReopen, onTool, held = "" }) {
+  const tr = useTranslation();
+  const claude = Boolean(session.cli_session_id);
+  const opening = useRef(false);
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState(null);
+  const press = async () => {
+    if (opening.current) return;
+    opening.current = true;
+    setError(null);
+    const waited = beginWait(setWaiting);
+    let failed = null;
+    try { await onReopen(); }
+    catch (reason) { failed = reason; }
+    await waited();
+    opening.current = false;
+    setError(failed);
+  };
+  const Icon = claude ? Play : SquareTerminal;
+  return <div className="terminal-note">
+    {error ? <span role="alert">{localizeBackendMessage(error.message, tr)}</span>
+      : <span>{session.login_notice ? localizeBackendMessage(session.login_notice, tr) : tr(claude ? "会话已结束" : "终端已结束")}</span>}
+    {error && <FailureTools tools={error.failure?.tools} busy={Boolean(held)} onTool={async (name) => {
+      const result = await onTool(name);
+      if (result !== TOOL_CANCELED) void press();
+      return result;
+    }} />}
+    {onReopen && !signIn(session) && !session.login_notice && (
+      <button type="button" disabled={Boolean(held)} title={held ? tr(held) : undefined} onClick={press}>
+        {waiting ? <StatusIcon state="busy" size={13} /> : <Icon size={13} aria-hidden="true" />}
+        {tr(claude ? "继续会话" : "新建终端")}
+      </button>
+    )}
+  </div>;
+}
+
+// stopping: the environment is stopping, which ends this terminal: nothing to
+// reconnect to. onEnded: its stream ended, for the environment to be read
+// now. onReopen, onTool, held: EndedNote's.
+export function TerminalView({ session, visible, focused = true, stopping = false, onEnded, onReopen, onTool, held, onStatus, onControls, onLoginTab, onLoginFailure, onOpenPage, onContinued }) {
   const tr = useTranslation();
   const { appearance, theme, variant } = useAppearance();
   const box = useRef(),
@@ -314,7 +366,15 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
     restoreRenderer = useRef(),
     socket = useRef();
   const [connected, setConnected] = useState(false),
-    [preparing, setPreparing] = useState(Boolean(session.cli_session_id && !session.closed));
+    [preparing, setPreparing] = useState(Boolean(session.cli_session_id && !session.closed)),
+    // Its stream said that the program ended. Why comes with the next reading
+    // (onEnded): the program left (session.closed), or the environment is on
+    // its way down (stopping); nothing is said until then. A sign-in's may be
+    // followed by the terminal it was for, under the same id.
+    [ended, setEnded] = useState(false);
+  const endedRef = useRef(onEnded);
+  endedRef.current = onEnded;
+  useEffect(() => { if (ended) endedRef.current?.(); }, [ended]);
   const revealStartup = useRef();
   const reconnectNow = useRef();
   useAfterUnlock(() => reconnectNow.current?.());
@@ -429,6 +489,7 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
     let startupPending = Boolean(session.cli_session_id && !session.closed);
     let startupVisible = !startupPending;
     setPreparing(startupPending);
+    setEnded(false);
     const reveal = () => {
       if (disposed || startupVisible) return;
       startupVisible = true;
@@ -470,14 +531,20 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       } catch {}
     };
     replaying.current = false;
+    let copyHint = 0;
     const clipboardHandler = terminal.parser.registerOscHandler(52, async (data) => {
       if (disposed || replaying.current || !visibleRef.current || !focusedRef.current || !box.current?.contains(document.activeElement)) return true;
       const text = terminalClipboardText(data);
       if (text === undefined) return true;
       try {
         await writeClipboard(text);
-        if (!disposed) onStatus("已复制终端选中文本");
-      } catch { if (!disposed) onStatus("无法写入本机剪贴板"); }
+        // The copy the keys asked the program for is on screen; one it made by
+        // itself is told.
+        const asked = copyHint !== 0;
+        clearTimeout(copyHint);
+        copyHint = 0;
+        if (!disposed) onStatus("已复制终端选中文本", asked ? "quiet" : "success");
+      } catch { if (!disposed) onStatus("无法写入本机剪贴板", "error"); }
       return true;
     });
     // drainLive writes the waiting live output. It runs from a write
@@ -515,7 +582,7 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
           startupPending = state.pending;
           terminal.refresh(0, terminal.rows - 1);
         }
-        if (state.type === "exit") exited = true;
+        if (state.type === "exit") { exited = true; setEnded(true); }
         if (state.type === "history") {
           // Live output still waiting belongs before the new replay.
           for (const bytes of liveQueue || []) terminal.write(bytes);
@@ -650,7 +717,7 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       if (hostInput.current || paused.current) return;
       // Attach rejection immediately, even while another image is in flight.
       const ready = Promise.resolve(content).then(value => ({ value }), error => ({ error }));
-      onStatus("正在传递剪贴板内容…");
+      const done = pasteNotice((...said) => disposed ? undefined : onStatus(...said));
       void enqueue(async () => {
         const { value, error } = await ready;
         if (error) throw error;
@@ -670,8 +737,9 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
         // Honor xterm's bracketed-paste mode without enqueuing behind this job.
         emittingPaste = true;
         try { terminal.paste(text); } finally { emittingPaste = false; }
-        onStatus(value.png || value.files || value.fileSelection ? "附件已保存到 Cage lite，路径已插入终端" : "已粘贴");
-      }).catch((error) => { if (!disposed) onStatus(error.message, "error"); });
+        if (value.png || value.files || value.fileSelection) done("附件已保存到 Cage lite，路径已插入终端", "success");
+        else done("已粘贴");
+      }).catch((error) => done(error.message, "error"));
     };
     const host = box.current;
     const onPaste = (event) => {
@@ -700,16 +768,22 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       if (!text) {
         // Claude owns its TUI selection while mouse reporting is enabled. CSI-u
         // preserves Ctrl+Shift+C, which cannot be represented as plain Ctrl+C.
-        if (terminal.modes.mouseTrackingMode !== "none")
-          void enqueue(() => send("\x1b[99;6u")).catch(() => {});
-        onStatus(terminal.modes.mouseTrackingMode === "none"
-          ? translate("请先拖选要复制的终端文字")
-          : translate("当前程序接管了鼠标。请按住 {0} 拖选文字，再复制。", isMac ? "Option" : "Shift"));
+        if (terminal.modes.mouseTrackingMode === "none") {
+          onStatus(translate("请先拖选要复制的终端文字"), "info");
+          return;
+        }
+        void enqueue(() => send("\x1b[99;6u")).catch(() => {});
+        // Without a copy from it in a moment, the user has to select here.
+        clearTimeout(copyHint);
+        copyHint = setTimeout(() => {
+          copyHint = 0;
+          if (!disposed) onStatus(translate("当前程序接管了鼠标。请按住 {0} 拖选文字，再复制。", isMac ? "Option" : "Shift"), "info");
+        }, 600);
         return;
       }
       void writeClipboard(text)
-        .then(() => onStatus("已复制终端选中文本"))
-        .catch(() => onStatus("无法写入本机剪贴板"));
+        .then(() => onStatus("已复制终端选中文本", "quiet"))
+        .catch(() => onStatus("无法写入本机剪贴板", "error"));
     };
     const onCopy = (event) => {
       if (!visibleRef.current || !focusedRef.current) return;
@@ -846,19 +920,15 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
           <button onClick={() => revealStartup.current?.()}>{tr("显示启动过程")}</button>
         </div>
       )}
-      {!connected && (
-        <div className="terminal-note">
-          {session.closed
-            ? session.login_notice ? localizeBackendMessage(session.login_notice, tr) : tr("终端会话已结束。可点击项目右侧的终端图标新建终端。")
-            : tr("正在连接终端…")}
-          {!session.closed && (
+      {!connected && (stopping ? <div className="terminal-note" role="status">{tr("正在停止环境")}</div>
+        : session.closed ? <EndedNote session={session} onReopen={onReopen} onTool={onTool} held={held} />
+          : (!ended || signIn(session)) && <div className="terminal-note">
+            {tr("正在连接终端…")}
             <button onClick={() => reconnectNow.current?.()}>
               <RefreshCw size={13} />
               {tr("重新连接")}
             </button>
-          )}
-        </div>
-      )}
+          </div>)}
     </div>
   );
 }

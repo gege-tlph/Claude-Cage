@@ -360,8 +360,9 @@ for (const nativeBridge of [true, false]) await run(`重新连接 is on the lock
   await shot("disconnected");
   assert.match(await veil.getByRole("alert").innerText(), /连接已中断/);
   assert.equal(await field.inputValue(), password, "the password typed was cleared");
-  // The bar above, with its own button, is under the lock.
-  await page.locator(".client-error").waitFor();
+  // It alone says so: no bar above the page, at its next look either (2 s).
+  await page.waitForTimeout(2300);
+  assert.equal(await page.locator(".client-error").count(), 0);
   const order = [];
   await field.focus();
   const controls = ["显示账户密码", "解锁 Cage lite", "重新连接", "记住我", ...(nativeBridge ? leaving : leaving.slice(0, 1))];
@@ -374,7 +375,8 @@ for (const nativeBridge of [true, false]) await run(`重新连接 is on the lock
   await reconnect.waitFor();
   await veil.getByRole("button", { name: "返回" }).click();
   down = false;
-  if (!nativeBridge) await reconnect.click();
+  // The account is read again by itself as well, which may come first.
+  if (!nativeBridge) await reconnect.click({ timeout: 1000 }).catch(() => {});
   await reconnect.waitFor({ state: "detached" });
   assert.equal(await veil.locator(".account-error").count(), 0, "the failure stays once the backend is back");
   await field.fill(password);

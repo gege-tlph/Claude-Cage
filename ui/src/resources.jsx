@@ -6,6 +6,9 @@ import { useWindowVisibility } from "./window-visibility";
 import { resourceOutOfRange, resourceRestart } from "./settings-pending.mjs";
 import { keepReading, lastReading } from "./last-reading.mjs";
 import { patient } from "./failure-flows.mjs";
+import { PageWait } from "./page-wait.jsx";
+import { useWait } from "./page-wait.mjs";
+import { getClientContext } from "./client-context.mjs";
 
 // resourceNames names what the draft changes, for 「待应用：」.
 function resourceNames(draft, data, preallocate) {
@@ -57,7 +60,7 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
   const windowVisible = useWindowVisibility();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [readError, setReadError] = useState("");
+  const [readError, setReadError] = useState(null);
   const [starting, setStarting] = useState(false);
   const [draft, setDraft] = useState(null);
   const shown = useRef(null);
@@ -92,15 +95,22 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
     } catch (e) { setError(e.message); return { step: "resources", error: e, shown: alive.current }; }
     finally { setStarting(false); }
   };
+  const read = async (live = () => alive.current) => {
+    try {
+      const next = await api("/environment/resources");
+      if (live()) { setData(next); setReadError(null); }
+      return true;
+    } catch (e) {
+      if (live()) setReadError(e);
+      return false;
+    }
+  };
   useEffect(() => {
     if (!windowVisible) return;
     let live = true;
     let timer;
     const refresh = async () => {
-      try {
-        const next = await api("/environment/resources");
-        if (live) { setData(next); setReadError(""); }
-      } catch (e) { if (live) setReadError(e.message); }
+      await read(() => live);
       if (live) timer = setTimeout(refresh, 4000);
     };
     refresh();
@@ -134,7 +144,8 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
   const freshDisk = fresh && guest?.disk_total_bytes ? { used: guest.disk_used_bytes, total: guest.disk_total_bytes } : null;
   useEffect(() => { if (freshDisk) keepReading("environment-disk", freshDisk); }, [freshDisk?.used, freshDisk?.total]);
   const disk = freshDisk || (!data?.running && lastReading("environment-disk")) || null;
-  const resourceError = error || readError || data?.resource_error;
+  // A backend out of reach the workbench says itself.
+  const resourceError = error || (!readError?.unreachable && readError?.message) || data?.resource_error;
   const resourcesVerified = data?.resources_verified === true && !resourceError;
   const busy = starting || status.job?.running;
   const preallocate = Boolean(draft?.preallocate ?? data?.preallocate);
@@ -177,7 +188,17 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
     });
     setError("");
   };
-  if (data?.runtime === "container") return <section className="environment-versions" aria-label={tr("计算资源")}>
+  // Until the resources are read, and while they cannot be, the page keeps
+  // their height (settings.css): what is below them does not move.
+  const unread = !data || (data.runtime !== "container" && !draft);
+  const wait = useWait(unread && !readError);
+  if (unread || wait) return <section className="environment-versions resource-settings is-unread" aria-label={tr("计算资源")}
+    data-preallocate={getClientContext().server_platform === "windows" || undefined}>
+    <div className="resource-unread">
+      <PageWait wait={wait} error={readError} path="/environment/resources" failed="读取资源配置失败，原因是{0}" onRetry={() => read()} />
+    </div>
+  </section>;
+  if (data.runtime === "container") return <section className="environment-versions" aria-label={tr("计算资源")}>
     <h4>{tr("服务器容器资源上限")}</h4>
     <div className="setting-summary-row"><span>{tr("资源限制核验")}</span><strong>{data.running ? resourcesVerified ? tr("已核验") : tr("未通过核验") : tr("环境未运行")}</strong></div>
     <div className="setting-summary-row"><span>{tr("容器 CPU 上限")}</span><strong>{data.running ? resourcesVerified ? tr("{0} 个逻辑核心", (data.configured_cpus)) : tr("未核验") : tr("{0} 个逻辑核心", (data.recommended_cpus))}</strong></div>
@@ -190,7 +211,7 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
     {/* 当前运行 first and always: the same four tiles stopped
         or running, the limits it starts with. */}
     {/* Stopped, the limits are what it starts with next: the saved ones. */}
-    {data && <div className="resource-runtime">
+    <div className="resource-runtime">
       <div className="resource-runtime-heading"><h5>{tr("当前运行")}</h5>{!data.running && <small>{tr("环境未运行")}</small>}</div>
       {/* Four tiles instead of eight rows: what is used, of what,
           and the limit this start runs with. CPU first, as in the form. */}
@@ -209,13 +230,13 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
       {fresh && guest?.oom_kills > 0 && <p className="field-help" role="status">{tr("本次环境启动后，系统因内存不足终止过") + " "}{guest.oom_kills}{" " + tr("个进程。请降低重任务的并行数量，或使用内存更多的主机。")}</p>}
       {fresh && observation?.preallocated && observation.pressure && <p className="field-help" role="status">{tr("环境内存紧张")}</p>}
       {fresh && !observation?.preallocated && (observation?.pressure || observation?.host_pressure) && <p className="field-help" role="status">{observation.host_pressure ? tr("主机内存紧张，暂缓扩大分配。") : tr("环境内存紧张，正在上限内增加可用内存。达到上限后请减少同时运行的任务。")}</p>}
-    </div>}
+    </div>
     {/* 恢复默认 sits on the heading: one row less. */}
     <div className="resource-heading">
       <h4>{tr("计算资源")}</h4>
-      {draft && data?.runtime !== "container" && <button className="text-button" type="button" disabled={busy || (draft.automatic && !preallocate)} onClick={reset}>{tr("恢复默认")}</button>}
+      <button className="text-button" type="button" disabled={busy || (draft.automatic && !preallocate)} onClick={reset}>{tr("恢复默认")}</button>
     </div>
-    {draft ? <form className="resource-allocation" noValidate onSubmit={(event) => event.preventDefault()}>
+    <form className="resource-allocation" noValidate onSubmit={(event) => event.preventDefault()}>
       <fieldset disabled={busy} className="resource-fields">
         <legend className="sr-only">{tr("资源配置")}</legend>
         <label><span>{tr("CPU 上限")}</span>
@@ -244,7 +265,7 @@ export function ResourceSettings({ status, onConfirm, onPending, startWay = "sta
           </button>
         </div>
       )}
-    </form> : !resourceError && <p role="status" className="field-help">{tr("正在读取资源配置…")}</p>}
+    </form>
     {(resourceError || observation?.error) && <p role="alert" className="error-message"><SafetyMessage message={resourceError || observation.error} /></p>}
   </section>;
 }

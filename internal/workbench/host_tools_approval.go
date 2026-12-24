@@ -94,6 +94,9 @@ func newHostApprovals() *hostApprovals {
 // askInWindow has a asks in the Cage lite window first.
 func (s *Server) askInWindow(a *hostApprovals) {
 	a.uiAsk, a.uiWait, a.uiNotice = s.uiApprovals.ask, s.uiApprovals.wait, s.uiApprovals.notice
+	s.uiApprovals.mu.Lock()
+	s.uiApprovals.tab = s.toolCallTab
+	s.uiApprovals.mu.Unlock()
 }
 
 func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandRequest) error {
@@ -391,6 +394,7 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 		scope, answered = a.remoteAsk(ctx, prompt)
 	}
 	if !answered && a.uiAsk != nil && ui.Kind != "" {
+		ui.toolUse = hostbridge.ToolUseID(ctx)
 		scope, answered = a.uiAsk(ctx, ui)
 	}
 	// Once the question is over no other way of asking is tried. A window

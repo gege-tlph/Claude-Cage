@@ -298,6 +298,9 @@ export function WorkspaceTabs({
   const showMenu = (tab, event) => {
     event.preventDefault();
     if (!horizontal && !vertical) {
+      // The keyboard's menu key goes to the row's actions; the mouse has them
+      // in sight, and a focus it did not move would press one with Space.
+      if (event.button === 2) return;
       event.currentTarget.focus();
       event.currentTarget.parentElement.querySelector(".terminal-row-actions button:not(:disabled)")?.focus();
       return;
@@ -446,6 +449,14 @@ export function WorkspaceTabs({
                 : undefined
             }
             onPointerDown={(event) => startDrag(event, tab)}
+            // The middle button closes a page's tab, as × does; pressed, it
+            // would start the browser's own scrolling.
+            onMouseDown={(event) => { if (event.button === 1 && (horizontal || vertical)) event.preventDefault(); }}
+            onAuxClick={(event) => {
+              if (event.button !== 1 || !(horizontal || vertical) || event.detail > 1 || !actions.close) return;
+              event.preventDefault();
+              onClose(tab);
+            }}
             onPointerMove={moveDrag}
             onPointerUp={(event) => finishDrag(true, event)}
             onPointerCancel={event => finishDrag(false, event)}
@@ -593,6 +604,7 @@ export function WorkspaceTabs({
             className="icon-button"
             aria-label={tr("搜索标签页")}
             title={tr("搜索标签页")}
+            aria-haspopup="dialog"
             aria-expanded={Boolean(allAnchor)}
             onClick={(event) => {
               setAllAnchor(allAnchor ? null : event.currentTarget);

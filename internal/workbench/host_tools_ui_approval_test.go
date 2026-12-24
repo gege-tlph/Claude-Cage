@@ -246,6 +246,72 @@ func TestUIApprovalBrokerTimeoutResolvesWithoutFallback(t *testing.T) {
 	}
 }
 
+// The end of a question names the terminal whose session asked, by the ID the
+// model gave the tool call: the call brings it as Claude Code sends it, and the
+// terminal says which calls it made, here after the question came. A call no
+// open terminal made names none.
+func TestQuestionNamesTheTerminalThatAsked(t *testing.T) {
+	s, approvals, _ := lockableApprovals(t)
+	s.terminals.sessions = map[string]*terminalSession{
+		"a1b2c3d4e5f60708": {id: "a1b2c3d4e5f60708", connectionID: "conn-1", kind: "claude"},
+		"b1b2c3d4e5f60708": {id: "b1b2c3d4e5f60708", connectionID: "conn-2", kind: "claude", closed: true},
+	}
+	token, err := hostbridge.NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	bridge, err := hostbridge.Start(token, hostbridge.Command{AllowAnyDir: true, DefaultDir: func() string { return dir }, Approve: approvals.approve})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close()
+	events, closeWindow := s.uiApprovals.subscribe()
+	defer closeWindow()
+	for _, call := range []struct{ name, meta, tab string }{
+		{"an open terminal", `"_meta":{"claudecode/toolUseId":"toolu_1","progressToken":2},`, "terminal:a1b2c3d4e5f60708"},
+		{"a closed terminal", `"_meta":{"claudecode/toolUseId":"toolu_2"},`, ""},
+		{"not from a terminal", `"_meta":{"claudecode/toolUseId":"toolu_3"},`, ""},
+		{"another client", "", ""},
+	} {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+bridge.Addr(), strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{`+call.meta+`"name":"run_command","arguments":{"command":"ls"}}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Accept", "application/json, text/event-stream")
+		request.Header.Set("MCP-Protocol-Version", "2025-06-18")
+		answered := make(chan struct{})
+		go func() {
+			defer close(answered)
+			if response, err := http.DefaultClient.Do(request); err == nil {
+				response.Body.Close()
+			}
+		}()
+		asked := nextApprovalEvent(t, events, "request").request
+		s.dispatchGuestNotification(guestChannelEvent{ID: "conn-1:call:toolu_1", Event: "tool_call", Connection: "conn-1", ToolUseID: "toolu_1"})
+		s.dispatchGuestNotification(guestChannelEvent{ID: "conn-2:call:toolu_2", Event: "tool_call", Connection: "conn-2", ToolUseID: "toolu_2"})
+		if err := s.uiApprovals.respond(asked.ID, desktop.Deny); err != nil {
+			t.Fatal(err)
+		}
+		if resolved := nextApprovalEvent(t, events, "resolved").resolved; resolved.ID != asked.ID || resolved.TabID != call.tab {
+			t.Errorf("%s: %+v, want tab %q", call.name, resolved, call.tab)
+		}
+		<-answered
+	}
+
+	// Nobody answered in time.
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Millisecond)
+	defer cancel()
+	s.uiApprovals.ask(ctx, uiApprovalRequest{Kind: "command", Target: "local", Command: "ls", toolUse: "toolu_1"})
+	resolved := nextApprovalEvent(t, events, "resolved").resolved
+	if payload, err := json.Marshal(resolved); err != nil || resolved.Reason != "expired" || !strings.Contains(string(payload), `"tab_id":"terminal:a1b2c3d4e5f60708"`) {
+		t.Errorf("expired: %s %v", payload, err)
+	}
+}
+
 // The window shows how many requests wait behind the one it shows ("+N"),
 // and is told again when that changes.
 func TestUIApprovalBrokerCountsWaitingRequests(t *testing.T) {
