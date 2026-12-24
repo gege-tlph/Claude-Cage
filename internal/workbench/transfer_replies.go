@@ -632,10 +632,12 @@ func (s *Server) signedInAccounts() map[string]bool {
 	return signedIn
 }
 
-// confirmTransferredLogin reports whether a usage check went through with the
-// sign-in put into the account with this display. The plugin asks for one
-// itself, within the time its import has left. An account new to Claude Code
-// then takes part in allocation, as after any completed sign-in.
+// confirmTransferredLogin reports whether the usage was read with the sign-in
+// put into the account with this display. No other outcome tells: Claude Code
+// calls a request that was refused a success that brought no reading. The
+// plugin asks for a check itself, within the time its import has left. An
+// account new to Claude Code then takes part in allocation, as after any
+// completed sign-in.
 func (s *Server) confirmTransferredLogin(ctx context.Context, display string, since time.Time, signedIn map[string]bool) bool {
 	read := func() (a claudeAccount, confirmed bool) {
 		s.claudeAccounts.mu.Lock()
@@ -646,7 +648,7 @@ func (s *Server) confirmTransferredLogin(ctx context.Context, display string, si
 			return claudeAccount{}, false
 		}
 		return *owner, owner.Status == "ready" && owner.UsageCheckedAt >= since.Unix() &&
-			!slices.Contains([]string{"", "error", "unverified", "identity_changed"}, owner.UsageStatus)
+			(owner.UsageStatus == "reported" || owner.UsageStatus == "partial")
 	}
 	a, confirmed := read()
 	if a.ID == "" {

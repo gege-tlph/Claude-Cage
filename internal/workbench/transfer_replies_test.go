@@ -255,22 +255,27 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 }
 
 // A Claude Code sign-in in place may no longer be accepted. It counts as
-// confirmed only after a usage check with it; the account then takes part in
-// allocation, unless the user had turned that off.
+// confirmed only once the account's usage was read with it: Claude Code calls a
+// request that was refused, or failed, a success without a reading. The account
+// then takes part in allocation, unless the user had turned that off.
 func TestImportConfirmsTheCodeSignIn(t *testing.T) {
 	const id = "0123456789abcdef01234567"
 	for name, c := range map[string]struct {
 		account   claudeAccount
 		status    string
-		checked   bool // the plugin's own request has already checked it
+		checked   string // what the plugin's own request has already found
 		confirmed bool
 		enabled   bool
 	}{
 		"accepted":                     {status: "reported", confirmed: true, enabled: true},
-		"accepted, without a quota":    {status: "not_applicable", confirmed: true, enabled: true},
-		"refused":                      {status: "error"},
+		"accepted, one window":         {status: "partial", confirmed: true, enabled: true},
+		"refused":                      {status: "unavailable"},
+		"only an earlier reading":      {status: "cached"},
+		"an account without a quota":   {status: "not_applicable"},
+		"the check failed":             {status: "error"},
 		"no account named":             {status: "unverified"},
-		"checked by the plugin":        {status: "error", checked: true, confirmed: true, enabled: true},
+		"checked by the plugin":        {status: "error", checked: "reported", confirmed: true, enabled: true},
+		"the plugin read nothing":      {status: "error", checked: "unavailable"},
 		"signed in before, turned off": {account: claudeAccount{Email: "a@example.org", Status: "ready"}, status: "reported", confirmed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -287,8 +292,8 @@ func TestImportConfirmsTheCodeSignIn(t *testing.T) {
 			save()
 			signedIn := h.signedInAccounts()
 			since := time.Now()
-			if c.checked {
-				a.Email, a.Status, a.UsageStatus, a.UsageCheckedAt = "a@example.org", "ready", "cached", since.Unix()
+			if c.checked != "" {
+				a.Email, a.Status, a.UsageStatus, a.UsageCheckedAt = "a@example.org", "ready", c.checked, since.Unix()
 				save()
 			}
 			h.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) {
