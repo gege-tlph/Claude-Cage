@@ -181,44 +181,87 @@ def in_front(connection, program):
     return False
 
 
-def start_again(runtime, profile):
+def places(runtime, profile):
+    """Where a Desktop runs and keeps its data, and its home: a numbered one,
+    or without them the default one. Chooses its display."""
+    number = (runtime / 'display').read_text().strip() if runtime else '78'
+    runtime = runtime or Path('/run/desktop-session')
+    os.environ.update(DISPLAY=':' + number, XAUTHORITY=str(runtime / 'Xauthority'))
+    if profile:
+        return runtime, profile / 'data', profile / 'home'
+    return runtime, Path.home() / '.config/Claude', Path.home()
+
+
+def running_desktop(data):
+    """The program of the running Desktop that holds the data, or None."""
+    try:
+        pid = os.readlink(data / 'SingletonLock').rpartition('-')[2]
+        exe = str(Path('/proc', pid, 'exe').resolve())
+    except OSError:
+        return None
+    return exe if pid.isdigit() and desktop_program(exe) else None
+
+
+def start_again(runtime, data, home):
     """Claude Desktop only hides its window when it is closed there. A second
     start on the same data hands over to the running one, which shows its
     window again, and ends; a sign-in returns to it the same way
     (claude-open). None where no running Desktop holds the data: the second
     start would become a Desktop of its own."""
-    try:
-        pid = os.readlink(profile / 'data/SingletonLock').rpartition('-')[2]
-        exe = str(Path('/proc', pid, 'exe').resolve())
-    except OSError:
+    exe = running_desktop(data)
+    if exe is None:
         return None
-    if not pid.isdigit() or not desktop_program(exe):
-        return None
-    env = {'HOME': str(profile / 'home'), 'PATH': '/usr/local/bin:/usr/bin:/bin', 'XDG_RUNTIME_DIR': str(runtime),
+    env = {'HOME': str(home), 'PATH': '/usr/local/bin:/usr/bin:/bin', 'XDG_RUNTIME_DIR': str(runtime),
            'DISPLAY': os.environ['DISPLAY'], 'XAUTHORITY': os.environ['XAUTHORITY']}
     try:
         env['DBUS_SESSION_BUS_ADDRESS'] = (runtime / 'bus-address').read_text().strip()
     except OSError:
         pass
-    return subprocess.Popen([exe, f'--user-data-dir={profile / "data"}'], env=env, cwd=profile / 'home', start_new_session=True,
+    return subprocess.Popen([exe, f'--user-data-dir={data}'], env=env, cwd=home, start_new_session=True,
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def bring_forward(name, runtime, profile):
+def window_hidden(runtime=None, profile=None):
+    """Whether a running Desktop shows no window, as once its window was
+    closed there (Ctrl+W). Only looks. A window put away while nobody views
+    the display (visibility) is there, and so is one on its way."""
+    from Xlib import X, display, error
+    runtime, data, _ = places(runtime, profile)
+    connection = display.Display()
+    try:
+        for _ in range(5):
+            if (runtime / 'hidden-windows.json').exists():
+                return False
+            try:
+                window = topmost(connection, desktop_program)
+                if window is not None and window.get_attributes().map_state == X.IsViewable:
+                    return False
+            except error.XError:
+                pass
+            time.sleep(.1)
+        return running_desktop(data) is not None
+    finally:
+        connection.close()
+
+
+def bring_forward(name, runtime=None, profile=None):
     """Bring Desktop ('desktop') or its account's browser ('browser') to the
-    front of the display they share, which either fills. Returns 'front';
+    front of the display they share, which either fills. Without a runtime
+    folder: the default Desktop, alone on its display. Returns 'front';
     'absent' where the program shows no window; 'behind' where the window
     manager did not confirm it."""
     from Xlib import X, display, protocol
     program = desktop_program if name == 'desktop' else browser_program
-    os.environ.update(DISPLAY=':' + (runtime / 'display').read_text().strip(), XAUTHORITY=str(runtime / 'Xauthority'))
+    if runtime is None:
+        visibility(True)
+    runtime, data, home = places(runtime, profile)
     connection = display.Display()
     second = None
     try:
         root = connection.screen().root
         window = topmost(connection, program)
         if window is None and name == 'desktop':
-            second = start_again(runtime, profile)
+            second = start_again(runtime, data, home)
             deadline = time.monotonic() + 10
             while window is None and time.monotonic() < deadline:
                 time.sleep(.1)
@@ -253,6 +296,8 @@ def bring_forward(name, runtime, profile):
 
 if __name__ == '__main__':
     if sys.argv[1] in ('desktop', 'browser'):
-        print(bring_forward(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])))
+        print(bring_forward(sys.argv[1], *map(Path, sys.argv[2:])))
+    elif sys.argv[1] == 'hidden':
+        print('hidden' if window_hidden(*map(Path, sys.argv[2:])) else 'shown')
     else:
         visibility(sys.argv[1] == 'true', Path(sys.argv[2]) if len(sys.argv) > 2 else None)

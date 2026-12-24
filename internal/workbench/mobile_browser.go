@@ -389,7 +389,9 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		}
 		return
 	}
-	if surface == phoneDesktop && op == "open" && err == nil && status == http.StatusPreconditionFailed {
+	// Desktop does not run, or runs on without a window: the same job opens it.
+	if surface == phoneDesktop && op == "open" && err == nil &&
+		(status == http.StatusPreconditionFailed || status == http.StatusOK && s.desktopWindowHidden(ctx, "default")) {
 		// The phone view attaches to the default Desktop only. Without one a
 		// start job could never succeed, so say so instead of queueing it.
 		if !s.hasDefaultDesktop() {
