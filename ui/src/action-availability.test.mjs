@@ -46,7 +46,7 @@ test("a browser request waits only for jobs that stop or restart the browser, an
 
 test("the browser jobs come from the backend's own stops and restarts", () => {
   for (const kind of ["start", "stop", "restart", "restore", "settings", "environment-update", "environment-tools", "safety",
-    "proxy", "proxy-update", "proxy-network", "resources", "storage", "storage-recovery", "guest-install", "rebuild", "account-delete"])
+    "proxy", "proxy-update", "proxy-network", "resources", "storage", "storage-recovery", "guest-install", "rebuild", "account-delete", "device-reset", "device-migration"])
     assert.equal(browserJob(job(kind)), true, kind);
   for (const kind of ["project", "network-recovery", "claude-desktop-install", "claude-desktop-update", "claude-desktop-start",
     "claude-desktop-stop", "desktop-instance-start", "desktop-instance-browser", "tailscale-install", ""])
