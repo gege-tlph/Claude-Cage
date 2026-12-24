@@ -123,7 +123,17 @@ func TestRenamedProjectFolderIsReportedUntilReconnected(t *testing.T) {
 	if err := os.Mkdir(runtimeDir, 0700); err != nil {
 		t.Skip("the program already has its own runtime: ", err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(runtimeDir) })
+	t.Cleanup(func() {
+		// Left there while its last processes end, it would be the SSH program
+		// of every test after this one.
+		for range 200 {
+			if os.RemoveAll(runtimeDir) == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Error("the stand-in for ssh.exe is still in use")
+	})
 	if err := os.Mkdir(filepath.Dir(program), 0700); err != nil {
 		t.Fatal(err)
 	}
