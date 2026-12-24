@@ -68,15 +68,16 @@ test("the backend is told when to reply, the first time soon", async () => {
   const told = [];
   await measureNodes(api, Object.keys(nodes(12)), { settle: 0, limit: 0, onResult: () => told.push(api.calls.length) });
   assert.deepEqual(told, [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]);
-  assert.deepEqual(api.asked, [{ within_ms: 3000 }, { within_ms: 10_000 }, { within_ms: 10_000 }]);
+  assert.deepEqual(api.asked, [{ by_ms: 3000 }, { within_ms: 10_000 }, { within_ms: 10_000 }]);
   const all = backend(nodes(350, 50));
   await measureNodes(all, Object.keys(nodes(350)), { settle: 0, limit: 0 });
   assert.deepEqual(all.calls.map((ids) => ids.length), [300, 50]);
-  const bounded = backend({ a: null, b: 60, c: 70 }, { fits: 2 });
-  await measureNodes(bounded, ["a", "b", "c"], { settle: 4000, limit: 9000 });
-  assert.deepEqual(Object.keys(bounded.asked[0]), ["within_ms", "settle_ms", "by_ms"]);
-  assert.equal(bounded.asked[0].settle_ms, 4000);
-  assert.ok(bounded.asked[0].by_ms > 8900 && bounded.asked[0].by_ms <= 9000);
+  const few = backend(nodes(4, 50));
+  await measureNodes(few, Object.keys(nodes(4)), { settle: 0, limit: 0 });
+  assert.deepEqual(few.asked, [{ within_ms: 10_000 }]);
+  const bounded = backend({ a: null, b: 60, c: 70, d: 70, e: 70 }, { fits: 2 });
+  await measureNodes(bounded, ["a", "b", "c", "d", "e"], { settle: 4000, limit: 9000 });
+  assert.deepEqual(bounded.asked[0], { settle_ms: 4000, by_ms: 3000 });
   // One worked: what is left of its time bounds the next request.
   assert.deepEqual(Object.keys(bounded.asked[1]), ["within_ms", "by_ms"]);
   assert.ok(bounded.asked[1].by_ms > 3800 && bounded.asked[1].by_ms <= 4060);
@@ -91,6 +92,24 @@ test("soon after the first node that works, the fastest so far is taken", async 
   assert.deepEqual(results.map((r) => r.node_id), ["a", "b", "c", "e"]);
   assert.deepEqual(shown, ["a", "b", "c", "e"]);
   assert.equal(api.cancelled, 0);
+});
+
+test("a node that had not answered at the first reply is measured again, after the others", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = [];
+  const api = async (path, { node_ids, ...bounds }) => {
+    calls.push([node_ids, bounds]);
+    // The first time a and c hang; e had no turn yet.
+    return { results: (calls.length === 1 ? ["b", "d"] : node_ids).map((node_id) => ({ node_id, delay: 50 })) };
+  };
+  const { results } = await measureNodes(api, ["a", "b", "c", "d", "e"], { settle: 0, limit: 0 });
+  assert.deepEqual(calls, [[["a", "b", "c", "d", "e"], { by_ms: 3000 }], [["e", "a", "c"], { within_ms: 10_000 }]]);
+  assert.deepEqual(results.map((r) => r.node_id), ["b", "d", "e", "a", "c"]);
+  // Nothing at all in the first three seconds is not the end; nothing in a
+  // later request is.
+  const silent = [];
+  await measureNodes(async (path, body) => { silent.push(body.node_ids.length); return { results: [] }; }, ["a", "b", "c", "d", "e"], { settle: 0, limit: 0 });
+  assert.deepEqual(silent, [5, 5]);
 });
 
 test("a time limit ends a test in which nothing works", async () => {
@@ -122,7 +141,7 @@ test("a backend that does not know the bounds is asked for four at a time", asyn
   const { results } = await measureNodes(api, Object.keys(nodes(10)), { settle: 0, limit: 0 });
   assert.equal(results.length, 10);
   assert.deepEqual(api.calls.map((ids) => ids.length), [10, 4, 4, 2]);
-  assert.deepEqual(api.asked, [{ within_ms: 3000 }, {}, {}, {}]);
+  assert.deepEqual(api.asked, [{ by_ms: 3000 }, {}, {}, {}]);
 });
 
 test("the failure says how many nodes were tested when the rest were not", () => {
