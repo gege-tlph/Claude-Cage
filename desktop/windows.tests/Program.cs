@@ -153,6 +153,7 @@ GpuHeadsTests.Run();
 HostRefreshTests.Run();
 TrayMenuTests.Run();
 WaitingQuestionsTests.RunLight();
+WorkbenchViewTests.Run();
 await SingleInstanceTests.Run();
 await UpdateWaitTests.Run();
 AppStartTests.Run();
