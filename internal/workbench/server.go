@@ -30,7 +30,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime/debug"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1008,8 +1007,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	// and the reply a slow window may take long to read, hold up no other
 	// request.
 	s.mu.Lock()
-	projectError := ""
-	if len(s.projectErrors) > 0 {
+	projectError, projectErrors := "", s.projectErrorsLocked()
+	if len(projectErrors) > 0 {
 		projectError = "部分项目文件夹尚未连接，环境和浏览器可继续使用。"
 	}
 	if m := s.clientMounts[s.clientWorkspace]; s.clientWorkspace != "" && (m == nil || !m.live()) {
@@ -1022,7 +1021,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"projects":                   projects, "project_groups": groups, "ready": s.ready, "vm_running": running, "vm_orphaned": orphaned,
 		"vm_end": end, "workspace": s.workspaceLocked(), "environment_directory": directory,
 		"environment_identity_directory": identity,
-		"local_vm_storage":               localStorage, "project_error": projectError, "project_errors": slices.Clone(s.projectErrors),
+		"local_vm_storage":               localStorage, "project_error": projectError, "project_errors": projectErrors,
 		"storage_recovery": s.storageRecoveryStatusLocked(),
 		"storage_missing":  s.deletedStorageMissing, "storage_directory": s.deletedStorageDirectory, "storage_error": s.deletedStorageError,
 		"keyboard": s.preferences.Keyboard, "auto_timezone": s.preferences.AutoTimezone, "job": s.jobs.snapshot(),

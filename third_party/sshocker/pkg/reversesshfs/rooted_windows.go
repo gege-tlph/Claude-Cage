@@ -2,13 +2,17 @@ package reversesshfs
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/pkg/sftp"
@@ -58,6 +62,7 @@ type rootedSys struct {
 	localPath  string
 	rootHandle windows.Handle
 	rootName   string // normalized path of the root, without the volume and a trailing separator
+	moves      *rootMoves
 }
 
 func openRootedSys(localPath string) (rootedSys, error) {
@@ -79,7 +84,142 @@ func openRootedSys(localPath string) (rootedSys, error) {
 }
 
 func (s rootedSys) close() error {
+	if s.moves != nil {
+		close(s.moves.stop)
+		<-s.moves.stopped
+		movableRoots.Lock()
+		delete(movableRoots.m, s.moves)
+		movableRoots.Unlock()
+	}
 	return windows.CloseHandle(s.rootHandle)
+}
+
+// rootMoves belongs to a root the host may move or delete while it is served.
+// It is nil for any other root, which stays where it is for as long as it is open.
+type rootMoves struct {
+	name          string // rootName
+	volume        uint32 // serial number of its volume
+	start         time.Time
+	seen          atomic.Int64 // when the root was last seen in place, since start
+	gone          atomic.Bool  // the transport was closed for it
+	stop, stopped chan struct{}
+}
+
+// movableRoots are the roots of all shares the host may move. Windows does not
+// keep the clients from moving them either, so rejectMovableRoot does.
+var movableRoots = struct {
+	sync.Mutex
+	m map[*rootMoves]struct{}
+}{m: map[*rootMoves]struct{}{}}
+
+// rejectMovableRoot refuses fh, to be moved, deleted or replaced, when it is the
+// root of a share or has one below it.
+func rejectMovableRoot(fh windows.Handle) error {
+	var fi windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(fh, &fi); err != nil {
+		return err
+	}
+	if fi.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
+		return nil
+	}
+	name, err := normalizedName(fh)
+	if err != nil {
+		return err
+	}
+	movableRoots.Lock()
+	defer movableRoots.Unlock()
+	for m := range movableRoots.m {
+		if m.volume == fi.VolumeSerialNumber && (m.name == name || strings.HasPrefix(m.name, name+`\`)) {
+			return windows.ERROR_SHARING_VIOLATION
+		}
+	}
+	return nil
+}
+
+// allowHostMoves lets the host rename, move and delete the served directory.
+// Once it has, requests are refused, and transport is closed within a second,
+// so that Serve returns and the handles that keep a deleted directory go.
+// It must be called before the server handles requests.
+//
+// os.OpenRoot opens the directory without FILE_SHARE_DELETE, and Windows then
+// refuses all of this to every program. Root.OpenRoot opens it again with
+// delete sharing, as openRootedSys does; the first handle is closed after
+// that, so the directory cannot be replaced in between.
+func (h *rootedHandlers) allowHostMoves(transport io.Closer) {
+	var fi windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h.rootHandle, &fi); err != nil {
+		return // served like any other root
+	}
+	root, err := h.root.OpenRoot(".")
+	if err != nil {
+		return
+	}
+	m := &rootMoves{name: h.rootName, volume: fi.VolumeSerialNumber, start: time.Now(),
+		stop: make(chan struct{}), stopped: make(chan struct{})}
+	h.moves = m
+	movableRoots.Lock()
+	movableRoots.m[m] = struct{}{}
+	movableRoots.Unlock()
+	h.root.Close()
+	h.root = root
+	go func() {
+		defer close(m.stopped)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-m.stop:
+				return
+			case <-ticker.C:
+				if h.rootGone() {
+					m.gone.Store(true)
+					transport.Close()
+					return
+				}
+			}
+		}
+	}()
+}
+
+// hostMoved reports whether the transport was closed because the host moved or
+// deleted the root.
+func (h *rootedHandlers) hostMoved() bool { return h.moves != nil && h.moves.gone.Load() }
+
+// rootInPlace reports whether the root was where it was opened at most maxAge
+// ago. A place that cannot be told is not the right one.
+func (h *rootedHandlers) rootInPlace(maxAge time.Duration) bool {
+	m := h.moves
+	if m == nil {
+		return true
+	}
+	now := time.Since(m.start)
+	if now-time.Duration(m.seen.Load()) < maxAge {
+		return true
+	}
+	if name, err := normalizedName(h.rootHandle); err != nil || strings.TrimSuffix(name, `\`) != h.rootName {
+		return false
+	}
+	m.seen.Store(int64(now))
+	return true
+}
+
+// rootGone reports whether the root was moved or deleted. An error does not
+// say so: a network drive may answer again.
+func (s rootedSys) rootGone() bool {
+	if name, err := normalizedName(s.rootHandle); err == nil && strings.TrimSuffix(name, `\`) != s.rootName {
+		return true
+	}
+	// Without POSIX semantics a deleted directory keeps its name, and stays
+	// until its last handle is closed. This is FILE_STANDARD_INFO.
+	var info struct {
+		AllocationSize, EndOfFile int64
+		NumberOfLinks             uint32
+		DeletePending, Directory  byte
+		_                         [2]byte
+	}
+	err := windows.GetFileInformationByHandleEx(s.rootHandle, windows.FileStandardInfo,
+		(*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
+	return err == nil && info.DeletePending != 0
 }
 
 // slashPath returns the request path of the host path p.
@@ -307,6 +447,9 @@ func (h *rootedHandlers) openChecked(p string, access, options uint32, entry boo
 		if err == nil {
 			err = h.guardHandle(fh, entry)
 		}
+		if err == nil && access&windows.DELETE != 0 {
+			err = rejectMovableRoot(fh)
+		}
 		if err != nil {
 			windows.CloseHandle(fh)
 		}
@@ -533,6 +676,9 @@ func (h *rootedHandlers) twoPaths(oldPath, newPath string, access, options uint3
 		err = h.checkHandle(dst)
 		if err == nil {
 			err = h.guardHandle(dst, true)
+		}
+		if err == nil {
+			err = rejectMovableRoot(dst)
 		}
 		windows.CloseHandle(dst)
 		if err != nil {
