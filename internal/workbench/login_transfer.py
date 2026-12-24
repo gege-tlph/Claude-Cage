@@ -769,6 +769,10 @@ def restore(request, program, home, result):
         clear(staging)
         try:
             staging.mkdir(mode=0o700)
+            if not state and not cookies and base.joinpath("home", ".config", "chromium", MARKER).is_file():
+                # Not sent again: the plugin goes by its own note of an earlier
+                # import, which it makes also when there was nothing to put here.
+                result["browser"] = "kept"
             for item, wanted, work in (
                 ("browser", state or cookies, lambda _: import_browser(state, cookies, base, staging, result)),
                 ("claude_code", request.get("code_auth"), lambda auth: import_code(auth, code_account, program, home)),

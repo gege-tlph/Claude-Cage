@@ -1222,6 +1222,9 @@ func (s *Server) switchDeviceInPlace(items []string, irreversible bool, imported
 			result.SkippedItems = append(result.SkippedItems, o.ID)
 		}
 	}
+	if slices.Contains(result.CleanedItems, "claude_code") || slices.Contains(result.CleanedItems, "claude_desktop") {
+		s.importsGone()
+	}
 	if result.BatchID != "" {
 		result.BatchState = "retained"
 	}
@@ -1647,6 +1650,7 @@ func (s *Server) executeLimaRebuild(ctx context.Context, nextProfile *guestprofi
 		return rollback(err)
 	}
 
+	s.importsGone()
 	newRuntime, newIdentity, _ := s.detectRuntimeAndIdentity(ctx)
 	finalArchiveID := manifest.ID
 	var cleanupErr error
@@ -1783,6 +1787,7 @@ func (s *Server) executeContainerRebuild(ctx context.Context, env rebuildContain
 		return rollback(err)
 	}
 
+	s.importsGone()
 	finalArchiveID := manifest.ID
 	var cleanupErr error
 	if irreversible {
@@ -1862,6 +1867,7 @@ func (s *Server) deviceResetRestoreHandler(w http.ResponseWriter, r *http.Reques
 			requestError(w, errors.New("恢复批次失败，已有数据与恢复副本均保留"))
 			return
 		}
+		s.importsGone()
 		if err := s.recordBatchAction(input.ID, "restore", data); err != nil {
 			requestError(w, err)
 			return
@@ -1959,6 +1965,9 @@ func (s *Server) restoreDeviceArchive(archiveID string) error {
 	// settle: the restored environment owes nothing, the replaced one's
 	// archive says what it owed. Left on record, its sign-ins are cleared.
 	settle := func() {
+		if bringsDisk {
+			s.importsGone()
+		}
 		if owed && bringsDisk && !manifest.ClearSignIns {
 			if err := s.setGuestWipe(false); err != nil {
 				diagnostics.Log("warn", "device-reset", "the restored environment owes no clearing, but its sign-ins will be cleared: "+diagnostics.Redact(err.Error()))
