@@ -239,6 +239,8 @@ function App() {
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [defaultDesktopRunning, setDefaultDesktopRunning] = useState(false);
   const [defaultDesktopSignal, setDefaultDesktopSignal] = useState(0);
+  // Each click that asks for the default Desktop (claude-desktop.jsx openSignal).
+  const [defaultDesktopAsked, setDefaultDesktopAsked] = useState(0);
   const [terminalChoice, setTerminalChoice] = useState(null);
   const [openingSession, setOpeningSession] = useState("");
   const [sessionAccount, setSessionAccount] = useState(null);
@@ -1479,6 +1481,7 @@ function App() {
     if (profile.desktop_instance_id === "default") {
       accountDesktops.clear();
       setManagementPage(""); setHome(false); setDesktopOpen(true);
+      setDefaultDesktopAsked((n) => n + 1);
       return;
     }
     const entry = accountDesktops.catalog?.instances?.find(item => item.id === profile.desktop_instance_id);
@@ -3551,6 +3554,7 @@ function App() {
               setManagementPage("");
               setHome(false);
               setDesktopOpen(true);
+              setDefaultDesktopAsked((n) => n + 1);
             }}
             onEditor={openEditor}
             onSettings={openSettings}
@@ -3685,6 +3689,7 @@ function App() {
                 status={status} visible={!settingsOpen && !managementPage} remoteRef={remote} focused={focused} split={split}
                 onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
                 refreshSignal={defaultDesktopSignal}
+                openSignal={defaultDesktopAsked}
                 onRunningChange={handleDefaultDesktopRunning}
                 onTool={failureTool}
                 onConfirm={confirm}

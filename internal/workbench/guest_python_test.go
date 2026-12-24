@@ -55,6 +55,7 @@ func TestGuestScriptCommandsFitTheWindowsCommandLine(t *testing.T) {
 		"device reset":      deviceResetCommand("/home/lee74", "/home/cage-browser", request),
 		"account window":    accountWindowScript(strings.Repeat("c", 24), "desktop"),
 		"default Desktop":   defaultDesktopCommand(),
+		"default window":    accountWindowScript("default", "desktop"),
 		"cache maintenance": cacheMaintenanceCommand(cacheMaintenanceScript, []byte(`{"action":"inspect"}`)),
 		"mobile identity":   shellescape.QuoteCommand(mobileIdentityCommand([]string{"env", "CLAUDE_ACCOUNT=x", "/usr/local/libexec/claude-account", "run", strings.Repeat("c", 24)}, []string{"-p", "hello"})),
 	} {
