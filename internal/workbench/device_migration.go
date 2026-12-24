@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
+	"al.essio.dev/pkg/shellescape"
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
@@ -143,8 +145,8 @@ func (s *Server) importDevice(input deviceImportRequest) error {
 
 // checkNoSignIns: only an environment nobody signed in to takes another
 // identity; a sign-in would go on as another machine's. The plugin asks the
-// saved accounts alone, so this looks again, at the default login and at the
-// regular terminal's browser too.
+// saved accounts alone, so this looks again, at the default login, the default
+// Claude Desktop and the regular terminal's browser too.
 func (s *Server) checkNoSignIns(ctx context.Context) error {
 	m := &s.claudeAccounts
 	m.mu.Lock()
@@ -167,6 +169,9 @@ func (s *Server) checkNoSignIns(ctx context.Context) error {
 	case reading.LoggedIn:
 		return usererror.Fail(deviceImportAction, "原因是普通终端已经登录", "在普通终端退出登录后重试，或改选「只添加账号」", nil)
 	}
+	if err := s.checkDefaultDesktop(ctx); err != nil {
+		return err
+	}
 	if list.TerminalBrowser == "" {
 		return nil
 	}
@@ -179,6 +184,40 @@ func (s *Server) checkNoSignIns(ctx context.Context) error {
 	}
 	return nil
 }
+
+// checkDefaultDesktop: a sign-in to the default Claude Desktop that is in no
+// saved account. The rule is the login transfer's own (login_transfer.py).
+func (s *Server) checkDefaultDesktop(ctx context.Context) error {
+	ask := s.deviceReset.defaultDesktop
+	if ask == nil {
+		ask = func(ctx context.Context) ([]byte, error) { return s.guest(ctx, defaultDesktopCommand()) }
+	}
+	var answer struct {
+		SignedIn *bool  `json:"signed_in"`
+		Code     string `json:"code"`
+		Line     int    `json:"line"`
+	}
+	data, err := ask(ctx)
+	if err == nil {
+		err = json.Unmarshal(data, &answer)
+	}
+	switch {
+	case err == nil && answer.Code == "window_open":
+		return usererror.Fail(deviceImportAction, "原因是默认 Claude Desktop 还开着，登录状态没有读到", "关闭 Claude Desktop 后，用同一个环境包重试", nil)
+	case err != nil || answer.SignedIn == nil:
+		if err == nil {
+			err = fmt.Errorf("default Claude Desktop: %q, line %d", answer.Code, answer.Line)
+		}
+		return usererror.Fail(deviceImportAction, "原因是默认 Claude Desktop 的登录状态没有读到", "重启环境后，用同一个环境包重试", errors.Join(err, ctx.Err()), usererror.ToolRestart, usererror.ToolLog)
+	case *answer.SignedIn:
+		return usererror.Fail(deviceImportAction, "原因是默认 Claude Desktop 已经登录", "在 Claude Desktop 里退出登录并关闭它后重试，或改选「只添加账号」", nil)
+	}
+	return nil
+}
+
+var defaultDesktopCommand = sync.OnceValue(func() string {
+	return "exec " + shellescape.QuoteCommand([]string{"/usr/bin/python3", "-I", "-c", inlinePython("login_transfer.py", loginTransferScript), "default-desktop"})
+})
 
 type guestDeviceCheck struct {
 	Status      string   `json:"status"`

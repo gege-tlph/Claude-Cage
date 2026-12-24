@@ -885,6 +885,39 @@ class Export(Transfer):
         self.open_windows.add("default")
         self.assertEqual(self.ask(**request)[1]["code"], "window_open")
 
+    def test_whether_the_default_desktop_is_signed_in(self):
+        folder, old = self.home / ".config/Claude", grant(GRANTS)
+        session = {"Cookies": chromium(cookie(".claude.ai", "sessionKey"))}
+        note = "wipe-owed-oauth-tokenCache." + hashlib.sha256(old.encode()).hexdigest()
+
+        def ask(files, *windows):
+            shutil.rmtree(folder, ignore_errors=True)
+            self.seed(folder, files)
+            self.open_windows = set(windows)
+            before, output = self.tree(), io.StringIO()
+            with mock.patch.object(MOD, "window_open", self.open_windows.__contains__), \
+                    mock.patch.object(sys, "argv", ["-c", "default-desktop"]), contextlib.redirect_stdout(output):
+                self.assertEqual(MOD.main(), 0)
+            self.assertEqual(self.tree(), before)
+            self.assertNotIn(TOKEN, output.getvalue())
+            return json.loads(output.getvalue())
+
+        def config(value):
+            return {"config.json": json.dumps(value).encode()}
+
+        self.assertEqual(ask({}), {"signed_in": False})
+        for signed_in in (config({"oauth:tokenCache": old}), config({"oauth:tokenCacheV2": old}), session):
+            self.assertEqual(ask(signed_in), {"signed_in": True})
+        # Opened only, or signed out since.
+        for empty in (config({"scale": 2}), config({"oauth:tokenCache": grant({})}), {**config({"oauth:tokenCache": old}), note: b""},
+                      {"Cookies": chromium(cookie(".claude.ai", "anthropic-device-id"))}):
+            self.assertEqual(ask(empty), {"signed_in": False})
+        # While it is open its grant tells, and its cookies do not.
+        self.assertEqual(ask(config({"oauth:tokenCache": old}), "default"), {"signed_in": True})
+        for files in (session, config({"scale": 2})):
+            self.assertEqual(ask(files, "default"), {"code": "window_open"})
+        self.assertEqual(ask({"config.json": b"{"})["code"], "unreadable")
+
     def test_a_grant_a_sign_out_left_behind_is_not_exported(self):
         old = grant(GRANTS)
         self.seed(self.data, {"config.json": json.dumps({"oauth:tokenCache": old}).encode(),

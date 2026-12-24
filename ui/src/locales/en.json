@@ -8363,5 +8363,10 @@
   "读取账号列表": "Reading the list of accounts",
   "配置网络": "Setting up the network",
   "重试，在 50 秒内选好文件并输入密码": "Try again, and choose the file and enter the password within 50 seconds",
-  "启动环境后重试": "Start the environment, then try again"
+  "启动环境后重试": "Start the environment, then try again",
+  "原因是默认 Claude Desktop 已经登录": "the default Claude Desktop is signed in",
+  "原因是默认 Claude Desktop 还开着，登录状态没有读到": "the default Claude Desktop is still open, so its sign-in state couldn't be read",
+  "原因是默认 Claude Desktop 的登录状态没有读到": "the sign-in state of the default Claude Desktop couldn't be read",
+  "在 Claude Desktop 里退出登录并关闭它后重试，或改选「只添加账号」": "Sign out in Claude Desktop, close it and try again, or choose to add only the account",
+  "关闭 Claude Desktop 后，用同一个环境包重试": "Close Claude Desktop, then try again with the same environment package"
 }

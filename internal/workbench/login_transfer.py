@@ -17,6 +17,9 @@ Desktop's grants. The rest is counted, not carried.
 
 Prints one JSON line: "reply" is the plugin's, "result" is Cage's record. A
 result holds states, codes and counts only, never a name, an address or a value.
+
+Asked by Cage itself for "default-desktop", it only says whether the default
+Claude Desktop is signed in (device_migration.go).
 """
 import base64
 import collections
@@ -834,22 +837,40 @@ def export_cookies(path, left):
         return copy.serialize(), len(found), any(CLAUDE.fullmatch(host) and SESSION.fullmatch(name) for host, name in found)
 
 
+def granted(config):
+    """Whether config.json has a grant that says something."""
+    try:
+        # The shortest there is, one block, says no more than {}.
+        return any(len(base64.b64decode(config[key])) > 3 + 16 for key in GRANTS if key in config)
+    except (TypeError, ValueError):
+        raise Refused("unreadable") from None
+
+
 def desktop_sign_in(folder):
     """Desktop's sign-in as files for a package, or None without one."""
     files, signed_in = {}, False
     config = desktop_config(folder)
     if config:
         files["config.json"] = encoded(config)
-        try:
-            # The shortest there is, one block, says no more than {}.
-            signed_in = any(len(base64.b64decode(config[key])) > 3 + 16 for key in GRANTS if key in config)
-        except (TypeError, ValueError):
-            raise Refused("unreadable") from None
+        signed_in = granted(config)
     store = cookie_file(folder)
     if store:
         files["Cookies"], _, session = export_cookies(store, collections.Counter())
         signed_in = signed_in or session
     return files if signed_in else None
+
+
+def default_desktop(home):
+    """Whether the default Desktop is signed in. While it is open only a grant
+    tells: it writes its cookies later and keeps the store locked."""
+    folder = desktop_folder(home, "default")
+    if not folder:
+        return False
+    if granted(desktop_config(folder)):
+        return True
+    if window_open("default"):
+        raise Refused("window_open")
+    return desktop_sign_in(folder) is not None
 
 
 def browser_sign_in(profile, result):
@@ -998,6 +1019,14 @@ def transfer(program_size, stream, home):
 
 def main():
     os.umask(0o077)
+    if sys.argv[1:] == ["default-desktop"]:
+        answer = {}
+        try:
+            answer["signed_in"] = default_desktop(Path.home())
+        except Exception as error:
+            answer["code"] = failure(error, answer)
+        print(json.dumps(answer), flush=True)
+        return 0
     reply, result = transfer(int(sys.argv[1]), sys.stdin.buffer, Path.home())
     print(json.dumps({"reply": reply, "result": result}), flush=True)
     return 0 if reply is not None else 1
