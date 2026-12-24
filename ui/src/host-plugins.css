@@ -185,7 +185,6 @@
 .plugin-market-entry strong, .plugin-market-entry small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-market-entry strong { color: var(--strong); font-size: 0.9643rem; font-weight: 600; }
 .plugin-market-entry small { margin-top: 2px; color: var(--muted); font-size: 0.8214rem; }
-.plugin-market-entry small.warning { color: var(--warning); }
 .plugin-market-entry em { flex: none; min-width: 18px; padding: 1px 6px; border-radius: 9px; background: var(--button); color: var(--button-ink); font-size: 0.7143rem; font-style: normal; font-weight: 600; text-align: center; }
 .plugin-market-entry .trailing-icon { margin-left: 0; }
 .plugin-sidebar-error { flex: none; margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--danger); font-size: 0.8214rem; line-height: 1.5; }
