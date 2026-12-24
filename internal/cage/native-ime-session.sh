@@ -11,6 +11,11 @@ if [ "${PHONE_INPUT:-}" = 1 ]; then input_root=/run/phone-desktop/input; fi
 mkdir -p "$input_root"
 chmod 700 "$input_root"
 bus_socket="$input_root/bus"
+# A socket address holds 107 bytes, and ibus-daemon only takes the whole path.
+# A long account name or home directory goes beyond them.
+if [ "$(printf %s "$bus_socket" | wc -c)" -gt 107 ] && [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+  bus_socket="$XDG_RUNTIME_DIR/ibus"
+fi
 export IBUS_ADDRESS="unix:path=$bus_socket"
 export GTK_IM_MODULE=ibus QT_IM_MODULE=ibus XMODIFIERS=@im=ibus
 bus_pid='' bridge_pid='' app_pid='' session_pid=''

@@ -320,6 +320,11 @@ RICH_TEXT_TARGETS = {
 PLAIN_TEXT_TARGETS = {'UTF8_STRING', 'STRING', 'TEXT', 'COMPOUND_TEXT', 'text/plain', 'text/plain;charset=utf-8'}
 
 
+# desktop-files.py names its selections so while it hands files or a picture
+# to one application. Nobody copied those: they are neither read nor shared.
+DELIVERY_TARGET = 'application/x-host-delivery'
+
+
 def copies_rich_text(targets):
     """Word processors and spreadsheets publish a rendered picture next to the
     text they copied. Such a copy is text, never the picture."""
@@ -423,6 +428,12 @@ def clipboard_worker(name, connection, authority=None):
     offered = None
     # A program cleared the clipboard. Its owner did not just go away.
     cleared = False
+    # A delivery took the place of what was shared, which goes back after it:
+    # the host counts on this display holding it.
+    delivery = False
+    # This display still has what was shared last. A program can have cleared
+    # it, or gone away with it.
+    held = False
     def signature(image):
         return pixel_signature(image.get_width(), image.get_height(), image.get_rowstride(), image.get_n_channels(), image.get_pixels())
     def picture(payload):
@@ -435,7 +446,8 @@ def clipboard_worker(name, connection, authority=None):
         return image
     # Bytes are owned by Gtk and retained until another application copies.
     def write(clipboard, payload):
-        nonlocal written
+        nonlocal written, held
+        held = True
         image = picture(payload) if 'png' in payload else None
         # A read still in progress would report what this replaces.
         changes[name] = changes.get(name, 0) + 1
@@ -539,6 +551,8 @@ def clipboard_worker(name, connection, authority=None):
         def valid():
             return sequence == changes.get(name)
         def share(payload):
+            nonlocal delivery, held
+            delivery, held = False, True
             if new:
                 publish(payload, name)
             restored()
@@ -550,9 +564,15 @@ def clipboard_worker(name, connection, authority=None):
                 connection.send({'error': reason})
             restored()
         def text_ready(_clipboard, text, _data):
+            nonlocal delivery, held
             if not valid():
                 return
             if text is None:
+                ended, delivery = delivery and no_targets and not cleared, False
+                held = False
+                if ended and not offered and last and any(last.values()):
+                    write(clipboard, last)
+                    return
                 # What was shared is no longer on this display, and is not
                 # put back by itself.
                 if new and no_targets and (cleared or not offered or not offered[2]):
@@ -563,6 +583,7 @@ def clipboard_worker(name, connection, authority=None):
             else:
                 share({'text': text})
         def image_ready(_clipboard, image, _data):
+            nonlocal held
             if not valid():
                 return
             if not image:
@@ -575,6 +596,7 @@ def clipboard_worker(name, connection, authority=None):
                 # Reading back the picture this process just wrote is not a
                 # new copy; publishing it would overwrite its source.
                 if last and 'png' in last and signature(image) == written:
+                    held = True
                     restored()
                     return
                 ok, data = image.save_to_bufferv('png', [], [])
@@ -633,7 +655,17 @@ def clipboard_worker(name, connection, authority=None):
                 selected_files(uris)
             else:
                 clipboard.request_contents(Gdk.Atom.intern('x-special/gnome-copied-files', False), gnome_ready, None)
-        clipboard.request_uris(uris_ready, None)
+        def owner_ready(_clipboard, targets, _count, _data=None):
+            nonlocal delivery
+            if not valid():
+                return
+            if any(target.name() == DELIVERY_TARGET for target in targets or []):
+                delivery = delivery or held
+                connection.send({'clipboard_files': []})
+                restored()
+                return
+            clipboard.request_uris(uris_ready, None)
+        clipboard.request_targets(owner_ready, None)
 
     def take(payload, resume):
         nonlocal last, initialized, written
