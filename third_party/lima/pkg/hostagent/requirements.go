@@ -55,9 +55,14 @@ func (a *HostAgent) waitForRequirements(ctx context.Context, label string, requi
 // requirementRetryInterval separates two checks of one requirement.
 const requirementRetryInterval = 3 * time.Second
 
-// quickRetryInterval separates the first quickChecks checks of a requirement
-// that sets them.
-const quickRetryInterval = time.Second
+// The first checks for a marker file of the boot scripts. They write each one a
+// second or two after the step before it, so checks 3 seconds apart see most
+// of them late. The checks follow one another: a slow computer never runs more
+// than one ssh for them, and at most 11 more than without the quick ones.
+const (
+	markerQuickChecks   = 12
+	markerQuickInterval = 250 * time.Millisecond
+)
 
 // retryLimit is the number of checks a requirement gets: retries, plus as
 // many as its quick checks leave room for in the time retries ordinary checks
@@ -66,7 +71,7 @@ func retryLimit(retries int, req requirement) int {
 	if retries <= 0 || req.quickChecks <= 0 {
 		return retries
 	}
-	return retries + req.quickChecks - int(time.Duration(req.quickChecks)*quickRetryInterval/requirementRetryInterval)
+	return retries + req.quickChecks - int(time.Duration(req.quickChecks)*req.quickInterval/requirementRetryInterval)
 }
 
 // checkRequirements checks each requirement until it holds, it fails fatally,
@@ -99,7 +104,7 @@ func checkRequirements(ctx context.Context, label string, requirements []require
 			}
 			interval := requirementRetryInterval
 			if j <= req.quickChecks {
-				interval = quickRetryInterval
+				interval = req.quickInterval
 			}
 			select {
 			case <-ctx.Done():
@@ -264,8 +269,9 @@ type requirement struct {
 	fatal       bool
 	noMaster    bool
 	// quickChecks is the number of first checks that follow each other at
-	// quickRetryInterval instead of requirementRetryInterval.
-	quickChecks int
+	// quickInterval instead of requirementRetryInterval.
+	quickChecks   int
+	quickInterval time.Duration
 }
 
 func (a *HostAgent) essentialRequirements() []requirement {
@@ -284,7 +290,8 @@ If any private key under ~/.ssh is protected with a passphrase, you need to have
 			// sshd answers within a second of starting; checks 3 seconds
 			// apart find it 1.5 seconds late on average. A failed check
 			// ends in under a second (the forwarded port resets).
-			quickChecks: 30,
+			quickChecks:   30,
+			quickInterval: time.Second,
 		})
 	startControlMasterReq := requirement{
 		description: "Explicitly start ssh ControlMaster",
@@ -309,7 +316,9 @@ set -eux
 Terminating the session will break the persistent SSH tunnel, so
 it must not be created until the session reset is done.
 `,
-			noMaster: true,
+			noMaster:      true,
+			quickChecks:   markerQuickChecks,
+			quickInterval: markerQuickInterval,
 		})
 
 	if *a.instConfig.MountType == limatype.REVSSHFS && len(a.instConfig.Mounts) > 0 {
@@ -331,7 +340,9 @@ A possible workaround is to run "apt-get install sshfs" in the guest.
 set -eux
 [ "$(cat /run/lima-fuse-ready 2>/dev/null)" = "%s" ]
 `, a.iid),
-			debugHint: `Waiting for /run/lima-fuse-ready to be created by the boot scripts.`,
+			debugHint:     `Waiting for /run/lima-fuse-ready to be created by the boot scripts.`,
+			quickChecks:   markerQuickChecks,
+			quickInterval: markerQuickInterval,
 		})
 	} else {
 		req = append(req, startControlMasterReq)
@@ -428,6 +439,8 @@ fi
 finish before the instance is considered "ready".
 Check "` + logLocation + `" to see where the process is blocked!
 `,
+			quickChecks:   markerQuickChecks,
+			quickInterval: markerQuickInterval,
 		})
 	return req
 }

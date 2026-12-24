@@ -296,8 +296,9 @@ func addQuotes(input string) string {
 	return input
 }
 
-func (rsf *ReverseSSHFS) waitForRemoteReady() error {
-	scriptName := "wait-for-remote-ready"
+const remoteReadyScriptName = "wait-for-remote-ready"
+
+func remoteReadyScript(dir string) (string, error) {
 	scriptTemplate := `#!/bin/sh
 set -eu
 dir="{{.Dir}}"
@@ -313,7 +314,13 @@ while : ; do
     echo '{"return":{}}'
     exit 0
   fi
-  sleep 1
+  # sshfs usually mounts within a few tenths of a second: the first 3 seconds
+  # are looked at every 0.1, where sleep takes fractions, then every second.
+  if [ $i -lt 30 ]; then
+    sleep 0.1 2>/dev/null || sleep 1
+  else
+    sleep 1
+  fi
   if [ $i -ge ${max_trial} ]; then
     echo >&2 "sshfs does not seem to be mounted on ${dir}"
     exit 1
@@ -321,23 +328,32 @@ while : ; do
   i=$((i + 1))
 done
 `
-	t, err := template.New(scriptName).Parse(scriptTemplate)
+	t, err := template.New(remoteReadyScriptName).Parse(scriptTemplate)
 	if err != nil {
-		return err
+		return "", err
 	}
 	m := map[string]string{
 		// rsf.RemotePath should have been verified during rsf.Prepare()
-		"Dir":      rsf.RemotePath,
-		"MaxTrial": "30",
+		"Dir": dir,
+		// 31 seconds: 30 pauses of 0.1 and 28 of 1.
+		"MaxTrial": "57",
 	}
 	var b bytes.Buffer
 	if err := t.Execute(&b, m); err != nil {
-		return err
+		return "", err
 	}
 	script := b.String()
-	logrus.Debugf("generated script %q with map %v: %q", scriptName, m, script)
-	stdout, stderr, err := ssh.ExecuteScript(rsf.Host, rsf.Port, rsf.SSHConfig, script, scriptName)
-	logrus.Debugf("executed script %q, stdout=%q, stderr=%q, err=%v", scriptName, stdout, stderr, err)
+	logrus.Debugf("generated script %q with map %v: %q", remoteReadyScriptName, m, script)
+	return script, nil
+}
+
+func (rsf *ReverseSSHFS) waitForRemoteReady() error {
+	script, err := remoteReadyScript(rsf.RemotePath)
+	if err != nil {
+		return err
+	}
+	stdout, stderr, err := ssh.ExecuteScript(rsf.Host, rsf.Port, rsf.SSHConfig, script, remoteReadyScriptName)
+	logrus.Debugf("executed script %q, stdout=%q, stderr=%q, err=%v", remoteReadyScriptName, stdout, stderr, err)
 	return err
 }
 

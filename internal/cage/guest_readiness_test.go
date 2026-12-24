@@ -103,14 +103,14 @@ func TestGuestReadinessDefaultCoversColdStart(t *testing.T) {
 	if err := os.WriteFile(config, []byte(`{"token":"fixture-token"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Each poll sleeps one fake second; the fake clock only moves on sleep.
+	// The fake clock only moves on sleep.
 	const fakeClock = `import runpy,sys,time
 now=[0.0]
 time.monotonic=lambda: now[0]
 def sleep(s): now[0]+=s
 time.sleep=sleep
 runpy.run_path(sys.argv[1])['wait'](sys.argv[2],[(sys.argv[3],True)])
-print('elapsed=%d' % now[0])`
+print('elapsed=%.1f' % now[0])`
 	run := func(readyAfter int32) (int32, string, error) {
 		var requests atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -129,10 +129,16 @@ print('elapsed=%d' % now[0])`
 		return requests.Load(), string(output), err
 	}
 
-	if requests, output, err := run(0); err != nil || requests != 1 || !strings.Contains(output, "elapsed=0") {
+	if requests, output, err := run(0); err != nil || requests != 1 || !strings.Contains(output, "elapsed=0.0") {
 		t.Fatalf("ready browser was not accepted at once: requests=%d err=%v %s", requests, err, output)
 	}
-	if requests, output, err := run(90); err != nil || requests != 91 {
+	// Five polls a second at first: a browser ready after 1.2 seconds is not
+	// waited for until the next whole second.
+	if requests, output, err := run(6); err != nil || requests != 7 || !strings.Contains(output, "elapsed=1.2") {
+		t.Fatalf("a browser ready after 1.2 seconds was seen late: requests=%d err=%v %s", requests, err, output)
+	}
+	// 20 seconds of those, then one poll a second.
+	if requests, output, err := run(171); err != nil || requests != 172 || !strings.Contains(output, "elapsed=90.") {
 		t.Fatalf("90 second cold start was not tolerated: requests=%d err=%v %s", requests, err, output)
 	}
 	requests, output, err := run(1 << 30)

@@ -1,0 +1,300 @@
+Subject: [PATCH] iso9660util: leave no workspace in the temporary directory
+
+diff --git a/pkg/cidata/cidata.go b/pkg/cidata/cidata.go
+index 13144420c..c23269d85 100644
+--- a/pkg/cidata/cidata.go
++++ b/pkg/cidata/cidata.go
+@@ -15,6 +15,7 @@ import (
+ 	"os"
+ 	"path"
+ 	"path/filepath"
++	"runtime"
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+@@ -510,6 +511,12 @@ func GenerateISO9660(ctx context.Context, drv driver.Driver, instDir, name strin
+ 		return args.IID, writeCIDataDir(filepath.Join(instDir, filenames.CIDataISODir), layout)
+ 	}
+ 
++	if runtime.GOOS == "windows" {
++		// Every start of an earlier version left 20 MB in the temporary
++		// directory. There can be hundreds of them: the start does not wait.
++		go iso9660util.RemoveLeftWorkspaces("lima-guestagent", "boot.sh", "lima.env")
++	}
++
+ 	var iso9660Options []iso9660util.WriteOpt
+ 	switch *instConfig.OS {
+ 	case limatype.DARWIN, limatype.FREEBSD:
+diff --git a/pkg/iso9660util/iso9660util.go b/pkg/iso9660util/iso9660util.go
+index 2c6d19f64..8c6997021 100644
+--- a/pkg/iso9660util/iso9660util.go
++++ b/pkg/iso9660util/iso9660util.go
+@@ -56,6 +56,13 @@ func Write(isoPath, label string, layout []Entry, opts ...WriteOpt) error {
+ 	if err != nil {
+ 		return err
+ 	}
++	defer func() {
++		// Finalize removes the workspace while its files are still open, which
++		// fails on Windows, and an error on the way leaves it on any system.
++		if err := os.RemoveAll(workdir); err != nil {
++			logrus.WithError(err).Warn("failed to remove the workspace of an iso file")
++		}
++	}()
+ 	logrus.Debugf("Creating iso file %s", isoFile.Name())
+ 	logrus.Debugf("Using %s as workspace", workdir)
+ 	fs, err := iso9660.Create(backendFile, 0, 0, 0, workdir)
+diff --git a/pkg/iso9660util/workspace.go b/pkg/iso9660util/workspace.go
+new file mode 100644
+index 000000000..8edc29d28
+--- /dev/null
++++ b/pkg/iso9660util/workspace.go
+@@ -0,0 +1,93 @@
++// SPDX-FileCopyrightText: Copyright The Lima Authors
++// SPDX-License-Identifier: Apache-2.0
++
++package iso9660util
++
++import (
++	"errors"
++	"io/fs"
++	"os"
++	"path/filepath"
++	"regexp"
++	"slices"
++	"time"
++
++	"github.com/sirupsen/logrus"
++)
++
++// workspaceName is what Write calls the folder it collects an image in.
++var workspaceName = regexp.MustCompile(`^diskfs_iso[0-9]{1,10}$`)
++
++// RemoveLeftWorkspaces removes the workspaces that Write left in the temporary
++// directory on Windows as long as it relied on go-diskfs to remove them, which
++// does so before it closes their files. A folder is taken for one only if it
++// has such a name, is no link, holds all of files directly, and nothing in it
++// changed for a day. Everything else stays, and so does what cannot be removed.
++//
++// files go last and in the given order, so that a removal cut short can still
++// be finished by the next one as long as the first of them is there.
++func RemoveLeftWorkspaces(files ...string) {
++	temp := os.TempDir()
++	entries, err := os.ReadDir(temp)
++	if err != nil {
++		logrus.WithError(err).Debug("cannot look for old workspaces")
++		return
++	}
++	removed := 0
++	for _, e := range entries {
++		dir := filepath.Join(temp, e.Name())
++		if !workspaceName.MatchString(e.Name()) || !isLeftWorkspace(dir, files, time.Now().Add(-24*time.Hour)) {
++			continue
++		}
++		if err := removeWorkspace(dir, files); err != nil {
++			logrus.WithError(err).Debug("cannot remove an old workspace")
++			continue
++		}
++		removed++
++	}
++	if removed > 0 {
++		logrus.Infof("Removed %d old workspaces from the temporary directory", removed)
++	}
++}
++
++func isLeftWorkspace(dir string, files []string, before time.Time) bool {
++	// Neither a link nor a junction is a directory to Lstat.
++	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
++		return false
++	}
++	for _, name := range files {
++		if info, err := os.Lstat(filepath.Join(dir, name)); err != nil || !info.Mode().IsRegular() {
++			return false
++		}
++	}
++	return filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
++		if err != nil {
++			return err
++		}
++		info, err := d.Info()
++		if err == nil && !info.ModTime().Before(before) {
++			err = errors.New("changed recently")
++		}
++		return err
++	}) == nil
++}
++
++func removeWorkspace(dir string, files []string) error {
++	entries, err := os.ReadDir(dir)
++	if err != nil {
++		return err
++	}
++	for _, e := range entries {
++		if !slices.Contains(files, e.Name()) {
++			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
++				return err
++			}
++		}
++	}
++	for _, name := range files {
++		if err := os.Remove(filepath.Join(dir, name)); err != nil {
++			return err
++		}
++	}
++	return os.Remove(dir)
++}
+diff --git a/pkg/iso9660util/workspace_test.go b/pkg/iso9660util/workspace_test.go
+new file mode 100644
+index 000000000..a986393bd
+--- /dev/null
++++ b/pkg/iso9660util/workspace_test.go
+@@ -0,0 +1,150 @@
++// SPDX-FileCopyrightText: Copyright The Lima Authors
++// SPDX-License-Identifier: Apache-2.0
++
++package iso9660util
++
++import (
++	"errors"
++	"io"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"runtime"
++	"slices"
++	"strings"
++	"testing"
++	"testing/iotest"
++	"time"
++
++	"gotest.tools/v3/assert"
++)
++
++// setTempDir makes dir the temporary directory of this process.
++func setTempDir(t *testing.T, dir string) {
++	t.Helper()
++	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
++		t.Setenv(name, dir)
++	}
++	assert.Equal(t, os.TempDir(), dir)
++}
++
++func names(t *testing.T, dir string) []string {
++	t.Helper()
++	entries, err := os.ReadDir(dir)
++	assert.NilError(t, err)
++	var out []string
++	for _, e := range entries {
++		out = append(out, e.Name())
++	}
++	return out
++}
++
++func TestWriteLeavesNoWorkspace(t *testing.T) {
++	broken := errors.New("broken file")
++	for _, tc := range []struct {
++		name    string
++		content io.Reader
++		want    error
++	}{
++		{"written", strings.NewReader("#!/bin/sh\n"), nil},
++		{"unreadable entry", iotest.ErrReader(broken), broken},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			temp := t.TempDir()
++			setTempDir(t, temp)
++			err := Write(filepath.Join(t.TempDir(), "cidata.iso"), "cidata", []Entry{
++				{Path: "lima.env", Reader: strings.NewReader("LIMA_CIDATA_NAME=x\n")},
++				{Path: "boot.Linux/00-setup.sh", Reader: tc.content},
++			})
++			assert.ErrorIs(t, err, tc.want)
++			assert.Equal(t, len(names(t, temp)), 0, "left in the temporary directory: %v", names(t, temp))
++		})
++	}
++}
++
++// Only a folder that is certainly an abandoned workspace is removed.
++func TestRemoveLeftWorkspaces(t *testing.T) {
++	temp := t.TempDir()
++	setTempDir(t, temp)
++	files := []string{"lima-guestagent", "boot.sh", "lima.env"}
++	day := 24 * time.Hour
++	age := func(path string, d time.Duration) {
++		at := time.Now().Add(-d)
++		assert.NilError(t, os.Chtimes(path, at, at))
++	}
++	workspace := func(name string, old time.Duration, content ...string) string {
++		dir := filepath.Join(temp, name)
++		for _, f := range append(content, "boot.Linux/00-setup.sh") {
++			assert.NilError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755))
++			assert.NilError(t, os.WriteFile(filepath.Join(dir, f), []byte(f), 0o644))
++			age(filepath.Join(dir, f), old)
++		}
++		age(filepath.Join(dir, "boot.Linux"), old)
++		age(dir, old)
++		return dir
++	}
++	workspace("diskfs_iso1", 2*day, files...)
++	workspace("diskfs_iso4294967295", 30*day, files...)
++
++	keep := []string{"diskfs_iso", "diskfs_iso12a", "diskfs_iso12345678901", "xdiskfs_iso12", "joliet12"}
++	for _, name := range keep {
++		workspace(name, 2*day, files...)
++	}
++	workspace("diskfs_iso20", day-time.Hour, files...)
++	workspace("diskfs_iso21", 2*day, "boot.sh", "lima.env")
++	touched := workspace("diskfs_iso22", 2*day, files...)
++	age(filepath.Join(touched, "boot.Linux", "00-setup.sh"), time.Hour)
++	workspace("diskfs_iso23", 2*day, "boot.sh", "lima.env", "lima-guestagent/file")
++	assert.NilError(t, os.WriteFile(filepath.Join(temp, "diskfs_iso24"), nil, 0o644))
++	age(filepath.Join(temp, "diskfs_iso24"), 2*day)
++	keep = append(keep, "diskfs_iso20", "diskfs_iso21", "diskfs_iso22", "diskfs_iso23", "diskfs_iso24")
++
++	// A link with the name, and the folder it leads to.
++	target := filepath.Join(t.TempDir(), "target")
++	assert.NilError(t, os.Rename(workspace("diskfs_iso25", 2*day, files...), target))
++	link := filepath.Join(temp, "diskfs_iso25")
++	if runtime.GOOS == "windows" {
++		assert.NilError(t, exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", link, target).Run())
++	} else {
++		assert.NilError(t, os.Symlink(target, link))
++	}
++	keep = append(keep, "diskfs_iso25")
++
++	RemoveLeftWorkspaces(files...)
++
++	slices.Sort(keep)
++	assert.DeepEqual(t, names(t, temp), keep)
++	assert.DeepEqual(t, names(t, target), []string{"boot.Linux", "boot.sh", "lima-guestagent", "lima.env"})
++	assert.DeepEqual(t, names(t, touched), []string{"boot.Linux", "boot.sh", "lima-guestagent", "lima.env"})
++}
++
++// A removal that stops half-way, here at a file in use, leaves a folder that
++// the next one still recognizes.
++func TestRemoveLeftWorkspaceResumes(t *testing.T) {
++	if runtime.GOOS != "windows" {
++		t.Skip("an open file can be removed here")
++	}
++	temp := t.TempDir()
++	setTempDir(t, temp)
++	files := []string{"lima-guestagent", "boot.sh", "lima.env"}
++	dir := filepath.Join(temp, "diskfs_iso7")
++	old := time.Now().Add(-48 * time.Hour)
++	reset := func() {
++		assert.NilError(t, filepath.WalkDir(dir, func(path string, _ os.DirEntry, err error) error {
++			return errors.Join(err, os.Chtimes(path, old, old))
++		}))
++	}
++	assert.NilError(t, os.MkdirAll(dir, 0o755))
++	for _, name := range append([]string{"zz-last"}, files...) {
++		assert.NilError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o644))
++	}
++	reset()
++	inUse, err := os.Open(filepath.Join(dir, "zz-last"))
++	assert.NilError(t, err)
++	RemoveLeftWorkspaces(files...)
++	assert.DeepEqual(t, names(t, dir), []string{"boot.sh", "lima-guestagent", "lima.env", "zz-last"})
++	assert.NilError(t, inUse.Close())
++	reset()
++	RemoveLeftWorkspaces(files...)
++	assert.Equal(t, len(names(t, temp)), 0)
++}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"runtime"
 
 	"github.com/containers/gvisor-tap-vsock/pkg/notification"
 	"github.com/containers/gvisor-tap-vsock/pkg/tap"
@@ -130,6 +131,17 @@ func createStack(configuration *types.Configuration, endpoint stack.LinkEndpoint
 			icmp.NewProtocol4,
 		},
 	})
+
+	if runtime.GOOS == "windows" {
+		// The clock moves in steps of about 0.5 ms here, so many segments share
+		// one transmit time. RACK of this gVisor version then marks those after
+		// the first acknowledged one as lost, and the guest is sent most data
+		// again. What is left, recovery by SACK (RFC 6675), compares no times.
+		recovery := tcpip.TCPRecovery(0)
+		if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &recovery); err != nil {
+			return nil, errors.New(err.String())
+		}
+	}
 
 	if err := s.CreateNIC(1, endpoint); err != nil {
 		return nil, errors.New(err.String())

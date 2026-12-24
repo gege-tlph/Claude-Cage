@@ -9,6 +9,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/lima-vm/lima/v2/pkg/limatype"
 )
 
 // A followed first boot can install packages for longer than the ordinary
@@ -84,28 +86,88 @@ func TestFatalRequirementStopsWithoutLimit(t *testing.T) {
 	}
 }
 
-// The ssh check comes back after a second for its first 30 tries, then every
-// 3 seconds; the requirement still gets the 10 minutes 200 ordinary checks
-// take before it fails.
+// The ssh check comes back after a second for its first 30 tries and a marker
+// check after 250 ms for its first 12, then both every 3 seconds; the
+// requirement still gets the 10 minutes 200 ordinary checks take before it
+// fails.
 func TestQuickChecksKeepTheRetryTime(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		start := time.Now()
-		var at []time.Duration
-		err := checkRequirements(t.Context(), "essential", []requirement{{description: "ssh", quickChecks: 30}}, 200, func(requirement) error {
-			at = append(at, time.Since(start))
-			return errors.New("connection reset")
+	for _, tc := range []struct {
+		req    requirement
+		checks int
+	}{
+		{requirement{description: "ssh", quickChecks: 30, quickInterval: time.Second}, 220},
+		{requirement{description: "marker", quickChecks: 12, quickInterval: 250 * time.Millisecond}, 211},
+	} {
+		t.Run(tc.req.description, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				var at []time.Duration
+				err := checkRequirements(t.Context(), "essential", []requirement{tc.req}, 200, func(requirement) error {
+					at = append(at, time.Since(start))
+					return errors.New("connection reset")
+				})
+				if err == nil {
+					t.Fatal("a requirement that never holds was satisfied")
+				}
+				if len(at) != tc.checks {
+					t.Fatalf("%d checks, want %d", len(at), tc.checks)
+				}
+				n, quick := tc.req.quickChecks, tc.req.quickInterval
+				if at[1] != quick || at[n] != time.Duration(n)*quick || at[n+1] != at[n]+3*time.Second {
+					t.Fatalf("checks at %v, %v, %v; want %v apart, then 3s", at[1], at[n], at[n+1], quick)
+				}
+				if last := at[len(at)-1]; last != at[0]+597*time.Second {
+					t.Fatalf("last check at %v, want 9m57s as with 200 ordinary checks", last)
+				}
+			})
 		})
-		if err == nil {
-			t.Fatal("a requirement that never holds was satisfied")
-		}
-		if len(at) != 220 {
-			t.Fatalf("%d checks, want 220", len(at))
-		}
-		if at[1] != time.Second || at[30] != 30*time.Second || at[31] != 33*time.Second {
-			t.Fatalf("checks at %v, %v, %v; want 1s, 30s, 33s", at[1], at[30], at[31])
-		}
-		if last := at[len(at)-1]; last != at[0]+597*time.Second {
-			t.Fatalf("last check at %v, want 9m57s as with 200 ordinary checks", last)
-		}
-	})
+	}
+}
+
+// The guest writes its markers a few seconds after sshd answers, and the host
+// finds the last one within a second. A guest that takes minutes costs no more
+// than 11 checks a marker on top of those 3 seconds apart, 135 in all here.
+func TestBootMarkersAreFoundSoon(t *testing.T) {
+	linux, revSSHFS, plain := limatype.LINUX, limatype.REVSSHFS, false
+	a := &HostAgent{instConfig: &limatype.LimaYAML{OS: &linux, Plain: &plain, MountType: &revSSHFS, Mounts: []limatype.Mount{{}}}}
+	for _, tc := range []struct {
+		name                string
+		check               time.Duration // what one ssh takes
+		session, fuse, done time.Duration // when the guest writes each marker
+		late                time.Duration
+		checks              int
+	}{
+		{"usual start", 300 * time.Millisecond, 2 * time.Second, 3200 * time.Millisecond, 3300 * time.Millisecond, 600 * time.Millisecond, 10},
+		{"first installation, slow computer", 2 * time.Second, 30 * time.Second, 10 * time.Minute, 11 * time.Minute, 5 * time.Second, 135 + 3*11},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ready := map[string]time.Duration{
+					"user session is ready for ssh":   tc.session,
+					"fuse to allow_other as user":     tc.fuse,
+					"boot scripts must have finished": tc.done,
+				}
+				start, calls := time.Now(), 0
+				check := func(r requirement) error {
+					calls++
+					time.Sleep(tc.check)
+					if time.Since(start) < ready[r.description] {
+						return errors.New("not yet")
+					}
+					return nil
+				}
+				if err := checkRequirements(t.Context(), "essential", a.essentialRequirements(), 200, check); err != nil {
+					t.Fatal(err)
+				}
+				if err := checkRequirements(t.Context(), "final", a.finalRequirements(), 200, check); err != nil {
+					t.Fatal(err)
+				}
+				late := time.Since(start) - tc.done
+				t.Logf("found %v after the last marker, with %d checks", late, calls)
+				if late > tc.late || calls > tc.checks {
+					t.Fatalf("found %v after the last marker with %d checks, want at most %v and %d", late, calls, tc.late, tc.checks)
+				}
+			})
+		})
+	}
 }
