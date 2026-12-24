@@ -59,6 +59,10 @@ try {
   assert.equal(await page.locator('.account-workbench[inert] .app[data-lock-probe="kept"]').count(), 1);
   await page.getByText("环境运行中", { exact: true }).waitFor();
   assert.equal(await page.getByText("后台环境仍在运行，任务没有停止").count(), 0);
+  // The lock can stay up for hours: nothing on it moves without end, which
+  // would keep the page drawing every frame of the screen.
+  assert.deepEqual(await lock.evaluate((node) => node.getAnimations({ subtree: true })
+    .filter((animation) => animation.effect.getTiming().iterations === Infinity).map((animation) => animation.animationName)), []);
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("type")), "password");
   // No workbench commands while locked: the native quit goes straight out.
   assert.equal(await page.evaluate(() => typeof window.cageWorkbenchAction), "undefined");

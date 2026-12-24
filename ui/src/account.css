@@ -525,11 +525,6 @@
   height: 7px;
   border-radius: 50%;
   background: var(--success);
-  animation: account-lock-breathe 2.4s ease-in-out infinite;
-}
-@keyframes account-lock-breathe {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 45%, transparent); }
-  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 0%, transparent); }
 }
 .account-lock form { width: 100%; margin-top: 28px; }
 .account-lock fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
@@ -640,8 +635,7 @@
   .password-input.wrong,
   .account-gate.account-veil,
   .account-gate.account-veil.lifting,
-  .account-lock,
-  .account-lock-state i { animation: none; }
+  .account-lock { animation: none; }
 }
 @media (max-height: 600px) {
   .account-lock > .account-avatar.large { width: 56px; height: 56px; font-size: 24px; }
