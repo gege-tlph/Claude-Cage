@@ -994,7 +994,8 @@ export function DesktopPane({
   // no reopen action of its own.
   const screen = useRemoteScreen({ rfb, visible: screenVisible, focused, keepsFocus, onStatus });
   const { attempt } = screen;
-  const keptOnHead = useKeptOnHead(screen, visible, windowVisible);
+  // The guest counts viewers for an account's browser only (desktopVNC).
+  const keptOnHead = useKeptOnHead(screen, visible, windowVisible, Boolean(account.browser_only));
   const streamWanted = (screenVisible || keptOnHead) && running;
   useScreenWanted(screen, streamWanted, `${account.generation}:${!account.browser_only}`);
   const sizingRef = useRef(null);

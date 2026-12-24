@@ -215,10 +215,12 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
 // connected screen is one somebody looks at: the guest's browser goes on
 // drawing its page. After KEPT_AFTER_WINDOW the connection ends, as it does
 // when another page shows, and the browser rests until the window is back.
-export function useKeptOnHead(screen, visible, windowVisible) {
+// rests: whether what the screen shows does stop drawing once nobody is
+// connected; one that goes on keeps its connection, which costs nothing.
+export function useKeptOnHead(screen, visible, windowVisible, rests = true) {
   const [away, setAway] = useState(false);
   useEffect(() => watchAway(windowVisible, setAway), [windowVisible]);
-  return visible && !windowVisible && !away && screen.onHead && screen.shown.connected;
+  return visible && !windowVisible && !(away && rests) && screen.onHead && screen.shown.connected;
 }
 
 // The screen is wanted (on view, or kept warm). session: what the screen
