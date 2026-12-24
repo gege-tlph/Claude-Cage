@@ -318,7 +318,7 @@ test("disposed, it starts nothing more", () => {
   assert.equal(attempts.length, 1);
 });
 
-test("a GPU output's connection outlives the window by a minute, each time anew", () => {
+test("a GPU output's connection outlives the window by five minutes, each time anew", () => {
   // As useKeptOnHead runs it (remote-screen.jsx): anew whenever the window
   // comes or goes, what waited before is stopped first.
   const pending = [];
