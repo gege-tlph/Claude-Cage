@@ -386,7 +386,7 @@ export function ClaudeDesktop({
         disabled={!canRun} onClose={() => setManageMenu(null)}
         {...(desktop?.installed ? {
           onCheck: checkUpdate, onRepair: (anchor) => run("repair", anchor), onUpdate: (anchor) => run("update", anchor), onRemove: (anchor) => run("remove", anchor),
-        } : { update: null, noData: !appHasData(dataSizes) })}
+        } : { update: null, noData: Boolean(dataSizes) && !appHasData(dataSizes) })}
         onData={(anchor) => setDataMenu(anchor)} />}
       {dataMenu && <AppDataMenu anchor={dataMenu} path="/claude-desktop" title="Claude Desktop" running={Boolean(desktop?.running)}
         onClose={() => { setDataMenu(null); void refresh(); }} onConfirm={onConfirm} onNotify={onStatus} />}
