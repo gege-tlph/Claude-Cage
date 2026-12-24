@@ -104,6 +104,20 @@ try {
   await move(...spot); await wait(200); await press(); await wait(60); await press(); await wait(200);
   if (await pinned()) await collapse(); else { missed.push("a double click"); await away(); }
 
+  // A page without a header: the tab, and the corner that slides over it.
+  await move(...spot); await until(() => floating.evaluate((node) => node.classList.contains("open")), "it did not open");
+  await page.locator(".sidebar-peek .sidebar-link", { hasText: "Claude Desktop" }).click();
+  await away();
+  const tab = await page.locator(".sidebar-corner-tab").boundingBox(), edge = [2, tab.y + tab.height / 2];
+  await presses("the tab", edge);
+  // From the tab onto the corner it brought out, on the button and beside it.
+  const out = { arrive: async () => { await move(...edge); await wait(130); } };
+  await presses("the corner's button", spot, out);
+  await presses("the corner beside its button", [8, 36], { ...out, rests: [40, 150, 400] });
+  await presses("the corner under its button", [spot[0], 37], { ...out, rests: [40, 150, 400] });
+  // Nothing of the guest's screen beside it is taken.
+  assert.equal(await page.evaluate(() => [[8, 20], [30, 20], [48, 37], [60, 20]].some(([x, y]) => document.elementFromPoint(x, y)?.closest(".sidebar-corner, .sidebar-peek"))), false, "the hidden corner takes the pointer");
+
   assert.deepEqual(missed, [], "clicks on 展开侧栏 that did not do their work");
   assert.deepEqual(errors, []);
   console.log("sidebar press smoke passed");

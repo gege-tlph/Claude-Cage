@@ -260,6 +260,16 @@ function ProjectActionMenu({
   );
 }
 
+// 收起侧栏, or 展开侧栏 while the sidebar floats. Floating, it comes over the
+// page's own tab or corner with the pointer still there: a click in the empty
+// corner around the button shows the sidebar as one on the button does.
+function TopToggle({ toggle }) {
+  return <>
+    {toggle.state !== "docked" && <span className="sidebar-top-corner" data-sidebar-peek="" onClick={toggle.onClick} />}
+    <SidebarToggle className="icon-button sidebar-toggle" {...toggle} />
+  </>;
+}
+
 export function WorkspaceSidebar({
   workspace,
   projects,
@@ -412,7 +422,7 @@ export function WorkspaceSidebar({
       {/* The same row floating over the page (sidebar-peek.mjs): its button
           then covers the page's own 展开侧栏, in the same place. */}
       <div className="sidebar-top">
-        <SidebarToggle className="icon-button sidebar-toggle" {...toggle} />
+        <TopToggle toggle={toggle} />
         <button
           type="button"
           className={`sidebar-brand ${home ? "selected" : ""}`}

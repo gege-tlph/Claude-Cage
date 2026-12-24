@@ -41,7 +41,7 @@ export function SidebarToggle({ state, onClick, label, size, className, children
   }, [state]);
   return (
     <button type="button" ref={button} data-clicked={clicked ? "" : undefined} aria-label={label} className={className} {...rest}
-      onClick={(event) => { handOver = event.detail === 0; onClick(event); }}>
+      onClick={(event) => { handOver = event.detail === 0; onClick?.(event); }}>
       <SidebarToggleIcon state={state} size={size} />
       {children}
     </button>
