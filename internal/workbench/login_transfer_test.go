@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"testing"
 )
 
@@ -48,6 +50,12 @@ func TestLoginTransferRecordIsReadBack(t *testing.T) {
 	}
 	if record := loadLoginTransfer(profile); record == nil || record.Result != "ok" || record.Op != "snapshot" || record.Desktop != "missing" {
 		t.Fatalf("%+v", record)
+	}
+	// Each code that the program ends with is one of the record's.
+	for _, refused := range regexp.MustCompile(`Refused\("([a-z_]+)"\)`).FindAllStringSubmatch(loginTransferScript, -1) {
+		if !slices.Contains(loginTransferCodes, refused[1]) {
+			t.Errorf("%s is recorded as internal", refused[1])
+		}
 	}
 	for _, damaged := range []string{"", "{", `{"version":2}`} {
 		if err := os.WriteFile(filepath.Join(profile, loginTransferFile), []byte(damaged), 0o600); err != nil {

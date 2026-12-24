@@ -58,6 +58,7 @@ MARKER = ".login-import.json"
 GRANTS = ("oauth:tokenCache", "oauth:tokenCacheV2")
 RECORDS = ("oauth:staleSessionLatch", "oauth:everydayRevokeOwed")
 AUTH_KEYS = GRANTS + RECORDS + ("oauth:everydayRevokeOwedUnreadable",)
+CREDENTIALS = ".claude/.credentials.json"  # Claude Code's, as a package has them
 CLAUDE = re.compile(r"\.?([a-z0-9-]+\.)*claude\.ai")
 SESSION = re.compile(r"sessionKey(V\d+)?")
 
@@ -744,16 +745,28 @@ def plugin_reply(program, request):
     return json.loads(run.stdout)
 
 
+def code_oauth(content):
+    """What credentials hold for Claude itself; they can be an MCP server's alone."""
+    return json.loads(content).get("claudeAiOauth") or {}
+
+
+def code_signs_in(oauth):
+    return bool(oauth.get("accessToken") or oauth.get("refreshToken"))
+
+
 def import_code(auth, account, program, home):
     fields(auth, ("credentials", "global"))
     state = plugin_reply(program, {"account": account, "cookies": [], "code_auth": auth, "code_account": account}).get("code")
-    if state != "restored":
-        raise Refused("internal")
-    # It answers from its own note when it has been here before.
     shared = home / ".local/share"
     data = shared / ("workbench" if os.path.lexists(shared / "workbench") or not (shared / "cage").is_dir() else "cage")
-    oauth = json.loads((data / "claude-accounts" / account / "config/.credentials.json").read_bytes())["claudeAiOauth"]
-    if not oauth.get("accessToken") and not oauth.get("refreshToken"):
+    # Read back also when it says restored: it answers from its own note when
+    # it has been here before. When it does not, a sign-in that it found there
+    # and left alone is one cause, which it does not name.
+    content = (data / "claude-accounts" / account / "config/.credentials.json").read_bytes()
+    there = code_signs_in(code_oauth(content))
+    if state != "restored" and there and content != encoded(auth["credentials"]):
+        raise Refused("code_used")
+    if state != "restored" or not there:
         raise Refused("internal")
     return state
 
@@ -908,10 +921,6 @@ def code_files(program, code):
     return {name: base64.b64decode(content) for name, content in extras.get("files", {}).items()}
 
 
-def code_oauth(files):
-    return json.loads(files.get(".claude/.credentials.json", b"{}")).get("claudeAiOauth") or {}
-
-
 def code_person(files):
     """Whose sign-in it is: the person and the organization, or None unless both are said."""
     account = json.loads(files.get(".claude/.claude.json", b"{}")).get("oauthAccount") or {}
@@ -928,12 +937,11 @@ def newest_code(program, code):
     if code == "default":
         return files
     with contextlib.suppress(Exception):
-        person, ends = code_person(files), code_oauth(files).get("expiresAt")
+        person, ends = code_person(files), code_oauth(files[CREDENTIALS]).get("expiresAt")
         if person and type(ends) is int:
             other = code_files(program, "default")
-            oauth = code_oauth(other)
-            if code_person(other) == person and (oauth.get("accessToken") or oauth.get("refreshToken")) \
-                    and type(oauth.get("expiresAt")) is int and oauth["expiresAt"] > ends:
+            oauth = code_oauth(other[CREDENTIALS])
+            if code_person(other) == person and code_signs_in(oauth) and type(oauth.get("expiresAt")) is int and oauth["expiresAt"] > ends:
                 return other
     return files
 
@@ -961,8 +969,7 @@ def snapshot(request, program, home, result):
             files.update({".config/Claude/" + name: content for name, content in (found or {}).items()})
     if code:
         found = newest_code(program, code)
-        oauth = code_oauth(found)
-        signed_in = oauth.get("accessToken") or oauth.get("refreshToken")
+        signed_in = code_signs_in(code_oauth(found.get(CREDENTIALS, b"{}")))
         result["claude_code"] = "included" if signed_in else "missing"
         files.update(found if signed_in else {})
     if sum(map(len, [*files.values(), *browser_files.values()])) > MAX_EXPORT and result["storage"]:
