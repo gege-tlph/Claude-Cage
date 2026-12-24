@@ -306,6 +306,13 @@ run("home: 重新检测 clicked on and on asks once, also as the network opens",
   }
 });
 
+run("home: the outage comes before the settings file that could not be read", {}, async ({ state, card, go }) => {
+  state.status.settings_notice = { level: "warn", lead: "设置文件没有读出", reason: "原因是 workbench.json 被其他程序占用或无法访问", next: "关闭占用该文件的程序" };
+  await go("closes");
+  await card.nth(1).waitFor();
+  assert.deepEqual((await card.allInnerTexts()).map((text) => text.slice(0, 5)), ["外网已关闭", "设置文件没"]);
+});
+
 run("the popup: why, and when it is checked again", {}, async ({ page, state, chip, menu, go, read, shot }) => {
   await go("closes");
   await chip.click();
