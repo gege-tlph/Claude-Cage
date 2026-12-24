@@ -168,7 +168,6 @@
   "主机内存紧张，暂缓扩大分配。": "Host memory is tight; holding off on a larger allocation.",
   "主机名": "Host name",
   "主机名称": "Host name",
-  "主机工具未开启": "Host tools are off",
   "主机配置已变化，请重新连接。": "The host configuration changed. Reconnect.",
   "主机防休眠未生效：": "Host sleep prevention isn't active: ",
   "主题": "Theme",

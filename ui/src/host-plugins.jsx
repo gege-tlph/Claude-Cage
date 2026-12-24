@@ -660,7 +660,6 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
   // While a remote host is selected, its grants and this computer's record
   // of remote hosts using its plugins are counted together.
   const grantCount = view ? grantList(view).length + (model.clientGrants?.grants.length || 0) : 0;
-  const toolsOff = Boolean(view?.available && !view.enabled);
   useTypingBack(visible, sidebar);
   useLayoutEffect(() => {
     if (!visible) return;
@@ -713,7 +712,7 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
         <button type="button" className={`plugin-market-entry ${inSettings ? "selected" : ""}`} aria-current={inSettings ? "page" : undefined}
           onClick={() => onPage({ kind: "settings" })}>
           <span className="plugin-market-entry-icon"><Settings size={18} /></span>
-          <span><strong>{tr("插件设置")}</strong><small className={toolsOff ? "warning" : undefined}>{toolsOff ? tr("主机工具未开启") : grantCount ? tr("{0} 项始终允许", grantCount) : ""}</small></span>
+          <span><strong>{tr("插件设置")}</strong><small>{grantCount ? tr("{0} 项始终允许", grantCount) : ""}</small></span>
           <ChevronRight size={15} className="trailing-icon" />
         </button>
         <button type="button" className={`plugin-market-entry ${inDrafts ? "selected" : ""}`} aria-current={inDrafts ? "page" : undefined}
