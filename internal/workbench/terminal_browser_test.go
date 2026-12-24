@@ -277,6 +277,66 @@ func TestAccountLinkFollowsTheNetworkItCameFrom(t *testing.T) {
 	}
 }
 
+// The browser marked as the default Desktop's is the one its pages open in, for
+// the account that Desktop runs for. A browser of another account never is. The
+// mark also names a Desktop that waits for its first sign-in.
+func TestDefaultDesktopBrowserIsWhereItsPagesOpen(t *testing.T) {
+	a, b, card := strings.Repeat("a", 24), strings.Repeat("b", 24), strings.Repeat("d", 24)
+	own, other, terminal, node, unsigned := strings.Repeat("1", 24), strings.Repeat("2", 24), strings.Repeat("f", 24), strings.Repeat("e", 24), strings.Repeat("9", 24)
+	account := func(id, email, desktop, browser, exit string) claudeAccount {
+		return claudeAccount{ID: id, Source: "managed", Email: email, Organization: "home", Status: "ready", DesktopInstanceID: desktop, BrowserProfile: browser != "", BrowserInstanceID: browser, ProxyNodeID: exit}
+	}
+	defaultCard := claudeAccount{ID: card, Source: "default", Email: "d@example.org", Organization: "home", Status: "ready", DesktopInstanceID: "default"}
+	for _, tc := range []struct {
+		name           string
+		list           claudeAccountList
+		display, names string
+	}{
+		{"no account", claudeAccountList{TerminalBrowser: terminal, Accounts: []claudeAccount{account(b, "b@example.org", "", other, "")}}, terminal, "environment"},
+		{"no account, no browser yet", claudeAccountList{Accounts: []claudeAccount{}}, "", "environment"},
+		{"restored without an account", claudeAccountList{TerminalBrowser: terminal, RestoredDefault: &restoredDefaultDesktop{}, Accounts: []claudeAccount{account(a, "a@example.org", "", own, "")}}, terminal, "environment"},
+		{"default login", claudeAccountList{TerminalBrowser: terminal, Accounts: []claudeAccount{defaultCard, account(b, "b@example.org", "", other, "")}}, terminal, card},
+		{"the only account", claudeAccountList{TerminalBrowser: terminal, Accounts: []claudeAccount{account(a, "a@example.org", "default", "", "")}}, terminal, a},
+		{"an account with a browser", claudeAccountList{TerminalBrowser: terminal, Accounts: []claudeAccount{account(a, "a@example.org", "default", own, ""), account(b, "b@example.org", "", other, "")}}, own, a},
+		{"an account with an exit", claudeAccountList{TerminalBrowser: terminal, Accounts: []claudeAccount{account(a, "a@example.org", "default", own, node), account(b, "b@example.org", "", other, "")}}, own, a},
+		{"restored for an account", claudeAccountList{TerminalBrowser: terminal, RestoredDefault: &restoredDefaultDesktop{AccountID: b}, Accounts: []claudeAccount{account(a, "a@example.org", own, own, ""), account(b, "b@example.org", "", other, "")}}, other, b},
+		{"another Desktop without an account", claudeAccountList{TerminalBrowser: terminal, PendingDesktop: unsigned, Accounts: []claudeAccount{account(a, "a@example.org", "default", own, ""), account(b, "b@example.org", "", other, "")}}, own, a + " " + unsigned},
+		{"no Desktop has an account", claudeAccountList{TerminalBrowser: terminal, PendingDesktop: unsigned, Accounts: []claudeAccount{}}, terminal, "environment " + unsigned},
+		// The default login changed; 普通终端's browser is the new one's.
+		{"an earlier default login", claudeAccountList{TerminalBrowser: terminal, Accounts: []claudeAccount{
+			{ID: a, Source: "default", Email: "a@example.org", Organization: "home", Status: "changed", DesktopInstanceID: "default"},
+			{ID: card, Source: "default", Email: "d@example.org", Organization: "home", Status: "ready"}}}, "", ""},
+		// Its pages would get a browser of its own, which is not made yet.
+		{"one of several, without a browser", claudeAccountList{TerminalBrowser: terminal, Accounts: []claudeAccount{account(a, "a@example.org", "default", "", ""), account(b, "b@example.org", "", other, "")}}, "", ""},
+		{"the only account, with an exit", claudeAccountList{TerminalBrowser: terminal, Accounts: []claudeAccount{account(a, "a@example.org", "default", "", node)}}, "", ""},
+		{"no default Desktop", claudeAccountList{TerminalBrowser: terminal, DefaultDesktopRemoved: true, Accounts: []claudeAccount{account(a, "a@example.org", own, own, "")}}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testServer(t)
+			if err := s.saveClaudeAccounts(tc.list); err != nil {
+				t.Fatal(err)
+			}
+			display, names := s.defaultDesktopBrowser()
+			if display != tc.display || names != tc.names {
+				t.Fatalf("%q for %q, want %q for %q", display, names, tc.display, tc.names)
+			}
+			if tc.list.DefaultDesktopRemoved {
+				return
+			}
+			page, _, _ := strings.Cut(names, " ")
+			if page == "environment" {
+				page = ""
+			} else if page == "" {
+				page = a
+			}
+			opened, err := s.accountBrowserForLink(page, true)
+			if err != nil || display != "" && opened.BrowserInstanceID != display {
+				t.Fatalf("its pages open in %q (%v), marked is %q", opened.BrowserInstanceID, err, display)
+			}
+		})
+	}
+}
+
 // `cage claude` of the only account stays in the environment's default
 // directory, with its settings, whatever sign-in page opens: its own terminal's
 // (in the default directory, on the environment's network or on the account's

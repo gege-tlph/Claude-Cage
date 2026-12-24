@@ -107,6 +107,63 @@ func TestDesktopCallbackFocusAfterHandoff(t *testing.T) {
 	}
 }
 
+// A claude:// link can sign in. sudo records its arguments in the journal, so
+// the link reaches Claude Desktop on standard input only.
+func TestClaudeLinkIsNoArgumentOfSudo(t *testing.T) {
+	skipGuestScriptOnWindows(t)
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash unavailable")
+	}
+	dir := filepath.ToSlash(t.TempDir())
+	here := strings.NewReplacer("/run/desktop-session", dir, "/usr/local/libexec/claude-desktop-program", dir+"/program", "/usr/bin/node", dir+"/node", "/usr/local/libexec/claude-desktop-open", dir+"/claude-desktop-open").Replace
+	for name, body := range map[string]string{
+		"claude-desktop-open": here(claudeDesktopOpen),
+		"xdg-open":            here(guestOpen),
+		"sudo":                "#!/bin/sh\nprintf 'sudo %s\\n' \"$*\" >> \"$LOG\"\nshift 2\nexec \"$@\"\n",
+		"systemctl":           "#!/bin/sh\n",
+		"node":                "#!/bin/sh\ncat >/dev/null\n",
+		"program":             "#!/bin/sh\necho '" + dir + "/claude'\n",
+		"claude":              "#!/bin/sh\nprintf 'claude %s\\n' \"$*\" >> \"$LOG\"\n",
+		"bus-address":         "unix:path=/nonexistent",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const link = "claude://claude.ai/magic-link#private-test-value"
+	run := func(input string, args ...string) (string, error) {
+		t.Helper()
+		_ = os.Remove(filepath.Join(dir, "log"))
+		cmd := exec.Command(bash, args...)
+		cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "LOG="+dir+"/log")
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.CombinedOutput()
+		if len(out) != 0 {
+			t.Logf("%s", out)
+		}
+		data, _ := os.ReadFile(filepath.Join(dir, "log"))
+		return string(data), err
+	}
+	for name, got := range map[string]func() (string, error){
+		"argument":       func() (string, error) { return run("", dir+"/xdg-open", link) },
+		"standard input": func() (string, error) { return run(link, dir+"/xdg-open", "--stdin") },
+	} {
+		log, err := got()
+		if err != nil || !strings.Contains(log, "\nclaude "+link+"\n") {
+			t.Fatalf("%s: %v %q", name, err, log)
+		}
+		for _, line := range strings.Split(log, "\n") {
+			if strings.HasPrefix(line, "sudo ") && strings.Contains(line, "private-test-value") {
+				t.Fatalf("%s: sudo records the link: %q", name, line)
+			}
+		}
+	}
+	if log, err := run("https://example.org/", dir+"/claude-desktop-open", "--stdin"); err == nil || log != "" {
+		t.Fatalf("a web page on standard input was taken: %v %q", err, log)
+	}
+}
+
 func TestAbsoluteDesktopOpenerUsesInstanceHandlers(t *testing.T) {
 	skipGuestScriptOnWindows(t)
 	dir := t.TempDir()

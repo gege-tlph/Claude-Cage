@@ -648,8 +648,11 @@ func (s *Server) environmentSettled() bool {
 	return s.ready && !s.closing
 }
 
+// inspectDesktops reads the instances. It follows every change of the accounts,
+// so it also takes away the marks of the default Desktop's browser that such a
+// change ended (dropDesktopMarks).
 func (s *Server) inspectDesktops(ctx context.Context) (map[string]desktopObservation, error) {
-	data, err := s.guest(ctx, "exec /usr/bin/python3 -I -c "+shellescape.Quote(desktopInspection))
+	data, err := s.guest(ctx, dropDesktopMarks(s.defaultDesktopBrowser())+"exec /usr/bin/python3 -I -c "+shellescape.Quote(desktopInspection))
 	var observations map[string]desktopObservation
 	if err != nil || json.Unmarshal(data, &observations) != nil {
 		return nil, errors.New("无法读取 Desktop 运行状态")
@@ -901,6 +904,14 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, map[string]any{"supported": supported, "accounts": accounts, "instances": instances, "redirects": list.DesktopRedirects, "default_removed": list.DefaultDesktopRemoved})
 }
 
+// defaultDesktopAccount is the account the default Desktop runs for, or nil.
+func (list *claudeAccountList) defaultDesktopAccount() *claudeAccount {
+	if list.RestoredDefault != nil {
+		return list.find(list.RestoredDefault.AccountID)
+	}
+	return list.desktopOwner("default")
+}
+
 // The legacy window retains its original HOME, keyring and Desktop data. Add
 // the assigned network to that same service when it is next launched.
 func (s *Server) defaultDesktopScope(ctx context.Context) (string, error) {
@@ -920,10 +931,7 @@ func (s *Server) defaultDesktopScope(ctx context.Context) (string, error) {
 	const directory = "/run/systemd/system/desktop-session.service.d"
 	const override = directory + "/40-account.conf"
 	const marker = directory + "/account-scope"
-	account := list.desktopOwner("default")
-	if list.RestoredDefault != nil {
-		account = list.find(list.RestoredDefault.AccountID)
-	}
+	account := list.defaultDesktopAccount()
 	if account == nil {
 		return "sudo rm -f -- " + override + " " + marker + "\n", nil
 	}
