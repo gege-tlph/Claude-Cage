@@ -306,6 +306,37 @@ class AccountWipeTest(unittest.TestCase):
         self.assertEqual(len(self.holding("conversation")), 3)
         self.assertEqual(len(self.holding("not a batch")), 1)
 
+    def test_copies_set_aside_lose_their_sign_ins(self):
+        share = self.work / ".local" / "share"
+        account = share / "workbench" / "claude-accounts" / ("a" * 24)
+        grants = account / "private-grants-1766000000000000000"
+        write(grants, json.dumps({"mcpOAuth": {"linear": {"refreshToken": "secret"}}}))
+        config = json.dumps({"primaryApiKey": "secret", "oauthAccount": {"emailAddress": "secret"}, "projects": {"/w": {}}})
+        backups = [
+            self.work / ".claude" / "backups" / ".claude.json.backup.1766000000000",
+            account / "config" / "backups" / ".claude.json.backup.1766000000000",
+            share / "workbench" / "claude-shared" / "backups" / ("a" * 24) / "claude.json-1766000000000000000",
+        ]
+        for path in backups:
+            write(path, config)
+        archive = share / "desktop-archives" / "default-abc" / ".config" / "Claude"
+        write(archive / "Preferences", "{}")
+        write(archive / "Cookies", "secret")
+        write(archive / "Local Storage" / "leveldb" / "000003.log", "secret")
+        kept = [
+            self.work / ".claude" / "commands" / "private-grants-review.md",
+            share / "workbench" / "claude-shared" / "backups" / "common" / "settings.json-1766000000000000000",
+            archive / "claude_desktop_config.json",
+        ]
+        for path in kept:
+            write(path, "kept")
+        account_wipe.wipe(self.work, self.browser, live=False)
+        self.assertEqual(self.holding("secret"), [])
+        self.assertFalse(grants.exists())
+        for path in backups:
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"projects": {"/w": {}}})
+        self.assertEqual(len(self.holding("kept")), len(kept))
+
     def test_places_have_the_names_a_device_reset_gives_them(self):
         homes = {"work": self.work, "browser": self.browser}
         named = {}
