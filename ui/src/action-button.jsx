@@ -106,7 +106,8 @@ export function ActionButton({
     const timer = setTimeout(() => { el.style.width = ""; }, 240);
     return () => clearTimeout(timer);
   }, [text, withIcon]);
-  const held = phase === "busy" || (phase === "done" && (once || rest.type === "submit"));
+  // As long as it says that it works it takes no click, though the result is in.
+  const held = phase === "busy" || textPhase === "busy" || (phase === "done" && (once || rest.type === "submit"));
   // While it works the button stays focusable (aria-disabled, not disabled):
   // a disabled button drops the keyboard focus to the page. Clicks, and a
   // form's submit, are held back instead. aria-busy goes on until the result

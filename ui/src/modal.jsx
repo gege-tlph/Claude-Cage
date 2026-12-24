@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { useTranslation } from "./interface-language.mjs";
 import { closeMenus } from "./menu-placement.mjs";
 import { usableDialogs } from "./inert.mjs";
+import { typingIn, typingOwed } from "./typing-focus.js";
 
 // Whether a dialog is open: another one must not replace or cover it.
 export const modalOpen = () => Boolean(document.querySelector('[aria-modal="true"]'));
@@ -63,6 +64,10 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
     closeRef = useRef(onClose),
     offset = useRef({ x: 0, y: 0 });
   closeRef.current = onClose;
+  // The terminal that was typed in. Read before a field with autoFocus is
+  // there, which takes the keyboard as it comes.
+  const typed = useRef();
+  if (typed.current === undefined) typed.current = typingIn();
   // A double click on what opened the dialog opens it once: its second click
   // neither closes it nor presses a button that came under the pointer.
   const opened = useRef(0);
@@ -142,7 +147,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
     const current = panel.current;
     // Before reading the focus: an open menu gives it back to its button.
     closeMenus("dialog", current);
-    const previous = anchor || document.activeElement;
+    const previous = typed.current || typingOwed() || anchor || document.activeElement;
     shown.add(current);
     // One that opens under another leaves the focus there: Enter must not
     // answer a dialog nobody sees.

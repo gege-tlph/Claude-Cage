@@ -242,11 +242,12 @@ function App() {
   const [openingSession, setOpeningSession] = useState("");
   const [sessionAccount, setSessionAccount] = useState(null);
   const [sessionOpenError, setSessionOpenError] = useState(null);
-  const sessionOpenRequest = useRef(null);
+  // The sessions being opened, by their id (openSessionTerminal).
+  const sessionOpenings = useRef(new Map());
   useEffect(() => () => {
-    const request = sessionOpenRequest.current;
-    sessionOpenRequest.current = null;
-    request?.controller.abort();
+    const requests = [...sessionOpenings.current.values()];
+    sessionOpenings.current.clear();
+    for (const request of requests) request.controller.abort();
   }, []);
   const terminalTrigger = useRef(null);
   const appUpdates = useAppUpdates();
@@ -1559,31 +1560,40 @@ function App() {
   };
   // asked: whether the user still is where they asked, given by the session's
   // ended terminal (reopenEnded), which shows the wait itself and is thrown why
-  // it failed. The sidebar's row does neither.
+  // it failed. The sidebar's row does neither. A row gives up the row before
+  // it: the user went on to that session. Ended terminals side by side each
+  // get theirs.
   const openSessionTerminal = async (session, asked = null) => {
     if (session.running && !session.paused) return;
-    if (sessionOpenRequest.current?.id === session.id) return;
-    sessionOpenRequest.current?.controller.abort();
+    const openings = sessionOpenings.current;
+    if (openings.has(session.id)) return;
     const controller = new AbortController();
-    const request = { id: session.id, controller };
-    sessionOpenRequest.current = request;
-    setOpeningSession(asked ? "" : session.id);
-    setSessionOpenError(null);
+    const request = { asked, controller };
+    if (!asked) for (const [id, other] of openings) if (!other.asked) {
+      openings.delete(id);
+      other.controller.abort();
+    }
+    openings.set(session.id, request);
+    const current = () => openings.get(session.id) === request;
+    if (!asked) setOpeningSession(session.id);
+    setSessionOpenError((error) => asked && error?.id !== session.id ? error : null);
     // Its ended terminal, with what it says, stays until the new one is in its
-    // place; when that fails, until it is closed.
+    // place; when that fails, until it is closed. The one on screen stays too
+    // while it is waited for: its leaving the list is not the user's going.
     keepTerminals(tabs.filter((tab) => tab.closed && tab.cli_session_id === session.id).map((tab) => tab.id));
+    const done = keepTerminals(screenTerminals);
     const here = asked || standing();
     const timer = setTimeout(() => controller.abort(new Error("打开会话超时，历史已保留。请重新打开；若仍失败，请在设置中导出诊断包。")), 60000);
     try {
       const view = await api("/cli/sessions/" + session.id + "/open", {}, undefined, {}, { signal: controller.signal });
       const terminals = await api("/terminals", undefined, undefined, {}, { signal: controller.signal });
-      if (sessionOpenRequest.current !== request) return;
+      if (!current()) return;
       const terminal = terminals.find(item => item.id === view.desktop_terminal_id && item.cli_session_id === session.id);
       if (!terminal) throw new Error("终端状态已变化，请重新打开会话");
       showTerminal(terminal, undefined, here());
       sessionsChanged();
     } catch (error) {
-      if (sessionOpenRequest.current === request && error.code !== "connection_changed") {
+      if (current() && error.code !== "connection_changed") {
         if (asked) throw controller.signal.aborted ? controller.signal.reason : error;
         const message = (controller.signal.aborted ? controller.signal.reason : error).message;
         // The failure's tools (更新环境工具 when Claude Code is missing) go
@@ -1593,9 +1603,10 @@ function App() {
       }
     } finally {
       clearTimeout(timer);
-      if (sessionOpenRequest.current === request) {
-        sessionOpenRequest.current = null;
-        setOpeningSession("");
+      done();
+      if (current()) {
+        openings.delete(session.id);
+        if (!asked) setOpeningSession("");
       }
     }
   };
@@ -1608,8 +1619,9 @@ function App() {
     // The other half of a split is another place too: pressing the button does
     // not make this one active, so only the keyboard tells.
     const still = standing(), here = () => {
-      const lane = document.activeElement?.closest(".pane-lane");
-      return still() && (!lane || [tab.id, succeeded.current.get(tab.id)].includes(lane.dataset.terminalPane));
+      // A page's half has no terminal to name.
+      const lane = document.activeElement?.closest(".pane-lane"), pane = lane?.dataset.terminalPane;
+      return still() && (!lane || Boolean(pane) && [tab.id, succeeded.current.get(tab.id)].includes(pane));
     };
     if (tab.cli_session_id) return openSessionTerminal({ id: tab.cli_session_id }, here);
     keepTerminals([tab.id]);

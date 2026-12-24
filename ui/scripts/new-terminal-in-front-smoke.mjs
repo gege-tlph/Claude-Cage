@@ -37,4 +37,18 @@ run("新建终端 that fails lets go of the terminal that left", { running: true
   await gone(page.locator('[data-terminal-pane="terminal:t1"]'), "the terminal that left");
 });
 
+// The same for a session opened from its row.
+run("a session opened from the sidebar shows though the terminal in front left meanwhile", { running: true, terminals: [shell], opens: async (count, env) => { await wait(400); await listRead(env); } }, async ({ page, env, shows, gone, openTab }) => {
+  await openTab("t2");
+  await shows(lane(page).locator(".xterm-rows").getByText("npm test"), "the terminal");
+  await watchPanes(page);
+  await page.locator(".workspace-sidebar").getByText("整理发布说明").first().click();
+  await wait(300);
+  env.leave("t2"); env.drop("t2");
+  await shows(page.locator('[data-terminal-pane="terminal:term-again-1"]:not([hidden])'), "the session's terminal");
+  await listRead(env);
+  assert.deepEqual(await arrangements(page), ["t2", "term-again-1"], "no other page came up");
+  await gone(page.locator('[data-terminal-pane="terminal:t2"]'), "the terminal that left");
+});
+
 await runCases("new terminal in front");

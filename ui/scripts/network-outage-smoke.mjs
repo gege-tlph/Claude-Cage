@@ -284,6 +284,27 @@ run("home: 重新检测 on the card keeps the card, and answers on its button", 
   await shot("home-failed");
 });
 
+run("home: 重新检测 clicked on and on asks once, also as the network opens", {}, async ({ page, state, card }) => {
+  let asked = 0;
+  await page.route("**/api/safety/check", async (route) => {
+    asked += 1;
+    backend.queues(state.status, "safety"); backend.checks(state.status);
+    setTimeout(() => backend.opens(state.status), 1300);
+    await route.fulfill({ json: state.status.job });
+  });
+  for (let round = 0; round < 4; round++) {
+    asked = 0;
+    backend.closes(state.status);
+    await card.waitFor();
+    await page.waitForTimeout(300);
+    const box = await card.locator(".action-button").first().boundingBox(), at = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.click(...at);
+    while (await card.count()) { await page.waitForTimeout(60); await page.mouse.click(...at); }
+    await page.waitForTimeout(500);
+    assert.equal(asked, 1, "the network that had opened was closed for another check, round " + round);
+  }
+});
+
 run("the popup: why, and when it is checked again", {}, async ({ page, state, chip, menu, go, read, shot }) => {
   await go("closes");
   await chip.click();

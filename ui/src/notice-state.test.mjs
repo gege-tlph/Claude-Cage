@@ -39,6 +39,11 @@ test("a step back offered during a failure shows after it, the last one only", (
   const fading = { ...said(failed, first), card: { ...failed, leaving: true } };
   assert.deepEqual(nextNotices(fading, card("done")), { card: card("done"), kept: first });
   assert.deepEqual(nextNotices(fading, last), { card: last, kept: null }, "both would be offered");
+  // It was there first: it comes back after what took its place.
+  assert.deepEqual(noticesAfter(said(first, failed)), { card: first, kept: null });
+  assert.deepEqual(noticesAfter(said(first, card("done"))), { card: first, kept: null });
+  assert.deepEqual(noticesAfter(said(first, last)), { card: null, kept: null }, "the older one came back");
+  assert.deepEqual(noticesAfter(nextNotices({ card: { ...first, leaving: true }, kept: null }, failed)), { card: null, kept: null }, "its time was over");
   // Without a failure on screen it shows at once, and once.
   assert.deepEqual(said(card("busy"), first), { card: first, kept: null });
   assert.deepEqual(noticesAfter(said(first)), { card: null, kept: null });

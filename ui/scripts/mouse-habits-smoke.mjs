@@ -5,12 +5,19 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 // beside it, a double click where one is enough, the middle and the right
 // button, a new name typed over the old one.
 const workspace = "/Users/shihao/.claude-cage-workspace";
+const SESSION = "12345678-1234-4321-aaaa-123456789001";
+let archived = false;
 const { browser, page, state, errors } = await createWorkbench({
+  cliRequest: async (route, path) => {
+    if (path.endsWith("/archive")) { archived = true; return route.fulfill({ json: { ok: true } }); }
+    return route.fulfill({ json: { sessions: path === "/cli/sessions" && !archived ? [{ id: SESSION, title: "会话", workspace, updated_at: new Date().toISOString(), revision: 1, running: true, desktop_terminal_id: "term-3" }] : [], notice: "", supported: false, candidates: [], session: { id: SESSION } } });
+  },
   beforeNavigate: async (page, state) => {
     Object.assign(state.status, { ready: true, vm_running: true, local_vm_storage: true });
     state.tabs = [1, 2, 3].map((n) => ({ id: `web-${n}`, kind: "web", url: `https://example.com/${n}`, title: `网页 ${n}` }));
     state.active = "web-1";
-    state.terminals = [{ id: "term-1", title: "终端 1", workspace }, { id: "term-2", title: "终端 2", workspace }];
+    state.terminals = [{ id: "term-1", title: "终端 1", workspace }, { id: "term-2", title: "终端 2", workspace }, { id: "term-3", title: "会话", workspace, kind: "claude", cli_session_id: SESSION }];
+    state.status.projects = [workspace];
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.route("**/api/host-tools**", route => route.fulfill({ json: { available: true, enabled: true, folders: [], plugins: [], catalog: [], entries: [], drafts: [] } }));
   },
@@ -170,6 +177,51 @@ try {
     await keeps("重命名");
   });
 
+  await check("the dialogs of a row and of a project give it back", async () => {
+    for (const item of ["外观", "编辑项目", "重命名"]) {
+      await type();
+      await page.locator(".project-more-button").first().click();
+      await page.locator(".project-action-menu").getByText(item, { exact: true }).click();
+      await page.getByRole("dialog").waitFor();
+      await page.waitForTimeout(100);
+      assert.equal(await typing(), false, item);
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog").waitFor({ state: "detached" });
+      await keeps(item);
+    }
+    const session = page.locator(".sidebar-tab", { hasText: "会话" }).first();
+    for (const answer of ["Escape", "归档会话"]) {
+      await type();
+      await session.hover();
+      await session.locator(".terminal-row-actions button").last().click();
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor();
+      if (answer === "Escape") await page.keyboard.press("Escape");
+      else await dialog.getByRole("button", { name: answer, exact: true }).click();
+      await dialog.waitFor({ state: "detached" });
+      await keeps("归档, " + answer);
+    }
+  });
+
+  await check("from one menu to the next, the last one gives it back", async () => {
+    const layers = { ".status-network": ".status-network-menu", ".account-trigger": ".account-menu", ".project-more-button": ".project-action-menu", ".status-log-button": ".operation-log" };
+    const buttons = Object.keys(layers);
+    for (const [index, first] of buttons.entries()) {
+      const next = buttons[(index + 1) % buttons.length];
+      await type();
+      await page.locator(first).first().click();
+      await page.locator(layers[first]).waitFor();
+      await page.waitForTimeout(300);
+      await page.locator(next).first().click();
+      await page.locator(layers[next]).waitFor();
+      if (first !== ".status-log-button") await page.locator(layers[first]).waitFor({ state: "detached" });
+      await page.waitForTimeout(100);
+      await page.keyboard.press("Escape");
+      await page.locator(layers[next]).waitFor({ state: "detached" });
+      await keeps(`${first}, then ${next}`);
+    }
+  });
+
   await check("with the keyboard, the focus goes back to the button", async () => {
     const network = page.locator(".status-network");
     await network.focus();
@@ -209,6 +261,12 @@ try {
       await page.waitForTimeout(300);
       await page.locator(button).first().click();
       await page.locator(layer).waitFor({ state: "detached" });
+    }
+    for (const [button, there] of [["收起侧栏", "展开侧栏"], ["展开侧栏", "收起侧栏"]]) {
+      await page.getByRole("button", { name: button, exact: true }).first().dblclick();
+      await page.waitForTimeout(400);
+      assert.equal(await page.getByRole("button", { name: there, exact: true }).first().isVisible(), true, `${button} was undone by the second click`);
+      await page.waitForTimeout(300);
     }
     const speaker = page.locator(".audio-controls button").first();
     await speaker.dblclick();
@@ -253,6 +311,13 @@ try {
     assert.equal(await from(".account-trigger", ".account-menu"), "4px");
     assert.equal(await from(".project-more-button", ".project-action-menu"), "-4px");
     const from4 = (node) => getComputedStyle(node).getPropertyValue("--popover-from").trim();
+    // Near the lower edge a project's menu and a row's question come from below.
+    const whole = page.viewportSize(), more = page.locator(".project-more-button").first(), place = await more.boundingBox();
+    await page.setViewportSize({ width: whole.width, height: Math.round(place.y + place.height + 60) });
+    await more.click();
+    assert.equal(await page.locator(".project-action-menu").evaluate(from4), "4px", "a project's menu above its button");
+    await page.keyboard.press("Escape");
+    await page.setViewportSize(whole);
     // A list without the room under its button opens above it.
     await page.keyboard.press("Control+,");
     const list = page.locator('.settings-page button[role="combobox"]').first();

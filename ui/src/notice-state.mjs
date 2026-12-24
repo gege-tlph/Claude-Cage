@@ -31,12 +31,13 @@ export const LEAVE_MS = 130;
 // nextNotices is what shows ({ card, kept }) after something more was said.
 // "quiet" shows no card: its result is on screen, and it is only heard. A
 // failure gives way to another failure only, until it is over. What offers a
-// step back meanwhile is kept, the last one: its button is on its card only,
-// which shows once the failure is over.
+// step back is kept, the last one, when it comes during a failure or something
+// else takes its place: its button is on its card only, which shows once the
+// other is over.
 export function nextNotices({ card, kept }, next) {
   if (next.state === "quiet") return { card, kept };
   if (card?.state === "fail" && !card.leaving && next.state !== "fail") return { card, kept: next.action ? next : kept };
-  return { card: next, kept: next.action ? null : kept };
+  return { card: next, kept: next.action ? null : card?.action && !card.leaving ? card : kept };
 }
 
 // noticesAfter is what shows once the card has gone.

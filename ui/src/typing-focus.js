@@ -14,8 +14,24 @@ const areas = ".workspace-sidebar, .status-bar, .sidebar-toggle";
 const beside = (event) => event.button === 0 ? event.target.closest?.(buttons)
   : event.button === 2 && event.target.closest?.(areas) && !event.target.closest("input, textarea");
 
+const toggles = ".sidebar-toggle, .status-sidebar-reveal";
+
 // What takes the keyboard shows it in every case, however it got it.
 const field = "input, textarea, select, [contenteditable]";
+
+// The terminal a menu could not give the keyboard back to, as what was opened
+// from it, or by the click that closed it, has the focus: that one owes it now.
+// It can be open already (layers), or come until the click is over: some menus
+// close as the button goes down.
+const layers = new Set();
+let owed = null, pressing = false;
+const forgive = () => setTimeout(() => { if (!pressing) owed = null; });
+const owe = (terminal, at) => {
+  owed = terminal;
+  forgive();
+  for (const { typed, holds } of layers) if (holds(at)) typed.current ||= terminal;
+};
+export const typingOwed = () => owed;
 
 // Habits of the hand, for the whole page:
 // - A button pressed beside the terminal being typed in leaves the keyboard
@@ -24,8 +40,9 @@ const field = "input, textarea, select, [contenteditable]";
 // - What such a press opens shows no focus ring until a key is pressed. The
 //   browser takes the focus for the keyboard's, as it comes from a field; only
 //   the call that moves it can tell (focusVisible), and those are everywhere.
-// - A double click opens a menu, a list or a sub-panel of the sidebar once. Its
-//   second click would close it again, or fall on what is there now.
+// - A double click opens a menu, a list or a sub-panel of the sidebar once, and
+//   folds or shows the sidebar once. Its second click would undo that, or fall
+//   on what is there now.
 export function MouseHabits() {
   useEffect(() => {
     let held = false, first = null;
@@ -34,14 +51,18 @@ export function MouseHabits() {
       held = Boolean(typingIn() && beside(event));
       if (held || overtaken(event)) event.preventDefault();
     };
-    // The first click brought a sub-panel over the sidebar it was made on.
-    const overtaken = (event) => event.detail > 1 && first?.closest?.(".workspace-sidebar[inert]");
+    // The first click brought a sub-panel over the sidebar it was made on, or
+    // the button that undoes it under the pointer.
+    const overtaken = (event) => event.detail > 1 && (first?.closest?.(".workspace-sidebar[inert]")
+      || first?.closest?.(toggles) && event.target.closest?.(toggles));
     const click = (event) => {
       if (event.detail < 2 || !event.target.closest?.('button:is([aria-haspopup], [role="combobox"])') && !overtaken(event)) return;
       event.preventDefault();
       event.stopPropagation();
     };
     const key = () => { held = false; };
+    const down = () => { pressing = true; };
+    const up = () => { pressing = false; forgive(); };
     const { focus } = HTMLElement.prototype;
     HTMLElement.prototype.focus = function (options) {
       return focus.call(this, held && !this.matches(field) ? { focusVisible: false, ...options } : options);
@@ -49,11 +70,15 @@ export function MouseHabits() {
     document.addEventListener("mousedown", press, true);
     document.addEventListener("click", click, true);
     document.addEventListener("keydown", key, true);
+    document.addEventListener("pointerdown", down, true);
+    for (const end of ["pointerup", "pointercancel"]) document.addEventListener(end, up, true);
     return () => {
       HTMLElement.prototype.focus = focus;
       document.removeEventListener("mousedown", press, true);
       document.removeEventListener("click", click, true);
       document.removeEventListener("keydown", key, true);
+      document.removeEventListener("pointerdown", down, true);
+      for (const end of ["pointerup", "pointercancel"]) document.removeEventListener(end, up, true);
     };
   }, []);
   return null;
@@ -70,10 +95,18 @@ export function useTypingBack(open, layer, opener) {
   useLayoutEffect(() => { if (open) typed.current = typingIn(); }, [open]);
   // Not in a layout effect's cleanup: React puts the focus back where it was
   // at the end of a commit that moves it.
-  useEffect(() => open ? () => {
-    const terminal = typed.current, at = document.activeElement;
-    if (!terminal?.isConnected) return;
-    if (at === document.body || layer.current?.contains(at) || opener?.contains(at)) terminal.focus({ preventScroll: true });
-  } : undefined, [open]);
+  useEffect(() => {
+    if (!open) return undefined;
+    typed.current ||= typingOwed();
+    const holds = (at) => Boolean(layer.current?.contains(at) || opener?.contains(at)), own = { typed, holds };
+    layers.add(own);
+    return () => {
+      layers.delete(own);
+      const terminal = typed.current, at = document.activeElement;
+      if (!terminal?.isConnected) return;
+      if (at === document.body || holds(at)) terminal.focus({ preventScroll: true });
+      else owe(terminal, at);
+    };
+  }, [open]);
   return typed;
 }
