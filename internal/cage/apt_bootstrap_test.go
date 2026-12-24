@@ -418,6 +418,39 @@ echo "$2='/etc/apt/sources.list.d/'"`,
 	}
 }
 
+// Finishing an interrupted installation runs the packages' own scripts, and
+// Google Chrome's has a variable named APT_CONFIG that must not be exported
+// (TestGuestAPTKeepsItsConfigurationFromPackageScripts): dpkg gets none,
+// while APT's own steps keep the operation's configuration.
+func TestAPTBootstrapKeepsItsConfigurationFromPackageScripts(t *testing.T) {
+	bash := guestBash(t)
+	dir := filepath.ToSlash(t.TempDir())
+	for name, body := range map[string]string{
+		"bin/sudo":       `exec "$@"`,
+		"bin/dpkg-query": "echo 3.0.4",
+		"bin/dpkg":       `if [ "$1" = --configure ]; then echo "configured with APT_CONFIG=${APT_CONFIG:-}"; fi`,
+		"updates/0001":   "",
+		"os-release":     "ID=debian\nVERSION_ID=13",
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(name, "bin/") {
+			body = "#!/bin/sh\n" + body
+		}
+		if err := os.WriteFile(path, []byte(body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := strings.NewReplacer(". /etc/os-release", `. "$FIXTURE/os-release"`, "/var/lib/dpkg/updates", "$FIXTURE/updates").Replace(APTBootstrapScript)
+	cmd := exec.Command(bash, "-c", "bin=$FIXTURE/bin\nif command -v cygpath >/dev/null; then bin=$(cygpath -u \"$bin\"); fi\nexport PATH=$bin:$PATH\nCAGE_APT_CONFIG=/run/operation/apt.conf\n"+script)
+	cmd.Env = append(os.Environ(), "FIXTURE="+dir)
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "configured with APT_CONFIG=\n") {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
 // One budget per script, spent only by waiting: a call long after the script
 // started still waits, a call after the budget is spent does not, and only a
 // held dpkg or lists lock is retried. A call that gives up on a lock says how
