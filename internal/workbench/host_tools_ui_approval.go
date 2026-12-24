@@ -67,6 +67,8 @@ type uiApprovalRequest struct {
 	Queued     int   `json:"queued,omitempty"`
 	TimeoutSec int   `json:"timeout_sec"`
 	ExpiresAt  int64 `json:"expires_at"`
+	// toolUse is the tool call asked about, "" when it is not known.
+	toolUse string
 }
 
 type uiApprovalEvent struct {
@@ -82,9 +84,13 @@ type uiApprovalNotice struct {
 	Text string `json:"text"`
 }
 
+// uiApprovalResolved is the end of a question. TabID is the terminal whose
+// session asked, for the window to mark when nobody answered in time; empty
+// when it is not known, as for Claude Desktop and remote hosts.
 type uiApprovalResolved struct {
 	ID     string `json:"id"`
 	Reason string `json:"reason"`
+	TabID  string `json:"tab_id,omitempty"`
 }
 
 type uiApprovalPending struct {
@@ -107,6 +113,19 @@ type uiApprovalBroker struct {
 	// waiting counts the requests that wait for their turn, the one shown
 	// included; see wait.
 	waiting int
+	// tab names the terminal a tool call came from, "" when it is not known.
+	// It is asked when the question ends: the terminal's own word about the
+	// call takes another way here than the call, and can come after it.
+	tab func(toolUse string) string
+}
+
+// resolvedLocked tells the windows that pending is over.
+func (b *uiApprovalBroker) resolvedLocked(pending *uiApprovalPending, reason string) {
+	resolved := &uiApprovalResolved{ID: pending.request.ID, Reason: reason}
+	if b.tab != nil && pending.request.toolUse != "" {
+		resolved.TabID = b.tab(pending.request.toolUse)
+	}
+	b.broadcastLocked(uiApprovalEvent{kind: "resolved", resolved: resolved})
 }
 
 func (b *uiApprovalBroker) gracePeriod() time.Duration {
@@ -280,10 +299,7 @@ func (b *uiApprovalBroker) ask(ctx context.Context, req uiApprovalRequest) (desk
 		b.mu.Lock()
 		if b.active == pending {
 			b.active = nil
-			b.broadcastLocked(uiApprovalEvent{
-				kind:     "resolved",
-				resolved: &uiApprovalResolved{ID: req.ID, Reason: reason},
-			})
+			b.resolvedLocked(pending, reason)
 		}
 		b.mu.Unlock()
 	}
@@ -371,10 +387,7 @@ func (b *uiApprovalBroker) respond(id string, scope desktop.Scope) error {
 	}
 	pending := b.active
 	b.active = nil
-	b.broadcastLocked(uiApprovalEvent{
-		kind:     "resolved",
-		resolved: &uiApprovalResolved{ID: id, Reason: "answered"},
-	})
+	b.resolvedLocked(pending, "answered")
 	select {
 	case pending.reply <- scope:
 	default:

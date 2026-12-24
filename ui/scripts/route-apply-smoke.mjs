@@ -10,6 +10,7 @@
 // What comes of the page opened again: route-apply-left-smoke.mjs.
 import assert from "node:assert/strict";
 import { open, runScenes, until } from "./route-apply-fixture.mjs";
+import { openSettings } from "./workbench-fixture.mjs";
 
 const BODY = "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。";
 
@@ -216,9 +217,15 @@ const scenes = {
       await b.left();
       return b;
     };
+    // Home has the card; the status bar says it over settings, where the
+    // card is out of sight.
     const said = async (b, bar, card) => {
-      await b.page.locator(".status-message.is-fail", { hasText: bar }).waitFor({ timeout: 9000 });
-      await b.page.locator(".failure-card", { hasText: card }).waitFor();
+      await b.page.locator(".failure-card", { hasText: card }).waitFor({ timeout: 9000 });
+      assert.equal(await b.page.locator(".status-message.is-fail").count(), 0, "said twice on home");
+      await openSettings(b.page);
+      await b.page.locator(".status-message.is-fail", { hasText: bar }).waitFor();
+      await b.page.keyboard.press("Escape");
+      await b.page.locator(".settings-page").waitFor({ state: "detached" });
     };
     const node = await start();
     node.fail.proxy = "节点没有通过检查";

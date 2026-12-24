@@ -155,6 +155,13 @@ code, pre, kbd, samp {
 .safety-summary.warning > svg {
   color: var(--warning);
 }
+.safety-summary.outage {
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--line));
+  background: color-mix(in srgb, var(--danger) 5%, var(--chrome));
+}
+.safety-summary.outage > svg {
+  color: var(--danger);
+}
 .safety-summary .safety-next > span {
   color: var(--muted);
 }
@@ -807,6 +814,7 @@ button.large {
   max-width: min(380px, calc(100vw - 36px)); padding: 12px 16px;
   border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); color: var(--ink);
   box-shadow: var(--shadow-md); font-size: 13px; line-height: 1.6;
+  --popover-from: 4px;
   animation: popover-in 150ms var(--ease-out);
 }
 @keyframes app-update-turn { to { transform: rotate(270deg); } }
@@ -979,6 +987,8 @@ button.large {
   position: absolute;
   right: 20px;
   bottom: 18px;
+  max-width: calc(100% - 40px);
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -989,7 +999,15 @@ button.large {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
+.terminal-note [role="alert"] {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
 .terminal-note button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   background: transparent;
   border: 0;
   color: var(--link);
@@ -1114,8 +1132,6 @@ button.large {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The workbench's lost connection, over every page and its floating panels. */
-.environment-veil.workbench-veil { z-index: 30; }
 .connection-banner {
   background: color-mix(in srgb, var(--danger) 8%, var(--paper));
   border-bottom: 1px solid color-mix(in srgb, var(--danger) 24%, var(--line));
@@ -1706,10 +1722,12 @@ button.large {
     transform: translateY(0) scale(1);
   }
 }
+/* It comes from its button: down from one above it, up from one below it
+   (--popover-from: 4px). */
 @keyframes popover-in {
   from {
     opacity: 0;
-    transform: translateY(-4px) scale(0.985);
+    transform: translateY(var(--popover-from, -4px)) scale(0.985);
   }
   to {
     opacity: 1;
@@ -2707,6 +2725,10 @@ svg {
   background: var(--warning);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
 }
+.status-dot.outage {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent);
+}
 .status-dot.checking {
   background: var(--warning);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
@@ -2885,7 +2907,6 @@ svg {
   transition: margin-top 420ms cubic-bezier(0.4, 0, 0.2, 1);
   text-align: center;
   padding-bottom: 40px;
-  animation: surface-enter 220ms var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) { .welcome-content { transition: none; } }
 .welcome-logo {
@@ -3274,7 +3295,6 @@ svg {
   z-index: 20;
   display: flex;
   background: var(--paper);
-  animation: surface-enter 160ms ease-out;
 }
 .settings-sidebar {
   width: var(--sidebar-width);
@@ -3562,6 +3582,16 @@ svg {
 }
 .environment-shield.warning {
   color: var(--warning);
+}
+.environment-shield.outage {
+  color: var(--danger);
+}
+/* With the system's own colours the shapes tell the shields apart, and a
+   filled dot the outage from the hollow ones. */
+@media (forced-colors: active) {
+  .environment-shield, .environment-shield.healthy, .environment-shield.warning, .environment-shield.outage { color: CanvasText; }
+  .status-dot { box-sizing: border-box; border: 1px solid CanvasText; }
+  .status-dot.outage { background: CanvasText; }
 }
 .environment-summary {
   display: flex;

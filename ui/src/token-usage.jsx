@@ -5,6 +5,8 @@ import { localizeBackendMessage } from "./backend-message.mjs";
 import { InfoButton } from "./info-button";
 import { MenuGroup, PopupMenu, RadioItem } from "./popup-menu";
 import { StatusIcon } from "./status-icon";
+import { PageWait } from "./page-wait.jsx";
+import { useWait } from "./page-wait.mjs";
 import { compactTokens, heatLevel, heatmapTooltipPosition, localToday, metricValue, summarizeUsage, tokenFields, tokenMetrics, usageBreakdown, usageClient, usageClients, usageSeries, yearCalendar } from "./token-usage.mjs";
 import "./token-usage.css";
 import { useTranslation } from "./interface-language.mjs";
@@ -164,12 +166,15 @@ export function TokenUsagePanel({ onConfirm, held = false }) {
   const tr = useTranslation();
   const [data,setData] = useState(null), [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
+  // Why the first reading failed: until one succeeds there is nothing to show.
+  const [readError,setReadError] = useState(null);
+  const wait = useWait(!data && !readError);
   const [year,setYear] = useState(""), [metric,setMetric] = useState("total");
   const [model,setModel] = useState("all"), [source,setSource] = useState("all");
   const [client,setClient] = useState("all");
   const [mode,setMode] = useState("daily"), [selected,setSelected] = useState("");
   const [hoveredDate,setHoveredDate] = useState("");
-  const generation = useRef(0), pending = useRef(false), mounted = useRef(false);
+  const generation = useRef(0), pending = useRef(null), mounted = useRef(false);
   const mutationError = useRef(false);
   const heatScroll = useRef(null), activityRef = useRef(null), tooltipRef = useRef(null);
   const hoverTimer = useRef(null);
@@ -188,21 +193,25 @@ export function TokenUsagePanel({ onConfirm, held = false }) {
     setHoveredDate(date);
   }, []);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
-  const load = useCallback(async (body) => {
-    if (pending.current) return;
-    pending.current = true;
+  const send = useCallback(async (body) => {
     const request = ++generation.current;
     setBusy(true);
     try {
       const value = await api("/token-usage",body);
       if (mounted.current && generation.current === request) {
-        setData(value);
+        setData(value); setReadError(null);
         if (body || !mutationError.current) { mutationError.current=false; setError(""); }
       }
       return value;
-    } catch (e) { if (mounted.current && generation.current===request) { mutationError.current=Boolean(body); setError(e.message); } }
-    finally { pending.current=false; if (mounted.current && generation.current===request) setBusy(false); }
+    } catch (e) { if (mounted.current && generation.current===request) { mutationError.current=Boolean(body); setError(e.message); setReadError(e); } }
+    finally { pending.current=null; if (mounted.current && generation.current===request) setBusy(false); }
   },[]);
+  // One request at a time: a reading asked for meanwhile is the one under way.
+  const load = useCallback((body) => {
+    if (pending.current) return body ? Promise.resolve() : pending.current;
+    pending.current = send(body);
+    return pending.current;
+  },[send]);
   useEffect(() => {
     mounted.current=true;
     load().then(value=>{ if (mounted.current && value?.enabled && value.available) load({action:"refresh"}); });
@@ -213,7 +222,7 @@ export function TokenUsagePanel({ onConfirm, held = false }) {
   const rows=snapshot?.days || [];
   const today=snapshot?.today || localToday();
   const activeYear=year || today.slice(0,4);
-  const loaded=Boolean(data);
+  const loaded=Boolean(data) && !wait;
   useEffect(()=>{
     const element=heatScroll.current;
     if(element)element.scrollLeft=element.scrollWidth-element.clientWidth;
@@ -289,10 +298,9 @@ export function TokenUsagePanel({ onConfirm, held = false }) {
   const clear=async()=>{
     if (await onConfirm({title:tr("清除本地用量统计？"),body:tr("清除已保存的 Token 计数，并从现在起重新统计。Claude Code 原始会话、登录和项目保留。"),confirm:tr("清除统计"),danger:true})) await load({action:"clear"});
   };
-  return <section className="token-usage" aria-label={tr("Claude 本地用量")}>
-    {!data && error && <p className="token-error" role="alert">{tr(error)}<button disabled={busy || held} onClick={()=>load(undefined)}>{tr("重试")}</button></p>}
-    {!data && <p className="token-loading" role="status">{tr("正在读取本地统计…")}</p>}
-    {data && <>
+  return <section className="token-usage" aria-label={tr("Claude 本地用量")} data-waiting={wait ? "" : undefined}>
+    {(!data || wait) && <PageWait wait={wait} error={readError} path="/token-usage" failed="读取本地用量统计失败，原因是{0}" disabled={held} onRetry={async()=>Boolean(await load())}/>}
+    {data && !wait && <>
       {/* Option C: each control sits on what it changes. The totals card
           carries the state of the numbers in it and 刷新统计; year, 口径 and
           筛选 are the heading of the calendar. */}

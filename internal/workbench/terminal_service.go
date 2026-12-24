@@ -123,7 +123,7 @@ func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, w
 		m.sessions = make(map[string]*terminalSession)
 	}
 	if previous == nil {
-		evicted = m.evictEndedLocked()
+		evicted = m.evictEndedLocked(input.sharedID)
 	}
 	m.sessions[session.id] = session
 	m.workers.Add(1)
@@ -331,20 +331,28 @@ func (m *terminalManager) admissionErrorLocked(previous *terminalSession) error 
 	return nil
 }
 
-func (m *terminalManager) evictEndedLocked() []*terminalSession {
-	if len(m.sessions) < terminalLimit {
-		return nil
-	}
+// conversation: the one the new terminal opens again. Its own ended terminals
+// leave once the new one is recorded (dismissConversation), so they take no
+// place here and nothing else is evicted for them.
+func (m *terminalManager) evictEndedLocked(conversation string) []*terminalSession {
+	listed := len(m.sessions)
 	var ended []*terminalSession
 	for _, session := range m.sessions {
-		if session.ended() {
+		switch {
+		case !session.ended():
+		case session.servedConversation(conversation):
+			listed--
+		default:
 			ended = append(ended, session)
 		}
+	}
+	if listed < terminalLimit {
+		return nil
 	}
 	sort.Slice(ended, func(i, j int) bool {
 		return ended[i].creationOrder < ended[j].creationOrder
 	})
-	evicted := ended[:min(len(ended), len(m.sessions)-terminalLimit+1)]
+	evicted := ended[:min(len(ended), listed-terminalLimit+1)]
 	for _, session := range evicted {
 		session.mu.Lock()
 		session.dismissed = true
@@ -461,6 +469,28 @@ func (m *terminalManager) remove(id string) {
 	}
 }
 
+// dismissConversation removes the ended terminals of a conversation that has
+// a new one: they only hold its earlier output.
+func (m *terminalManager) dismissConversation(id string, current *terminalSession) {
+	var removed []*terminalSession
+	m.mu.Lock()
+	for _, session := range m.sessions {
+		if session == current || !session.ended() || !session.servedConversation(id) {
+			continue
+		}
+		session.mu.Lock()
+		session.dismissed = true
+		session.mu.Unlock()
+		delete(m.sessions, session.id)
+		removed = append(removed, session)
+	}
+	m.mu.Unlock()
+	for _, session := range removed {
+		// Already ended: this only releases its replay history.
+		session.close()
+	}
+}
+
 // closeAll keeps ended sessions visible until removed or evicted and permits
 // new terminals after the environment starts again. Environment operations
 // serialize this call with createTerminal using Server.op.
@@ -540,6 +570,10 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 		return nil, errors.New("仅可为新增的 Linux 账号选择代理节点")
 	}
 	var sharedRecord *mobileRecord
+	// endedID: the ended terminal of the conversation that opens again. It
+	// stays listed until the new one is recorded, and for good when that
+	// fails: its page says why, beside the button that tries again.
+	endedID := ""
 	if input.sharedID != "" {
 		s.mobileCLI.mu.Lock()
 		record, err := s.mobileCLI.record(s.profile, input.sharedID)
@@ -561,7 +595,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			return existing, nil
 		}
 		if existing := s.recordTerminal(record); existing != nil && existing.ended() {
-			s.terminals.remove(record.TerminalID)
+			endedID = existing.id
 		}
 	}
 	s.mu.Lock()
@@ -741,6 +775,13 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 		if err != nil {
 			return nil, err
 		}
+		if endedID != "" {
+			defer func() {
+				if s.terminals.get(endedID) != nil {
+					s.keepRecordTerminal(conversation, endedID)
+				}
+			}()
+		}
 	} else if worktree != "" {
 		// Only the managed official launch can carry --worktree.
 		return nil, errTerminalWorktreeLauncher
@@ -782,6 +823,7 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			s.terminals.remove(session.id)
 			return nil, err
 		}
+		s.terminals.dismissConversation(conversation.ID, session)
 		s.prepareCLIConnection(session, conversation.ID)
 		s.monitorClaudeAccount(session, conversation.ID)
 		s.notifications.wake()

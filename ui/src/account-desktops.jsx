@@ -25,6 +25,7 @@ import { BrowserDownloads } from "./browser-downloads";
 import { ProjectDialog } from "./project-dialog";
 import { sendFiles } from "./file-transfer";
 import { clipboardMemory, shareClipboard } from "./shared-clipboard.mjs";
+import { copiedByHand } from "./guest-hand.mjs";
 import { accountTextInput } from "./desktop-text-input.mjs";
 import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { installRemoteInput } from "./remote-input";
@@ -353,7 +354,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       await refresh(true, true);
       if (e.canceled) {
         if (openingAttempt(openingsRef.current, id) !== attempt) return undefined;
-        notify(e.message);
+        notify(e.message, "info");
         dismiss(id);
         return undefined;
       }
@@ -583,8 +584,10 @@ export function AccountBrowserRows({ model, selected, showable = true, disabled 
   const { panes, pending, busy, openings } = model;
   const browsers = model.accountBrowsers || [];
   if (!browsers.length) return null;
+  // For the keyboard: the mouse has the row's actions in sight.
   const focusRowActions = (event) => {
     event.preventDefault();
+    if (event.button === 2) return;
     event.currentTarget.parentElement?.querySelector(".terminal-row-actions button:not(:disabled)")?.focus();
   };
   return <div className="account-desktop-list account-browser-list" role="group" aria-label={tr("账号浏览器")}>
@@ -637,8 +640,10 @@ export function DesktopList({ model, disabled, openable = false, showable = !dis
     setCreating(false);
     setAccountID("");
   }, [multiMode]);
+  // For the keyboard: the mouse has the row's actions in sight.
   const focusRowActions = (event) => {
     event.preventDefault();
+    if (event.button === 2) return;
     event.currentTarget.focus();
     event.currentTarget.parentElement?.querySelector(".terminal-row-actions button:not(:disabled)")?.focus();
   };
@@ -1006,7 +1011,8 @@ export function DesktopPane({
     const clipboard = shareClipboard({
       connect: () => new WebSocket(runtimeSocketURL(base + "/clipboard")),
       native,
-      onStatus: (text, tone) => current.current.onStatus?.(text, tone),
+      onStatus: (...said) => current.current.onStatus?.(...said),
+      byHand: copiedByHand,
       setActive: (active) => { clipboardReady.current = Boolean(active); },
       memory: clipboardMemory(runtimeSocketURL(base + "/clipboard")),
       isVisible: () => clipboardVisibleRef.current,
@@ -1155,7 +1161,7 @@ export function DesktopPane({
               tabId: () => `desktop:${account.id}`,
               mode: () => current.current.keyboard,
               isActive: valid,
-              onStatus: (text, tone) => current.current.onStatus?.(text, tone),
+              onStatus: (...said) => current.current.onStatus?.(...said),
               onFallback: (...args) => current.current.onFallback?.(...args),
             },
           );
@@ -1302,7 +1308,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
         defaultControl: defaultControl?.current,
         controls: controls.current,
         text,
-        onUnavailable: () => onStatus?.(translate("粘贴连接未就绪，请重新连接画面后重试")),
+        onUnavailable: () => onStatus?.(translate("粘贴连接未就绪，请重新连接画面后重试"), "error"),
       }),
     }),
     [activePaneID, defaultControl, onStatus],

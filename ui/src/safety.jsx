@@ -14,13 +14,13 @@ import {
   ChevronDown,
   Play,
 } from "lucide-react";
-import { api, writeClipboard } from "./api";
+import { writeClipboard } from "./api";
 import { Modal } from "./views";
 import { DeviceChecks } from "./device-checks";
 import { EnvironmentShield } from "./environment-shield";
 import { ActionButton } from "./action-button";
-import { checkedNetwork } from "./network-pause.mjs";
-import { dnsFailure, interruptionReason, networkDot, networkState, reportForSharing, stateCheck } from "./safety-state.mjs";
+import { checkedNetwork, checkNamed } from "./network-pause.mjs";
+import { dnsFailure, interruptionReason, networkDot, networkState, recheckLine, reportForSharing, stateCheck } from "./safety-state.mjs";
 import { openSettingsSection } from "./failure-flows.mjs";
 import { udpStateLabel, udpStateReason } from "./udp-state.mjs";
 import { anthropicLabel, anthropicReason } from "./anthropic-state.mjs";
@@ -53,7 +53,8 @@ const diagnostics = [
 
 const adviceCheck = (check) => !check.critical && !stateCheck(check);
 
-function InterruptionDetails({ interruption, status, tr }) {
+function InterruptionDetails({ interruption, status, network, clock12Hour, tr }) {
+  const next = recheckLine(status, network, { clock12Hour, tr });
   const formatTime = value => new Date(value).toLocaleString(activeInterfaceLanguage());
   return <>
     <p>{interruption.closed_at && <time dateTime={interruption.closed_at}>{formatTime(interruption.closed_at)} · </time>}{interruptionReason(interruption, tr)}</p>
@@ -64,22 +65,29 @@ function InterruptionDetails({ interruption, status, tr }) {
     {!interruption.reason && !interruption.last_error && status.safety?.gate?.reason &&
       <p>{localizeBackendMessage(status.safety.gate.reason, tr)}</p>}
     {status.job?.running ? <p>{localizeBackendMessage(status.job.message, tr)}</p>
-      : interruption.next ? <p>{tr("下次重检：{0}", formatTime(interruption.next))}</p>
-        : interruption.recovery_status && <p>{localizeBackendMessage(interruption.recovery_status, tr)}</p>}
+      : next && <p>{next}</p>}
   </>;
 }
 
 // onCheck checks the network, or starts the environment for it
-// (network-resume.js run); resumePhase: that check's, while it resumes a
-// paused network; pausedNote: when the pause began.
+// (network-resume.js run); checkSending: it has no answer yet; resumePhase:
+// that check's, while it resumes a paused network; pausedNote: when the pause
+// began. onPause pauses the network; pausing: that has no answer yet. failed:
+// why one of the two was refused; the caller has it, as this window may be
+// another by then than the one it was asked for in.
 export function SafetyPanel({
   status,
   resumePhase,
+  checkSending = false,
   pausedNote,
+  clock12Hour = false,
   onClose,
   onSettings,
   onOpenPage,
   onCheck,
+  onPause,
+  pausing = false,
+  failed = "",
 }) {
   const tr = useTranslation();
   const [error, setError] = useState(""),
@@ -102,23 +110,8 @@ export function SafetyPanel({
     report?.checks?.filter((c) => c.critical && c.state === "passed").length ||
     0;
   const total = report?.checks?.filter((c) => c.critical).length || 0;
-  const canRecheck = Boolean(status.ready && safety.gate);
-  const run = async () => {
-    setError("");
-    try {
-      await onCheck();
-    } catch (e) {
-      setError(e.message);
-    }
-  };
-  const pause = async () => {
-    setError("");
-    try {
-      await api("/safety/close", {});
-    } catch (e) {
-      setError(e.message);
-    }
-  };
+  const run = () => { setError(""); void onCheck(); };
+  const pause = () => { setError(""); void onPause(); };
   const copy = async () => {
     try {
       await writeClipboard(JSON.stringify(reportForSharing(report), null, 2));
@@ -151,24 +144,16 @@ export function SafetyPanel({
         <>
           {busy && <span className="save-note">{step}</span>}
           {(online || network.mode === "checking") && (
-            <button onClick={pause}>
+            <ActionButton phase={pausing ? "busy" : "idle"} onClick={pause}>
               {network.mode === "checking" ? tr("取消检测并关闭外网") : tr("暂停外网")}
-            </button>
+            </ActionButton>
           )}
           {/* While the network is paused another operation is no check of it:
               the button waits for that one. */}
-          <ActionButton className="primary" phase={busy && !network.paused ? "busy" : resumePhase === "done" ? "done" : "idle"}
+          <ActionButton once className="primary" phase={busy && !network.paused || checkSending ? "busy" : resumePhase === "done" ? "done" : "idle"}
             icon={network.paused || resumePhase !== "idle" ? <Play size={15} /> : <ShieldCheck size={15} />} busyLabel={tr("检查进行中")}
             disabled={busy && network.paused} title={busy && network.paused ? tr("另一个操作仍在进行") : undefined} onClick={run}>
-            {network.paused
-              ? tr("恢复外网")
-              : online
-                ? tr("暂停外网并重检")
-                : canRecheck
-                  ? tr("重新检测")
-                  : status.vm_running
-                    ? tr("重启并检查")
-                    : tr("启动并检查")}
+            {tr(checkNamed(status, network).name)}
           </ActionButton>
         </>
       }
@@ -177,17 +162,19 @@ export function SafetyPanel({
         <div className={`safety-summary ${networkDot(network)}`}>
           {online && !dns ? (
             <ShieldCheck size={27} />
+          ) : network.outage ? (
+            <EnvironmentShield outage label={network.label} size={27} />
           ) : network.mode === "checking" ? (
             <LoaderCircle size={27} className="spin" />
           ) : network.paused ? (
-            <EnvironmentShield paused size={27} />
+            <EnvironmentShield paused label={network.label} size={27} />
           ) : (
             <ShieldAlert size={27} />
           )}
           <div>
             <h3>{tr(network.label)}</h3>
             {status.network_interruption && (network.mode === "closed" || network.mode === "checking") && !status.network_paused
-              ? <InterruptionDetails interruption={status.network_interruption} status={status} tr={tr} />
+              ? <InterruptionDetails interruption={status.network_interruption} status={status} network={network} clock12Hour={clock12Hour} tr={tr} />
               : dns ? <>
                 {/* The reason stands on its own line: capitalized in English. */}
                 {dns.reason && <p>{dns.reason.charAt(0).toUpperCase() + dns.reason.slice(1)}</p>}
@@ -207,12 +194,12 @@ export function SafetyPanel({
             {tr("出口规则")}
           </button>}
         </div>
-        {(error || notice) && (
+        {(failed || error || notice) && (
           <div
             role="status"
-            className={error ? "error-message" : "inline-info"}
+            className={failed || error ? "error-message" : "inline-info"}
           >
-            {localizeBackendMessage(error || notice, tr)}
+            {localizeBackendMessage(failed || error || notice, tr)}
           </div>
         )}
         <div className="safety-section-heading">

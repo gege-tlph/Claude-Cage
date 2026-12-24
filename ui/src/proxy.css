@@ -673,10 +673,12 @@ button.proxy-region-group-header:hover:not(:disabled) {
 .proxy-loading {
   padding: 20px 0;
 }
-/* The proxy block above them is much taller once loaded. Shown during the
-   load, the sections after it would flash at the top and then jump down.
-   A load error (role="alert") keeps them visible. */
-.settings-fields:has(> .proxy-loading[role="status"]) > :not(.proxy-loading) {
+/* Until the proxy settings are read the page has its title and, below it, the
+   height of the current exit, the tabs and the node chosen. The sections
+   after them come with them: shown during the load, they would flash at the
+   top and then jump down. A read that failed shows them, 加密 DNS included. */
+.settings-fields > .proxy-loading[data-waiting] { min-height: 32rem; }
+.settings-fields:has(> .proxy-loading[data-waiting]) > :not(.proxy-loading, .section-title) {
   display: none;
 }
 .external-proxy {
@@ -969,10 +971,10 @@ button.proxy-region-group-header:hover:not(:disabled) {
 }
 /* First-run step 2 ("网络代理"). Until the proxy data arrives the step shows
    only its loading line: the button bar and the sections below would first
-   move up to it and then be pushed far down (J5). A load error (role="alert")
-   keeps everything visible. Settings hide the same siblings above. */
-.initialization-content:has(.initialization-stage > .proxy-loading[role="status"]) > :is(.initialization-actions, .initialization-support),
-.initialization-stage:has(> .proxy-loading[role="status"]) > :not(.proxy-loading) {
+   move up to it and then be pushed far down (J5). A read that failed keeps
+   everything visible. Settings hide the same siblings above. */
+.initialization-content:has(.initialization-stage > .proxy-loading[data-waiting]) > :is(.initialization-actions, .initialization-support),
+.initialization-stage:has(> .proxy-loading[data-waiting]) > :not(.proxy-loading) {
   display: none;
 }
 /* Two heading levels in step 2 (T2/T3), only in the first-run guide:

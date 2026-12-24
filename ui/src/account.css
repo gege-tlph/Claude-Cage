@@ -253,6 +253,7 @@
   border-radius: var(--radius-md, 10px);
   background: var(--paper);
   box-shadow: var(--shadow-md);
+  --popover-from: 4px;
   animation: popover-in 140ms var(--ease-out, ease-out);
 }
 .account-menu-label {
@@ -472,6 +473,16 @@
 }
 .account-veil > .account-entry { box-shadow: var(--shadow-lg, var(--shadow-md)); }
 
+/* What the veil says until the backend has locked. */
+.account-lock-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin: auto;
+  font-size: 14px;
+  color: var(--ink);
+}
 .account-lock {
   width: min(100%, 320px);
   margin: auto;

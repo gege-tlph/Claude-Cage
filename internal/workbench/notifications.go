@@ -137,6 +137,8 @@ type guestChannelEvent struct {
 	Connection string `json:"connection"`
 	CLIID      string `json:"cli_id"`
 	Seq        int    `json:"seq"`
+	// ToolUseID is the tool call a "tool_call" event is about.
+	ToolUseID string `json:"tool_use_id"`
 }
 
 type notificationHub struct {
@@ -146,6 +148,48 @@ type notificationHub struct {
 	seenOrder   []string
 	wakeCh      chan struct{}
 	watchCancel context.CancelFunc
+	// callers are the connections the latest tool calls came from, by the
+	// call's ID.
+	callers     map[string]string
+	callerOrder []string
+}
+
+func (h *notificationHub) toolCalled(toolUse, connection string) {
+	if toolUse == "" || connection == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, known := h.callers[toolUse]; known {
+		return
+	}
+	if h.callers == nil {
+		h.callers = map[string]string{}
+	}
+	h.callers[toolUse] = connection
+	h.callerOrder = append(h.callerOrder, toolUse)
+	if len(h.callerOrder) > 512 {
+		delete(h.callers, h.callerOrder[0])
+		h.callerOrder = h.callerOrder[1:]
+	}
+}
+
+// toolCallTab is the tab of the terminal a tool call came from, "" when no
+// open terminal of this environment made it.
+func (s *Server) toolCallTab(toolUse string) string {
+	s.notifications.mu.Lock()
+	connection := s.notifications.callers[toolUse]
+	s.notifications.mu.Unlock()
+	if connection == "" {
+		return ""
+	}
+	terminal := s.terminals.forConversation(connection)
+	if terminal == nil {
+		return ""
+	}
+	terminal.mu.Lock()
+	defer terminal.mu.Unlock()
+	return "terminal:" + terminal.id
 }
 
 func (h *notificationHub) wake() {
@@ -233,6 +277,10 @@ func (h *notificationHub) publish(ev notificationEvent) bool {
 }
 
 func (s *Server) dispatchGuestNotification(raw guestChannelEvent) bool {
+	if raw.Event == "tool_call" {
+		s.notifications.toolCalled(raw.ToolUseID, raw.Connection)
+		return false
+	}
 	if raw.Event != "turn_completed" && raw.Event != "approval_requested" {
 		return false
 	}

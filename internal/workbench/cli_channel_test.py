@@ -1670,5 +1670,29 @@ class ChannelTests(unittest.TestCase):
                 self.assertEqual((event["id"], event["event"]), (f"{late}:approval:a1", "approval_requested"))
                 self.assertFalse(select.select([watcher.stdout], [], [], 0.3)[0], "unexpected extra event")
 
+    def test_watch_names_the_terminal_of_a_tool_call(self):
+        connection = str(uuid.uuid4())
+        def call(tool, use):
+            payload = {"hook_event_name": "PreToolUse", "session_id": self.session, "cwd": self.project, "tool_name": tool, "tool_use_id": use}
+            with patch.object(channel.sys, "stdin", io.StringIO(json.dumps(payload))):
+                channel.hook(connection)
+
+        call("mcp__computer__run_command", "toolu_first")
+        watcher = self.watcher({"connections": [connection], "heartbeat": 30})
+        event = self.read_event(watcher, timeout=15)
+        self.assertEqual((event["event"], event["connection"], event["tool_use_id"]), ("tool_call", connection, "toolu_first"))
+        # Several at once, one of them not a tool on the user's computer: each
+        # call is reported once.
+        call("Read", "toolu_local")
+        for number in range(20):
+            call("mcp__computer__run_command", f"toolu_{number}")
+        self.assertEqual(len(channel.read_json(self.root / connection / "state.json")["mcp_calls"]), 16)
+        seen = []
+        while "toolu_19" not in seen:
+            seen.append(self.read_event(watcher)["tool_use_id"])
+        self.assertEqual(len(seen), len(set(seen)))
+        self.assertNotIn("toolu_first", seen)
+        self.assertNotIn("toolu_local", seen)
+
 if __name__ == "__main__":
     unittest.main()

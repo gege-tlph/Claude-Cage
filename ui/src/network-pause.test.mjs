@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { formatMessage } from "./message-catalog.mjs";
-import { checkedNetwork, checkRequest, followCheck, pausedTime, promptPage, promptState, promptTools, untilTomorrow, workingLabel } from "./network-pause.mjs";
+import { checkedNetwork, checkNamed, checkRequest, followCheck, pausedTime, promptPage, promptState, promptTools, untilTomorrow, workingLabel } from "./network-pause.mjs";
 import { networkState } from "./safety-state.mjs";
 
 const en = JSON.parse(readFileSync(new URL("./locales/en.json", import.meta.url), "utf8"));
@@ -170,4 +170,19 @@ test("an address stays with its page, also when a restart gave that a new id", (
     assert.equal(page({ read: false, status }), "");
     assert.equal(page({ read: false, status, waits: true }), "a");
   }
+});
+
+test("a refused check reads as the button that asked for it", () => {
+  const ready = { ready: true, vm_running: true, safety: { gate: { mode: "closed" } } };
+  for (const [status, network, name] of [
+    [ready, { mode: "closed", paused: true }, "恢复外网"],
+    // Also where the environment restarts for it.
+    [{ ...ready, ready: false }, { mode: "closed", paused: true }, "恢复外网"],
+    [ready, { mode: "open" }, "暂停外网并重检"],
+    [ready, { mode: "closed" }, "重新检测"],
+    [{ ...ready, ready: false }, { mode: "closed" }, "重启并检查"],
+    [{ ...ready, safety: {} }, { mode: "unknown" }, "重启并检查"],
+    [{ vm_running: false }, { mode: "closed" }, "启动并检查"],
+    [null, { mode: "unknown" }, "启动并检查"],
+  ]) assert.deepEqual(checkNamed(status, network), { name, failed: `${name}失败，原因是{0}` });
 });

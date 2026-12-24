@@ -63,9 +63,15 @@ for (const platform of platforms) {
 
     const feedback = page.locator(".status-activity");
     state.status.job = { ...state.status.job, id: "failed-check-notification" };
-    await link(feedback).waitFor();
+    // Home has the failure and its link; the status bar has them where that
+    // is out of sight.
+    await page.waitForTimeout(3500);
+    assert.equal(await link(feedback).count(), 0, "the link twice on home");
+    await openSettings(page);
     await showChecklist(link(feedback));
     await closeChecklist();
+    await page.keyboard.press("Escape");
+    await page.getByRole("region", { name: "设置", exact: true }).waitFor({ state: "detached" });
 
     await page.getByRole("button", { name: "操作日志", exact: true }).click();
     const log = page.getByRole("dialog", { name: "操作日志", exact: true });

@@ -145,10 +145,11 @@ function Typed({ text }) {
 // the home page is entered (the component mounts again); none in between,
 // and no button to change it. While the environment stops,
 // starts, connects or checks its exit, `status` takes the quip's place;
-// the same quip comes back after. mood, arrival: the crab's
-// (cage-logo.jsx: its mood, the arrival it waves for). On a holiday the
+// the same quip comes back after. quiet: something went wrong and a card
+// below says what: the line keeps its height, without the quip. mood,
+// arrival: the crab's (cage-logo.jsx: its mood, the arrival it waves for). On a holiday the
 // crab is out of its cage and the quip is a holiday one (holiday.mjs).
-export function HomeGreeting({ name, status, mood, arrival }) {
+export function HomeGreeting({ name, status, quiet = false, mood, arrival }) {
   const tr = useTranslation();
   const holiday = useHoliday();
   // Chosen again when the holiday theme is turned off or on over the page.
@@ -165,7 +166,7 @@ export function HomeGreeting({ name, status, mood, arrival }) {
       ? <HolidayLogo holiday={holiday} className="welcome-logo" label="Cage lite" mood={mood} arrival={arrival} />
       : <CageLogo className="welcome-logo" label="Cage lite" mood={mood} hello={arrival} />}
     <h1>{hello}</h1>
-    <p className={`home-greeting-sub${status ? " home-greeting-state" : ""}`}>{status || <Typed text={tr(line)} />}</p>
+    <p className={`home-greeting-sub${status ? " home-greeting-state" : ""}`}>{status || (quiet ? "\u00a0" : <Typed text={tr(line)} />)}</p>
   </div>;
 }
 

@@ -17,7 +17,11 @@
 # desktop/windows/Resources/tray-*.ico  the tray icon: the app icon; its crab
 #                                       grey when stopped; an orange, red or blue
 #                                       dot at the bottom right while busy, on an
-#                                       error, or when a newer release is out
+#                                       error, or when a newer release is out; the
+#                                       approval dot while a question waits and
+#                                       the window is hidden to the tray
+# desktop/windows/Resources/approval-dot.ico  the same dot alone, which Windows
+#                                       draws over the taskbar button's icon
 # Every size is drawn on its own pixel grid (16-32 by hand, larger from the
 # 100-unit grid of ui/src/cage-logo.jsx); only the plate's outline and the
 # dots are antialiased. The eyes are always dark. Needs Pillow.
@@ -37,7 +41,8 @@ EYE = (40, 40, 40, 255)
 INK = (28, 28, 31, 255)
 PLATE_TOP, PLATE_BOTTOM = (252, 250, 245), (240, 235, 225)
 PLATE_EDGE = (0, 0, 0, 46)
-DOTS = {"busy": (255, 166, 0, 255), "error": (232, 64, 52, 255), "update": (51, 156, 255, 255)}
+DOTS = {"busy": (255, 166, 0, 255), "error": (232, 64, 52, 255), "update": (51, 156, 255, 255),
+        "approval": (255, 149, 0, 255)}
 
 # Hand-placed crab, eyes and bars for the small app icon sizes.
 SMALL = {
@@ -132,6 +137,22 @@ def tray(size, state):
     return img
 
 
+def approval_dot(size):
+    # Windows draws this at a third or more of the button's icon, over its
+    # bottom right corner. The light ring keeps it apart from the orange crab
+    # and shows its edge on a taskbar of any colour.
+    ring = max(1, size / 14)
+    r = size * 0.38
+    c = size - r - ring - 0.3
+    disc = lambda radius: supersampled(size, lambda d, ss: d.ellipse(((c - radius) * ss, (c - radius) * ss, (c + radius) * ss, (c + radius) * ss), fill=255))
+    img = Image.new("RGBA", (size, size), (255, 255, 255, 0))
+    img.putalpha(disc(r + ring))
+    dot = Image.new("RGBA", (size, size), DOTS["approval"][:3] + (0,))
+    dot.putalpha(disc(r))
+    img.alpha_composite(dot)
+    return img
+
+
 def save_ico(path, images):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     largest = images[-1]
@@ -146,5 +167,6 @@ os.makedirs(about, exist_ok=True)
 for s in ABOUT_SIZES:
     app(s, small=False).save(os.path.join(about, f"{s}.png"), optimize=True)
 print(about, ABOUT_SIZES)
-for state in ("running", "stopped", "busy", "error", "update"):
+for state in ("running", "stopped", "busy", "error", "update", "approval"):
     save_ico(os.path.join(ROOT, "desktop", "windows", "Resources", f"tray-{state}.ico"), [tray(s, state) for s in TRAY_SIZES])
+save_ico(os.path.join(ROOT, "desktop", "windows", "Resources", "approval-dot.ico"), [approval_dot(s) for s in TRAY_SIZES])

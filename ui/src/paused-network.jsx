@@ -16,7 +16,7 @@ import "./paused-network.css";
 // reason. busy: what it says for a job that is no check.
 export function ResumeButton({ phase, held = "", name = "恢复外网", icon = <Play size={15} />, busy = "检查中", ...rest }) {
   const tr = useTranslation();
-  return <ActionButton phase={phase} icon={icon} busyLabel={tr(busy)} disabled={Boolean(held) && phase === "idle"}
+  return <ActionButton once phase={phase} icon={icon} busyLabel={tr(busy)} disabled={Boolean(held) && phase === "idle"}
     title={held && phase === "idle" ? tr(held) : undefined} {...rest}>{tr(name)}</ActionButton>;
 }
 

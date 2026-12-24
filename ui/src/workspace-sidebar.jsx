@@ -34,6 +34,7 @@ import { ProjectAppearanceDialog, ProjectIcon } from "./project-appearance";
 import { WorkspaceTabs } from "./workspace-tabs";
 import { SidebarMark } from "./sidebar-mark";
 import { SidebarToggle } from "./sidebar-toggle";
+import { NewTerminalIcon, PressIcon } from "./press-icon.jsx";
 import { strongestAttention } from "./session-attention.mjs";
 import { SESSION_PREVIEW_LIMIT, endedTerminalTargets, previewSessionRows, projectSessionRows, runningTerminalTargets, sessionKey, unassignedTerminalTabs } from "./session-order.mjs";
 import { MenuGroup, PopupMenu, SwitchItem } from "./popup-menu";
@@ -42,6 +43,7 @@ import { networkDot, networkHealthy } from "./safety-state.mjs";
 import { useListMotion } from "./list-motion.mjs";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { isInert } from "./inert.mjs";
+import { typingIn, useTypingBack } from "./typing-focus.js";
 import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
 import { ProductName } from "./product-name.jsx";
@@ -97,6 +99,7 @@ function ProjectActionMenu({
   const node = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  useTypingBack(true, node, menu.anchor);
   const [position, setPosition] = useState(() => ({
     left: menu.point?.x ?? 8,
     top: menu.point?.y ?? 8,
@@ -126,7 +129,7 @@ function ProjectActionMenu({
         ? box.bottom + 4
         : Math.max(8, box.top - height - 4);
     }
-    setPosition({ left, top, ready: true });
+    setPosition({ left, top, ready: true, above: !menu.point && top < anchor.getBoundingClientRect().top });
     const dismiss = (restoreFocus = false) => {
       if (restoreFocus && anchor.isConnected) anchor.focus();
       closeRef.current();
@@ -193,6 +196,7 @@ function ProjectActionMenu({
         left: position.left,
         top: position.top,
         visibility: position.ready ? "visible" : "hidden",
+        "--popover-from": position.above ? "4px" : undefined,
       }}
     >
       <button
@@ -318,6 +322,7 @@ export function WorkspaceSidebar({
   onClaudeAccounts,
   claudeAccountsOpen,
   onClaudeWeb,
+  claudeWebOpening = false,
   onClaudeDesktop,
   defaultDesktopRunning,
   defaultDesktopOpening = "",
@@ -379,8 +384,8 @@ export function WorkspaceSidebar({
   const closeAppearance = () => {
     const path = appearanceFor;
     setAppearanceFor("");
-    // Return focus to the row's "..." button; compare datasets instead of building a selector from the path.
-    requestAnimationFrame(() => [...document.querySelectorAll("[data-sidebar-project]")]
+    // Return focus to the row's "..." button, unless the terminal has it back; compare datasets instead of building a selector from the path.
+    requestAnimationFrame(() => typingIn() || [...document.querySelectorAll("[data-sidebar-project]")]
       .find(node => node.dataset.sidebarProject === path)?.querySelector(".project-more-button")?.focus());
   };
   useEffect(() => {
@@ -443,9 +448,10 @@ export function WorkspaceSidebar({
             onClick={onClaudeWeb}
             disabled={!canUseBrowser(availability)}
             aria-label="claude.ai"
+            aria-busy={claudeWebOpening || undefined}
             title={tr("打开 claude.ai")}
           >
-            <img src={claudeLogo} width="18" height="18" alt="" />
+            <PressIcon busy={claudeWebOpening} size={18}><img src={claudeLogo} width="18" height="18" alt="" /></PressIcon>
           </button>
         </div>
         {accountDesktops && <AccountBrowserRows
@@ -698,7 +704,7 @@ export function WorkspaceSidebar({
                     onNewTerminal(path, event.currentTarget);
                   }}
                 >
-                  <SquareTerminal size={15} />
+                  <NewTerminalIcon location={path} size={15}><SquareTerminal size={15} /></NewTerminalIcon>
                 </button>
                 <button
                   type="button"

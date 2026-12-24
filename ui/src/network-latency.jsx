@@ -47,7 +47,7 @@ export function useLatencySampler({ enabled, revision, selected, key }) {
         if (!proxy.active || !proxy.running || !proxy.selected) {
           setSample({ label: "暂无数据", detail: "当前代理未连接" });
         } else {
-          const result = await api("/proxy/delay", { node_id: proxy.selected });
+          const result = await api("/proxy/delay", { node_id: proxy.selected }, undefined, {}, { read: true });
           if (cancelled) return;
           const current = await api("/proxy");
           if (cancelled) return;

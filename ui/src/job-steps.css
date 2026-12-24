@@ -40,7 +40,7 @@
 }
 .job-steps li.stalled .job-steps-detail { color: var(--warning); }
 .job-steps li.failed .job-steps-detail, .job-desktop.failed .job-steps-detail, .job-desktop.failed .job-steps-label { color: var(--danger); }
-.settings-page .settings-content .job-steps-log {
+.settings-page .settings-content .job-steps-log, .step-took .job-steps-log {
   min-height: 0;
   padding: 0;
   border: 0;
@@ -84,3 +84,26 @@
   .job-steps-edge > i { animation: none; }
   .job-steps-edge > span, .job-steps-edge > i, .job-desktop-bar > span { transition: none; }
 }
+
+/* 已 1:32 and 操作日志 under a step that takes long (StepTook), in the step's
+   own type; the digits keep their width as they change. It comes in once, and
+   nothing makes room for it: on home it has the space between the step and
+   the card, out of the flow, so the text stays where it is. Beside the step
+   there is no room for it in a narrow window. */
+.step-took {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  animation: step-took-in 150ms ease-out;
+}
+@keyframes step-took-in { from { opacity: 0; } }
+.environment-veil .step-took { font-size: 0.9286rem; }
+.home-greeting-state, .welcome-subtitle { position: relative; }
+:is(.home-greeting-state, .welcome-subtitle) .step-took { position: absolute; inset: 100% 0 auto; justify-content: center; }
+/* Under the plain title the card is nearer. */
+.welcome-status .step-took { line-height: 1.3; }
+@media (prefers-reduced-motion: reduce) { .step-took { animation: none; } }
+:root[data-reduced-motion="true"] .step-took { animation: none; }

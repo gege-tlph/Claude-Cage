@@ -1,6 +1,8 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { Power, RefreshCw } from "lucide-react";
 import { CageLogo } from "./cage-logo.jsx";
+import { FailureCard } from "./failure-card.jsx";
+import { StepTook } from "./job-steps.jsx";
 import { useTranslation } from "./interface-language.mjs";
 import { VEIL_TITLES, veilWaits } from "./environment-veil.mjs";
 import "./startup-splash.css";
@@ -85,8 +87,11 @@ export function Veil({ waiting, title, detail = "", progress = null, action = nu
 
 // The environment's state over the browser or the Claude Desktop page
 // (environment-veil.mjs). onStart starts the environment, onRecover brings
-// a lost browser connection back; busy disables both.
-export function EnvironmentVeil({ state, detail = "", busy = false, onStart, onRecover, className = "" }) {
+// a lost browser connection back; busy disables both. trouble: why it is not
+// there (environment-trouble.mjs), as a card in place of the state and its
+// button; onTool runs the card's tools. job: the one waited for, whose step
+// says its time once it takes long.
+export function EnvironmentVeil({ state, detail = "", busy = false, onStart, onRecover, trouble = null, onTool, job = null, className = "" }) {
   const tr = useTranslation();
   if (!state) return null;
   const action = state === "stopped" && onStart
@@ -94,6 +99,9 @@ export function EnvironmentVeil({ state, detail = "", busy = false, onStart, onR
     : state === "lost" && onRecover
       ? <button className="primary" disabled={busy} onClick={onRecover}><RefreshCw size={16} />{tr("恢复浏览器")}</button>
       : null;
-  return <Veil waiting={veilWaits(state)} title={tr(VEIL_TITLES[state])} detail={detail} action={action} trouble={state === "lost"}
+  const waiting = veilWaits(state);
+  const card = !waiting && trouble ? <FailureCard key={trouble.id} failure={trouble.failure} onTool={onTool} onClose={trouble.close} /> : null;
+  return <Veil waiting={waiting} title={tr(VEIL_TITLES[state])} detail={detail} action={action} trouble={state === "lost" || Boolean(card)} card={card}
+    control={waiting && job ? <StepTook job={job} /> : null}
     className={`environment-veil-${state} ${className}`} />;
 }

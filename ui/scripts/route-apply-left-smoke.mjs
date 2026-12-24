@@ -146,6 +146,8 @@ const scenes = {
     await b.left();
     answer();
     await b.page.locator(".failure-card", { hasText: "应用资源配置失败" }).waitFor({ timeout: 9000 });
+    assert.equal(await b.page.locator(".status-message.is-fail").count(), 0, "said twice on home");
+    await b.openResources();
     await b.page.locator(".status-message.is-fail", { hasText: "应用资源配置失败" }).waitFor();
     delete b.refuse["/environment/resources"];
     await later();

@@ -1328,7 +1328,7 @@ func (s *Server) restartAfterPartialReset(ctx context.Context) error {
 		return partial
 	}
 	defer func() { go s.afterClaudeDataRestore() }()
-	s.setMessage("正在启动浏览器与共享文件…")
+	s.connectingBrowser()
 	err := s.prepareEnvironment()
 	if err == nil {
 		err = s.hookStartEnv(true)

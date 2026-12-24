@@ -1,4 +1,5 @@
-# Guest-side watcher for terminal turn completions and approval requests.
+# Guest-side watcher for terminal turn completions, approval requests and
+# calls to tools on the user's computer.
 # The host prepends cli_channel.py's ROOT definition, so the state directory
 # has a single source. Only the connections named by the host are read.
 import ctypes
@@ -68,7 +69,7 @@ def watch(request):
     # started; forwarding them would replay stale banners at once.
     max_age = max(1.0, float(request.get("max_age", 60.0)))
     fast, slow = 0.2, 1.5
-    file_stats, last_done, seen_approvals = {}, {}, set()
+    file_stats, last_done, seen_approvals, last_calls = {}, {}, set(), {}
     try:
         notifier = Inotify() if request.get("inotify", True) else None
     except (OSError, AttributeError):
@@ -113,6 +114,11 @@ def watch(request):
                 if fresh:
                     emit({"id": f"{conn}:turn:{done}", "event": "turn_completed", "connection": conn,
                           "cli_id": state.get("cli_id", ""), "seq": done})
+            calls = state.get("mcp_calls") if isinstance(state.get("mcp_calls"), list) else []
+            for call in calls:
+                if isinstance(call, str) and call and call not in last_calls.get(conn, ()) and fresh:
+                    emit({"id": f"{conn}:call:{call}", "event": "tool_call", "connection": conn, "tool_use_id": call})
+            last_calls[conn] = calls
             approvals = state.get("approvals") if isinstance(state.get("approvals"), list) else []
             for item in approvals:
                 aid = item.get("id") if isinstance(item, dict) else None

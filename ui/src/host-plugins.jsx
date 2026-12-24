@@ -22,6 +22,7 @@ import { DesktopRowStatus, rowState } from "./desktop-row-status";
 import { Fold } from "./fold";
 import { useListMotion } from "./list-motion.mjs";
 import { alwaysAsks, grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
+import { useTypingBack } from "./typing-focus.js";
 
 const permissions = {
   files: { title: "读写文件", text: "读取或修改这台电脑上的文件。", icon: FolderOpen },
@@ -648,6 +649,7 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
   // of remote hosts using its plugins are counted together.
   const grantCount = view ? grantList(view).length + (model.clientGrants?.grants.length || 0) : 0;
   const toolsOff = Boolean(view?.available && !view.enabled);
+  useTypingBack(visible, sidebar);
   useLayoutEffect(() => {
     if (!visible) return;
     setQuery("");

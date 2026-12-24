@@ -27,6 +27,9 @@ func TestMain(m *testing.M) {
 		runTestMaintenanceCommand(mode)
 		return
 	}
+	if gate := os.Getenv("CAGE_TEST_BOOT_GATE"); gate != "" && len(os.Args) > 1 && os.Args[1] == "vm-start" {
+		os.Exit(simulateBoot(gate))
+	}
 	if os.Getenv("TEST_GUEST_SESSION_HANG") != "" {
 		// A guest control session that never starts its server.
 		_, _ = io.Copy(io.Discard, os.Stdin)

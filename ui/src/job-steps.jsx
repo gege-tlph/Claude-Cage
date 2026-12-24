@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Check, LoaderCircle, X } from "lucide-react";
 import { useTranslation } from "./interface-language.mjs";
 import { openOperationLog } from "./failure-card.jsx";
-import { STEP_JOB_NAMES, clock, desktopPercent, progressShare, stalledMinutes, stepCount } from "./job-steps.mjs";
+import { LONG_STEP_MS, STEP_JOB_NAMES, clock, desktopPercent, progressShare, stalledMinutes, stepCount } from "./job-steps.mjs";
 import "./job-steps.css";
 
 // useJobClock counts a job's times on between status reads, once a second
@@ -19,6 +19,8 @@ export function useJobClock(job) {
   return {
     elapsed: (job?.elapsed_ms || 0) + since,
     quiet: job?.running ? (job.quiet_ms || 0) + since : 0,
+    // Nothing from a backend that does not time the step.
+    stage: job?.running && job.stage_ms != null ? job.stage_ms + since : 0,
     step: (step) => (step.ms || 0) + (step.state === "running" ? since : 0),
   };
 }
@@ -47,6 +49,17 @@ function StepMark({ state }) {
 function LogLink() {
   const tr = useTranslation();
   return <button type="button" className="job-steps-log" onClick={openOperationLog}>{tr("操作日志")}</button>;
+}
+
+// StepTook: 已 1:32 and 操作日志 next to the step of a job that has taken
+// LONG_STEP_MS, by this step's own time (stage_ms). In an element of its own:
+// the number changes every second, the step's text beside it must not, and a
+// screen reader hears neither the seconds nor the line again.
+export function StepTook({ job }) {
+  const tr = useTranslation();
+  const { stage } = useJobClock(job);
+  if (stage < LONG_STEP_MS) return null;
+  return <span className="step-took" aria-live="off"><span aria-hidden="true">{tr("已 {0}", clock(stage))}</span><LogLink /></span>;
 }
 
 // JobStepList is an update's steps in its card on 设置 › 关于:
