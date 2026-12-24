@@ -48,7 +48,12 @@
     <Compile Include="../windows/InstallationRecovery.cs" Link="InstallationRecovery.cs" />
     <Compile Include="../windows/AppStart.cs" Link="AppStart.cs" />
     <Compile Include="../windows/SingleInstance.cs" Link="SingleInstance.cs" />
+    <Compile Include="../windows/WorkbenchView.cs" Link="WorkbenchView.cs" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
   </ItemGroup>
+  <Target Name="RemoveUnusedWebView2WpfReference" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup><Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" /></ItemGroup>
+  </Target>
   <ItemGroup Condition="'$(WindowsNativeInputTests)' != 'true'">
     <Compile Remove="NativeInputTests.cs" />
     <Compile Remove="TrayMenuTests.cs" />
@@ -56,5 +61,6 @@
     <Compile Remove="InstallationRecoveryTests.cs" />
     <Compile Remove="AppStartTests.cs" />
     <Compile Remove="SingleInstanceTests.cs" />
+    <Compile Remove="WorkbenchViewTests.cs" />
   </ItemGroup>
 </Project>

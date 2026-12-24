@@ -3,7 +3,6 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.WinForms;
 
 namespace Cage.Windows;
 
@@ -21,7 +20,7 @@ internal sealed record SavedAppearance(
 
 internal sealed class MainWindow : Form
 {
-    private WebView2 web = new() { Dock = DockStyle.Fill, Visible = false };
+    private WorkbenchView web = new() { Dock = DockStyle.Fill, Visible = false };
 
     // Reloading the interface recreates WebView2 while a bridge request may
     // still be awaiting: then IsDisposed is false and CoreWebView2 is null,
@@ -220,7 +219,7 @@ internal sealed class MainWindow : Form
         };
         FormClosing += (_, e) => {
             SaveWindowPlacement();
-            if (updater.ClosesToTray(allowQuit, completingUpdate, starting, pageShown: web.Visible && !webFailed, forced: e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing)) { e.Cancel = true; Hide(); }
+            if (updater.ClosesToTray(allowQuit, completingUpdate, starting, pageShown: web.Visible && !webFailed, forced: e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing)) { e.Cancel = true; web.HideToTray(this); }
         };
         FormClosed += (_, _) => {
             lifetime.Cancel(); updater.Dispose(); tray.Dispose(); trayMenu.Dispose(); web.Dispose(); taskbarButton.Dispose();
@@ -620,11 +619,11 @@ internal sealed class MainWindow : Form
                 status.Show(); status.BringToFront();
                 retry.Hide(); existing.Hide(); complete.Hide();
                 Controls.Remove(web); web.Dispose();
-                web = new WebView2 { Dock = DockStyle.Fill, Visible = false, DefaultBackgroundColor = (chrome ?? WindowChrome.SystemDefault()).Background };
+                web = new WorkbenchView { Dock = DockStyle.Fill, Visible = false, DefaultBackgroundColor = (chrome ?? WindowChrome.SystemDefault()).Background };
                 Controls.Add(web); status.BringToFront();
                 web.SizeChanged += (_, _) => PublishViewport();
             }
-            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Backend.Root, "webview2"));
+            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Backend.Root, "webview2"), WorkbenchView.Options);
             await web.EnsureCoreWebView2Async(environment);
             web.DefaultBackgroundColor = (chrome ?? WindowChrome.SystemDefault()).Background;
             smokePhase = "webview_initialized";
