@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -93,7 +94,12 @@ func TestSubscriptionNodePolicyFollowsTheCore(t *testing.T) {
 
 		// The addresses are filtered as the list is.
 		{"unusable addresses", "nameserver-policy: {" + a + ": [223.5.5.5, 'tls://dns.example.org', system, 'https://127.0.0.1/dns-query', 'https://192.168.1.1/dns-query', 'https://u:p@dns.example.org/dns-query', '" + x + "#h3=true']}", nil},
-		{"some usable", "nameserver-policy: {" + a + ": [223.5.5.5, '" + x + "#DIRECT', '" + y + "#Proxy']}", map[string][]string{a: {x}}},
+		{"some usable", "nameserver-policy: {" + a + ": [203.0.113.53, 'tls://dns.example.org', '" + x + "#DIRECT', '" + y + "#Proxy']}", map[string][]string{a: {x}}},
+		// A public resolver beside it: the domain needs no resolver of its own,
+		// and the part Cage can use may be the one out of reach.
+		{"public DNS beside DoH", "nameserver-policy: {" + a + ": [223.5.5.5, " + x + "], " + b + ": ['tls://1.1.1.1:853', " + x + "], " + c + ": [system, " + x + "]}", nil},
+		{"public DNS decides", "nameserver-policy: {" + a + ": ['https://dns.google/dns-query#h3=true', " + x + "], +.example.test: " + y + "}", map[string][]string{b: {y}}},
+		{"public DoH Cage can use", "nameserver-policy: {" + a + ": ['https://1.1.1.1/dns-query', " + x + "]}", map[string][]string{a: {"https://1.1.1.1/dns-query", x}}},
 		{"unusable beside the list", "proxy-server-nameserver: [" + z + "]\n  proxy-server-nameserver-policy: {" + a + ": 223.5.5.5}", map[string][]string{a: {z}, b: {z}, c: {z}}},
 		{"not a policy", "nameserver-policy: [" + x + "]", nil},
 		{"not an address", "nameserver-policy: {" + a + ": {url: " + x + "}, " + b + ": " + y + "}", map[string][]string{b: {y}}},
@@ -336,5 +342,83 @@ func TestRuntimeDNSWithoutNodePolicies(t *testing.T) {
 	}
 	if b, err := json.Marshal(s); err != nil || strings.Contains(string(b), "policy") {
 		t.Fatal("rules for other domains were saved", string(b), err)
+	}
+}
+
+// A subscription is somebody else's file: its rules must not hold up the
+// import or fill the core's configuration.
+func TestSubscriptionNodePolicyIsLimited(t *testing.T) {
+	const x = "https://x.example.org/dns-query"
+	read := func(t *testing.T, dns string) NodeDNS {
+		t.Helper()
+		started := time.Now()
+		out := subscriptionNodeDNS([]byte(dns))
+		if spent := time.Since(started); spent > 5*time.Second {
+			t.Fatalf("reading %d bytes took %v", len(dns), spent)
+		}
+		return out
+	}
+	node := func(host string) map[string]any {
+		return map[string]any{"name": host, "type": "http", "server": host, "port": 8080}
+	}
+
+	// Each node domain with a resolver of its own: only so many are taken, and
+	// a domain is taken with its whole rule or not at all.
+	var nodes []map[string]any
+	var many strings.Builder
+	many.WriteString("dns:\n  nameserver-policy:\n")
+	for i := range 200 {
+		nodes = append(nodes, node(fmt.Sprintf("n%d.example.test", i)))
+		fmt.Fprintf(&many, "    n%d.example.test: ['https://d%d.example.org/a', 'https://d%d.example.org/b', 'https://d%d.example.org/c']\n", i, i, i, i)
+	}
+	policy := read(t, many.String()).Policy(nodes, nil)
+	asked := map[string]bool{}
+	for host, servers := range policy {
+		if len(servers) != 3 {
+			t.Fatalf("%s got a part of its rule: %v", host, servers)
+		}
+		for _, server := range servers {
+			asked[server] = true
+		}
+	}
+	if len(policy) != 10 || len(asked) != 30 || policy["n0.example.test"] == nil {
+		t.Fatalf("adopted %d domains with %d addresses", len(policy), len(asked))
+	}
+	// Sharing resolvers costs nothing: every domain keeps its rule.
+	shared := read(t, "dns: {nameserver-policy: {+.example.test: "+x+"}}")
+	if got := shared.Policy(nodes, nil); len(got) != len(nodes) {
+		t.Fatalf("%d of %d domains kept a shared rule", len(got), len(nodes))
+	}
+
+	// One long list behind an alias, used by many rules.
+	var alias strings.Builder
+	alias.WriteString("dns:\n  nameserver: &all [" + strings.Repeat("'https://a.example.org/q', ", 900) + x + "]\n  nameserver-policy:\n")
+	for i := range 20_000 {
+		fmt.Fprintf(&alias, "    n%d.example.test: *all\n", i)
+	}
+	if got := read(t, alias.String()).Policy(nodes[:1], nil); !reflect.DeepEqual(got, map[string][]string{"n0.example.test": {"https://a.example.org/q"}}) {
+		t.Fatalf("a shared list gave %v", got)
+	}
+
+	// Names no domain can have, and more rules than any provider needs.
+	// Written as explicit keys: YAML limits the others to 1024 characters.
+	long := "dns:\n  nameserver-policy:\n    n0.example.test: " + x + "\n    ? '" + strings.Repeat("a.", 500_000) + "test'\n    : " + x + "\n"
+	if got := read(t, long).Policy(nodes[:1], nil); len(got) != 1 {
+		t.Fatalf("a rule beside an overlong name was lost: %v", got)
+	}
+	rules := func(count int) string {
+		var out strings.Builder
+		out.WriteString("dns:\n  nameserver-policy:\n    n0.example.test: " + x + "\n    ? '")
+		for i := range count {
+			fmt.Fprintf(&out, "r%d.example.test,", i)
+		}
+		out.WriteString("end.example.test'\n    : " + x + "\n")
+		return out.String()
+	}
+	if got := read(t, rules(maxRuleLabels/3-2)).Policy(nodes[:1], nil); len(got) != 1 {
+		t.Fatalf("a large policy within the limit was dropped: %v", got)
+	}
+	if got := read(t, rules(maxRuleLabels/3+1)).Policy(nodes[:1], nil); got != nil {
+		t.Fatalf("an oversized policy was read in part: %v", got)
 	}
 }

@@ -9,6 +9,8 @@ Their license texts and source notices are distributed in Contents/Resources/lic
 Mihomo's corresponding source is distributed alongside the macOS release.
 PDF metadata processing additionally uses pdfcpu, hhrutter/tiff and
 xdg-go/stringprep. Their license texts are included in THIRD_PARTY_LICENSES.
+The domain suffix table in golang.org/x/net/publicsuffix is the Public Suffix
+List (MPL-2.0, unmodified): https://publicsuffix.org/list/public_suffix_list.dat
 The root MIT license does not replace these third-party license terms.
 Windows installs additionally include the unmodified Microsoft Windows Console
 ConPTY binaries conpty.dll and OpenConsole.exe (MIT,
