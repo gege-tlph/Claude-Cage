@@ -739,6 +739,17 @@ function App() {
       });
     };
   };
+  // 换账号继续 in a terminal's title bar: the backend ends the terminal before
+  // it makes the next one. What is on screen stays until then, and the ended
+  // terminal offers no 继续会话 of its own meanwhile.
+  const handedOver = useRef(new Set());
+  const switchAccount = (tab) => (path, options) => {
+    if (options.body.action !== "switch") return terminalAccountRequest(path, options);
+    handedOver.current.add(tab.id);
+    return terminalAccountRequest(path, options)
+      .catch((error) => { handedOver.current.delete(tab.id); throw error; })
+      .finally(keepTerminals(screenTerminals));
+  };
   // New terminals take the places of those they replace: the pane of a split
   // with its width, and the half of the screen. gone: the replaced ones left,
   // so a user who was there is with the new one.
@@ -3168,7 +3179,7 @@ function App() {
     return <TerminalHeader tab={tab} project={tr(projectName(path, groups, tr("新项目")))} metadata={metadata}
       contentWorkspace={path} terminalDetail={detail} terminalDetailHint={hint}
       account={tab?.cli_session_id && tab.terminalKind !== "claude-login" && <><SessionAccount header id={tab.cli_session_id}
-        label={accountDetail || tr("Claude 账号")} hint={tr(accountHint)} request={terminalAccountRequest} paused={tab.paused} onConfirm={confirm}
+        label={accountDetail || tr("Claude 账号")} hint={tr(accountHint)} request={switchAccount(tab)} paused={tab.paused} onConfirm={confirm}
         held={!canSwitchSessionAccount(availability)}
         onChanged={view => { if (view?.desktop_terminal_id && view.desktop_terminal_id !== tab.sessionId) void openSessionTerminal({id:tab.cli_session_id}); }} />
         {worktreeDetail && <span className="terminal-detail terminal-worktree" title={worktreeDetail}>{worktreeDetail}</span>}</>}
@@ -3744,7 +3755,7 @@ function App() {
                           session={{ ...tab, id: tab.sessionId, paused: !tab.closed && cliSessions.sessions.some(s => s.id === tab.cli_session_id && s.paused) }}
                           onContinued={cliSessions.continued}
                           stopping={environmentStopping} onEnded={() => refreshStatus.current?.()}
-                          onReopen={() => reopenEnded(tab)} onTool={failureTool}
+                          onReopen={handedOver.current.has(tab.id) ? undefined : () => reopenEnded(tab)} onTool={failureTool}
                           held={(tab.cli_session_id ? canOpenSession : canNewTerminal)(availability) ? "" : "另一个操作仍在进行"}
                           onLoginTab={showLoginTab}
                           onLoginFailure={showBrowserFailure}

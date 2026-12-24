@@ -278,6 +278,29 @@ try {
     await page.keyboard.press("Escape");
   });
 
+  await check("a click beside the form of a new host keeps what was typed", async () => {
+    await page.locator(".ssh-navigation").click();
+    const add = page.locator(".ssh-sidebar").getByRole("button", { name: "添加远程主机" }), dialog = page.getByRole("dialog", { name: "添加远程主机" });
+    await add.click();
+    const address = dialog.getByLabel("服务器地址", { exact: true });
+    await address.fill("203.0.113.8");
+    await page.waitForTimeout(700);
+    await page.mouse.click(4, 300);
+    await page.waitForTimeout(300);
+    assert.equal(await dialog.count(), 1, "the form went with what was typed");
+    assert.equal(await address.inputValue(), "203.0.113.8");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    // With nothing typed it closes, as every dialog does.
+    await add.click();
+    await address.waitFor();
+    await page.waitForTimeout(700);
+    await page.mouse.click(4, 300);
+    await dialog.waitFor({ state: "detached" });
+    await page.locator(".ssh-sidebar").getByRole("button", { name: "返回", exact: true }).click();
+    await page.locator('.ssh-sidebar[data-open="true"]').waitFor({ state: "detached" });
+  });
+
   await check("a list opens once as well", async () => {
     await page.keyboard.press("Control+,");
     const list = page.locator('.settings-page button[role="combobox"]').first();
