@@ -65,7 +65,7 @@ import { isReopen, windowFailure, withCrashes } from "./window-failure.mjs";
 import { closedFailure, closeFailures, useClosedFailures } from "./closed-failures";
 import { FailureCard } from "./failure-card";
 import { DesktopRowStatus, rowState } from "./desktop-row-status";
-import { DesktopNotStarted, ScreenCover, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
+import { DesktopNotStarted, ScreenCover, useKeptOnHead, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
 import { canCloseTerminal, canDesktopAction, canOpenDesktopPage, canShowDesktop } from "./action-availability.mjs";
 import { DesktopTitleBar, useDesktopToolbar } from "./desktop-title-bar.jsx";
@@ -994,10 +994,7 @@ export function DesktopPane({
   // no reopen action of its own.
   const screen = useRemoteScreen({ rfb, visible: screenVisible, focused, keepsFocus, onStatus });
   const { attempt } = screen;
-  // A GPU output's connection carries no picture (the shell shows it): it
-  // stays while the window is minimized or in the tray, as on the Desktop
-  // and browser pages (views.jsx).
-  const keptOnHead = visible && !windowVisible && screen.onHead && screen.shown.connected;
+  const keptOnHead = useKeptOnHead(screen, visible, windowVisible);
   const streamWanted = (screenVisible || keptOnHead) && running;
   useScreenWanted(screen, streamWanted, `${account.generation}:${!account.browser_only}`);
   const sizingRef = useRef(null);
