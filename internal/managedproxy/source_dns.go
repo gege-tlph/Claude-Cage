@@ -57,7 +57,7 @@ func FilterNodeDNS(servers []string) []string {
 		if base, fragment, ok := strings.Cut(raw, "#"); ok && fragment == "DIRECT" {
 			raw = base
 		}
-		if !isSafeSourceDNS(raw, local) {
+		if !isSafeSourceDNS(raw, &local) {
 			continue
 		}
 		if !slices.Contains(out, raw) {
@@ -82,7 +82,7 @@ func privateDNSHost(host string) bool {
 	return addr.IsPrivate() || addr.IsLinkLocalUnicast() || netip.MustParsePrefix("100.64.0.0/10").Contains(addr)
 }
 
-func isSafeSourceDNS(raw string, local localServers) bool {
+func isSafeSourceDNS(raw string, local *localServers) bool {
 	if raw == "" || len(raw) > 2048 {
 		return false
 	}
