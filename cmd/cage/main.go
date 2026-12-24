@@ -586,6 +586,12 @@ func run() int {
 		}
 		return 0
 	}
+	if migrationCapabilitiesRequested(args) {
+		if err := writeMigrationCapabilities(filepath.Dir(path), os.Stdout); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
 	if args[0] == "init" {
 		if err = host.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 			return fail(err)
@@ -608,7 +614,7 @@ func run() int {
 	}
 	cfg, err := cage.Load(path)
 	management := args[0] == "stop" || args[0] == "list" || args[0] == "info"
-	if err != nil && !management {
+	if err != nil && (!management || migrationRequested(args)) {
 		return fail(err)
 	}
 
@@ -669,6 +675,12 @@ func run() int {
 	}
 	if handled, err := containerOperation(path, args, cfg, keepProxy); handled {
 		if err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	if migrationRequested(args) {
+		if err := exportDevice(profile, state, cfg, os.Stdout); err != nil {
 			return fail(err)
 		}
 		return 0
