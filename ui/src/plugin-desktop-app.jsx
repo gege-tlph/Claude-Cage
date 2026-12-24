@@ -370,7 +370,7 @@ export function PluginDesktopApp({
         disabled={!canRun} onClose={() => setManageMenu(null)}
         {...(state?.installed ? {
           onCheck: checkUpdate, onRepair: (anchor) => run("repair", anchor), onUpdate: (anchor) => run("update", anchor), onRemove: (anchor) => run("remove", anchor),
-        } : { update: null, noData: !appHasData(dataSizes) })}
+        } : { update: null, noData: Boolean(dataSizes) && !appHasData(dataSizes) })}
         onData={(anchor) => setDataMenu(anchor)} />}
       {dataMenu && <AppDataMenu anchor={dataMenu} plugin={plugin} app={app} title={title} running={Boolean(state?.running)}
         onClose={() => { setDataMenu(null); setPollRevision((n) => n + 1); }} onConfirm={onConfirm} onNotify={onStatus} />}
