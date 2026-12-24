@@ -139,6 +139,9 @@ function PurposeTags({ item }) {
 }
 const size = bytes => !bytes ? "" : bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
+// Where a plugin's unsaved settings are kept (unsavedSettings).
+const unsavedKey = name => `${getClientContext().connection_id}:${name}`;
+
 // useHostPlugins keeps the plugin list current while something shows it,
 // and reads the plugin market once when first shown.
 export function useHostPlugins(active) {
@@ -152,6 +155,9 @@ export function useHostPlugins(active) {
   // clientGrants are the remote hosts' use of this computer's plugins, which
   // this computer keeps, while a remote host is selected: { grants, error }.
   const [clientGrants, setClientGrants] = useState(null);
+  // What was typed in a plugin's settings and not saved, while another page is
+  // shown: { values, secrets, cleared }. In memory only: a secret can be in it.
+  const unsavedSettings = useRef(new Map());
   const mounted = useRef(true), revision = useRef(0), marketRevision = useRef(0), marketStatsRevision = useRef(0), draftsRevision = useRef(0), busyRef = useRef("");
   const beginBusy = useCallback((key) => {
     busyRef.current = key;
@@ -275,6 +281,7 @@ export function useHostPlugins(active) {
         setView(value);
         setLoadError("");
       }
+      if (body.remove) unsavedSettings.current.delete(unsavedKey(body.remove));
       if (body.install || body.remove || body.restore_default) void loadMarket();
       return true;
     } catch (e) { if (mounted.current) setActionError(e.message); return false; }
@@ -356,7 +363,7 @@ export function useHostPlugins(active) {
   }, [beginBusy, endBusy]);
   const error = actionError || loadError;
   return { view, error, busy, change, removeWithApps, market, marketStats, loadMarket, drafts, loadDrafts, readDraftFile, installDraft, discardDraft, syncStatus, bridgeStatus, triggerSync, toggleBridge,
-    clientGrants, revokeClientGrant, refreshAfterGrant };
+    clientGrants, revokeClientGrant, refreshAfterGrant, unsavedSettings: unsavedSettings.current };
 }
 
 // pluginEntries merges what is installed with what can be installed, so the
@@ -974,10 +981,11 @@ function GrantsCard({ model }) {
 // be replaced or cleared.
 function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
   const tr = useTranslation();
-  const { busy, change } = model;
+  const { busy, change, unsavedSettings } = model;
   const settings = plugin.settings || [];
-  const [values, setValues] = useState(() => Object.fromEntries(settings.filter(item => item.type !== "secret").map(item => [item.id, item.value || ""])));
-  const [secrets, setSecrets] = useState({}), [cleared, setCleared] = useState([]), [failed, setFailed] = useState(false);
+  const [unsaved] = useState(() => unsavedSettings.get(unsavedKey(plugin.name)));
+  const [values, setValues] = useState(() => ({ ...Object.fromEntries(settings.filter(item => item.type !== "secret").map(item => [item.id, item.value || ""])), ...unsaved?.values }));
+  const [secrets, setSecrets] = useState(unsaved?.secrets || {}), [cleared, setCleared] = useState(unsaved?.cleared || []), [failed, setFailed] = useState(false);
   const serverValuesRef = useRef(Object.fromEntries(settings.filter(item => item.type !== "secret").map(item => [item.id, item.value || ""])));
   useEffect(() => {
     const prevServer = serverValuesRef.current;
@@ -999,6 +1007,12 @@ function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
   const key = `settings:${plugin.name}`, guest = plugin.kind === "guest";
   const dirty = settings.some(item => item.type !== "secret" && (values[item.id] || "") !== (item.value || ""))
     || Object.values(secrets).some(Boolean) || cleared.length > 0;
+  // Only what differs from the saved value: the rest follows the server.
+  useEffect(() => {
+    if (!dirty) { unsavedSettings.delete(unsavedKey(plugin.name)); return; }
+    const edited = settings.filter(item => item.type !== "secret" && (values[item.id] || "") !== (item.value || ""));
+    unsavedSettings.set(unsavedKey(plugin.name), { values: Object.fromEntries(edited.map(item => [item.id, values[item.id]])), secrets, cleared });
+  }, [settings, values, secrets, cleared]);
   const save = async event => {
     event.preventDefault();
     const body = {};
@@ -1012,7 +1026,7 @@ function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
       body: translate("这个插件在环境中运行，密钥会离开这台电脑，以环境变量交给它的程序。环境内以同一用户运行的其他程序，包括 Claude，也可能读取到它。只在你信任这个插件时继续。") })) return;
     const saved = await change({ plugin: plugin.name, settings: body, ...(guest && giving ? { confirm_guest_secrets: true } : {}) }, key);
     setFailed(!saved);
-    if (saved) { setSecrets({}); setCleared([]); }
+    if (saved) { unsavedSettings.delete(unsavedKey(plugin.name)); setSecrets({}); setCleared([]); }
   };
   const set = (id, value) => setValues(previous => ({ ...previous, [id]: value }));
   return (

@@ -51,6 +51,13 @@ try {
   await page.waitForTimeout(300);
   assert.equal(await page.getByRole("dialog").count(), 0, "no dialog while changes wait");
   assert.equal(await page.getByLabel("内存上限（GiB）", { exact: true }).inputValue(), "4");
+  // Another section asks before they are dropped: 取消 keeps them here.
+  const general = page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "通用", exact: true });
+  const drop = page.getByRole("dialog", { name: "放弃尚未保存的修改？" });
+  await general.click();
+  await drop.getByRole("button", { name: "取消", exact: true }).click();
+  assert.equal(await page.getByLabel("内存上限（GiB）", { exact: true }).inputValue(), "4");
+  await bar.getByText("CPU 上限 · 内存上限", { exact: true }).waitFor();
   await page.screenshot({ path: "/tmp/cage-resource-settings.png", fullPage: true });
   await saveButton.click();
   await saved(1);
