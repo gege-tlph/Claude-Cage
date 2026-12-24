@@ -409,7 +409,7 @@ function entryInfo(entry, view) {
       : plugin.loaded ? { tone: "online", label: "运行中" }
       : view.running ? { tone: "", label: "未加载" } : { tone: "waiting", label: "等待启动" };
   } else if (!item.supported) state = { tone: "problem", label: unsupportedLabel(item) };
-  return { item, title: pluginTitle(item, fallback), text: plugin?.problem || pluginText(item, fallback), version: item.version, state };
+  return { item, title: pluginTitle(item, fallback), text: localizeBackendMessage(plugin?.problem) || pluginText(item, fallback), version: item.version, state };
 }
 
 export function pluginPageTitle(model, page) {
@@ -1195,9 +1195,9 @@ function Detail({ model, name, status, onConfirm, onPage }) {
       </div>{tab !== "settings" && <button type="button" onClick={() => setTab("settings")}>{tr("填写设置")}</button>}</div>}
       {plugin?.problem && !plugin.needs_settings && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div>
         <strong>{plugin.missing_program ? tr("需要本机安装 {0}", plugin.missing_program) : tr("插件无法加载")}</strong>
-        <p>{plugin.missing_program ? missingProgramGuide(plugin.missing_program) : plugin.problem}</p>
+        <p>{plugin.missing_program ? missingProgramGuide(plugin.missing_program) : localizeBackendMessage(plugin.problem, tr)}</p>
       </div></div>}
-      {offer?.problem && <div className="plugin-banner problem" role="status"><TriangleAlert size={17} /><div><strong>{plugin ? tr("暂时无法更新") : tr("暂时无法安装")}</strong><p>{offer.problem}</p></div></div>}
+      {offer?.problem && <div className="plugin-banner problem" role="status"><TriangleAlert size={17} /><div><strong>{plugin ? tr("暂时无法更新") : tr("暂时无法安装")}</strong><p>{localizeBackendMessage(offer.problem, tr)}</p></div></div>}
       <nav className="plugin-tabs picked-slide" role="tablist" aria-label={tr("{0} 的内容", (info.title))}>
         <button type="button" role="tab" aria-selected={tab === "tools"} onClick={() => setTab("tools")}>{tr("工具")}<em>{tools.length}</em></button>
         <button type="button" role="tab" aria-selected={tab === "permissions"} onClick={() => setTab("permissions")}>{plugin ? tr("授权与权限") : tr("权限")}<em>{declared.length}</em></button>
@@ -1263,6 +1263,13 @@ function Detail({ model, name, status, onConfirm, onPage }) {
       </div>
     </article>
   );
+}
+
+// problemText translates one of view.problems: 「plugin：why」, or why alone.
+function problemText(problem, tr) {
+  const at = problem.indexOf("：");
+  if (at < 0) return localizeBackendMessage(problem, tr);
+  return problem.slice(0, at) + tr("：") + localizeBackendMessage(problem.slice(at + 1), tr);
 }
 
 function SettingsPage({ model, status, onConfirm }) {
@@ -1382,7 +1389,7 @@ function SettingsPage({ model, status, onConfirm }) {
           )}
         </section>
       )}
-      {view.problems?.length > 0 && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div><strong>{tr("部分插件未能加载")}</strong>{view.problems.map(problem => <p key={problem}>{problem}</p>)}</div></div>}
+      {view.problems?.length > 0 && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div><strong>{tr("部分插件未能加载")}</strong>{view.problems.map(problem => <p key={problem}>{problemText(problem, tr)}</p>)}</div></div>}
       <section className="plugin-card">
         <h3>{tr("可操作的文件夹")}</h3>
         {view.folders.length ? <ul className="plugin-folder-list">
