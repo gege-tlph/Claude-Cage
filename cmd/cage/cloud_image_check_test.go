@@ -2,10 +2,14 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 )
 
 // deploy/cloud/build-guest.sh feeds containerInstallScript's output into the
@@ -49,6 +53,70 @@ func TestCloudImageCheckRequiresOnlyFilesTheInstallScriptsWrite(t *testing.T) {
 		}
 		if !ok {
 			t.Errorf("image acceptance requires %s, which neither the install scripts nor build-guest.sh write", path)
+		}
+	}
+}
+
+// cloudImageInstallSteps is the part of build-guest.sh that feeds the two
+// generated install scripts to a shell in the build container.
+func cloudImageInstallSteps(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "cloud", "build-guest.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, found := strings.Cut(string(raw), "> \"$cage_stage/install-services.sh\"\n")
+	steps, _, end := strings.Cut(block, `engine exec --interactive "$cage_container_id" sh -s`)
+	if !found || !end {
+		t.Fatal("install steps not found in build-guest.sh")
+	}
+	return steps
+}
+
+// Both install scripts are Bash: the APT functions they share keep an exit
+// code in a variable named status, which zsh reserves as read-only, so there
+// the first package install ends the step. A text check, for every host.
+func TestCloudImageInstallStepsUseBash(t *testing.T) {
+	shells := regexp.MustCompile(`"\$cage_container_id" (.+?) *\\\n *< "\$cage_stage/install-`).FindAllStringSubmatch(cloudImageInstallSteps(t), -1)
+	if len(shells) == 0 {
+		t.Fatal("no install script is fed to a shell in build-guest.sh")
+	}
+	for _, shell := range shells {
+		if shell[1] != "bash -l" {
+			t.Errorf("an install script is run by %q, want bash -l", shell[1])
+		}
+	}
+}
+
+// Runs the install steps as build-guest.sh does, with the shared APT
+// functions as both scripts, up to a line after a successful apt-get.
+func TestCloudImageInstallStepsCanRunAPT(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the image is built under Bash on Linux")
+	}
+	steps := cloudImageInstallSteps(t)
+	dir := t.TempDir()
+	fixture := []byte("set -eu\nsudo() { return 0; }\n" + cage.APTFunctions + "cage_apt_get update\necho installed\n")
+	for _, step := range []string{"tools", "services"} {
+		if err := os.WriteFile(filepath.Join(dir, "install-"+step+".sh"), fixture, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only the container is replaced: the shell the step names runs here, with
+	// the script on its standard input.
+	cmd := exec.Command("bash", "-ec", `cage_stage=$PWD
+cage_container_id=fixture
+engine() { while [[ $1 != "$cage_container_id" ]]; do shift; done; shift; "$@"; }
+`+steps)
+	cmd.Dir = dir
+	cmd.Env = []string{"HOME=" + dir, "PATH=" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("install steps: %v\n%s", err, out)
+	}
+	for _, step := range []string{"tools", "services"} {
+		log, err := os.ReadFile(filepath.Join(dir, step+".log"))
+		if err != nil || !strings.Contains(string(log), "installed\n") {
+			t.Errorf("the %s step did not finish: %v\n%s", step, err, log)
 		}
 	}
 }
