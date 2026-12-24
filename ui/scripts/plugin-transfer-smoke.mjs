@@ -139,7 +139,7 @@ for (const language of ["zh-CN", "en"]) {
     answer = {
       structuredContent: { cookies: "restored" },
       _cage: {
-        code_unconfirmed: true,
+        code_unconfirmed: true, claude_web: true,
         failure: { level: "error", lead: "恢复 Claude Desktop 授权失败", reason: "原因是登录数据解不开", next: "在原来的电脑上重新导出环境包", tools: [] },
         excluded: ["indexeddb", "firefox_storage", "local_storage", "package_exit", "cpu_model", "region", "smbios", "terminal_browser", "own_network_browser", "from_later"].map(kind => ({ kind }))
           .concat(["session_cookies", "unreadable_cookies", "container_cookies", "isolated_cookies"].map(kind => ({ kind, count: 1234 }))),
@@ -148,7 +148,7 @@ for (const language of ["zh-CN", "en"]) {
     const result = await tool("import_here");
     assert.deepEqual(result.result, { structuredContent: { cookies: "restored" } });
     await strip.locator(".failure-card").waitFor();
-    assert.equal(await lines.first().innerText(), text("Claude Code 登录未确认", "Claude Code sign-in not confirmed"));
+    assert.deepEqual((await lines.allInnerTexts()).slice(0, 2), zh ? ["Claude 网页版登录数据已恢复", "Claude Code 登录未确认"] : ["claude.ai sign-in data restored", "Claude Code sign-in not confirmed"]);
     await check("import");
     const theme = async (scheme) => {
       await page.emulateMedia({ colorScheme: scheme });

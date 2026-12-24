@@ -364,6 +364,26 @@ class Browser(Transfer):
             (".claude.ai", "", 0, (MONTH + EPOCH) * 10**6), ("embedded.example", "https://top.example", 0, (MONTH + EPOCH) * 10**6),
             ("unset.example", "", -1, (MONTH + EPOCH) * 10**6)])
 
+    def test_whether_the_browser_signs_in_to_claude(self):
+        """The page cannot tell for a package that did not come along whole."""
+        site = {"top_frame_site_key": "https://top.example", "has_cross_site_ancestor": 1}
+        for name, there, request in (
+            ("whole", True, {"browser_state": state({"Default/Cookies": chromium(cookie(".claude.ai", "sessionKey"))})}),
+            ("Firefox", True, {"browser_state": state({"cookies.sqlite": firefox(fox("claude.ai", "sessionKeyV2"))}, "firefox", ())}),
+            ("a list", True, {"cookies": [fox(".claude.ai", "sessionKey")]}),
+            ("not a sign-in", False, {"cookies": [fox(".claude.ai", "anonymousId"), fox("notclaude.ai", "sessionKey")]}),
+            ("below another site", False, {"browser_state": state({"Default/Cookies": chromium(cookie(".claude.ai", "sessionKey", **site))})}),
+            ("in a container", False, {"cookies": [fox("a.example"), fox(".claude.ai", "sessionKey", originAttributes="^userContextId=2")]}),
+            ("ends with the browser", False, {"browser_state": state({"Default/Cookies": chromium(
+                cookie("a.example"), cookie(".claude.ai", "sessionKey", is_persistent=0))})}),
+        ):
+            with self.subTest(name):
+                _, result = self.put(**request)
+                self.assertEqual((result["browser"], result["claude_web"]), ("restored", there))
+                _, again = self.put(**request)
+                self.assertEqual((again["browser"], again["claude_web"]), ("kept", False))
+                shutil.rmtree(self.profile)
+
     def test_what_cannot_be_decrypted_is_left_and_counted(self):
         moved = cookie("moved.example", encrypted_value=encrypt(TOKEN, host="elsewhere.example"))
         both = cookie("both.example")

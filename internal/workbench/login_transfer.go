@@ -106,6 +106,8 @@ type LoginTransfer struct {
 	Cookies  int                 `json:"cookies"`
 	Storage  bool                `json:"storage"`
 	Excluded []LoginTransferLeft `json:"excluded"`
+	// ClaudeWeb: the cookies read back sign in to claude.ai.
+	ClaudeWeb bool `json:"claude_web,omitempty"`
 	// Line of login_transfer.py, for a failure without a cause to name.
 	Line int `json:"line,omitempty"`
 }

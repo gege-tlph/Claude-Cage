@@ -361,9 +361,11 @@ func TestMigrationPluginApprovals(t *testing.T) {
 		t.Fatal(err)
 	}
 	const holds = "导出的文件里有这个账号的登录信息，拿到文件和密码的人可以直接登录。"
+	// A sign-in that ends with the browser does not outlast this.
+	const reopens = "导出的文件里有这个账号的登录信息，拿到文件和密码的人可以直接登录；开着的账号浏览器会重新打开，标签页和临时登录不保留。"
 	for _, c := range []struct{ tool, arguments, note string }{
-		{"export_current", `{"source":"local","selection":"a"}`, holds},
-		{"export_current", `{"source":"local_device","selection":"a"}`, holds},
+		{"export_current", `{"source":"local","selection":"a"}`, reopens},
+		{"export_current", `{"source":"local_device","selection":"a"}`, reopens},
 		{"export_package", `{"source":"original"}`, holds},
 		{"export_package", `{"source":"combined"}`, holds},
 		{"export_package", `{"source":"device"}`, ""},
@@ -425,7 +427,7 @@ func TestExportNoteInTheSystemDialog(t *testing.T) {
 	if err := approvals.approveTool(t.Context(), hostbridge.ToolRequest{Plugin: hostbridge.MigrationPlugin, Tool: "export_current", Arguments: `{"source":"local"}`, FromView: true}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(message, "导出的文件里有这个账号的登录信息，拿到文件和密码的人可以直接登录。\n\n") || !strings.Contains(message, "每次确认") {
+	if !strings.HasPrefix(message, "导出的文件里有这个账号的登录信息，拿到文件和密码的人可以直接登录；开着的账号浏览器会重新打开，标签页和临时登录不保留。\n\n") || !strings.Contains(message, "每次确认") {
 		t.Errorf("%q", message)
 	}
 }

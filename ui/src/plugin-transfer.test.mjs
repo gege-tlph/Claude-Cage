@@ -41,7 +41,8 @@ test("what stays behind is named once, in a fixed order, with a count for cookie
 test("an answer with nothing to say makes no notice", () => {
   assert.equal(replyNotice({ excluded: [], code_unconfirmed: false }), null);
   assert.equal(replyNotice(undefined), null);
-  assert.deepEqual(replyNotice({ excluded: [], code_unconfirmed: true }), { left: [], unconfirmed: true, failure: null });
+  assert.deepEqual(replyNotice({ excluded: [], code_unconfirmed: true }), { left: [], web: false, unconfirmed: true, failure: null });
+  assert.deepEqual(replyNotice({ excluded: [], code_unconfirmed: false, claude_web: true }), { left: [], web: true, unconfirmed: false, failure: null });
   assert.equal(replyNotice({ excluded: [], failure }).failure, failure);
 });
 
@@ -116,7 +117,7 @@ test("the notice of an answer is taken out before the page gets it", async () =>
   const p = page();
   const answer = { structuredContent: { cookies: "restored" }, _cage: { excluded: [{ kind: "package_exit" }], code_unconfirmed: true } };
   assert.deepEqual(await p.call(tool("import_here"), async () => answer), { structuredContent: { cookies: "restored" } });
-  assert.deepEqual(p.last(), { left: [{ name: "包内线路", count: 0 }], unconfirmed: true, failure: null });
+  assert.deepEqual(p.last(), { left: [{ name: "包内线路", count: 0 }], web: false, unconfirmed: true, failure: null });
   // One without it leaves the notice; the next beginning puts it away.
   await p.call(tool("list_profiles"), async () => ({ structuredContent: {} }));
   assert.equal(p.log.shown.length, 1);

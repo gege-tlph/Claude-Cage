@@ -181,9 +181,9 @@ func TestTransferPutsItsProgramAheadAndKeepsOnlyTheRecord(t *testing.T) {
 	}{
 		"restored": {
 			printed: "a greeting\n" + `{"reply":{"cookie_count":2},"result":{"op":"restore","account":"aaaaaaaaaaaaaaaaaaaaaaaa","result":"ok","code":"","browser":"restored","claude_code":"","desktop":"failed",` +
-				`"failures":{"desktop":"undecryptable","fake-secret":"fake-secret"},"cookies":2,"storage":true,"excluded":[{"kind":"indexeddb","count":3},{"kind":"fake-secret","count":1},{"kind":"session_cookies","count":0}],"line":0,"note":"fake-secret"}}` + "\n",
+				`"failures":{"desktop":"undecryptable","fake-secret":"fake-secret"},"cookies":2,"storage":true,"claude_web":true,"excluded":[{"kind":"indexeddb","count":3},{"kind":"fake-secret","count":1},{"kind":"session_cookies","count":0}],"line":0,"note":"fake-secret"}}` + "\n",
 			reply: `{"cookie_count":2}` + "\n",
-			want: workbench.LoginTransfer{Op: "restore", Account: strings.Repeat("a", 24), Result: "ok", Browser: "restored", Desktop: "failed", Cookies: 2, Storage: true,
+			want: workbench.LoginTransfer{Op: "restore", Account: strings.Repeat("a", 24), Result: "ok", Browser: "restored", Desktop: "failed", Cookies: 2, Storage: true, ClaudeWeb: true,
 				Failures: map[string]string{"desktop": "undecryptable"}, Excluded: []workbench.LoginTransferLeft{{Kind: "indexeddb", Count: 3}}},
 		},
 		"failed": {

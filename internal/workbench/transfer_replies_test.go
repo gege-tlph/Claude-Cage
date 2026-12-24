@@ -175,17 +175,43 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 		want           map[string]any
 		excluded       string
 		failure        string
+		web            bool // the window says that claude.ai's sign-in is there
 	}{
 		"a Chrome profile, whole": {
 			content: with(map[string]any{"imported_exit": map[string]any{"name": "n", "ip": "192.0.2.1"}}),
-			record:  recordOf("1", "restore", map[string]any{"browser": "restored", "cookies": 40, "storage": true}),
+			record:  recordOf("1", "restore", map[string]any{"browser": "restored", "cookies": 40, "storage": true, "claude_web": true}),
 			want:    with(map[string]any{"cookie_count": 40.0}),
+		},
+		"its cookies that end with the browser": {
+			content:  restored,
+			record:   recordOf("1", "restore", map[string]any{"browser": "restored", "cookies": 40, "storage": true, "claude_web": true, "excluded": leftOf("session_cookies", 5)}),
+			want:     with(map[string]any{"cookie_count": 40.0}),
+			excluded: "session_cookies",
+		},
+		"some of its cookies cannot be read": {
+			content:  restored,
+			record:   recordOf("1", "restore", map[string]any{"browser": "restored", "cookies": 40, "storage": true, "excluded": leftOf("unreadable_cookies", 1)}),
+			want:     with(map[string]any{"cookie_count": 40.0, "browser_state": false}),
+			excluded: "unreadable_cookies",
 		},
 		"a Firefox profile: its cookies only": {
 			content:  restored,
-			record:   recordOf("1", "restore", map[string]any{"browser": "restored", "cookies": 12, "excluded": leftOf("firefox_storage", 3, "container_cookies", 2)}),
+			record:   recordOf("1", "restore", map[string]any{"browser": "restored", "cookies": 12, "claude_web": true, "excluded": leftOf("firefox_storage", 3, "container_cookies", 2)}),
 			want:     with(map[string]any{"cookie_count": 12.0, "browser_state": false}),
 			excluded: "firefox_storage,container_cookies",
+			web:      true,
+		},
+		"a list of cookies, which the page counts": {
+			content: with(map[string]any{"browser_state": false}),
+			record:  recordOf("1", "restore", map[string]any{"browser": "restored", "cookies": 9, "claude_web": true}),
+			want:    with(map[string]any{"cookie_count": 9.0, "browser_state": false}),
+		},
+		"a list of cookies, not all of it": {
+			content:  with(map[string]any{"browser_state": false}),
+			record:   recordOf("1", "restore", map[string]any{"browser": "restored", "cookies": 8, "claude_web": true, "excluded": leftOf("container_cookies", 1)}),
+			want:     with(map[string]any{"cookie_count": 8.0, "browser_state": false}),
+			excluded: "container_cookies",
+			web:      true,
 		},
 		"site databases left behind": {
 			content:  restored,
@@ -265,6 +291,20 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 			want:    with(map[string]any{"cookies": "pending", "code": "pending", "browser_state": false}),
 			failure: "恢复浏览器登录数据失败，原因是此账号的浏览器里已经有数据，没有覆盖。解决建议：删除这张账号卡片，再用同一个环境包导入。",
 		},
+		"the browser was used, Claude Code is there and may have renewed its sign-in": {
+			content: with(map[string]any{"cookies": "pending", "code": "pending", "browser_state": nil}),
+			record: recordOf("1", "restore", map[string]any{"result": "failed", "code": "browser_used", "browser": "failed", "claude_code": "restored",
+				"failures": map[string]any{"browser": "browser_used"}}),
+			want:    with(map[string]any{"cookies": "pending", "code": "pending", "browser_state": false}),
+			failure: "恢复浏览器登录数据失败，原因是此账号的浏览器里已经有数据，没有覆盖。解决建议：在此账号的浏览器里直接登录。",
+		},
+		"the Desktop was used, the rest is there": {
+			content: with(map[string]any{"cookies": "kept", "browser_state": nil, "desktop": "failed"}),
+			record: recordOf("1", "restore", map[string]any{"result": "failed", "code": "desktop_used", "browser": "kept", "desktop": "failed",
+				"failures": map[string]any{"desktop": "desktop_used"}}),
+			want:    with(map[string]any{"cookies": "kept", "browser_state": false, "desktop": "failed"}),
+			failure: "恢复 Claude Desktop 授权失败，原因是此账号的 Desktop 里已经有数据，没有覆盖。解决建议：在此账号的 Desktop 里直接登录。",
+		},
 		"the Desktop's sign-in was not converted": {
 			content: with(map[string]any{"desktop": "queued"}),
 			record: recordOf("1", "restore", map[string]any{"browser": "restored", "cookies": 7, "storage": true, "desktop": "failed",
@@ -285,6 +325,8 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			h.answer("preview_package", transferTestAnswer{Content: map[string]any{"preview": "p", "can_replace": false, "cookie_count": 9}})
+			h.call("preview_package", "{}")
 			h.answer("import_here", transferTestAnswer{Content: c.content, Record: c.record})
 			reply := h.call("import_here", "{}")
 			want := map[string]any{}
@@ -294,8 +336,8 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 				t.Errorf("got  %v\nwant %v", reply.Content, want)
 			}
 			notice := reply.notice(t)
-			if leftKinds(notice.Excluded) != c.excluded || notice.CodeUnconfirmed {
-				t.Errorf("notice %+v", notice)
+			if leftKinds(notice.Excluded) != c.excluded || notice.CodeUnconfirmed || strings.Contains(reply.body, `"claude_web":true`) != c.web {
+				t.Errorf("notice %+v: %s", notice, reply.body)
 			}
 			if (notice.Failure != nil) != (c.failure != "") || notice.Failure != nil && !strings.HasPrefix(notice.Failure.Error(), c.failure) {
 				t.Errorf("failure %v", notice.Failure)

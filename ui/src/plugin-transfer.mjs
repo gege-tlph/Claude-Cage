@@ -3,9 +3,10 @@
 // the environment and has no words for some of what happened:
 //   - ui/configureNetwork, before an import: an environment that is online
 //     answers at once; one that is stopped is started, once the user agrees;
-//   - the notice above the page: what was not carried over, a Claude Code
-//     sign-in that is not confirmed, a failure in three parts, and how an
-//     export ended that the page was left during.
+//   - the notice above the page: what was not carried over, a sign-in to
+//     claude.ai that the page leaves open, a Claude Code sign-in that is not
+//     confirmed, a failure in three parts, and how an export ended that the
+//     page was left during.
 // Pure, so it can be tested without React.
 
 import { ERRORS, ProtocolError } from "./plugin-view-host.mjs";
@@ -46,8 +47,8 @@ const PARTS = { browser: "浏览器", code: "Claude Code", desktop: "Claude Desk
 // nothing to say.
 export function replyNotice(cage) {
   if (!cage) return null;
-  const left = leftNames(cage.excluded), unconfirmed = Boolean(cage.code_unconfirmed), failure = cage.failure || null;
-  return left.length || unconfirmed || failure ? { left, unconfirmed, failure } : null;
+  const left = leftNames(cage.excluded), web = Boolean(cage.claude_web), unconfirmed = Boolean(cage.code_unconfirmed), failure = cage.failure || null;
+  return left.length || web || unconfirmed || failure ? { left, web, unconfirmed, failure } : null;
 }
 
 // exportNotice is the notice of an export that ended while its page was

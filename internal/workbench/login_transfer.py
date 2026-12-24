@@ -643,7 +643,8 @@ def import_browser(state, cookies, base, staging, result):
     if not rows and not storage:
         return "missing"
     place(staging / "chromium", target, digest, "Default/Cookies", rows, storage)
-    result.update(cookies=len(rows), storage=bool(storage))
+    result.update(cookies=len(rows), storage=bool(storage), claude_web=any(
+        host in ("claude.ai", ".claude.ai") and not site and SESSION.fullmatch(name) for _, host, site, name, *_ in rows))
     return "restored"
 
 
@@ -997,7 +998,7 @@ def failure(error, result):
 def transfer(program_size, stream, home):
     """What the plugin gets, or None for a failure, and Cage's record."""
     result = {"op": "", "account": "", "result": "failed", "code": "", "browser": "", "claude_code": "", "desktop": "",
-              "failures": {}, "cookies": 0, "storage": False, "excluded": collections.Counter(), "line": 0}
+              "failures": {}, "cookies": 0, "storage": False, "claude_web": False, "excluded": collections.Counter(), "line": 0}
     reply = None
     try:
         program = stream.read(program_size)
