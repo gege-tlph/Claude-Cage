@@ -273,7 +273,10 @@ func TestAccountBrowserVisibilityScriptRunsInsideTheUnit(t *testing.T) {
 	visibility := func(show bool) string {
 		t.Helper()
 		script := strings.ReplaceAll(accountBrowserVisibilityScript(id, show), "/run/desktop-"+id, run)
-		out, err := exec.Command(bash, "--noprofile", "--norc", "-c", stubs+script).CombinedOutput()
+		// On standard input: the script is too long for a Windows argument.
+		cmd := exec.Command(bash, "--noprofile", "--norc", "-s")
+		cmd.Stdin = strings.NewReader(stubs + "main() {\n" + script + "}\nmain\n")
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("show=%v: %v %s", show, err, out)
 		}

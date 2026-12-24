@@ -49,6 +49,7 @@ var (
 	errAccountBrowserPage    = usererror.Fail(openAccountBrowser, "原因是账号浏览器没有响应", "关闭账号浏览器后重新打开", nil, usererror.ToolDiagnostics, usererror.ToolLog)
 	errAccountBrowserMissing = usererror.Fail(openAccountBrowser, "原因是此账号还没有账号浏览器", "在账号卡片点「账号浏览器」", nil)
 	errAccountBrowserStart   = usererror.Fail(openAccountBrowser, "原因是浏览器窗口没有启动", "重新打开；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
+	errAccountBrowserBehind  = usererror.Fail(openAccountBrowser, "原因是窗口 3 秒内没有切到前面", "重新打开；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
 	errAccountBrowserRoute   = usererror.Fail(openAccountBrowser, "原因是此账号的线路网络还没有准备好", "重新打开；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
 	errAccountBrowserLogin   = usererror.Fail(openAccountBrowser, "原因是此账号的授权还在进行", "完成或取消授权后再打开", nil)
 	errAccountBrowserDesktop = usererror.Fail(openAccountBrowser, "原因是此账号的 Desktop 正在运行", "关闭此账号的 Desktop 后再打开", nil)
