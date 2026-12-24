@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"go.yaml.in/yaml/v3"
 )
 
 func writeConfig(t *testing.T, root, name, data string) {
@@ -542,6 +544,89 @@ dns:
 	}
 	if strings.Contains(string(data), "private-") || strings.Contains(string(data), "listen") {
 		t.Fatal("local import copied unrelated subscription DNS")
+	}
+}
+
+// A snapshot of a local client carries the rules for its node domains, so it
+// imports with the same resolvers as the subscription itself.
+func TestNodeDataKeepsNodeDNSPolicies(t *testing.T) {
+	const nodes = `proxies:
+  - {name: a, type: http, server: alias.example.test, port: 8080}
+  - {name: b, type: http, server: B.node.example.test, port: 8080}
+proxy-providers:
+  p: {type: inline, payload: [{name: c, type: http, server: c.node.example.test, port: 8080}]}
+hosts: {alias.example.test: target.example.test}
+dns:
+`
+	resolvers := func(t *testing.T, data []byte) map[string][]string {
+		t.Helper()
+		s, _ := managedproxy.Load(t.TempDir())
+		if err := s.Import("source", "", data, "source", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		s.Selected = s.Sources[0].Nodes[0].ID
+		wire, err := s.Runtime(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			DNS struct {
+				Policy map[string][]string `yaml:"proxy-server-nameserver-policy"`
+			} `yaml:"dns"`
+		}
+		if err := yaml.Unmarshal(wire, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		return cfg.DNS.Policy
+	}
+	const target, b, c = "target.example.test", "b.node.example.test", "c.node.example.test"
+	x, y := []string{"https://x.example.org/dns-query"}, []string{"https://y.example.org/dns-query"}
+	for name, tc := range map[string]struct {
+		dns  string
+		want map[string][]string
+	}{
+		"general policy": {`
+  nameserver-policy:
+    +.node.example.test: https://x.example.org/dns-query
+    alias.example.test: https://private-alias.example.org/dns-query
+    target.example.test: [https://y.example.org/dns-query, 'https://private-group.example.org/dns-query#Proxy']
+    www.example.test: https://private-other.example.org/dns-query
+    '+.*': https://private-wildcard.example.org/dns-query
+`, map[string][]string{target: y, b: x, c: x}},
+		"node list": {`
+  proxy-server-nameserver: [https://y.example.org/dns-query]
+  nameserver-policy: {+.node.example.test: https://private-general.example.org/dns-query}
+`, map[string][]string{target: y, b: y, c: y}},
+		"node policy": {`
+  proxy-server-nameserver: [https://y.example.org/dns-query]
+  proxy-server-nameserver-policy: {+.node.example.test: https://x.example.org/dns-query}
+`, map[string][]string{target: y, b: x, c: x}},
+		"node policy beside an unusable list": {`
+  proxy-server-nameserver: [223.5.5.5]
+  proxy-server-nameserver-policy: {b.node.example.test: https://x.example.org/dns-query}
+  nameserver-policy: {+.example.test: https://private-general.example.org/dns-query}
+`, map[string][]string{b: x}},
+		"switched off": {`
+  enable: false
+  nameserver-policy: {+.node.example.test: https://private-off.example.org/dns-query}
+`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			input := []byte(nodes + tc.dns)
+			data, warning, err := nodeData(t.TempDir(), "", input, nil)
+			if err != nil || warning != "" {
+				t.Fatal(err, warning)
+			}
+			if got := resolvers(t, input); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("subscription: got %v, want %v", got, tc.want)
+			}
+			if got := resolvers(t, data); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("snapshot: got %v, want %v from %s", got, tc.want, data)
+			}
+			if strings.Contains(string(data), "private-") {
+				t.Fatalf("snapshot kept rules that decide for no node: %s", data)
+			}
+		})
 	}
 }
 
