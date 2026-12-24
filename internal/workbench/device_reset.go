@@ -219,6 +219,7 @@ type deviceResetHooks struct {
 	startEnv       func(bool) error
 	currentLima    func(context.Context, string) (vm.IdentityInfo, error)
 	rotateLima     func(context.Context, string, *guestidentity.Identity) (*guestidentity.Identity, bool, error)
+	defaultDesktop func(context.Context) ([]byte, error)
 	archiveDirSize func(string) int64
 	// archivedContainers stands in for the container engine in tests.
 	archivedContainers func() (archivedContainers, error)

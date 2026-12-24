@@ -38,8 +38,11 @@ type deviceImportFixture struct {
 	// The guest's own state.
 	hostname, machineID, mac string
 	browserUsed              bool
-	reading                  claudeGuestSnapshot
-	readingErr               error
+	// desktop is what the default Claude Desktop's check prints.
+	desktop    string
+	desktopErr error
+	reading    claudeGuestSnapshot
+	readingErr error
 	// fail makes a step fail once; steps lists the ones that ran.
 	fail  map[string]error
 	steps []string
@@ -68,7 +71,7 @@ func newDeviceImportFixture(t *testing.T) *deviceImportFixture {
 	}
 	f := &deviceImportFixture{
 		s: s, before: profile, old: *old, target: *target, hardware: *old,
-		hostname: old.Hostname, machineID: old.MachineID(), mac: old.MACAddress, fail: map[string]error{},
+		hostname: old.Hostname, machineID: old.MachineID(), mac: old.MACAddress, fail: map[string]error{}, desktop: `{"signed_in": false}`,
 	}
 	step := func(name string) error {
 		f.steps = append(f.steps, name)
@@ -80,6 +83,7 @@ func newDeviceImportFixture(t *testing.T) *deviceImportFixture {
 		return f.reading, f.readingErr
 	}
 	s.deviceReset = deviceResetHooks{
+		defaultDesktop: func(context.Context) ([]byte, error) { return []byte(f.desktop + "\n"), f.desktopErr },
 		currentLima: func(context.Context, string) (vm.IdentityInfo, error) {
 			if err := f.fail["identity"]; err != nil {
 				delete(f.fail, "identity")
@@ -333,6 +337,20 @@ func TestDeviceImportRefusesAnEnvironmentInUse(t *testing.T) {
 			f.save(t, claudeAccountList{Accounts: []claudeAccount{}, TerminalBrowser: terminalDisplayID})
 			f.browserUsed = true
 		}, "原因是普通终端的浏览器里有数据"},
+		{"default Claude Desktop", func(_ *testing.T, f *deviceImportFixture) {
+			f.desktop = `{"signed_in": true}`
+		}, "原因是默认 Claude Desktop 已经登录"},
+		{"default Claude Desktop open", func(_ *testing.T, f *deviceImportFixture) {
+			f.desktop = `{"code": "window_open"}`
+		}, "原因是默认 Claude Desktop 还开着，登录状态没有读到"},
+		{"default Claude Desktop damaged", func(_ *testing.T, f *deviceImportFixture) {
+			f.desktop = `{"code": "unreadable", "line": 7}`
+		}, "原因是默认 Claude Desktop 的登录状态没有读到"},
+		{"default Claude Desktop without an answer", func(_ *testing.T, f *deviceImportFixture) { f.desktop = "{}" },
+			"原因是默认 Claude Desktop 的登录状态没有读到"},
+		{"default Claude Desktop not asked", func(_ *testing.T, f *deviceImportFixture) {
+			f.desktopErr = errors.New("no reply")
+		}, "原因是默认 Claude Desktop 的登录状态没有读到"},
 		{"account list not read", func(t *testing.T, f *deviceImportFixture) {
 			if err := os.WriteFile(filepath.Join(f.s.profile, "claude-accounts.json"), []byte("not json"), 0600); err != nil {
 				t.Fatal(err)
