@@ -2,16 +2,26 @@ package workbench
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"hash/crc32"
 	"image"
 	"image/png"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func testPNG(t *testing.T) string {
@@ -117,5 +127,98 @@ func TestImageInputAuthenticationAndDestination(t *testing.T) {
 	s.account.lock()
 	if w := request(s, "POST", path, s.origin, body, true); w.Code != 423 || calls != 1 {
 		t.Fatal("locked account accepted an image")
+	}
+}
+
+// The Desktop's file service refuses an upload without a name, and an image
+// has none of its own.
+func TestImageForTheDesktopIsUploadedWithAName(t *testing.T) {
+	if _, err := os.Stat(sshExecutable()); err != nil {
+		t.Skip("OpenSSH unavailable")
+	}
+	s := testServer(t)
+	s.ready = true
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := &ssh.ServerConfig{NoClientAuth: true}
+	config.AddHostKey(signer)
+	const transfer = "11111111-1111-4111-8111-111111111111"
+	requested := regexp.MustCompile(`http://localhost(/[^'"\s]*)`)
+	// Answers as desktop-files.py does.
+	answer := func(command string, body []byte) string {
+		match := requested.FindStringSubmatch(command)
+		if match == nil {
+			return "no request\nCAGE_FILE_HTTP:400"
+		}
+		target, err := url.Parse(match[1])
+		if err != nil {
+			return "bad request\nCAGE_FILE_HTTP:400"
+		}
+		switch query := target.Query(); {
+		case target.Path == "/upload" && query.Get("name") == "":
+			return "文件名无效\nCAGE_FILE_HTTP:400"
+		case target.Path == "/upload" && query.Get("id") == transfer && base64.StdEncoding.EncodeToString(body) == testPNG(t):
+			return fmt.Sprintf("{\"ok\":true,\"name\":%q}\nCAGE_FILE_HTTP:200", query.Get("name"))
+		case target.Path == "/finish-image" && string(body) == `{"id":"`+transfer+`"}`:
+			return "{\"ok\":true}\nCAGE_FILE_HTTP:200"
+		}
+		return "unexpected request\nCAGE_FILE_HTTP:400"
+	}
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				server, channels, requests, err := ssh.NewServerConn(conn, config)
+				if err != nil {
+					_ = conn.Close()
+					return
+				}
+				defer server.Close()
+				go ssh.DiscardRequests(requests)
+				for incoming := range channels {
+					ch, reqs, err := incoming.Accept()
+					if err != nil {
+						return
+					}
+					for req := range reqs {
+						if req.Type != "exec" {
+							_ = req.Reply(false, nil)
+							continue
+						}
+						_ = req.Reply(true, nil)
+						body, _ := io.ReadAll(ch)
+						_, _ = ch.Write([]byte(answer(string(req.Payload[4:]), body)))
+						_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+						break
+					}
+					_ = ch.Close()
+				}
+			}()
+		}
+	}()
+	if err := os.MkdirAll(s.instanceDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	client := fmt.Sprintf("Host *\n HostName 127.0.0.1\n Port %d\n User cage\n StrictHostKeyChecking no\n UserKnownHostsFile %s\n", listener.Addr().(*net.TCPAddr).Port, os.DevNull)
+	if err := os.WriteFile(filepath.Join(s.instanceDir(), "ssh.config"), []byte(client), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"target":"desktop","transfer":"` + transfer + `","png":"` + testPNG(t) + `"}`
+	if w := request(s, "POST", "/api/input/image", s.origin, body, true); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"ok":true}` {
+		t.Fatal(w.Code, w.Body.String())
 	}
 }
