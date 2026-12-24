@@ -305,6 +305,20 @@ func TestImportSaysWhatWasReadBack(t *testing.T) {
 			want:    with(map[string]any{"cookies": "kept", "browser_state": false, "desktop": "failed"}),
 			failure: "恢复 Claude Desktop 授权失败，原因是此账号的 Desktop 里已经有数据，没有覆盖。解决建议：在此账号的 Desktop 里直接登录。",
 		},
+		"Claude Code was signed in to since": {
+			content: with(map[string]any{"cookies": "kept", "browser_state": nil, "code": "failed"}),
+			record: recordOf("1", "restore", map[string]any{"result": "failed", "code": "code_used", "browser": "kept", "claude_code": "failed",
+				"failures": map[string]any{"claude_code": "code_used"}}),
+			want:    with(map[string]any{"cookies": "kept", "browser_state": false, "code": "failed"}),
+			failure: "恢复 Claude Code 授权失败，原因是此账号的 Claude Code 已经登录，没有覆盖。解决建议：直接使用现有登录。",
+		},
+		"the browser was used to sign in to Claude Code": {
+			content: with(map[string]any{"cookies": "pending", "browser_state": nil}),
+			record: recordOf("1", "restore", map[string]any{"result": "failed", "code": "browser_used", "browser": "failed", "claude_code": "failed",
+				"failures": map[string]any{"browser": "browser_used", "claude_code": "code_used"}}),
+			want:    with(map[string]any{"cookies": "pending", "browser_state": false}),
+			failure: "恢复浏览器登录数据失败，原因是此账号的浏览器里已经有数据，没有覆盖。解决建议：在此账号的浏览器里直接登录。",
+		},
 		"the Desktop's sign-in was not converted": {
 			content: with(map[string]any{"desktop": "queued"}),
 			record: recordOf("1", "restore", map[string]any{"browser": "restored", "cookies": 7, "storage": true, "desktop": "failed",
@@ -558,7 +572,7 @@ func TestTransferFailuresNameTheirCause(t *testing.T) {
 	if got := h.transferText("export_status", "账号窗口任务未完成，未导出登录态。", "", time.Now().Add(time.Minute)); strings.Contains(got, "出口") || !strings.Contains(got, "原因是工作台的任务没有完成") {
 		t.Errorf("%s", got)
 	}
-	for _, code := range []string{"run_refused", "window_open", "undecryptable", "unreadable", "too_large", "browser_used", "desktop_used", "disk_full", "interrupted", "unknown_request", "internal", "", "new"} {
+	for _, code := range []string{"run_refused", "window_open", "undecryptable", "unreadable", "too_large", "browser_used", "code_used", "desktop_used", "disk_full", "interrupted", "unknown_request", "internal", "", "new"} {
 		failure := (&LoginTransfer{Op: "snapshot", Result: "failed", Code: code}).failure("导出账号数据")
 		if failure == nil || !strings.HasPrefix(failure.Reason, "原因是") || failure.Next == "" {
 			t.Errorf("%q: %+v", code, failure)

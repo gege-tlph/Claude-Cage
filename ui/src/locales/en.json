@@ -8316,6 +8316,8 @@
   "原因是所选磁盘不支持直接保存，常见于 exFAT、FAT32 的 U 盘": "the chosen drive doesn't support saving directly, as is common for exFAT and FAT32 USB drives",
   "原因是插件发来的请求不认识": "the plugin sent a request that isn't recognized",
   "原因是操作没有在限定时间内完成": "it didn't finish in time",
+  "原因是此账号的 Claude Code 已经登录，没有覆盖": "this account's Claude Code is signed in already and wasn't overwritten",
+  "直接使用现有登录": "Use the sign-in it has",
   "原因是此账号的 Desktop 里已经有数据，没有覆盖": "this account's Desktop already has data, which wasn't overwritten",
   "原因是此账号的浏览器或 Desktop 还开着": "this account's browser or Desktop is still open",
   "原因是此账号的浏览器里已经有数据，没有覆盖": "this account's browser already has data, which wasn't overwritten",

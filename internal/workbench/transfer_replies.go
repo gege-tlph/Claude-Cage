@@ -198,11 +198,14 @@ func (t *LoginTransfer) failure(action string) *usererror.Failure {
 		return usererror.Fail(action, "原因是浏览器的登录数据超过 20 MiB", "在账号浏览器里清理不用的网站 Cookie 后再导出", nil)
 	case "browser_used":
 		next := "删除这张账号卡片，再用同一个环境包导入"
-		if t.ClaudeCode == "restored" || t.Desktop == "restored" {
-			// A new card would lose a sign-in that may have been renewed since.
+		if t.ClaudeCode == "restored" || t.Desktop == "restored" || t.Failures["claude_code"] == "code_used" {
+			// A new card would lose a sign-in that may have been renewed since,
+			// or is the user's own.
 			next = "在此账号的浏览器里直接登录"
 		}
 		return usererror.Fail(action, "原因是此账号的浏览器里已经有数据，没有覆盖", next, nil)
+	case "code_used":
+		return usererror.Fail(action, "原因是此账号的 Claude Code 已经登录，没有覆盖", "直接使用现有登录", nil)
 	case "desktop_used":
 		return usererror.Fail(action, "原因是此账号的 Desktop 里已经有数据，没有覆盖", "在此账号的 Desktop 里直接登录", nil)
 	case "disk_full":

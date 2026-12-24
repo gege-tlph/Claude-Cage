@@ -55,10 +55,12 @@ else:
     path=place(request['code_account'])
     path.parent.mkdir(parents=True,exist_ok=True)
     note=path.parent.parent/'.authorization-imported.json'
-    if not note.exists():
-        path.write_text(json.dumps(request['code_auth']['credentials']))
+    content=json.dumps(request['code_auth']['credentials'],ensure_ascii=False,sort_keys=True)
+    state='restored' if note.exists() or not path.exists() or path.read_text()==content else 'failed'
+    if state=='restored' and not note.exists():
+        path.write_text(content)
         note.write_text('{}')
-    reply={'cookie_count':0,'code':'restored','desktop':'missing'}
+    reply={'cookie_count':0,'code':state,'desktop':'missing'}
 print(json.dumps(reply))
 """
 
@@ -533,6 +535,29 @@ class Places(Transfer):
             reply, result = self.put(code_auth=auth)
             self.assertEqual((reply["code"], result["claude_code"], result["result"]), ("failed", "failed", "failed"))
         self.assertEqual(self.put(code_auth=auth, code_account=OTHER)[0]["code"], "restored")
+
+    def test_a_sign_in_to_claude_code_that_is_there_is_named(self):
+        auth = self.package()["code_auth"]
+        path = self.home / ".local/share/workbench/claude-accounts" / ACCOUNT / "config/.credentials.json"
+        path.parent.mkdir(parents=True)
+        for there, code in (({"claudeAiOauth": {"accessToken": "mine"}}, "code_used"), ({"claudeAiOauth": {"refreshToken": "mine"}, "mcpOAuth": {}}, "code_used"),
+                            ({"claudeAiOauth": {"accessToken": TOKEN}, "mcpOAuth": {}}, "code_used"),
+                            # No sign-in to Claude, or nothing that says so.
+                            ({"claudeAiOauth": {"accessToken": "", "refreshToken": ""}}, "internal"), ({"claudeAiOauth": None, "mcpOAuth": {"a": 1}}, "internal"),
+                            ({"mcpOAuth": {"a": 1}}, "internal"), ([], "internal"), (None, "internal")):
+            content = "{" if there is None else json.dumps(there)
+            path.write_text(content)
+            for _ in range(2):
+                with self.subTest(there=there):
+                    reply, result = self.put(code_auth=auth)
+                    self.assertEqual((reply["code"], result["claude_code"], result["failures"]), ("failed", "failed", {"claude_code": code}))
+                    self.assertEqual(path.read_text(), content)
+        # The package's own is there, so it was not that which was in the way.
+        path.write_bytes(MOD.encoded(auth["credentials"]))
+        with mock.patch.object(MOD, "plugin_reply", return_value={"code": "failed"}):
+            self.assertEqual(self.put(code_auth=auth)[1]["failures"], {"claude_code": "internal"})
+            path.unlink()
+            self.assertEqual(self.put(code_auth=auth)[1]["failures"], {"claude_code": "internal"})
 
     def plugin(self, _program, request):
         """What PLUGIN does with a grant, without a process for each step."""

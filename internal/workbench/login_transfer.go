@@ -118,7 +118,7 @@ var (
 	loginTransferStates = []string{"", "included", "missing", "restored", "kept", "failed"}
 	loginTransferCodes  = []string{
 		"run_refused", "not_running", "interrupted", "unknown_request", "window_open", "undecryptable", "unreadable", "too_large",
-		"browser_used", "desktop_used", "disk_full", "internal",
+		"browser_used", "code_used", "desktop_used", "disk_full", "internal",
 	}
 	loginTransferKinds = []string{
 		"unreadable_cookies", "session_cookies", "container_cookies", "isolated_cookies", "firefox_storage", "local_storage", "indexeddb",
