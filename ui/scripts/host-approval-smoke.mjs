@@ -73,6 +73,18 @@ try {
   await send("resolved", { id: "short", reason: "answered" });
   await dialog().waitFor({ state: "hidden" });
 
+  // One that is asked every time and says what it leads to: the sentence shows
+  // above the facts, and there is no "always allow".
+  const note = "导出的文件里有这个账号的登录信息，拿到文件和密码的人可以直接登录。";
+  await send("request", { id: "noted", kind: "tool", target: "local", plugin: "environment-import", tool: "export_current", arguments: '{"source":"local"}',
+    permissions: ["files", "commands"], from_view: true, force_ask: true, note, timeout_sec: 120, expires_at: (await now()) + 110_000 });
+  await dialog().waitFor();
+  assert.equal(await dialog().locator(".host-approval-note").innerText(), note);
+  assert.ok(await page.evaluate(() => document.querySelector(".host-approval-note").getBoundingClientRect().bottom <= document.querySelector(".host-approval-facts").getBoundingClientRect().top), "the note is not above the facts");
+  assert.equal(await dialog().getByRole("button", { name: "始终允许" }).count(), 0, "always allow is offered");
+  await send("resolved", { id: "noted", reason: "answered" });
+  await dialog().waitFor({ state: "hidden" });
+
   // It comes while something is typed. Spaces and Enter answer nothing, however
   // long the typing goes on, and nothing of it is typed elsewhere.
   const focus = () => page.evaluate(() => {

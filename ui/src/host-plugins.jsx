@@ -410,6 +410,8 @@ function entryInfo(entry, view) {
       : plugin.enabled === false ? { tone: "off", label: "已停用" }
       : !plugin.supported ? { tone: "problem", label: unsupportedLabel(plugin) }
       : plugin.needs_settings ? { tone: "waiting", label: "需要配置" }
+      // One that runs on its own starts with the first use of its page.
+      : plugin.standalone ? plugin.loaded ? { tone: "online", label: "运行中" } : { tone: "", label: "已启用" }
       : !view.enabled ? { tone: "", label: "未开启" }
       : plugin.loaded ? { tone: "online", label: "运行中" }
       : view.running ? { tone: "", label: "未加载" } : { tone: "waiting", label: "等待启动" };
@@ -693,7 +695,7 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
           {tr("插件")}
         </span>
         <span className="plugin-sidebar-tools">
-          <button className="icon-button" disabled={!view?.enabled || Boolean(busy)} onClick={() => model.change({ reload: true }, "reload")}
+          <button className="icon-button" disabled={!view?.enabled && !view?.plugins.some(plugin => plugin.standalone) || Boolean(busy)} onClick={() => model.change({ reload: true }, "reload")}
             aria-label={tr("重新加载插件")} title={tr("重新加载插件")}><RefreshCw size={15} className={busy === "reload" ? "spin" : undefined} /></button>
         </span>
       </div>
@@ -1186,7 +1188,7 @@ function Detail({ model, name, status, onConfirm, onPage }) {
             {plugin && !plugin.built_in && <button type="button" disabled={Boolean(busy)} onClick={remove}>
               {removing ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}{removing ? tr("正在卸载…") : tr("卸载")}
             </button>}
-            {plugin && !view.enabled && view.available && <button type="button" onClick={() => onPage({ kind: "settings" })}><Settings size={15} />{tr("开启主机工具")}</button>}
+            {plugin && !plugin.standalone && !view.enabled && view.available && <button type="button" onClick={() => onPage({ kind: "settings" })}><Settings size={15} />{tr("开启主机工具")}</button>}
           </div>
         </div>
       </header>

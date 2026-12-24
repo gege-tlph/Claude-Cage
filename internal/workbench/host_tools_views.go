@@ -18,6 +18,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
@@ -249,6 +250,10 @@ func (s *Server) callHostTool(w http.ResponseWriter, r *http.Request) {
 		hostCallError(w, http.StatusForbidden, hostCallNotAllowed, "这个页面不属于已启用的插件")
 		return
 	}
+	if transferApart(body.Plugin) && view.Server != "" {
+		s.callTransferTool(w, r, body.Method, body.Name, body.Arguments)
+		return
+	}
 	s.mu.Lock()
 	tools := s.hostTools
 	s.mu.Unlock()
@@ -272,7 +277,16 @@ func (s *Server) callHostTool(w http.ResponseWriter, r *http.Request) {
 		hostCallError(w, http.StatusForbidden, hostCallNotAllowed, "请在受信任的 Cage lite 窗口里使用这个页面")
 		return
 	}
-	switch body.Method {
+	answerHostCall(w, plugin, body.Method, body.Arguments, hostViewCallWait, func() (any, error) {
+		// The limit is on the tool; the user may take longer to decide.
+		return plugin.CallFromView(r.Context(), body.Name, body.Arguments, hostViewCallWait)
+	})
+}
+
+// answerHostCall answers a page's request to its plugin: the tools the page may
+// call, or what call gives, which has wait to give it.
+func answerHostCall(w http.ResponseWriter, plugin *hostbridge.External, method string, arguments json.RawMessage, wait time.Duration, call func() (any, error)) {
+	switch method {
 	case "tools/list":
 		list := []map[string]any{}
 		for _, tool := range plugin.PageTools() {
@@ -280,14 +294,14 @@ func (s *Server) callHostTool(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonReply(w, map[string]any{"tools": list})
 	case "tools/call":
-		if len(body.Arguments) > 0 && !json.Valid(body.Arguments) {
+		if len(arguments) > 0 && !json.Valid(arguments) {
 			hostCallError(w, http.StatusBadRequest, -32602, "参数无效")
 			return
 		}
-		// The limit is on the tool; the user may take longer to decide.
-		result, err := plugin.CallFromView(r.Context(), body.Name, body.Arguments, hostViewCallWait)
+		result, err := call()
 		var refused *hostbridge.RefusedError
 		var unshowable unshowableRequest
+		var failure *usererror.Failure
 		switch {
 		case err == nil:
 			jsonReply(w, result)
@@ -296,9 +310,11 @@ func (s *Server) callHostTool(w http.ResponseWriter, r *http.Request) {
 		case errors.As(err, &unshowable):
 			hostCallError(w, http.StatusForbidden, hostCallNotAllowed, "请求超出限制："+unshowable.Error())
 		case errors.Is(err, hostbridge.ErrCallTimedOut):
-			hostCallError(w, http.StatusGatewayTimeout, hostCallTimedOut, "工具在 60 秒内没有返回结果")
+			hostCallError(w, http.StatusGatewayTimeout, hostCallTimedOut, fmt.Sprintf("工具在 %d 秒内没有返回结果", int(wait/time.Second)))
 		case errors.As(err, &refused):
 			hostCallError(w, http.StatusForbidden, hostCallRefused, "没有获得允许："+refused.Error())
+		case errors.As(err, &failure):
+			hostCallError(w, http.StatusBadGateway, hostCallFailed, failure.Error())
 		default:
 			hostCallError(w, http.StatusBadGateway, hostCallFailed, "工具执行出错："+err.Error())
 		}

@@ -61,6 +61,8 @@ type uiApprovalRequest struct {
 	NewText     string   `json:"new_text,omitempty"`
 	Permissions []string `json:"permissions,omitempty"`
 	FromView    bool     `json:"from_view,omitempty"`
+	// Note is a sentence shown before the facts.
+	Note string `json:"note,omitempty"`
 	// ForceAsk is a request asked about every time: no "always allow".
 	ForceAsk bool `json:"force_ask,omitempty"`
 	// Queued is how many more requests wait behind this one.

@@ -64,6 +64,9 @@ type hostPluginView struct {
 	// a required one has no value, so the plugin is not started.
 	Settings      []hostSettingView `json:"settings,omitempty"`
 	NeedsSettings bool              `json:"needs_settings,omitempty"`
+	// Standalone: the plugin runs whether or not the tools are turned on and
+	// the environment runs, from the first use of its page.
+	Standalone bool `json:"standalone,omitempty"`
 }
 
 // hostContributesView is what a plugin adds, as far as the page shows it.
@@ -233,6 +236,9 @@ func (s *Server) hostToolsView() hostToolsView {
 			}
 		}
 	}
+	if run := s.transfer.running(); run != nil {
+		loaded[hostbridge.MigrationPlugin] = run.plugin.ToolList()
+	}
 	grants := s.hostGrantStore()
 	view.Plugins = []hostPluginView{{
 		Name:           hostCommandsPlugin,
@@ -274,7 +280,8 @@ func (s *Server) hostToolsView() hostToolsView {
 			Categories:  hostbridge.ShownCategories(manifest.Categories),
 			Permissions: manifest.Permissions, Kind: manifest.Kind, Contributes: hostContributes(manifest.Contributes),
 			Default: isDefault, DefaultUpdate: defaultPluginUpdateVersion(manifest.Name, manifest.Version),
-			Supported: manifest.Supported() && unavailable == "", NeedsFeature: hostPluginNeedsFeature(unavailable), Icon: manifest.Icon != "", Enabled: !slices.Contains(off, entry.Name())}
+			Supported: manifest.Supported() && unavailable == "", NeedsFeature: hostPluginNeedsFeature(unavailable), Icon: manifest.Icon != "", Enabled: !slices.Contains(off, entry.Name()),
+			Standalone: transferApart(manifest.Name)}
 		if manifest.Name == entry.Name() {
 			installedNames = append(installedNames, manifest.Name)
 			declared[manifest.Name] = manifest.Permissions
@@ -282,9 +289,10 @@ func (s *Server) hostToolsView() hostToolsView {
 			plugin.NeedsSettings = len(pluginMissingSettings(manifest, settings[manifest.Name])) > 0
 		}
 		// A page of a plugin on this computer has nothing to call while the
-		// tools are turned off; one inside the environment still does.
+		// tools are turned off; one inside the environment, or of a plugin that
+		// runs on its own, still does.
 		if plugin.Supported && plugin.Enabled && manifest.Name == entry.Name() && plugin.Contributes != nil &&
-			(enabled || manifest.Kind == hostbridge.KindGuest) {
+			(enabled || manifest.Kind == hostbridge.KindGuest || plugin.Standalone) {
 			for index := range plugin.Contributes.Views {
 				plugin.Contributes.Views[index].URL = s.hostViewURL(manifest.Name, plugin.Contributes.Views[index].ID)
 			}
@@ -330,6 +338,12 @@ func (s *Server) setAsideHostPlugin(name string) (string, error) {
 	if info, err := os.Lstat(source); err != nil || !info.IsDir() {
 		return "", errors.New("没有找到这个插件")
 	}
+	if name == hostbridge.MigrationPlugin {
+		// Its program keeps its folder in use on Windows.
+		if err := s.closeTransfer(false); err != nil {
+			return "", err
+		}
+	}
 	aside := filepath.Join(s.profile, "plugins-removed")
 	if err := os.MkdirAll(aside, 0o700); err != nil {
 		return "", err
@@ -347,6 +361,11 @@ func (s *Server) setHostPluginOn(name string, on bool) error {
 		}
 		if info, err := os.Lstat(filepath.Join(s.hostPluginDir(), name)); err != nil || !info.IsDir() {
 			return errors.New("没有找到这个插件")
+		}
+	}
+	if name == hostbridge.MigrationPlugin && !on {
+		if err := s.closeTransfer(false); err != nil {
+			return err
 		}
 	}
 	return s.recordHostPluginOn(name, on)
@@ -522,6 +541,22 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Before anything changes: work of the migration plugin is not cut short.
+	if work := s.transfer.busy(); work != "" {
+		action := ""
+		switch {
+		case body.Remove == hostbridge.MigrationPlugin:
+			action = "删除插件"
+		case body.Install == hostbridge.MigrationPlugin:
+			action = "更新插件"
+		case body.Plugin == hostbridge.MigrationPlugin && body.On != nil && !*body.On:
+			action = "关闭插件"
+		}
+		if action != "" {
+			httpFailure(w, transferBusyError{work}.failure(action), http.StatusConflict)
+			return
+		}
+	}
 	if body.Enabled != nil && !*body.Enabled && previous.HostTools {
 		// Turning the tools off also takes back host mode's "always allow":
 		// turned on again, host mode asks first (upstream 7b2b44dd, half of
@@ -602,6 +637,10 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 	// New settings reach a program only when it starts again.
 	if body.Reload || body.Install != "" || body.RestoreDefault != "" || body.Plugin != "" && (body.On != nil || body.Settings != nil) {
 		s.closeHostTools()
+	}
+	if body.Reload {
+		// One that does work now goes on; the others are loaded again.
+		_ = s.closeTransfer(false)
 	}
 	if ready || !s.hostToolsView().Enabled {
 		if err := s.ensureHostTools(); err != nil {
@@ -886,7 +925,9 @@ func (s *Server) getHostMarket(w http.ResponseWriter, r *http.Request) {
 			Runtime: entry.Runtime, Platforms: platforms, Source: entry.Source, Downloads: downloads[entry.Name]}
 		if manifest, err := hostbridge.LoadManifest(filepath.Join(s.hostPluginDir(), entry.Name)); err == nil {
 			item.InstalledVersion = manifest.Version
-			item.Update = manifest.Version != entry.Version
+			// A copy that cannot run is replaced by the one offered, also of
+			// the same version.
+			item.Update = manifest.Version != entry.Version || unavailable == "" && manifest.Unavailable(version.PluginEngine, true) != ""
 		} else if _, statErr := os.Lstat(filepath.Join(s.hostPluginDir(), entry.Name)); statErr == nil {
 			// A folder of that name that is not a usable plugin.
 			item.InstalledVersion, item.Update = "?", true
