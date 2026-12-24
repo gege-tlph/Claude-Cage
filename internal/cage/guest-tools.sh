@@ -559,12 +559,15 @@ cage_undo_action() {
 # files it was still unpacking: they are beside their places, named .dpkg-new,
 # and .dpkg-tmp is what a place held before. Folders under /opt that are empty
 # then and were touched after the file SINCE go too. A dpkg that was told to
-# stop keeps its lock until it has ended.
+# stop keeps its lock until it has ended. Without SINCE the package is not this
+# operation's own: a dpkg that held the lock may have been installing it, and
+# one that is done with it leaves nothing to undo.
 cage_undo_installation() {
   local package="$1" action="$2" since="${3:-}" state output attempt root="${DPKG_ROOT:-}"
   state="$(dpkg-query -W -f='${db:Status-Abbrev}' "$package" 2>/dev/null)" || return 0
   case "$state" in ''|?n*) return 0 ;; esac
   for attempt in 1 2 3 4; do
+    if [ -z "$since" ] && [ -z "$(cage_undo_action "$package")" ]; then return 0; fi
     if output="$(sudo env LC_ALL=C DEBIAN_FRONTEND=noninteractive dpkg "$action" --force-remove-reinstreq "$package" </dev/null 2>&1)"; then break; fi
     if [ "$attempt" = 4 ] || [[ "$output" != *' lock was locked by '* ]]; then
       printf '%s\n' "$output" >&2
@@ -622,10 +625,21 @@ cage_apt_source_files() {
   sudo find /etc/apt/sources.list.d /usr/share/keyrings /etc/apt/keyrings /etc/apt/trusted.gpg.d -maxdepth 1 -type f 2>/dev/null | sort || :
 }
 
-# Removes those that are not in the list BEFORE (cage_apt_source_files).
+# Removes those that are not in the list BEFORE (cage_apt_source_files). With
+# REPOSITORY, where the package came from, only the sources that name it go and
+# the keys these name: any other was added in a terminal meanwhile.
 cage_remove_new_source_files() {
-  local file
+  local file added repository="${2:-}"
+  added="$(comm -13 "$1" <(cage_apt_source_files))"
+  if [ -n "$added" ] && [ -n "$repository" ]; then
+    added="$(while IFS= read -r file; do
+      if sudo grep -qsF -- "$repository" "$file" </dev/null; then
+        printf '%s\n' "$file"
+        sudo grep -hoF -- "$added" "$file" </dev/null || :
+      fi
+    done <<<"$added")"
+  fi
   while IFS= read -r file; do
-    sudo rm -f -- "$file" </dev/null
-  done < <(comm -13 "$1" <(cage_apt_source_files))
+    if [ -n "$file" ]; then sudo rm -f -- "$file" </dev/null; fi
+  done <<<"$added"
 }

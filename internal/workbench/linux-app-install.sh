@@ -52,10 +52,11 @@ created_apt_keyring=
 first=
 undo_package=
 undo_action=
+undo_repository=
 undo_first_installation() {
   sudo rm -f -- "/etc/apt/sources.list.d/desktop-app-$app_id.list" "/usr/share/keyrings/desktop-app-$app_id.gpg"
   if [[ -n $undo_action ]]; then
-    if [[ -e $temporary/apt-before ]]; then cage_remove_new_source_files "$temporary/apt-before"; fi
+    if [[ -e $temporary/apt-before ]]; then cage_remove_new_source_files "$temporary/apt-before" "$undo_repository"; fi
     cage_undo_installation "$undo_package" "$undo_action" "$temporary/started"
     if [[ $undo_package == google-chrome-stable ]]; then restore_chromium_names; fi
   fi
@@ -94,7 +95,10 @@ new_package() {
 previous_version=
 if ! sudo test -s "$record_dir/app.json"; then
   first=1
-  if [[ $app_source == apt ]]; then new_package "$app_package"; fi
+  if [[ $app_source == apt ]]; then
+    new_package "$app_package"
+    undo_repository=$app_repository
+  fi
 else
   previous_version=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("version",""))' "$record_dir/app.json" 2>/dev/null || :)
 fi
@@ -233,6 +237,9 @@ case "$app_source" in
     package=$(dpkg-deb -f "$temporary/app.deb" Package)
     [[ $package =~ ^[a-z0-9][a-z0-9+.-]{1,62}$ ]] || stop_with desktop-app-package-invalid
     new_package "$package"
+    # Its own scripts add the source: what appeared during the download did not
+    # come from it.
+    cage_apt_source_files > "$temporary/apt-before"
     printf '正在安装 %s…\n' "$release_version"
     apt_get install -y --no-install-recommends ${app_reinstall:+--reinstall} "$temporary/app.deb"
     version=$(dpkg-query -W -f='${Version}' "$package")

@@ -27,7 +27,7 @@ func TestCutOffFirstInstallationsAreRemoved(t *testing.T) {
 	record := "        100 /var/lib/dpkg/status\n"
 	for _, tc := range []struct {
 		name, pkg, state, list, policy, named string
-		locked                                string
+		locked, then                          string
 		removed                               bool
 	}{
 		{name: "its source is gone", state: "iHR", policy: table(here, record), removed: true},
@@ -44,6 +44,7 @@ func TestCutOffFirstInstallationsAreRemoved(t *testing.T) {
 		{name: "code-server", pkg: "code-server", state: "iHR", policy: table(here, record)},
 		{name: "gh", pkg: "gh", state: "iHR", policy: table(here, record)},
 		{name: "the dpkg that was cut off has not ended yet", state: "iHR", policy: table(here, record), locked: "2", removed: true},
+		{name: "another package manager finished installing it", state: "iHR", policy: table(here, record), locked: "2", then: "ii"},
 		{name: "another package manager runs", state: "iHR", policy: table(here, record), locked: "9"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -80,6 +81,7 @@ sleep() { :; }
 dpkg-query() {
   if [[ $2 == *binary:Package* ]]; then printf 'apt ii \n%s %s \nzlib1g ii \n' "$PACKAGE" "$STATE"; return; fi
   if [[ $3 != "$PACKAGE" ]]; then return 1; fi
+  if [[ -n $THEN && -e $DPKG_ROOT/requests && $(wc -l < "$DPKG_ROOT/requests") -ge $LOCKED ]]; then STATE=$THEN; fi
   printf '%-3s' "$STATE"
 }
 dpkg() {
@@ -95,14 +97,18 @@ echo went-on
 `
 			cmd := exec.Command(bash, "-s")
 			cmd.Stdin = strings.NewReader(script)
-			cmd.Env = append(os.Environ(), "HOME="+root, "DPKG_ROOT="+root, "PACKAGE="+pkg, "STATE="+tc.state, "POLICY="+tc.policy, "NAMED="+tc.named, "LOCKED="+tc.locked)
+			cmd.Env = append(os.Environ(), "HOME="+root, "DPKG_ROOT="+root, "PACKAGE="+pkg, "STATE="+tc.state, "POLICY="+tc.policy, "NAMED="+tc.named, "LOCKED="+tc.locked, "THEN="+tc.then)
 			out, err := cmd.CombinedOutput()
 			if err != nil || !strings.HasSuffix(string(out), "went-on\n") {
 				t.Fatalf("%v: %s", err, out)
 			}
 			requests, _ := os.ReadFile(filepath.Join(root, "requests"))
 			want := "dpkg --purge --force-remove-reinstreq " + pkg + "\n"
-			if tried := tc.removed || tc.locked != ""; strings.HasSuffix(string(requests), want) != tried || !tried && len(requests) > 0 {
+			if tc.then != "" {
+				if got := strings.Count(string(requests), "\n"); got != 2 {
+					t.Fatalf("dpkg was asked %d times, the last one for a package that is installed\n%s", got, out)
+				}
+			} else if tried := tc.removed || tc.locked != ""; strings.HasSuffix(string(requests), want) != tried || !tried && len(requests) > 0 {
 				t.Fatalf("dpkg was asked for %q, want a removal: %v\n%s", requests, tried, out)
 			}
 			read := func(name string) string {
