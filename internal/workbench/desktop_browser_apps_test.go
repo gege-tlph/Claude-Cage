@@ -54,8 +54,9 @@ func writeBrowserPlugin(t *testing.T, plugins, name, manifest string) desktopApp
 	return desktopAppTarget{plugin: name, dir: dir, app: app, id: desktopAppInstance(name, app.ID)}
 }
 
-// The market offers both, and once installed each application opens; the
-// market's plugin for a later format stays marked as not for this version.
+// The market offers both, and once installed each application opens. It offers
+// the migration plugin as well; another plugin for a later format stays marked
+// as not for this version.
 func TestBrowserPluginsAreOfferedAndOpen(t *testing.T) {
 	s := testServer(t)
 	s.hostMarket.fetched = time.Now()
@@ -66,7 +67,12 @@ func TestBrowserPluginsAreOfferedAndOpen(t *testing.T) {
 		}
 		s.hostMarket.entries = append(s.hostMarket.entries, entry)
 	}
-	s.hostMarket.entries = append(s.hostMarket.entries, hostbridge.MarketEntry{Name: "environment-import", Kind: hostbridge.KindHost, Engines: &hostbridge.Engines{Cage: ">=0.2.9"}})
+	listed, err := hostbridge.CommunityMarket.Parse([]byte(`{"version":1,"plugins":[{"name":"environment-import","version":"0.9.1"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.hostMarket.entries = append(append(s.hostMarket.entries, listed...),
+		hostbridge.MarketEntry{Name: "browser-restore", Kind: hostbridge.KindGuest, Engines: &hostbridge.Engines{Cage: ">=0.2.9"}})
 	recorder := httptest.NewRecorder()
 	s.getHostMarket(recorder, httptest.NewRequest(http.MethodGet, "/api/host-tools/market", nil))
 	var market struct {
@@ -76,11 +82,11 @@ func TestBrowserPluginsAreOfferedAndOpen(t *testing.T) {
 			Problem   string `json:"problem"`
 		} `json:"entries"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &market); err != nil || len(market.Entries) != 3 {
+	if err := json.Unmarshal(recorder.Body.Bytes(), &market); err != nil || len(market.Entries) != 4 {
 		t.Fatalf("market: %v %s", err, recorder.Body)
 	}
 	for _, entry := range market.Entries {
-		if want := entry.Name != "environment-import"; entry.Supported != want || (entry.Problem == "") != want {
+		if want := entry.Name != "browser-restore"; entry.Supported != want || (entry.Problem == "") != want {
 			t.Errorf("market entry %+v, want supported %v", entry, want)
 		}
 	}

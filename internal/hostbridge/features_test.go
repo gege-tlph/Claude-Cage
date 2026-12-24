@@ -76,8 +76,8 @@ func TestBrowserPluginsRunBeyondThePluginFormat(t *testing.T) {
 		{"chrome-app", ">=0.2.5", ""},
 		{"chrome-app", ">=0.2.9", NeedsNewerApplication},
 		{"firefox-app", ">=0.3.0", NeedsNewerApplication},
-		{"environment-import", ">=0.2.9", NeedsNewerApplication},
-		{"environment-import", ">=0.2.8", NeedsNewerApplication},
+		{"browser-restore", ">=0.2.9", NeedsNewerApplication},
+		{"browser-restore", ">=0.2.8", NeedsNewerApplication},
 		{"chrome-devtools", ">=0.2.8", NeedsNewerApplication},
 	} {
 		entry := MarketEntry{Name: tc.name, Kind: KindGuest, Engines: &Engines{Cage: tc.spec}}

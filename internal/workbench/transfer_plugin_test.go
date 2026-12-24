@@ -261,27 +261,6 @@ func awaitTransfer(t *testing.T, what string, done func() bool) {
 	}
 }
 
-// Until it is opened to users the plugin is as any other of its range: not
-// available, and not a plugin that runs apart.
-func TestMigrationPluginIsClosedUntilReleased(t *testing.T) {
-	if hostbridge.MigrationOpen() {
-		t.Skip("the plugin is open to users")
-	}
-	s := testServer(t)
-	s.preferences.HostTools = true
-	writeTransferPlugin(t, s.hostPluginDir(), "0.9.1")
-	h := &transferTest{Server: s, t: t}
-	if plugin := h.shown(); plugin.Supported || !plugin.NeedsFeature || plugin.Standalone || plugin.Contributes.Views[0].URL != "" {
-		t.Errorf("%+v", plugin)
-	}
-	if reply := h.call("export_choices", "{}"); reply.status != http.StatusForbidden || reply.Code != hostCallNotAllowed {
-		t.Errorf("%+v", reply)
-	}
-	if s.transfer.running() != nil {
-		t.Error("the plugin was started")
-	}
-}
-
 // The first call of its page starts the plugin, with the tools turned off and
 // the environment stopped, and nothing done to either ends it. It gets the
 // program to run and a token of its own at each start.

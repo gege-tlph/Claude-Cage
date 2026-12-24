@@ -361,6 +361,7 @@ Cage 界面会按当前软件界面语言自动展示插件的名称与说明（
 | `ui/notify` | `{"message","tone"?:"info"或"error"}` | `{}`。不超过 500 个字符 |
 | `ui/setState` | `{"state":<任意 JSON>}` | `{}`。序列化后不超过 64 KiB，超过时返回 -32002。下次 `ui/initialize` 时在 `state` 里取回。状态保存在当前窗口，不跨设备同步 |
 | `ui/resize` | `{"width"?,"height"?}` | 调整 `floating` 浮窗的宽高（宽度钳位到 `220`–`720`，高度钳位到 `80`–`720`，并返回生效的尺寸）；非浮窗视图仅校验并返回钳位值 |
+| `ui/configureNetwork` | `{}` | `{"configured":true或false}`。环境已联网时直接返回 `true`；停止时询问用户并启动。只有 `ui/initialize` 的结果里有 `"capabilities":{"configureNetwork":true}` 的页面能调用，目前只有容器迁移（`environment-import`），其他页面返回 -32601 |
 
 `theme.tokens` 是工作台当前主题的颜色，名称为 `paper`、`ink`、`strong`、`muted`、`line`、`chrome`、`hover`、`selected`、`accent`、`link`、`focus`、`input`、`button`、`button-ink`、`success`、`danger`。值是 CSS 颜色，主题未定义的名称不会出现。
 

@@ -64,10 +64,8 @@ func unavailableIn(t *testing.T, dir string) string {
 // do not. Other plugins of its range stay out as before.
 func TestOnlyThePinnedMigrationReleaseRuns(t *testing.T) {
 	released := migrationCopy(t, "0.9.1", ">=0.2.9", "one")
-	if migrationReleased {
-		t.Log("the plugin is open to users")
-	} else if got := unavailableIn(t, released); got != NeedsNewerApplication {
-		t.Fatalf("before it is open: %q", got)
+	if got := unavailableIn(t, released); got != NeedsNewerApplication {
+		t.Fatalf("a copy that is not the release: %q", got)
 	}
 	pinForTest(t, released)
 	for name, tc := range map[string]struct{ dir, want string }{
@@ -101,7 +99,9 @@ func TestOnlyThePinnedMigrationReleaseRuns(t *testing.T) {
 // Whatever the list offers of the migration plugin, the pinned archive is
 // what is shown and installed; another archive in its place is refused.
 func TestMarketOffersThePinnedMigrationRelease(t *testing.T) {
-	pinForTest(t, "")
+	if !MigrationOpen() {
+		t.Fatal("the plugin is not open to users")
+	}
 	release := pinnedReleases[MigrationPlugin]
 	list := func(entry string) []MarketEntry {
 		t.Helper()
