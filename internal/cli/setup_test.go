@@ -13,6 +13,7 @@ import (
 
 	agentvm "github.com/Lee-xeo/Claude-Cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/Lee-xeo/Claude-Cage/internal/state"
 	"github.com/Lee-xeo/Claude-Cage/internal/vm"
@@ -237,6 +238,39 @@ func TestSetupFailures(t *testing.T) {
 	}
 }
 
+// A build that cannot be moved to the base's name is copied there. One that
+// cannot be marked ready is still there for the next setup.
+func TestSetupBaseTakesOverTheBuild(t *testing.T) {
+	te := newTestEnv(t, vmtest.New())
+	te.fake.FailOn = map[string]error{"rename": errors.New("the disk is in use")}
+	if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != 0 || !strings.Contains(te.out(), "the disk is in use") {
+		t.Fatalf("a build that cannot be moved: %d %s", code, te.out())
+	}
+	if !strings.HasSuffix(te.fake.CallLog(), "delete base\nrename base-building base\nclone base-building base\ndelete base-building") {
+		t.Errorf("calls:\n%s", te.fake.CallLog())
+	}
+	if te.fake.VMs[vmname.Template] == nil || te.fake.VMs[building] != nil || te.state.Read(state.BaseVersion) == "" {
+		t.Errorf("copied base: %+v", te.fake.VMs)
+	}
+
+	retries := durable.ReplaceRetries
+	durable.ReplaceRetries = 1
+	defer func() { durable.ReplaceRetries = retries }()
+	for _, marker := range []string{state.BaseBuiltBy, state.BaseVersion} {
+		te = newTestEnv(t, vmtest.New())
+		// A folder with a file in it can be neither removed nor replaced.
+		if err := os.MkdirAll(filepath.Join(te.state.Path(marker), "x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != 1 || !strings.Contains(te.out(), "The base VM is not marked ready") {
+			t.Fatalf("%s: %d %s", marker, code, te.out())
+		}
+		if te.fake.VMs[vmname.Template] != nil || te.fake.VMs[building] == nil {
+			t.Errorf("%s: the finished build is not kept: %+v", marker, te.fake.VMs)
+		}
+	}
+}
+
 // Said only to someone with VMs cloned from the previous base.
 func TestSetupExistingNote(t *testing.T) {
 	const note = "Existing VMs were not updated"
@@ -271,7 +305,7 @@ func TestSetupBase(t *testing.T) {
 	if base == nil || base.Status != vm.Stopped || base.CPUs != 2 || base.Memory != 5<<30 || base.Disk != 12<<30 || len(base.Mounts) != 0 {
 		t.Fatalf("base: %+v", base)
 	}
-	if !strings.HasPrefix(te.fake.CallLog(), "delete base-building\ncreate base-building template:debian-13\nstart base-building\nshell base-building bash -l\nstop base-building\ndelete base\nclone base-building base\ndelete base-building") {
+	if !strings.HasPrefix(te.fake.CallLog(), "delete base-building\ncreate base-building template:debian-13\nstart base-building\nshell base-building bash -l\nstop base-building\ndelete base\nrename base-building base\ndelete base-building") {
 		t.Errorf("calls:\n%s", te.fake.CallLog())
 	}
 	if len(stdin) != 1 {
@@ -354,7 +388,7 @@ func TestCageSetupResumesExistingBuild(t *testing.T) {
 		t.Fatalf("resume failed: %s", te.out())
 	}
 	log := te.fake.CallLog()
-	if strings.Contains(log, "create base-building") || !strings.Contains(log, "clone base-building base") {
+	if strings.Contains(log, "create base-building") || !strings.Contains(log, "rename base-building base") {
 		t.Fatalf("partial build was recreated instead of resumed: %s", log)
 	}
 }
@@ -424,7 +458,7 @@ func TestCageSetupRebuildsBuildWhoseDiskTheDriverCannotUse(t *testing.T) {
 				t.Fatalf("setup failed: %s", te.out())
 			}
 			log := te.fake.CallLog()
-			if !strings.Contains(log, "clone base-building base") {
+			if !strings.Contains(log, "rename base-building base") {
 				t.Fatalf("no base was made: %s", log)
 			}
 			if rebuilt := strings.Contains(log, "delete base-building\ncreate base-building"); rebuilt != c.rebuilt {

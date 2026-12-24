@@ -86,7 +86,7 @@ func TestCageSetupRebuildsABaseThatDoesNotBoot(t *testing.T) {
 		t.Fatalf("setup failed: %s", te.out())
 	}
 	log := te.fake.CallLog()
-	if !strings.HasPrefix(log, builtOnce) || !strings.Contains(log, "clone base-building base") {
+	if !strings.HasPrefix(log, builtOnce) || !strings.Contains(log, "rename base-building base") {
 		t.Fatalf("calls:\n%s", log)
 	}
 	if !strings.Contains(te.out(), rebuildNotice) || strings.Contains(te.out(), "Error:") {
