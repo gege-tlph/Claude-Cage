@@ -1205,7 +1205,7 @@ func findInterfaceByAddr(ifaces []hostInterface, addr netip.Addr) (hostInterface
 }
 
 func systemHostInterfaces() ([]hostInterface, error) {
-	ifaces, err := net.Interfaces()
+	ifaces, addrsOf, err := hostInterfaces()
 	if err != nil {
 		return nil, err
 	}
@@ -1214,7 +1214,7 @@ func systemHostInterfaces() ([]hostInterface, error) {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Name == "" {
 			continue
 		}
-		addrs, err := iface.Addrs()
+		addrs, err := addrsOf(iface)
 		if err != nil {
 			continue
 		}
