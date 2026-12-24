@@ -63,6 +63,7 @@ try {
   const place = async (button) => { const { x, y, width, height } = await button.first().boundingBox(); return [x, y, width, height]; };
   const bar = () => page.locator(".sidebar-toggle-icon").first().evaluate((node) => [node.dataset.state, parseFloat(getComputedStyle(node.lastElementChild).width)]);
   const spot = await place(collapse);
+  const rows = [spot, await place(page.locator(".sidebar-brand")), await place(page.locator(".sidebar-navigation"))];
   assert.deepEqual(await bar(), ["docked", 5.2]);
   await collapse.click();
   await showing(false, 50, "the sidebar did not go at once when collapsed");
@@ -103,15 +104,16 @@ try {
   assert.deepEqual(await bar(), ["floating", 5.2]);
   assert.deepEqual(await main.boundingBox(), alone, "the page changed its size");
   const panel = await page.locator(".sidebar-peek").boundingBox();
-  assert.ok(panel.x === 0 && panel.y >= button.y + button.height && panel.y + panel.height < 760, "it is not between the header and the status bar");
+  assert.ok(panel.x === 0 && panel.y === (await main.boundingBox()).y && panel.y + panel.height < 760, "it is not between the top and the status bar");
   assert.equal(await page.locator(".icon-hint:visible").count(), 0, "a hint covers the sidebar");
   assert.equal(await page.locator(".sidebar-scroll").evaluate((node) => node.scrollTop), 120, "the list lost its place");
   await shot("floating");
-  // The mark is not shown twice: the panel starts with 首页, under the button.
-  const home = page.locator(".sidebar-peek .sidebar-link", { hasText: "首页" });
-  assert.equal(await page.locator(".sidebar-peek .sidebar-brand").count(), 0, "the floating sidebar shows the mark again");
+  // It looks as it does beside the page: the same row at the top, its button
+  // over the page's own.
+  const home = page.locator(".sidebar-peek .sidebar-brand");
   assert.equal(await home.getAttribute("aria-current"), "page");
-  assert.ok((await home.boundingBox()).y - panel.y < 16, "a gap over the floating sidebar's first row");
+  assert.deepEqual([await place(page.locator(".sidebar-peek .sidebar-toggle")), await place(home), await place(page.locator(".sidebar-navigation"))], rows, "the floating sidebar's top differs from the fixed one's");
+  assert.equal(await page.evaluate(([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest(".sidebar-peek .sidebar-toggle")), at), true, "the page's button is over the sidebar's");
 
   // On into it, and into a menu it opened: it stays. Out: it goes.
   await page.mouse.move(120, 300, { steps: 4 }); await page.waitForTimeout(400);
@@ -162,21 +164,50 @@ try {
   await page.getByRole("button", { name: "收起侧栏", exact: true }).waitFor();
   assert.ok((await main.boundingBox()).x > 200, "the page did not make room for the sidebar");
 
-  // A page without a header has its button on the status bar.
+  // A page without a header: the button is in the same place, but only when
+  // it is wanted. At rest a tab at the window's edge stands for it.
   await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
   await page.mouse.move(700, 300); await page.mouse.move(...at); await showing(true, 900, "it did not open on a terminal's page");
   await page.locator(".sidebar-link", { hasText: "Claude Desktop" }).click();
   await page.mouse.move(900, 200); await showing(false, 900, "it stayed after opening Claude Desktop");
-  const reveal = page.locator(".status-sidebar-reveal"), low = await reveal.boundingBox();
-  await reveal.locator(".sidebar-mark.done").waitFor();
-  const desktop = await main.boundingBox();
-  await page.mouse.move(low.x + 8, low.y + 10); await showing(true, 900, "the status bar's button did not open it");
+  const corner = page.locator(".sidebar-corner-panel"), tab = page.locator(".sidebar-corner-tab");
+  const out = async () => { const { x, width } = await corner.boundingBox(); return x === 0 ? true : x + width <= 0 ? false : "moving"; };
+  const gone = async () => { for (const until = Date.now() + 2500; await out() !== false;) { assert.ok(Date.now() < until, "the button stayed over the page"); await page.waitForTimeout(20); } };
+  await gone();
+  assert.equal(await page.locator(".status-bar").getByRole("button", { name: "展开侧栏" }).count(), 0, "the status bar has the button too");
+  assert.equal(await tab.evaluate((node) => node.classList.contains("done")), true, "the tab does not say that a session waits");
+  const edge = await tab.boundingBox(), desktop = await main.boundingBox();
+  assert.ok(edge.x === 0 && edge.width <= 6 && edge.y >= spot[1] && edge.y + edge.height <= spot[1] + spot[3], "the tab is not beside the button's place");
+  await shot("desktop-rest");
+  // Nothing of it but the tab takes the pointer from the program under it.
+  assert.equal(await page.evaluate(() => [[8, 20], [30, 20], [48, 38]].some(([x, y]) => document.elementFromPoint(x, y)?.closest(".sidebar-corner"))), false, "the hidden button takes the pointer");
+  await page.mouse.move(2, edge.y + 10); await page.waitForTimeout(40); await page.mouse.move(700, 300); await page.waitForTimeout(400);
+  assert.equal(await out(), false, "a pointer passing by brought the button out");
+  // Resting on the tab brings the button, then the sidebar under it.
+  await page.mouse.move(2, edge.y + 10); await showing(true, 900, "the tab did not open it");
   await page.waitForTimeout(300); await shot("desktop");
-  const above = await page.locator(".sidebar-peek").boundingBox();
-  assert.ok(above.y + above.height <= low.y, "the sidebar covers its button");
+  assert.deepEqual(await place(expand), spot, "the button is elsewhere on Claude Desktop's page");
+  await corner.locator(".sidebar-mark.done").waitFor();
+  assert.deepEqual([await place(page.locator(".sidebar-peek .sidebar-toggle")), await place(home), await place(page.locator(".sidebar-navigation"))], rows, "the sidebar looks different over Claude Desktop's page");
   assert.deepEqual(await main.boundingBox(), desktop, "Claude Desktop's page changed its size");
-  await page.mouse.move(120, 500, { steps: 4 }); await page.waitForTimeout(400);
-  assert.ok(await sidebar.isVisible(), "it went on the way from the status bar");
+  await page.mouse.move(120, 500, { steps: 4 }); await page.waitForTimeout(700);
+  assert.ok(await sidebar.isVisible(), "it went on the way from the button");
+  assert.equal(await out(), true, "the button went while the sidebar floats under it");
+  await page.mouse.move(900, 300); await showing(false, 900, "it stayed on Claude Desktop's page"); await gone();
+  // The tab itself shows the sidebar with one click, and 收起侧栏 can be taken
+  // back on the spot: the button stays under the pointer.
+  await tab.click(); await collapse.waitFor();
+  await collapse.click(); await page.waitForTimeout(1600);
+  assert.deepEqual(await place(expand), spot, "the button did not stay under the pointer");
+  assert.equal(await sidebar.isVisible(), false, "the sidebar just hidden floated out again");
+  await page.mouse.down(); await page.mouse.up(); await collapse.waitFor();
+  await page.mouse.down(); await page.mouse.up(); await expand.waitFor();
+  await page.mouse.move(700, 300); await gone();
+  // The keyboard finds it out of sight and brings it out.
+  await page.keyboard.press("Tab"); await expand.focus(); await page.waitForTimeout(300);
+  assert.equal(await out(), true, "the keyboard's button stayed out of sight");
+  await page.evaluate(() => document.activeElement.blur()); await gone();
+  await page.mouse.move(2, edge.y + 10); await showing(true, 900, "the tab did not open it again");
   // SSH's list opens in the floating sidebar and does not pin it.
   await page.getByRole("button", { name: "SSH 主机", exact: true }).click();
   await page.locator('.ssh-sidebar[data-open="true"]').waitFor();

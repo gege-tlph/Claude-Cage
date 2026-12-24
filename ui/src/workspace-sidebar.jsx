@@ -9,7 +9,6 @@ import {
   FileCode2,
   Folder,
   Globe2,
-  House,
   ListChecks,
   Monitor,
   MoreHorizontal,
@@ -333,7 +332,7 @@ export function WorkspaceSidebar({
   onEditor,
   onSettings,
   onAccountStatus,
-  onCollapse,
+  toggle,
   updateAction,
   screenTerminals = [],
   attention = {},
@@ -410,11 +409,10 @@ export function WorkspaceSidebar({
   const otherTerminals = projectSessionRows(unassignedTerminalTabs(tabs, projects, projectGroups), [], saved, undefined, sessionBaseline.current);
   const mainSidebar = (
     <aside className="workspace-sidebar" aria-label={tr("项目与终端")} inert={plugins?.open || ssh?.expanded}>
-      {/* Floating (sidebar-peek.mjs) it hangs under its button, which stays
-          where it was: no second row for the mark, 首页 is a row like the
-          others. */}
-      {onCollapse && <div className="sidebar-top">
-        <SidebarToggle className="icon-button sidebar-toggle" state="docked" label={tr("收起侧栏")} title={tr("收起侧栏")} onClick={onCollapse} />
+      {/* The same row floating over the page (sidebar-peek.mjs): its button
+          then covers the page's own 展开侧栏, in the same place. */}
+      <div className="sidebar-top">
+        <SidebarToggle className="icon-button sidebar-toggle" {...toggle} />
         <button
           type="button"
           className={`sidebar-brand ${home ? "selected" : ""}`}
@@ -426,11 +424,8 @@ export function WorkspaceSidebar({
           <CageLogo className="brand-logo" />
           <ProductName />
         </button>
-      </div>}
+      </div>
       <nav className="sidebar-navigation" aria-label={tr("主导航")}>
-        {!onCollapse && <button className={`sidebar-link ${home ? "selected" : ""}`} onClick={onHome} aria-current={home ? "page" : undefined}>
-          <House size={17} />{tr("首页")}
-        </button>}
         {ssh && <button className="sidebar-link ssh-navigation" onClick={ssh.open} aria-label={tr("SSH 主机")}><Server size={17} />SSH</button>}
         <div className={`sidebar-browser-row ${!desktopOpen && !home && tabs.some((tab) => tab.id === active && tab.kind !== "terminal") ? "selected" : ""}`}>
           <button

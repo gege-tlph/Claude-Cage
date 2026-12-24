@@ -96,7 +96,6 @@ import { AccountProvider, AccountGate, useAccount } from "./account";
 import { useAccountLocked } from "./account-lock.js";
 import { PageLayer } from "./page-layer.js";
 import { BrowserHeader, BrowserTabRail, TerminalHeader, ExpandSidebar, ExpandPane, LeavePane } from "./pane-headers";
-import { SidebarMark, markText } from "./sidebar-mark";
 import { LoginReturn } from "./login-return";
 import { useDownloadNotifications, useDesktopFiles } from "./browser-downloads";
 import { BrowserUploads } from "./browser-uploads";
@@ -170,7 +169,7 @@ import "./appearance.css";
 import "./motion.css";
 import "./sidebar-peek.css";
 import { useSidebarPeek } from "./sidebar-peek.mjs";
-import { SidebarToggle } from "./sidebar-toggle";
+import { SidebarCorner } from "./sidebar-corner";
 import { keepAttention, markAttention, strongestAttention } from "./session-attention.mjs";
 import { stopAndExit } from "./quit";
 import { oneRead } from "./one-read.mjs";
@@ -3559,11 +3558,13 @@ function App() {
             onEditor={openEditor}
             onSettings={openSettings}
             onAccountStatus={notify}
-            onCollapse={sidebarCollapsed ? undefined : (event) => {
-              sidebarPeek.hidden(event);
-              persist("cage-sidebar-collapsed", true, setSidebarCollapsed);
-            }
-            }
+            toggle={sidebarCollapsed ? {
+              state: sidebarPeek.open ? "floating" : "collapsed", label: tr("展开侧栏"), "data-sidebar-peek": "",
+              onClick: () => persist("cage-sidebar-collapsed", false, setSidebarCollapsed),
+            } : {
+              state: "docked", label: tr("收起侧栏"), title: tr("收起侧栏"),
+              onClick: (event) => { sidebarPeek.hidden(event); persist("cage-sidebar-collapsed", true, setSidebarCollapsed); },
+            }}
           />
         </div>
         {!sidebarCollapsed && (
@@ -3585,6 +3586,9 @@ function App() {
           />
         )}
         <div className="workbench-main">
+          {sidebarCollapsed && (desktopOpen && !managementPage || appPageOpen) && !storageRecovery && !settingsOpen && (
+            <SidebarCorner mark={strongestAttention(attention)} peek={sidebarPeek.button} floating={sidebarPeek.open} onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />
+          )}
           {!managementPage && showHome && (sidebarCollapsed || homeBusy && !homeStarting) && (
             <div className="home-floating-chrome">
               {sidebarButton()}
@@ -3599,7 +3603,7 @@ function App() {
               aria-label={appPageOpen ? openPage.app.title || openPage.app.id : undefined}>
               {/* A plugin desktop application's page has no header, as Claude
                   Desktop has none: its name is on the screen's own title bar,
-                  and 展开侧栏 is on the status bar. */}
+                  and 展开侧栏 comes out at the window's edge (sidebar-corner.jsx). */}
               {!appPageOpen && <header className="chrome management-header">
                 {sidebarButton()}
                 <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : tr("Claude 账号管理")}</h1>
@@ -3999,7 +4003,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ appPageOpen, sidebarCollapsed, sidebarPeek, attention, desktopOpen, storageRecovery, managementPage, settingsOpen, setSidebarCollapsed, persist, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork, pageSays, runtime, homeVisible, stopPress, restartPress }} />
+          <StatusBar {...{ sidebarCollapsed, managementPage, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork, pageSays, runtime, homeVisible, stopPress, restartPress }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -4325,11 +4329,6 @@ function StatusBar(p) {
     setMenuAt(statusMenuX(event));
   };
   return <footer ref={bar} className="status-bar" onContextMenu={openMenu}>
-    {p.sidebarCollapsed && (p.desktopOpen && !p.managementPage || p.appPageOpen) && !p.storageRecovery && !p.settingsOpen && (
-      <SidebarToggle className="status-sidebar-reveal" state={p.sidebarPeek.open ? "floating" : "collapsed"} size={15}
-        label={tr("展开侧栏")} aria-description={markText(strongestAttention(p.attention), tr)} {...p.sidebarPeek.button}
-        onClick={() => p.persist("cage-sidebar-collapsed", false, p.setSidebarCollapsed)}><SidebarMark kind={strongestAttention(p.attention)} /></SidebarToggle>
-    )}
     <NetworkChip label={tr(chip.label)} stopped={chip.stopped} healthy={networkHealthy(p.network, p.status.ready)} warning={p.network.warning}
       outage={p.network.outage ? { reason: outageReason(p.status, tr), line: recheckLine(p.status, p.network, { clock12Hour: p.settings.clock_12_hour, tr }) } : null}
       paused={p.network.paused} pausedAt={p.pausedSince.time} resumeHeld={p.resumeHeld} onResume={p.resumeNetwork}
