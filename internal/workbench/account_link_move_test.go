@@ -8,7 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strings"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -26,7 +26,9 @@ func runTestAccountLink(mode string) {
 		os.Exit(1)
 	case "ready":
 		in := bufio.NewReader(os.Stdin)
-		if strings.Contains(strings.Join(os.Args, " "), "--stdin-auth") {
+		// startAccountNetworkBridge's token. The relay's own source, one of the
+		// arguments, names --stdin-auth everywhere.
+		if runtime.GOOS == "windows" {
 			_, _ = in.ReadString('\n')
 		}
 		fmt.Println("ready 4242")
