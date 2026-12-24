@@ -126,6 +126,7 @@ function Initialization({ initial, onComplete }) {
   const [details, setDetails] = useState(false);
   const [dialog, setDialog] = useState(null);
   const [proxyDirty, setProxyDirty] = useState(false);
+  const [dnsDirty, setDNSDirty] = useState(false);
   const alive = useRef(true);
   const pollNow = useRef(null);
   const actionPending = useRef(false);
@@ -297,7 +298,7 @@ function Initialization({ initial, onComplete }) {
     });
   }
   async function back() {
-    if (step === "proxy" && proxyDirty && !await confirm({ title: "放弃尚未应用的代理修改？", body: "设置项修改将被丢弃，并还原为修改前的设置项。", confirm: "放弃修改" })) return;
+    if (step === "proxy" && (proxyDirty || dnsDirty) && !await confirm({ title: proxyDirty ? "放弃尚未应用的代理修改？" : "放弃尚未保存的修改？", body: "设置项修改将被丢弃，并还原为修改前的设置项。", confirm: "放弃修改" })) return;
     setProxyDirty(false);
     setStep(step === "install" ? "proxy" : pending && !canReselect || account?.guest_system ? "install" : "system");
   }
@@ -395,7 +396,7 @@ function Initialization({ initial, onComplete }) {
               <GuestProfileOptions value={guestProfile} onChange={setGuestProfile} disabled={busy} system={choice?.guest_system} />
             </>}
           </>}
-          {step === "proxy" && <><ProxySettings initializing status={status} onTool={initializationTool} onConfirm={confirm} onDirty={setProxyDirty} onApplied={async () => { setProxy(await api("/proxy")); pollNow.current?.(); }} /><InitializationDNS status={status} disabled={busy} open={Boolean(installJob.error)} /></>}
+          {step === "proxy" && <><ProxySettings initializing status={status} onTool={initializationTool} onConfirm={confirm} onDirty={setProxyDirty} onApplied={async () => { setProxy(await api("/proxy")); pollNow.current?.(); }} /><InitializationDNS status={status} disabled={busy} open={Boolean(installJob.error)} onDirty={setDNSDirty} /></>}
           {step === "install" && mirrors && <section className="initialization-notice" aria-label={tr("Debian 软件源")}><h2>{tr("Debian 软件源")}</h2>
             <table className="mirror-samples"><tbody>{mirrors.samples.map(sample => <tr key={sample.id}><td>{tr(sample.name)}</td><td><code>{sample.host}</code></td><td>{sample.error ? <span className="mirror-error">{tr(sample.error)}</span> : formatSpeed(sample.bytes_per_second)}</td></tr>)}</tbody></table>
             {mirrors.failure && <FailureCard compact failure={mirrors.failure} hide={["settings:project", "settings:resources"]} labels={{ "settings:network": "网络代理", "settings:dns": "网络代理" }}
@@ -431,7 +432,7 @@ function Initialization({ initial, onComplete }) {
         <footer className="initialization-actions">
           {step === "system" ? <span /> : <button className="text-button" disabled={busy} onClick={back}><ChevronLeft size={16} />{tr("上一步")}</button>}
           {step === "system" && <button className="primary" disabled={busy || !storage?.directory.trim() || choice === undefined || !validGuestChoice(choice) || Boolean(connectionError)} onClick={nextFromSystem}>{submitting && <LoaderCircle size={16} className="spin" />}{tr(proxyWorks ? "下一步：安装" : "下一步：配置代理")}</button>}
-          {step === "proxy" && <button className="primary" disabled={busy || proxyDirty || !account?.guest_system && !pending && !validGuestChoice(choice) || needsProxySetup(null, status, proxy) || Boolean(connectionError)} onClick={install}>{submitting ? <LoaderCircle size={16} className="spin" /> : null}{tr("下一步：安装")}</button>}
+          {step === "proxy" && <button className="primary" disabled={busy || proxyDirty || dnsDirty || !account?.guest_system && !pending && !validGuestChoice(choice) || needsProxySetup(null, status, proxy) || Boolean(connectionError)} onClick={install}>{submitting ? <LoaderCircle size={16} className="spin" /> : null}{tr("下一步：安装")}</button>}
           {step === "install" && showReady && !finishedCard && <button className="primary" disabled={busy || Boolean(connectionError)} aria-busy={entering} onClick={enter}>{entering && <LoaderCircle size={16} className="spin" />}{tr(entering ? "正在进入…" : "进入工作台")}</button>}
         </footer>
       </>}
