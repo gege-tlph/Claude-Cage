@@ -257,6 +257,66 @@ func TestHostModeFileToolsReadWriteEditListSearch(t *testing.T) {
 	}
 }
 
+// What comes back is always one unbroken run of lines, StartLine to EndLine:
+// Claude reads on from EndLine + 1 and would never learn of a gap.
+func TestReadLocalFileStopsAtTheFirstLineThatDoesNotFit(t *testing.T) {
+	bridge, _ := startHostModeBridge(t)
+	target := filepath.Join(t.TempDir(), "source.txt")
+	long := strings.Repeat("x", 40)
+	for _, tc := range []struct {
+		name      string
+		text      string
+		in        readLocalFileInput
+		content   string
+		start     int
+		end       int
+		total     int
+		truncated bool
+	}{
+		{
+			name:    "short lines after the long one",
+			text:    "one\ntwo\n" + long + "\n\n}\nend\n",
+			in:      readLocalFileInput{MaxBytes: 20},
+			content: "one\ntwo", start: 1, end: 2, total: 6, truncated: true,
+		},
+		{
+			name:    "continued from the line that did not fit",
+			text:    "one\ntwo\n" + long + "\n\n}\nend\n",
+			in:      readLocalFileInput{StartLine: 3, MaxBytes: 60},
+			content: long + "\n\n}\nend", start: 3, end: 6, total: 6,
+		},
+		{
+			name:    "blank lines at the start",
+			text:    "\n\ntext\n",
+			content: "\n\ntext", start: 1, end: 3, total: 3,
+		},
+		{
+			name:    "the first line does not fit",
+			text:    long + "\n\nend\n",
+			in:      readLocalFileInput{MaxBytes: 20},
+			content: "", start: 1, end: 0, total: 3, truncated: true,
+		},
+		{
+			name:    "a range with nothing left out",
+			text:    "one\n\nthree\n" + long + "\n",
+			in:      readLocalFileInput{StartLine: 2, EndLine: 3, MaxBytes: 20},
+			content: "\nthree", start: 2, end: 3, total: 4,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(target, []byte(tc.text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			tc.in.Path = target
+			out, res := callToolJSON[readLocalFileOutput](t, bridge, "read_local_file", tc.in)
+			if res.IsError || out.Content != tc.content || out.StartLine != tc.start || out.EndLine != tc.end ||
+				out.TotalLines != tc.total || out.Truncated != tc.truncated {
+				t.Fatalf("res=%v out=%+v", res, out)
+			}
+		})
+	}
+}
+
 // The approval sees what a write puts in the file and what an edit replaces;
 // a refused change leaves the file as it was.
 func TestHostModeFileApprovalSeesTheChange(t *testing.T) {
