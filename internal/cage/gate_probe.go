@@ -120,7 +120,9 @@ const (
 
 // An empty reachability URL skips the follow-up request after a timeout.
 func probeExitIP(ctx context.Context, e *Egress, reachability string) (string, error) {
-	transport := &http.Transport{Proxy: nil, DialContext: e.DialContext, DisableKeepAlives: true}
+	// A dial goes on without the request that began it, so it needs a limit of
+	// its own. The request, which began first, still times out first.
+	transport := &http.Transport{Proxy: nil, DialContext: e.DialContext, DisableKeepAlives: true, TLSHandshakeTimeout: exitProbeRequestTimeout}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: exitProbeRequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("probe redirect refused") }}
 	return probeExitIPServices(ctx, client, exitProbeServices, exitProbeStagger, reachability)
@@ -255,6 +257,12 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		}
 		pending--
 		if result.err == nil {
+			// The caller closes the tunnels left over next, which reaches
+			// only those no request waits for any more.
+			cancel()
+			for range pending {
+				<-results
+			}
 			return result.ip, nil
 		}
 		service := services[result.index]
