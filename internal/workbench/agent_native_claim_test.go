@@ -62,3 +62,33 @@ func TestNativeRunningRequestExpires(t *testing.T) {
 		t.Fatalf("stuck running request not failed: %+v", item)
 	}
 }
+
+// While a plugin's page has a call under way, the window's long wait ends at
+// once and a new one does not begin; afterwards it waits again.
+func TestNativeClaimMakesWayForAPageCall(t *testing.T) {
+	s := nativeClaimServer()
+	claim := func(wait string) <-chan time.Duration {
+		done := make(chan time.Duration, 1)
+		go func() {
+			start := time.Now()
+			r := httptest.NewRequest("GET", "/api/agent/native?consumer=window&connection=local&wait="+wait, nil)
+			r.Header.Set("X-Cage-Agent-Window", "proof")
+			s.claimAgentNative(httptest.NewRecorder(), r)
+			done <- time.Since(start)
+		}()
+		return done
+	}
+	waiting := claim("5")
+	time.Sleep(100 * time.Millisecond)
+	finish := s.agentNativeQueue.pageCall()
+	if took := <-waiting; took > 2*time.Second {
+		t.Fatalf("the wait held its connection for %v into the call", took)
+	}
+	if took := <-claim("5"); took > 2*time.Second {
+		t.Fatalf("a wait begun during the call took %v", took)
+	}
+	finish()
+	if took := <-claim("1"); took < 900*time.Millisecond {
+		t.Fatalf("after the call the wait ended after %v", took)
+	}
+}

@@ -789,6 +789,9 @@ func (s *Server) handler() http.Handler {
 			mux.ServeHTTP(w, r)
 			return
 		}
+		if r.URL.Path == "/api/host-tools/call" {
+			defer s.agentNativeQueue.pageCall()()
+		}
 		if r.URL.Path == "/api/host-cli" {
 			if s.desktopEntry || s.clientOnly || !equalSecret(r.Header.Get(hostCLIHeader), hostCLIProof(s.token)) {
 				http.Error(w, "Local CLI authentication required", http.StatusForbidden)
