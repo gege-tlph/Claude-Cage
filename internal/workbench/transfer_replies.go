@@ -22,56 +22,21 @@ import (
 // What the migration plugin's page is told. The page says an account's
 // sign-ins are restored, or in the file, by the plugin's answer, and the
 // plugin knows only what it asked for. Cage lite knows what was read back in
-// the environment (transferRecord), so every answer goes through here: what
+// the environment (LoginTransfer), so every answer goes through here: what
 // is not confirmed is taken back, what was left out is named, and a failure
 // the plugin cannot explain gets its cause.
-
-// transferRecordFile is where `cage run` records how a login transfer ended.
-const transferRecordFile = "login-transfer.json"
-
-// transferRecord is that record, as far as it is needed here.
-type transferRecord struct {
-	Version int `json:"version"`
-	// ID is another for each run: the same one before and after a call means
-	// that nothing was transferred meanwhile.
-	ID string `json:"id"`
-	Op string `json:"op"`
-	// Account is the display of the account's browser or Desktop.
-	Account string `json:"account"`
-	Result  string `json:"result"`
-	Code    string `json:"code"`
-	// "included" or "missing" in a file; "restored", "kept", "missing" or
-	// "failed" in an account.
-	Browser    string `json:"browser"`
-	ClaudeCode string `json:"claude_code"`
-	Desktop    string `json:"desktop"`
-	// Failures has the code of each of these parts that failed.
-	Failures map[string]string `json:"failures"`
-	Cookies  int               `json:"cookies"`
-	Storage  bool              `json:"storage"`
-	Excluded []transferLeft    `json:"excluded"`
-}
-
-// transferLeft is something an account, a package or a device has that was not
-// carried over.
-type transferLeft struct {
-	Kind  string `json:"kind"`
-	Count int    `json:"count,omitempty"`
-}
 
 // The kinds this file adds to those of the record.
 const (
 	leftTerminalBrowser = "terminal_browser"
 	leftOwnBrowser      = "own_network_browser"
 	leftPackageExit     = "package_exit"
-	leftCPUModel        = "cpu_model"
-	leftRegion          = "region"
 )
 
 // transferNotice is what goes with an answer for the window to show beside the
 // page, which has no words for it.
 type transferNotice struct {
-	Excluded []transferLeft `json:"excluded"`
+	Excluded []LoginTransferLeft `json:"excluded"`
 	// CodeUnconfirmed: Claude Code's sign-in is in place, but no usage check
 	// has gone through with it.
 	CodeUnconfirmed bool               `json:"code_unconfirmed"`
@@ -95,7 +60,7 @@ func (r transferReply) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	if r.notice.Excluded == nil {
-		r.notice.Excluded = []transferLeft{}
+		r.notice.Excluded = []LoginTransferLeft{}
 	}
 	reply["_cage"] = r.notice
 	return json.Marshal(reply)
@@ -161,18 +126,9 @@ func unsupportedTransfer(tool string, arguments json.RawMessage) *usererror.Fail
 	return nil
 }
 
-func (s *Server) transferRecord() *transferRecord {
-	data, err := os.ReadFile(filepath.Join(s.profile, transferRecordFile))
-	var record transferRecord
-	if err != nil || json.Unmarshal(data, &record) != nil || record.Version != 1 || record.ID == "" {
-		return nil
-	}
-	return &record
-}
-
 // transferMark is the last record's ID, for transferredSince.
 func (s *Server) transferMark() string {
-	if record := s.transferRecord(); record != nil {
+	if record := loadLoginTransfer(s.profile); record != nil {
 		return record.ID
 	}
 	return ""
@@ -180,8 +136,8 @@ func (s *Server) transferMark() string {
 
 // transferredSince is the record of the login transfer that ran since mark,
 // nil when none did.
-func (s *Server) transferredSince(mark string) *transferRecord {
-	if record := s.transferRecord(); record != nil && record.ID != mark {
+func (s *Server) transferredSince(mark string) *LoginTransfer {
+	if record := loadLoginTransfer(s.profile); record != nil && record.ID != mark {
 		return record
 	}
 	return nil
@@ -197,20 +153,20 @@ var transferParts = []struct{ name, restoring string }{
 
 // failure is why the transfer failed, nil when it did not. For an import with
 // parts that failed it is about the first of them.
-func (r *transferRecord) failure(action string) *usererror.Failure {
-	code := r.Code
-	if r.Op == "restore" {
+func (t *LoginTransfer) failure(action string) *usererror.Failure {
+	code := t.Code
+	if t.Op == "restore" {
 		for _, part := range transferParts {
-			if failed := r.Failures[part.name]; failed != "" {
+			if failed := t.Failures[part.name]; failed != "" {
 				action, code = part.restoring, failed
 				break
 			}
 		}
 	}
-	if r.Result == "ok" && code == "" {
+	if t.Result == "ok" && code == "" {
 		return nil
 	}
-	importing := r.Op == "restore"
+	importing := t.Op == "restore"
 	again := "在账号浏览器和 Desktop 里重新登录后再导出"
 	if importing {
 		again = "在原来的电脑上重新导出环境包"
@@ -455,24 +411,20 @@ func (t *transferPlugin) withoutExit(notice *transferNotice) *transferNotice {
 	if notice == nil {
 		notice = &transferNotice{}
 	}
-	notice.Excluded = append(notice.Excluded, transferLeft{Kind: leftPackageExit})
+	notice.Excluded = append(notice.Excluded, LoginTransferLeft{Kind: leftPackageExit})
 	return notice
 }
 
 // deviceLeft is what of a package's device the last import of one left as this
 // computer has it (device_reset.go).
-func (s *Server) deviceLeft() []transferLeft {
-	kinds := []string{leftCPUModel, leftRegion}
-	var last struct {
-		Mode     string   `json:"mode"`
-		Excluded []string `json:"excluded"`
-	}
-	if data, err := os.ReadFile(s.deviceResetLastResultPath()); err == nil && json.Unmarshal(data, &last) == nil && last.Mode == "import" && len(last.Excluded) > 0 {
+func (s *Server) deviceLeft() []LoginTransferLeft {
+	kinds := []string{excludedCPUModel, excludedRegion}
+	if last := s.loadLastDeviceResetResult(); last != nil && last.Mode == "import" && !last.Incomplete && len(last.Excluded) > 0 {
 		kinds = last.Excluded
 	}
-	left := make([]transferLeft, len(kinds))
+	left := make([]LoginTransferLeft, len(kinds))
 	for i, kind := range kinds {
-		left[i] = transferLeft{Kind: kind}
+		left[i] = LoginTransferLeft{Kind: kind}
 	}
 	return left
 }
@@ -530,7 +482,7 @@ func (t *transferPlugin) chosen(arguments json.RawMessage) string {
 
 // browserLeft names the browser of an exported account that the plugin does not
 // find in the account file: 普通终端's, or one stored apart (browserApart).
-func (s *Server) browserLeft(id string) []transferLeft {
+func (s *Server) browserLeft(id string) []LoginTransferLeft {
 	s.claudeAccounts.mu.Lock()
 	list, err := s.loadClaudeAccounts()
 	s.claudeAccounts.mu.Unlock()
@@ -540,9 +492,9 @@ func (s *Server) browserLeft(id string) []transferLeft {
 	}
 	switch {
 	case a.browserApart():
-		return []transferLeft{{Kind: leftOwnBrowser}}
+		return []LoginTransferLeft{{Kind: leftOwnBrowser}}
 	case list.TerminalBrowser != "" && list.terminalAccount().ID == a.ID:
-		return []transferLeft{{Kind: leftTerminalBrowser}}
+		return []LoginTransferLeft{{Kind: leftTerminalBrowser}}
 	}
 	return nil
 }
@@ -728,13 +680,13 @@ func (s *Server) transferStatus(w http.ResponseWriter, r *http.Request) {
 	s.transfer.mu.Unlock()
 	reply := struct {
 		// State is "none", "running", "done", "cancelled" or "failed".
-		State    string             `json:"state"`
-		At       int64              `json:"at,omitempty"`
-		Included map[string]any     `json:"included,omitempty"`
-		Excluded []transferLeft     `json:"excluded"`
-		Failure  *usererror.Failure `json:"failure,omitempty"`
-		Error    string             `json:"error,omitempty"`
-	}{State: "none", Excluded: []transferLeft{}}
+		State    string              `json:"state"`
+		At       int64               `json:"at,omitempty"`
+		Included map[string]any      `json:"included,omitempty"`
+		Excluded []LoginTransferLeft `json:"excluded"`
+		Failure  *usererror.Failure  `json:"failure,omitempty"`
+		Error    string              `json:"error,omitempty"`
+	}{State: "none", Excluded: []LoginTransferLeft{}}
 	if !export.at.IsZero() {
 		reply.At = export.at.Unix()
 	}

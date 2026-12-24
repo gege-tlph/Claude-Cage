@@ -46,7 +46,7 @@ func serveTransferPlugin(dir string) {
 		_, err := os.Stat(filepath.Join(dir, tool+".hold"))
 		return err == nil
 	}
-	note("starts", strings.Join([]string{os.Getenv(transferExecutableEnv), os.Getenv(transferTokenEnv), strings.Join(os.Args[1:], " ")}, "|"))
+	note("starts", strings.Join([]string{os.Getenv(transferExecutableEnv), os.Getenv(LoginTransferEnv), strings.Join(os.Args[1:], " ")}, "|"))
 	server := mcp.NewServer(&mcp.Implementation{Name: "p", Version: "1"}, nil)
 	for _, name := range transferTestTools {
 		tool := &mcp.Tool{Name: name, Description: "Do one thing.", InputSchema: map[string]any{"type": "object"}, Meta: mcp.Meta{"ui": map[string]any{"visibility": []any{"app"}}}}

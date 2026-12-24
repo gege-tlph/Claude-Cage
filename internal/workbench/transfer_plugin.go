@@ -27,11 +27,9 @@ import (
 // window can use it: it opens file dialogs here.
 
 const (
-	// transferTokenEnv gives the plugin the token of its start. The plugin
-	// hands its environment on, so the `cage` programs it runs have the token
-	// too and send it back in transferHeader.
-	transferTokenEnv = "WORKBENCH_TRANSFER"
-	transferHeader   = "X-Cage-Transfer"
+	// transferHeader has the token of LoginTransferEnv in what the plugin's
+	// `cage` programs ask the workbench: the plugin hands its environment on.
+	transferHeader = "X-Cage-Transfer"
 	// transferExecutableEnv tells the plugin which `cage` to run.
 	transferExecutableEnv = "WORKBENCH_EXECUTABLE"
 	// transferCallWait is how long a call may take once it is let through:
@@ -157,7 +155,7 @@ func (s *Server) startTransfer() (*transferRun, error) {
 			t.mu.Lock()
 			t.token = token
 			t.mu.Unlock()
-			return []string{transferExecutableEnv + "=" + s.exe, transferTokenEnv + "=" + token}, nil
+			return []string{transferExecutableEnv + "=" + s.exe, LoginTransferEnv + "=" + token}, nil
 		},
 	}}
 	if err := run.plugin.Start(ctx); err != nil {

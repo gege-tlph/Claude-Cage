@@ -67,11 +67,11 @@ func LoginTransferRun(token string, args []string) ([]string, error) {
 	return []string{"python3", "-I", "-c", program, size[1]}, nil
 }
 
-// LoginTransferLeft is something a package or an account has that the
-// transfer did not carry.
+// LoginTransferLeft is something an account, a package or a device has that
+// was not carried over.
 type LoginTransferLeft struct {
 	Kind  string `json:"kind"`
-	Count int    `json:"count"`
+	Count int    `json:"count,omitempty"`
 }
 
 // LoginTransfer is how the last login transfer ended.
@@ -225,7 +225,7 @@ func (t *LoginTransfer) Summary() string {
 func loadLoginTransfer(profile string) *LoginTransfer {
 	data, err := os.ReadFile(filepath.Join(profile, loginTransferFile))
 	var record LoginTransfer
-	if err != nil || json.Unmarshal(data, &record) != nil || record.Version != 1 {
+	if err != nil || json.Unmarshal(data, &record) != nil || record.Version != 1 || record.ID == "" {
 		return nil
 	}
 	return &record

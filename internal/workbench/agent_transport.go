@@ -134,7 +134,7 @@ func AgentRequest(ctx context.Context, configPath string, target AgentTarget, me
 	}
 	req.Header.Set(connectionHeader, connection)
 	req.Header.Set(jobInitiatorHeader, jobInitiatorAgent)
-	if token := os.Getenv(transferTokenEnv); token != "" {
+	if token := os.Getenv(LoginTransferEnv); token != "" {
 		req.Header.Set(transferHeader, token)
 	}
 	response, err := c.client.Do(req)
