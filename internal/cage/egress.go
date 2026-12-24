@@ -131,6 +131,9 @@ func NewEgress(c Config) (*Egress, error) {
 		Transport: &http.Transport{
 			DialContext: e.DialContext, ForceAttemptHTTP2: true,
 			IdleConnTimeout: 90 * time.Second,
+			// A dial goes on without the query that began it. One whose TLS
+			// is never answered would hold its tunnel open for good.
+			TLSHandshakeTimeout: dnsAttemptTimeout,
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("DNS redirect refused") },
 	}
