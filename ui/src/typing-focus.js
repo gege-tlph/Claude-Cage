@@ -14,8 +14,11 @@ const areas = ".workspace-sidebar, .status-bar, .sidebar-toggle";
 const beside = (event) => event.button === 0 ? event.target.closest?.(buttons)
   : event.button === 2 && event.target.closest?.(areas) && !event.target.closest("input, textarea");
 
-// 展开侧栏 and 收起侧栏, with the corner around the button.
+// 展开侧栏 and 收起侧栏, with the corner around the button; and what a click on
+// 展开侧栏 can bring under the pointer: a sub-panel's 返回 is at its place once
+// the sidebar stands beside the page.
 const toggles = ".sidebar-toggle, [data-sidebar-peek]";
+const underToggles = `${toggles}, .sidebar-submenu .sidebar-top`;
 
 // What takes the keyboard shows it in every case, however it got it.
 const field = "input, textarea, select, [contenteditable]";
@@ -65,7 +68,7 @@ export function MouseHabits() {
     // the button that undoes it under the pointer. A press that ended without
     // a click, or elsewhere, brought nothing.
     const overtaken = (event) => event.detail > 1 && (first?.closest?.(".workspace-sidebar[inert]")
-      || first?.closest?.(toggles) && event.target.closest?.(toggles));
+      || first?.closest?.(toggles) && event.target.closest?.(underToggles));
     const click = (event) => {
       if (event.detail < 2) first = event.target;
       if (event.detail < 2 || !event.target.closest?.('button:is([aria-haspopup], [role="combobox"])') && !overtaken(event)) return;
