@@ -1,11 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  DatabaseZap,
   Download,
   Monitor,
   RefreshCw,
   Settings2,
-  Square,
 } from "lucide-react";
 import { BrowserUploads } from "./browser-uploads";
 import { ProjectDialog } from "./project-dialog";
@@ -26,6 +24,7 @@ import { canDesktopAction } from "./action-availability.mjs";
 import { desktopPageJob } from "./desktop-install-job.mjs";
 import { AppDataMenu } from "./app-data-menu";
 import { AppManageMenu, UpdateBadge } from "./app-manage-menu";
+import { useStopInstall } from "./stop-install";
 import { appDataChecks, appHasData, appPollInterval } from "./plugin-desktop-app-state.mjs";
 import { DESKTOP_PAGE_TOOLS, failurePlace, jobAction, requestFailure, runFailed, runFailure, runID } from "./app-page-failure.mjs";
 import { closeFailures, closedFailure, useClosedFailures } from "./closed-failures.js";
@@ -98,8 +97,6 @@ export function ClaudeDesktop({
     !status.job.canceled && status.job.id !== closed.job;
   // The job of a failed flow, which the status may still show running.
   const [endedJob, setEndedJob] = useState("");
-  // The install 停止安装 was asked for: its id until the job ends.
-  const [stopping, setStopping] = useState("");
   // The job the status showed when ours was submitted: any other id there
   // later means ours is over (#1613).
   const priorJob = useRef("");
@@ -129,13 +126,12 @@ export function ClaudeDesktop({
   const pending = submitting || jobID ? sent : flow;
   const jobShown = Boolean(ownJob && (status.job.running ? status.job.id !== endedJob : status.job.id === jobID) && status.job.kind !== "claude-desktop-stop");
   const working = jobShown ? jobAction(status.job) : pending === "stop" ? "" : pending;
-  // The install alone can be stopped (停止安装): nothing of the user's is
-  // lost, and the environment and its terminals run on. Not an update,
-  // whose closed windows would stay closed.
-  const installing = Boolean(status.job?.running && status.job.kind === "claude-desktop-install");
-  const stoppingInstall = installing && stopping === status.job.id;
+  const stopInstall = useStopInstall({
+    job: status.job, installing: Boolean(status.job?.running && status.job.kind === "claude-desktop-install"),
+    cancel: (id) => { setError(""); return api("/claude-desktop/cancel", { id }); }, onFail: (e, action) => fail(e, action),
+  });
   const reading = !desktop && !statusError && Boolean(status.vm_running);
-  const waitTitle = stoppingInstall ? tr("正在停止安装") : working ? tr(WAITS[working] || "Claude Desktop") : reading ? "Claude Desktop" : "";
+  const waitTitle = stopInstall.stopping ? tr("正在停止安装") : working ? tr(WAITS[working] || "Claude Desktop") : reading ? "Claude Desktop" : "";
   const installBar = desktopInstallProgress(status.job);
   const running = Boolean(desktop?.running && status.vm_running);
   // Installed and not running: 未启动 and 打开 (remote-screen.jsx). Opening
@@ -238,25 +234,6 @@ export function ClaudeDesktop({
       setSubmitting(false);
     }
   };
-  // The backend cancels the install only while it runs, and only that job
-  // (POST /claude-desktop/cancel): one that ended meanwhile answers 409, and
-  // its own end shows as usual.
-  const stopInstall = async () => {
-    const id = status.job?.id || "";
-    setStopping(id);
-    setError("");
-    try {
-      await api("/claude-desktop/cancel", { id });
-    } catch (e) {
-      if (e.status !== 409) {
-        setStopping("");
-        fail(e, "cancel");
-      }
-    }
-  };
-  useEffect(() => {
-    if (stopping && !(status.job?.running && status.job.id === stopping)) setStopping("");
-  }, [stopping, status.job?.id, status.job?.running]);
   useEffect(() => {
     if (!desktop) return;
     const running = Boolean(desktop.running);
@@ -406,9 +383,11 @@ export function ClaudeDesktop({
   return (
     <section className="claude-desktop-view" aria-label="Claude Desktop">
       {manageMenu && <AppManageMenu anchor={manageMenu} title="Claude Desktop" update={updateInfo} checking={checkingNow} checked={checkedNow}
-        disabled={!canRun} onClose={() => setManageMenu(null)} onCheck={checkUpdate}
-        onRepair={(anchor) => run("repair", anchor)} onUpdate={(anchor) => run("update", anchor)}
-        onData={(anchor) => setDataMenu(anchor)} onRemove={(anchor) => run("remove", anchor)} />}
+        disabled={!canRun} onClose={() => setManageMenu(null)}
+        {...(desktop?.installed ? {
+          onCheck: checkUpdate, onRepair: (anchor) => run("repair", anchor), onUpdate: (anchor) => run("update", anchor), onRemove: (anchor) => run("remove", anchor),
+        } : { update: null, noData: !appHasData(dataSizes) })}
+        onData={(anchor) => setDataMenu(anchor)} />}
       {dataMenu && <AppDataMenu anchor={dataMenu} path="/claude-desktop" title="Claude Desktop" running={Boolean(desktop?.running)}
         onClose={() => { setDataMenu(null); void refresh(); }} onConfirm={onConfirm} onNotify={onStatus} />}
       {!nativeAvailable() && <BrowserUploads requests={defaultUploads} onStatus={onStatus} />}
@@ -441,11 +420,9 @@ export function ClaudeDesktop({
         {(waitTitle || place === "veil" || notStarted) && <DesktopNotStarted
           wait={waitTitle ? {
             title: waitTitle,
-            detail: stoppingInstall ? "" : installBar ? tr(installBar.label) : jobShown ? veilDetail(waitTitle, localizeBackendMessage(status.job.message, tr)) : "",
+            detail: stopInstall.stopping ? "" : installBar ? tr(installBar.label) : jobShown ? veilDetail(waitTitle, localizeBackendMessage(status.job.message, tr)) : "",
             progress: installBar,
-            control: installing && <button type="button" className="quiet-button desktop-stop-install" disabled={stoppingInstall} onClick={stopInstall}>
-              <Square size={13} aria-hidden="true" />{tr("停止安装")}
-            </button>,
+            control: stopInstall.button,
           } : null}
           card={place === "veil" ? failureCard : null}
           disabled={!canRun} onOpen={() => run("start")} control={manageActions} note={updateBadge} />}
@@ -494,13 +471,9 @@ export function ClaudeDesktop({
                   {tr("重新读取状态")}
                 </button>
               )}
-              {/* Uninstalled, the default instance's data may stay. */}
-              {desktop && appHasData(dataSizes) && (
-                <button type="button" className="quiet-button" disabled={!canRun} aria-expanded={Boolean(dataMenu)}
-                  onClick={(event) => { const anchor = event.currentTarget; setDataMenu((current) => current ? null : anchor); }}>
-                  <DatabaseZap size={15} aria-hidden="true" />{tr("数据管理")}
-                </button>
-              )}
+              {/* Uninstalled, the default instance's data may stay: 管理 is
+                  there as on 未启动. */}
+              {desktop && manageActions}
             </div>
           </div>
         )}

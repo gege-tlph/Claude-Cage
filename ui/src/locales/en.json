@@ -7822,6 +7822,7 @@
   "浏览器连接中断": "Browser connection lost",
   "正在安装 Claude Desktop": "Installing Claude Desktop",
   "正在停止安装": "Stopping the install",
+  "没有正在进行的应用安装": "No app install is running",
   "没有正在进行的 Claude Desktop 安装": "No Claude Desktop install is running",
   "正在更新 Claude Desktop": "Updating Claude Desktop",
   "网络放行后未能刷新停在错误页的标签：{0}": "Couldn't reload the tabs left on error pages after the network opened: {0}",

@@ -479,14 +479,14 @@ func (m *jobManager) cancelRunningBy(source string) string {
 	return ""
 }
 
-// cancelRunningKind cancels the running job only when it is of kind and, when
-// id is given, that very job. The check and the cancel share the manager's
+// cancelRunningKind cancels the running job only when it is of kind, of target
+// (jobs that have one) and, when id is given, that very job. The check and the cancel share the manager's
 // lock with admission, so a job admitted meanwhile is never the one canceled.
 // false: no such job runs, and nothing changed.
-func (m *jobManager) cancelRunningKind(kind, id, source string) (Job, bool) {
+func (m *jobManager) cancelRunningKind(kind, target, id, source string) (Job, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.state.Running || m.state.Kind != kind || m.cancel == nil || (id != "" && m.state.ID != id) {
+	if !m.state.Running || m.state.Kind != kind || m.state.Target != target || m.cancel == nil || (id != "" && m.state.ID != id) {
 		return Job{}, false
 	}
 	if source != "" && m.cancelBy == "" {
