@@ -126,6 +126,11 @@ GRUB_DEFAULTS
 Description=GPU display outputs
 Wants=systemd-udev-settle.service
 After=systemd-udev-settle.service
+# Started at boot, but the boot does not wait for the outputs (2 to 3 s): a
+# target waits for what it wants unless that is ordered after it, and the last
+# boot stage, after which the host may connect, waits for this target. What
+# uses the outputs is ordered after this service instead.
+After=multi-user.target
 ConditionPathExistsGlob=/dev/dri/card*
 [Service]
 Type=notify
