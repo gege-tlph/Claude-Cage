@@ -206,3 +206,93 @@ cage_prepare_debian_sources() { :; }
 		t.Fatalf("systemd does not know the drop-in: %q", b)
 	}
 }
+
+// unitsIn returns the units a script writes, by name.
+func unitsIn(script string) map[string]string {
+	units := map[string]string{}
+	for _, m := range regexp.MustCompile(`(?m)^ *(?:sudo tee|guest_unit) /etc/systemd/system/\.?([a-z-]+)(?:\.service)?(?:\.new|\.tmp)?(?: >/dev/null)? <<'([A-Z_]+)'.*\n`).FindAllStringSubmatchIndex(script, -1) {
+		text, _, _ := strings.Cut(script[m[1]:], "\n"+script[m[4]:m[5]]+"\n")
+		units[script[m[2]:m[3]]+".service"] = text + "\n"
+	}
+	return units
+}
+
+// bootOrderLoop returns a loop in what waits for what at boot. A target waits
+// for every unit it wants, except one that is ordered after it.
+func bootOrderLoop(units map[string]string) []string {
+	waits := map[string][]string{}
+	for name, text := range units {
+		wantedBy, after := []string{}, map[string]bool{}
+		for _, line := range strings.Split(text, "\n") {
+			key, value, _ := strings.Cut(line, "=")
+			for _, other := range strings.Fields(value) {
+				switch key {
+				case "After":
+					after[other] = true
+					waits[name] = append(waits[name], other)
+				case "Before":
+					waits[other] = append(waits[other], name)
+				case "WantedBy", "RequiredBy":
+					wantedBy = append(wantedBy, other)
+				}
+			}
+		}
+		for _, target := range wantedBy {
+			if !after[target] {
+				waits[target] = append(waits[target], name)
+			}
+		}
+	}
+	done := map[string]bool{}
+	var visit func(name string, path []string) []string
+	visit = func(name string, path []string) []string {
+		for i, earlier := range path {
+			if earlier == name {
+				return append(path[i:], name)
+			}
+		}
+		if done[name] {
+			return nil
+		}
+		for _, other := range waits[name] {
+			if loop := visit(other, append(path[:len(path):len(path)], name)); loop != nil {
+				return loop
+			}
+		}
+		done[name] = true
+		return nil
+	}
+	for name := range waits {
+		if loop := visit(name, nil); loop != nil {
+			return loop
+		}
+	}
+	return nil
+}
+
+// The boot does not wait for the GPU outputs: their service starts at boot but
+// after multi-user.target. No unit that target waits for may then wait for
+// the outputs, or systemd would drop one of them from the boot.
+func TestBootDoesNotWaitForGPUDisplay(t *testing.T) {
+	units := unitsIn(componentStartScript() + ClaudeDesktopProvisionScript())
+	for _, name := range []string{"gpu-display.service", "browser-display.service", "browser-session.service", "memory-reserve.service", "rootfs-grow.service", "audio-output.service", "desktop-session.service"} {
+		if !strings.HasPrefix(units[name], "[Unit]\n") {
+			t.Fatalf("%s not found in the scripts", name)
+		}
+	}
+	display := units["gpu-display.service"]
+	if !strings.Contains(display, "\nAfter=multi-user.target\n") || !strings.Contains(display, "\nWantedBy=multi-user.target\n") {
+		t.Fatalf("the boot waits for the outputs, or does not start them:\n%s", display)
+	}
+	if !strings.Contains(units["browser-display.service"], "\nAfter=gpu-display.service\n") {
+		t.Fatal("the browser's display does not wait for the outputs")
+	}
+	if loop := bootOrderLoop(units); loop != nil {
+		t.Fatalf("boot order loop: %s", strings.Join(loop, " waits for "))
+	}
+	// A unit of the boot that waits for the outputs is such a loop.
+	units["browser-display.service"] += "[Install]\nWantedBy=multi-user.target\n"
+	if bootOrderLoop(units) == nil {
+		t.Fatal("a loop through the browser's display goes unnoticed")
+	}
+}
