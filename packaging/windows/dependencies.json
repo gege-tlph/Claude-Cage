@@ -47,6 +47,15 @@
     "source": "https://github.com/microsoft/DirectXShaderCompiler",
     "license": "Microsoft Software License Terms (LICENSE-MS.txt); dxil.dll only"
   },
+  "python": {
+    "version": "3.14.11",
+    "file": "python-3.14.11-embed-amd64.zip",
+    "url": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip",
+    "algorithm": "SHA256",
+    "hash": "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964",
+    "source": "https://www.python.org/ftp/python/3.14.11/Python-3.14.11.tar.xz",
+    "license": "PSF-2.0"
+  },
   "openssh": {
     "version": "10.4.0.0p1-Preview",
     "file": "OpenSSH-Win64.zip",

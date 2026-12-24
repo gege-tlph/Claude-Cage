@@ -175,6 +175,16 @@ try {
     New-Item -ItemType Directory -Path $conptyNotices -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $repository 'packaging/windows/conpty-license.txt') -Destination (Join-Path $conptyNotices 'LICENSE')
     [IO.File]::WriteAllText((Join-Path $conptyNotices 'NOTICE'), "Microsoft Windows Console ConPTY $($dependencies.conpty.version), unmodified separate binaries.`nSource: $($dependencies.conpty.source)`nLicense: MIT. The text is the Windows Terminal LICENSE.`nOpenConsole.exe is installed beside conpty.dll. Windows 10 requires this pair and fails the terminal if it is missing or cannot be loaded; it does not fall back to the inbox console host. Windows 11 and later keep the system host. macOS and Linux do not ship these binaries because those hosts use a POSIX PTY.`n")
+    # The migration plugin is a Python program. It runs with this copy, which
+    # is on no PATH and never compiled into the installation folder.
+    $pythonArchive = Get-VerifiedDependency $dependencies.python $DependencyCache
+    $pythonTarget = Join-Path $resources 'runtime/python'
+    Expand-BuildArchive $pythonArchive $pythonTarget $sevenZip
+    Assert-WindowsPythonRuntime $pythonTarget
+    $pythonNotices = Join-Path $resources 'licenses/python'
+    New-Item -ItemType Directory -Path $pythonNotices -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $pythonTarget 'LICENSE.txt') -Destination (Join-Path $pythonNotices 'LICENSE')
+    [IO.File]::WriteAllText((Join-Path $pythonNotices 'NOTICE'), "Python $($dependencies.python.version), the unmodified Windows embeddable package signed by the Python Software Foundation.`nBinary: $($dependencies.python.url)`nSource: $($dependencies.python.source)`nLicense: PSF License Agreement and the licenses of the components it contains, in LICENSE.`nCage runs only the environment-import plugin with it. It is not added to PATH and not registered with Windows.`n")
     $qemuArchive = Get-VerifiedDependency $dependencies.qemu $DependencyCache
     $qemuTarget = [IO.Path]::GetFullPath((Join-Path $resources 'runtime/qemu'))
     Expand-BuildArchive $qemuArchive $qemuTarget $sevenZip

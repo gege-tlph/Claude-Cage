@@ -846,6 +846,23 @@ function Assert-MicrosoftSignature {
     }
 }
 
+# The Python that Cage starts the migration plugin with: the embeddable package
+# as published, each program file signed by the Python Software Foundation and
+# the C runtime by Microsoft.
+function Assert-WindowsPythonRuntime {
+    param([string]$Directory)
+    foreach ($name in @('python.exe', 'python3.dll', 'vcruntime140.dll', '_ctypes.pyd', '_hashlib.pyd', '_sqlite3.pyd', 'LICENSE.txt')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Directory $name) -PathType Leaf)) { throw "Missing Python runtime file: $name" }
+    }
+    foreach ($file in Get-ChildItem -LiteralPath $Directory -File -Recurse | Where-Object { $_.Extension -in @('.exe', '.dll', '.pyd') }) {
+        if ($file.Name -like 'vcruntime*.dll') { Assert-MicrosoftSignature $file.FullName; continue }
+        $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Python Software Foundation') {
+            throw "Not signed by the Python Software Foundation: $($file.FullName) ($($signature.Status))"
+        }
+    }
+}
+
 function Assert-CageReleaseSignature {
     param([string]$Path)
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
