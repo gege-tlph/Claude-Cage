@@ -46,8 +46,10 @@ trap {
           }
         } catch { }
     }
+    if ($missingProgram) { Write-Output $failure.Exception.Message; exit 3 }
     throw $failure
 }
+$missingProgram = $false
 $manifestName = 'Cage.install-files.json'
 $identityName = 'Cage.install-id'
 # Shortcuts start this file, and it can repair an interrupted transaction by
@@ -217,9 +219,17 @@ function Remove-MatchingFile([string]$Root, [string]$Relative, [string]$Hash, $D
 function Remove-EmptyDirectories([string]$Root, [string[]]$KnownDirectories) {
     foreach ($directory in @(Read-Tree $Root $KnownDirectories | Where-Object { $_.PSIsContainer -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Sort-Object { $_.FullName.Length } -Descending)) {
         if ((Relative-Path $Root $directory.FullName) -in $KnownDirectories -and @(Get-ChildItem -LiteralPath $directory.FullName -Force).Count -eq 0) {
-            [IO.Directory]::Delete($directory.FullName)
+            Remove-Folder $directory.FullName
         }
     }
+}
+
+# Deletes an empty folder. Windows refuses one with the read-only attribute,
+# which a folder copied back from a backup, or a customized one, can have.
+function Remove-Folder([string]$Path) {
+    $folder = [IO.DirectoryInfo]$Path
+    if ($folder.Attributes -band [IO.FileAttributes]::ReadOnly) { $folder.Attributes = $folder.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly) }
+    [IO.Directory]::Delete($Path)
 }
 
 function Preserved-Destination([string]$Relative, [bool]$Quarantine) {
@@ -450,7 +460,7 @@ function Move-Personal($Transfer, [string]$Way, [string]$FromRoot, [string]$ToRo
                 [IO.Directory]::CreateDirectory((Split-Path $to -Parent)) | Out-Null
                 $script:changing = $from
                 if (!(& $find $from)) { $entry.state = 'absent'; continue }
-                if ($entry.directory) { [IO.Directory]::Move($from, $to) } else { [IO.File]::Move($from, $to) }
+                Move-Entry $from $to
                 $entry.state = 'moved'
             } catch {
                 $failure = $_
@@ -478,8 +488,7 @@ function Move-Personal($Transfer, [string]$Way, [string]$FromRoot, [string]$ToRo
         } else {
             if ($there) { Set-Aside $to }
             [IO.Directory]::CreateDirectory((Split-Path $to -Parent)) | Out-Null
-            $script:changing = $from
-            if ($entry.directory) { [IO.Directory]::Move($from, $to) } else { [IO.File]::Move($from, $to) }
+            Move-Entry $from $to
             $entry.state = 'restored'
         }
         Remove-RecoveryFolders $FromRoot $entry.destination
@@ -506,14 +515,14 @@ function Test-HasExistingContent([string]$Path) {
 
 # A running process maps the replaced version's program images, so cleanup can
 # neither delete them nor move their folder. Bytes that still match the receipt
-# hold no user data and need no recovery; only then may that folder remain.
+# hold no user data and need no recovery; only then may that folder remain, as
+# may one with nothing but empty folders in it.
 # Another process may hold a verified and deleted file open with delete
 # sharing: it stays listed and blocks the move, but opening it is denied while
 # its deletion is pending. Any other file that cannot be read keeps the receipt.
 function Test-OnlyProgramFiles([string]$Root, $Files, $PendingDeletions) {
     $owned = @{}
     foreach ($entry in $Files) { $owned[$entry.path] = $entry.sha256 }
-    $found = $false
     foreach ($item in Read-Tree $Root $null) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
         if ($item.PSIsContainer) { continue }
@@ -522,13 +531,11 @@ function Test-OnlyProgramFiles([string]$Root, $Files, $PendingDeletions) {
         try { $stream = Open-ReadLocked $item.FullName }
         catch [UnauthorizedAccessException] {
             if (!$PendingDeletions.Contains([IO.Path]::GetFullPath($item.FullName))) { return $false }
-            $found = $true
             continue
         } catch { return $false }
         try { if ((Stream-Hash $stream) -ne $owned[$relative]) { return $false } } finally { $stream.Dispose() }
-        $found = $true
     }
-    return $found
+    return $true
 }
 
 function Complete-Transfer([string]$RetainedBackup, [switch]$Settling) {
@@ -545,6 +552,19 @@ function Complete-Transfer([string]$RetainedBackup, [switch]$Settling) {
         if (!(Get-Item -LiteralPath (Join-Path $Target $relative) -Force -ErrorAction SilentlyContinue)) { throw ('个人文件尚未恢复，事务回执已保留：' + $relative) }
     }
     Remove-Record
+}
+
+# Security software can take a program of the new version away after it was
+# unpacked. The previous version stays then: without one of these the App does
+# not open, and without Cage.exe not even its shortcut works. The exit code 3
+# tells the installer.
+function Confirm-Programs([string]$Root) {
+    $listed = Read-FileManifest (Join-Path $Root $manifestName)
+    foreach ($path in @($launcherName, $identityName, 'resources/cage.exe')) {
+        if (!$listed.ContainsKey($path) -or [IO.File]::Exists((Join-Path $Root $path))) { continue }
+        $script:missingProgram = $true
+        throw ('新版的程序文件不见了，可能被安全软件拿走：' + (Join-Path $Root $path))
+    }
 }
 
 # Deletes the verified files of the previous application and moves whatever
@@ -567,7 +587,9 @@ function Clear-Previous($Transfer, [string]$Previous, [switch]$Settling) {
             Remove-MatchingFile $Previous $entry.path $entry.sha256 $deleted
         } catch { Write-Output '安装期间变化或被占用的文件已保留在旧目录。' }
     }
-    Remove-EmptyDirectories $Previous $Transfer.directories
+    # The new version is in place: an empty folder of the old one that cannot
+    # be deleted does not keep it from opening.
+    try { Remove-EmptyDirectories $Previous $Transfer.directories } catch { if ((Win32-Code $_) -notin @(5, 32, 33, 145)) { throw } }
     $retainedBackup = $null
     if (@(Get-ChildItem -LiteralPath $Previous -Force).Count) {
         $recovery = Join-Path $Target ('Cage-preserved-files/late-' + [guid]::NewGuid().ToString('N'))
@@ -593,7 +615,7 @@ function Clear-Previous($Transfer, [string]$Previous, [switch]$Settling) {
 # That is no failure: every entry has already left it.
 function Remove-EmptyFolder([string]$Path) {
     if (![IO.Directory]::Exists($Path)) { return $true }
-    try { [IO.Directory]::Delete($Path); return $true }
+    try { Remove-Folder $Path; return $true }
     catch { Write-Host ('空文件夹仍被占用，已留下，可自行删除：' + $Path); return $false }
 }
 
@@ -709,7 +731,11 @@ function Restore-Previous([string]$Application, $Transfer, [string]$Stage, [stri
     if ($previousLauncher) {
         $previousHash = File-Hash $previousLauncher
         $presentHash = File-Hash $installed
-        if ($presentHash -eq $previousHash) { $script:changing = $previousLauncher; [IO.File]::Delete($previousLauncher) }
+        if ($presentHash -eq $previousHash) {
+            $staged = Join-Path $Stage $launcherName
+            if ($KeepStage -and [IO.Directory]::Exists($Stage) -and !(Test-Path -LiteralPath $staged)) { Move-Entry $previousLauncher $staged }
+            else { $script:changing = $previousLauncher; [IO.File]::Delete($previousLauncher) }
+        }
         else {
             if ($script:recordPath -eq $Receipt) {
                 $Transfer | Add-Member -NotePropertyName launcher -NotePropertyValue @{previous = $previousHash; next = $presentHash} -Force
@@ -809,10 +835,10 @@ function Write-Report([string]$Outcome, [string]$Path, [int]$Code) {
 # The updater's rollback installs a copy of the previous version from
 # <installation>.restore-<id>. The version it replaces did not start, so the
 # rollback is carried on rather than undone while that copy is whole.
-function Test-Rollback([string]$Stage) { return $Stage -and (Test-RollbackName (Split-Path $Stage -Leaf) 'restore') }
+function Test-Rollback([string]$Stage, [string]$Installed = $Target) { return $Stage -and (Test-RollbackName (Split-Path $Stage -Leaf) 'restore' $Installed) }
 
-function Test-RollbackName([string]$Name, [string]$Kind) {
-    $prefix = (Split-Path $Target -Leaf) + '.' + $Kind + '-'
+function Test-RollbackName([string]$Name, [string]$Kind, [string]$Installed = $Target) {
+    $prefix = (Split-Path $Installed -Leaf) + '.' + $Kind + '-'
     $id = [guid]::Empty
     return $Name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and [guid]::TryParse($Name.Substring($prefix.Length), [ref]$id)
 }
@@ -1093,6 +1119,13 @@ function Settle-Record([string]$Path) {
         if (!$missing) { $missing = $version.missing }
         if (!$staged -and $early -and (Find-Installed).whole) { $outdated = $true; break }
     }
+    if (!$chosen -and !$outdated -and $transfer.phase -eq 'cleaning') {
+        # Nothing leads back any more. The new version opens without a file
+        # that is no part of the start, and says itself what it misses.
+        $staged = $true
+        $version = Find-Version $transfer $stagedFiles $previousFiles $true $true
+        if ($version.whole) { $chosen = $version }
+    }
     if ($chosen -and $staged) {
         try {
             Complete-Staged $transfer $chosen | Out-Null
@@ -1123,6 +1156,8 @@ function Settle-Record([string]$Path) {
         if (!$Salvage) { return 'damaged' }
         Restore-Previous $Target $transfer $transfer.stagePath $transfer.backupPath -KeepStage:$rollback
         # The next installation takes the folder for its own by this.
+        # Its user may have deleted that folder.
+        [IO.Directory]::CreateDirectory($Target) | Out-Null
         $identity = Join-Path $Target $identityName
         if (!(Test-Path -LiteralPath $identity)) { [IO.File]::WriteAllText($identity, 'io.github.lee-xeo.claude-cage') }
     }
@@ -1305,6 +1340,7 @@ if ($Operation -eq 'prepare') {
         $hash = File-Hash (Join-Path $Target $path)
         if ($hash -ne $current[$path]) { @{path = $path; sha256 = $hash} }
     })
+    if (!$Source -or !(Test-Rollback $Target $Source)) { Confirm-Programs $Target }
     $record = @{kind = 'cage-installation'; version = 1; installPath = $Source; stagePath = $Target; backupPath = $Backup; files = @($transfers); directories = $directories; moves = @($moves); keepInPlace = @($KeepInPlace)
         stageEntries = $entries; stageList = (File-Hash (Join-Path $Target $manifestName)); stageChanged = $changed; launcher = $launcher}
     Write-Record $(if ($Deferred) { $Receipt + $earlySuffix } else { $Receipt }) $record
@@ -1317,7 +1353,9 @@ if ($Operation -eq 'prepare') {
     }
 } elseif ($Operation -eq 'cleanup') {
     $diagnosticStep = 'verifying_previous_file_ownership'
-    Clear-Previous (Read-Transfer) $Source
+    $transfer = Read-Transfer
+    if (!(Test-Rollback $transfer.stagePath)) { Confirm-Programs $Target }
+    Clear-Previous $transfer $Source
 } elseif ($Operation -eq 'detach') {
     # Source is the installation folder, Target the new backup folder.
     $diagnosticStep = 'detaching_previous_application'
@@ -1326,6 +1364,7 @@ if ($Operation -eq 'prepare') {
     if (Test-HasExistingContent $Target) { throw '备份目录已存在，原安装目录已保留。' }
     $Source = [IO.Path]::GetFullPath($Source).TrimEnd([IO.Path]::DirectorySeparatorChar)
     $stage = [string]$transfer.stagePath
+    if (!(Test-Rollback $stage $Source)) { Confirm-Programs $stage }
     $keep = @($transfer.keepInPlace)
     try {
         [IO.Directory]::CreateDirectory($Target) | Out-Null
