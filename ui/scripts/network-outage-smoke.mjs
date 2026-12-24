@@ -288,6 +288,7 @@ run("home: 重新检测 clicked on and on asks once, also as the network opens",
   let asked = 0;
   await page.route("**/api/safety/check", async (route) => {
     asked += 1;
+    if (asked > 1) return route.fulfill({ json: state.status.job });
     backend.queues(state.status, "safety"); backend.checks(state.status);
     setTimeout(() => backend.opens(state.status), 1300);
     await route.fulfill({ json: state.status.job });
