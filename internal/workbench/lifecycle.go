@@ -144,6 +144,7 @@ func (s *Server) closeService() error {
 		defer s.op.Unlock()
 		s.closeProjectShares()
 		s.closeHostTools()
+		_ = s.closeTransfer(true)
 		s.notifications.stopWatcher()
 		s.mu.Lock()
 		browser := s.browserControl

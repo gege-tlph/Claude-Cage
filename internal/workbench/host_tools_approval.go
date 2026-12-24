@@ -74,6 +74,12 @@ type hostApprovals struct {
 	// neverAlways lists "plugin/tool" keys that must always be confirmed per
 	// call even when the plugin itself has an "always allow" grant.
 	neverAlways map[string]bool
+	// unaskedTools lists "plugin/tool" keys that need no approval in a plugin
+	// that otherwise does.
+	unaskedTools map[string]bool
+	// note, when set, is a sentence a question about a call says besides the
+	// facts, or empty.
+	note func(hostbridge.ToolRequest) string
 	// life, when set, ends when the tools asked about are closed: a question
 	// still open then goes away, and an answer to it allows nothing.
 	life context.Context
@@ -214,7 +220,7 @@ const approvalRunsHere = "运行于　这台电脑 · 当前用户"
 // approveTool asks about one call to a plugin's tool. "Always" covers that
 // plugin for as long as it declares no further permission.
 func (a *hostApprovals) approveTool(ctx context.Context, request hostbridge.ToolRequest) error {
-	if a.unasked[request.Plugin] {
+	if a.unasked[request.Plugin] || a.unaskedTools[request.Plugin+"/"+request.Tool] {
 		return nil
 	}
 	forceAsk := a.neverAlways[request.Plugin+"/"+request.Tool]
@@ -246,8 +252,13 @@ func (a *hostApprovals) approveTool(ctx context.Context, request hostbridge.Tool
 		Permissions: a.permissions[request.Plugin],
 		FromView:    request.FromView,
 	}
-	return a.askUnlessAllowed(ctx, hostGrantPlugin+request.Plugin, a.permissions[request.Plugin], title,
-		hostToolApprovalMessage("", request.Plugin, request.Tool, request.Arguments, request.FromView, forceAsk, approvalRunsHere, a.permissions[request.Plugin]),
+	message := hostToolApprovalMessage("", request.Plugin, request.Tool, request.Arguments, request.FromView, forceAsk, approvalRunsHere, a.permissions[request.Plugin])
+	if a.note != nil {
+		if ui.Note = a.note(request); ui.Note != "" {
+			message = ui.Note + "\n\n" + message
+		}
+	}
+	return a.askUnlessAllowed(ctx, hostGrantPlugin+request.Plugin, a.permissions[request.Plugin], title, message,
 		prompt, ui, !forceAsk, !forceAsk)
 }
 

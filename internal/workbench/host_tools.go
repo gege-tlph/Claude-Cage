@@ -199,8 +199,13 @@ func (s *Server) startHostTools(serving bool) error {
 			}
 		}
 	}
+	apart := off
+	if hostbridge.MigrationOpen() {
+		// It runs on its own (transfer_plugin.go).
+		apart = append(slices.Clone(off), hostbridge.MigrationPlugin)
+	}
 	external, failures := hostbridge.LoadPlugins(ctx, filepath.Join(s.profile, "plugins"), hostbridge.LoadOptions{
-		Taken: hostbridge.CommandTools(true, true), TakenPrompts: []string{hostCommandsPlugin}, Off: off, Version: version.PluginEngine,
+		Taken: hostbridge.CommandTools(true, true), TakenPrompts: []string{hostCommandsPlugin}, Off: apart, Version: version.PluginEngine,
 		ProjectDir: s.hostActiveProjectDir(), CheckProject: s.checkCLIHostProject,
 		Approve: approvals.approveTool, Guest: s.guestPluginCommand, GuestOnly: !serving, Env: s.workspaceControlPluginEnv(control)})
 	var problems []string

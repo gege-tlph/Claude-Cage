@@ -185,6 +185,8 @@ type Server struct {
 	uiApprovals       uiApprovalBroker
 	remoteApprovals   remoteApprovalHub
 	clientBridge      serverClientPluginBridge
+	// transfer is the migration plugin, which runs apart from hostTools.
+	transfer transferPlugin
 	// pluginSettingsMu serializes reading and writing plugin-settings.json.
 	pluginSettingsMu sync.Mutex
 	defaultPlugins   defaultPlugins

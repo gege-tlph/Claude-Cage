@@ -78,6 +78,7 @@ const (
 	handoffVMUnknown     = "无法确认环境是否已停止。"
 	handoffBusyTerminal  = "仍有终端会话在运行。"
 	handoffBusyMobile    = "手机仍在使用此环境。"
+	handoffBusyTransfer  = "容器迁移仍在导出或导入。"
 	handoffNotReady      = "后台尚未准备好交接。"
 )
 
@@ -110,6 +111,8 @@ func (s *Server) handoffWithVMOwnerLocked(w http.ResponseWriter, permittedOwner 
 		reason = handoffBusyTerminal
 	case len(s.mobileCLI.activeAccounts()) != 0:
 		reason = handoffBusyMobile
+	case s.transfer.busy() != "":
+		reason = handoffBusyTransfer
 	case s.shutdown == nil:
 		reason = handoffNotReady
 	}
@@ -161,6 +164,8 @@ func (s *Server) handoffPreservingVMLocked(w http.ResponseWriter) {
 		reason = handoffBusyTerminal
 	case len(s.mobileCLI.activeAccounts()) != 0:
 		reason = handoffBusyMobile
+	case s.transfer.busy() != "":
+		reason = handoffBusyTransfer
 	case s.shutdown == nil:
 		reason = handoffNotReady
 	}

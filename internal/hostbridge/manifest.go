@@ -458,6 +458,12 @@ func (m Manifest) engineExcepted() bool {
 // guest plugin. It answers for this application alone: another computer's may
 // not know engineExceptions, so EngineSatisfied decides for its engine.
 func (m Manifest) Unavailable(version string, guests bool) string {
+	if release, pinned := pinnedTo(m.Name); pinned {
+		if !release.runs(m) {
+			return NeedsNewerApplication
+		}
+		return ""
+	}
 	switch {
 	case !m.EngineSatisfied(version) && !m.engineExcepted():
 		return NeedsNewerApplication

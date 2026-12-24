@@ -129,6 +129,24 @@ func servePlugin(kind string) {
 			return nil, output{Text: fmt.Sprintf("%s|%d", strings.Join(os.Args[1:], " "), os.Getpid())}, nil
 		})
 	}
+	if kind == "children" {
+		type started struct {
+			Start string `json:"start"`
+			Child int    `json:"child"`
+		}
+		mcp.AddTool(server, &mcp.Tool{Name: "start_child", Description: "Start a program that goes on."}, func(context.Context, *mcp.CallToolRequest, input) (*mcp.CallToolResult, started, error) {
+			child := exec.Command(os.Args[0])
+			child.Env = append(os.Environ(), "TEST_PLUGIN=idle")
+			if err := child.Start(); err != nil {
+				return nil, started{}, err
+			}
+			return nil, started{os.Getenv("TEST_PLUGIN_START"), child.Process.Pid}, nil
+		})
+	}
+	if kind == "idle" {
+		time.Sleep(time.Minute)
+		return
+	}
 	if kind == "audiences" {
 		// One tool for the page alone, one for the model alone.
 		for name, audience := range map[string]string{"page_action": "app", "model_action": "model"} {

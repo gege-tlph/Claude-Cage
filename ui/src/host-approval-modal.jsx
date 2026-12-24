@@ -101,7 +101,7 @@ export function HostApprovalModal({ item, waiting = 0, submitting = false, error
     setOverflows(scroll.overflows);
     if (scroll.atEnd) setReadToEnd(true);
   }, []);
-  const shown = JSON.stringify([text, item.stdin, item.options, item.path, item.summary, fileTexts(item)]);
+  const shown = JSON.stringify([item.note, text, item.stdin, item.options, item.path, item.summary, fileTexts(item)]);
   useLayoutEffect(() => {
     setReadToEnd(false);
     const node = body.current;
@@ -165,6 +165,7 @@ export function HostApprovalModal({ item, waiting = 0, submitting = false, error
       </>}
     >
       <div ref={body} className="modal-body host-approval-body" onScroll={measure} tabIndex={overflows ? 0 : undefined}>
+        {item.note && <p className="host-approval-note">{tr(item.note)}</p>}
         <dl className="host-approval-facts">
           {facts.map(([name, value]) => <Fragment key={name}><dt>{name}</dt><dd>{value}</dd></Fragment>)}
         </dl>

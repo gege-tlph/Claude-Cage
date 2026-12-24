@@ -222,7 +222,11 @@ func (e MarketEntry) Unavailable(engine string) string {
 	if len(e.Unread) > 0 {
 		return NeedsFeature
 	}
-	return Manifest{Name: e.Name, Kind: e.Kind, Engines: e.Engines, Contributes: e.Contributes}.Unavailable(engine, true)
+	manifest := Manifest{Name: e.Name, Version: e.Version, Kind: e.Kind, Engines: e.Engines, Contributes: e.Contributes}
+	if release, pinned := pinnedTo(e.Name); pinned && strings.EqualFold(e.SHA256, release.entry.SHA256) {
+		manifest.content = release.content
+	}
+	return manifest.Unavailable(engine, true)
 }
 
 // UnmarshalJSON reads an entry and notes the contribution kinds it gives that
@@ -371,6 +375,7 @@ func (m Market) Parse(data []byte) ([]MarketEntry, error) {
 	seen := map[string]int{}
 	allPlats := map[string]bool{}
 	for _, entry := range index.Plugins {
+		entry = m.pinned(entry)
 		if entry.Kind == "" {
 			entry.Kind = KindHost
 		}

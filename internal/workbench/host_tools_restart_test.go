@@ -43,6 +43,10 @@ func TestMain(m *testing.M) {
 		runTestCodexEnvHelper(out)
 		return
 	}
+	if dir := os.Getenv("TEST_TRANSFER_PLUGIN"); dir != "" && len(os.Args) > 1 && os.Args[len(os.Args)-1] == "server.py" {
+		serveTransferPlugin(dir)
+		return
+	}
 	if os.Getenv("TEST_PLUGIN_SERVE") != "" {
 		if delay, err := time.ParseDuration(os.Getenv("TEST_PLUGIN_DELAY")); err == nil {
 			time.Sleep(delay)

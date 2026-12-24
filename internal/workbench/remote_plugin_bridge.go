@@ -777,6 +777,9 @@ func (m *clientPluginBridgeManager) setShared(ctx context.Context, name string, 
 	if len(manifest.ServerCommand()) == 0 {
 		return m.snapshot(), errors.New("这个插件没有提供可供 Claude 调用的 MCP 工具")
 	}
+	if transferApart(name) {
+		return m.snapshot(), errors.New("容器迁移只能在环境所在的电脑上使用，不能共享给远程主机")
+	}
 	if hostbridge.CommandUsesProjectDir(manifest.ServerCommand()) {
 		return m.snapshot(), errors.New("依赖本机当前项目目录的插件暂不支持反向桥接")
 	}
@@ -1261,7 +1264,7 @@ func (m *clientPluginBridgeManager) snapshot() clientBridgeStatus {
 		if err != nil || manifest.Name != entry.Name() || manifest.Kind != hostbridge.KindHost {
 			continue
 		}
-		if !manifest.Supported() || manifest.Unavailable(version.PluginEngine, true) != "" || len(manifest.ServerCommand()) == 0 {
+		if !manifest.Supported() || manifest.Unavailable(version.PluginEngine, true) != "" || len(manifest.ServerCommand()) == 0 || transferApart(manifest.Name) {
 			continue
 		}
 		item := clientBridgePluginItem{

@@ -547,6 +547,8 @@ func accountWipeCommand(workHome, browserHome string) string {
 func (s *Server) finishAccountWipe(ctx context.Context, wipe *accountWipe) error {
 	s.accountWiping.Store(true)
 	defer s.accountWiping.Store(false)
+	// It may hold a package with an account's sign-ins.
+	_ = s.closeTransfer(true)
 	var failure error
 	if !wipe.HostDone {
 		if failure = s.clearAccountHost(wipe); failure == nil {
