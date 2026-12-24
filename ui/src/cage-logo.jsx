@@ -1,5 +1,7 @@
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { crabCovered, crabLoops } from "./crab-loops.mjs";
 import { ALARM_MARK, HELLO_MS, SLEEP_ZS, WAKE_MS, splashShown, subscribeSplash } from "./crab-motion.mjs";
+import { isWindowVisible, subscribeWindowVisibility } from "./window-visibility";
 import "./cage-logo.css";
 import "./crab-motion.css";
 
@@ -16,10 +18,12 @@ import "./crab-motion.css";
 export function CageLogo({ className = "", label, mood = "", intro = false, hello, inside, scene }) {
   const shown = useCrabMood(mood);
   const waving = useHello(hello, shown);
+  const mark = useRef(null);
+  useCrabLoops(mark, Boolean(shown));
   const a11y = label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" };
   const classes = ["cage-mark", shown && `crab-${shown}`, waving && "crab-hello", intro && "cage-mark-intro", className];
   return (
-    <svg className={classes.filter(Boolean).join(" ")} viewBox="0 0 100 100" data-crab-mood={shown || undefined} {...a11y}>
+    <svg ref={mark} className={classes.filter(Boolean).join(" ")} viewBox="0 0 100 100" data-crab-mood={shown || undefined} {...a11y}>
       <g className="cage-mark-crab">
         <g className="cage-mark-body">
           <rect x="20.5" y="29.5" width="59.2" height="37" />
@@ -76,6 +80,27 @@ function useCrabMood(mood) {
     return () => clearTimeout(timer);
   }, [state]);
   return state.waking ? "wake" : state.mood;
+}
+
+// The moods that repeat without end move by a timer (crab-loops.mjs), and
+// stand still while the window is minimized or in the tray, or the page is
+// covered.
+function useCrabLoops(mark, moves) {
+  useEffect(() => {
+    if (!moves) return undefined;
+    const node = mark.current;
+    const loops = crabLoops(node, { still: () => !isWindowVisible() || crabCovered(node) });
+    const unsubscribe = subscribeWindowVisibility(loops.look);
+    const covers = new MutationObserver(loops.look);
+    covers.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["inert"] });
+    node.addEventListener("animationstart", loops.take);
+    return () => {
+      loops.stop();
+      unsubscribe();
+      covers.disconnect();
+      node.removeEventListener("animationstart", loops.take);
+    };
+  }, [mark, moves]);
 }
 
 // The arrival last greeted, so a logo mounted again within the same visit
