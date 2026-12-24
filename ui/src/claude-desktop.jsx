@@ -169,11 +169,12 @@ export function ClaudeDesktop({
   };
   // 关闭 on the card: the page shows the state there is, 未启动 with 打开 for
   // an app that does not run. A job that still runs has no failure yet: the
-  // one it may end with shows.
+  // one it may end with shows. endedJob is one that has ended although the
+  // status does not say so yet.
   const closeFailure = () => {
     setError("");
     setFailure(null);
-    closeFailures("default", { job: status.job?.running ? closed.job : status.job?.id || "", run: desktop?.failed ? runID(desktop) : closed.run });
+    closeFailures("default", { job: status.job?.running && status.job.id !== endedJob ? closed.job : status.job?.id || "", run: desktop?.failed ? runID(desktop) : closed.run });
   };
   const fail = (error, action) => {
     setError(error.message);
