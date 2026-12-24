@@ -3,7 +3,7 @@ import { AppWindow, RefreshCw } from "lucide-react";
 import RFB from "../.generated/novnc/core/rfb.js";
 import { releaseCapture } from "../.generated/novnc/core/util/events.js";
 import { Veil, veilContinues } from "./environment-veil.jsx";
-import { screenConnection } from "./screen-connection.mjs";
+import { screenConnection, watchAway } from "./screen-connection.mjs";
 import { blankFrame, freezeFrame, heldPointer, onFirstFrame, releaseFrame, releasePointer } from "./screen-frame.mjs";
 import { hasFiles } from "./image-transfer";
 import { useTranslation } from "./interface-language.mjs";
@@ -207,6 +207,18 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
       };
     },
   };
+}
+
+// Whether a screen stays connected while the window is minimized or in the
+// tray. A GPU output's connection carries no picture (the shell shows it), so
+// after a short absence the picture is back as soon as the window is. But a
+// connected screen is one somebody looks at: the guest's browser goes on
+// drawing its page. After KEPT_AFTER_WINDOW the connection ends, as it does
+// when another page shows, and the browser rests until the window is back.
+export function useKeptOnHead(screen, visible, windowVisible) {
+  const [away, setAway] = useState(false);
+  useEffect(() => watchAway(windowVisible, setAway), [windowVisible]);
+  return visible && !windowVisible && !away && screen.onHead && screen.shown.connected;
 }
 
 // The screen is wanted (on view, or kept warm). session: what the screen

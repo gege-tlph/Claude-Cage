@@ -3,7 +3,9 @@
    moves in whole units of the mark's 100-unit grid and in steps, like the
    splash's pixel dots; only transform and opacity change, so nothing moves
    the layout. The rules sit at the weight of one class (:where), so a page
-   can still adjust them (the splash's hand-over, startup-splash.css). */
+   can still adjust them (the splash's hand-over, startup-splash.css).
+   Asleep and idle, what repeats without end is held and moved on by a timer
+   when its next keyframe is due (crab-loops.mjs names those). */
 
 .cage-mark-eyes {
   transform-box: fill-box;
