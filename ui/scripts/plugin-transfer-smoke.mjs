@@ -57,6 +57,7 @@ for (const language of ["zh-CN", "en"]) {
     const open = async (title) => {
       await page.getByRole("button", { name: `${text("打开", "Open")} ${title}`, exact: true }).click();
       await page.locator(".plugin-view-frame").waitFor();
+      for (let i = 0; i < 100 && !frame(); i++) await page.waitForTimeout(100);
       await frame().waitForFunction(() => window.document.readyState === "complete");
     };
     const check = async (name) => {
