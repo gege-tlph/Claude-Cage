@@ -462,6 +462,12 @@ func (s *Server) clearAccountHost(wipe *accountWipe) error {
 	}
 	removeFile("password-vault.json")
 	removeFile(pluginSecretsFile)
+	// The migration plugin's notes of the packages it imported: with the
+	// sign-ins gone, a package kept can be imported again.
+	removeFile(loginTransferFile)
+	if err := host.RemoveAllWritable(filepath.Join(s.profile, "browser-imports")); err != nil && !os.IsNotExist(err) {
+		failures = append(failures, err)
+	}
 	// Which plugin secrets have a value: none now, so they are asked again.
 	plugins := s.readPluginSettings()
 	changed := false
