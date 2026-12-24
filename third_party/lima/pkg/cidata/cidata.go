@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -508,6 +509,12 @@ func GenerateISO9660(ctx context.Context, drv driver.Driver, instDir, name strin
 			Reader: strings.NewReader(strings.Join(args.SSHPubKeys, "\n")),
 		})
 		return args.IID, writeCIDataDir(filepath.Join(instDir, filenames.CIDataISODir), layout)
+	}
+
+	if runtime.GOOS == "windows" {
+		// Every start of an earlier version left 20 MB in the temporary
+		// directory. There can be hundreds of them: the start does not wait.
+		go iso9660util.RemoveLeftWorkspaces("lima-guestagent", "boot.sh", "lima.env")
 	}
 
 	var iso9660Options []iso9660util.WriteOpt
