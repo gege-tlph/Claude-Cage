@@ -120,3 +120,17 @@ engine() { while [[ $1 != "$cage_container_id" ]]; do shift; done; shift; "$@"; 
 		}
 	}
 }
+
+// The images are built on a network of the private engine. Without its
+// userland proxy the engine refuses to create one where br_netfilter is not
+// loaded, which an ordinary user cannot do.
+func TestCloudEngineCreatesNetworksWithoutBrNetfilter(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "cloud", "cage-container-engine.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit := string(raw)
+	if strings.Contains(unit, "--userland-proxy=false") && !strings.Contains(unit, "\nEnvironment=DOCKER_IGNORE_BR_NETFILTER_ERROR=1\n") {
+		t.Fatal("the engine refuses to create networks on a server without br_netfilter")
+	}
+}
