@@ -8,6 +8,7 @@ import { shortcutKey } from "./platform.mjs";
 import { caretPollDelay, caretPollFast, caretFreshFor } from "./caret-poll.mjs";
 import { pasteNotice } from "./paste-notice.mjs";
 import { copiedByHand, handOnScreen } from "./guest-hand.mjs";
+import { sendComposition } from "./composition-begin.mjs";
 const source = readFileSync(
   new URL("./remote-input.js", import.meta.url),
   "utf8",
@@ -155,11 +156,11 @@ function fixture(native = false, browserComposition = false, options = {}) {
       insertText: options.insertText || (async (text) => {
         texts.push(text);
       }),
-      insertComposition: browserComposition ? async (id, value) => {
+      insertComposition: options.insertComposition || (browserComposition ? async (id, value) => {
         if (id !== currentTabId) throw new Error("Input target changed");
         compositions.push({ id, ...value });
         return options.compositionResult?.();
-      } : null,
+      } : null),
       tabId: () => currentTabId,
       caretRect: options.caretRect || (browserComposition ? async () => ({
         available: true, context: "a".repeat(32), rect: [240, 120, 0, 24],
@@ -1008,6 +1009,44 @@ test("the input stays where a composition began while its text moves the guest c
     x = 322;
     await clock.advance(caretPollFast * 2);
     assert.equal(f.target.style.left, "310px");
+  } finally { f.controller.dispose(); }
+});
+
+test("a phrase typed right after the guest moved to another field is entered there once", async () => {
+  const clock = fakeClock();
+  let context = "a".repeat(32), session = "", queue = Promise.resolve();
+  const committed = [], modes = [];
+  const request = async (value) => {
+    modes.push(value.mode);
+    if (value.mode === "begin") {
+      if (value.context !== context) throw new Error("Input target changed");
+      session = value.session;
+    } else if (value.mode !== "status" && value.session !== session) throw new Error("Input session expired");
+    if (value.mode === "commit") committed.push(value.text);
+    return { available: true, context };
+  };
+  const f = fixture(false, false, {
+    ...clock,
+    insertComposition: (_id, value) => queue = queue.then(() => sendComposition(request, value)),
+    caretRect: async () => ({ available: true, context, rect: [240, 120, 0, 24] }),
+  });
+  try {
+    f.win.chrome = { webview: {} };
+    f.setMode("native");
+    f.rfb.focus();
+    await clock.advance(0);
+    // Tab moved the focus; the next reading of the caret is still to come.
+    context = "b".repeat(32);
+    inputEvent(f, "compositionstart");
+    f.target.value = "nihao";
+    inputEvent(f, "input", { data: "nihao", inputType: "insertCompositionText", isComposing: true });
+    inputEvent(f, "compositionend", { data: "你好" });
+    await queue.catch(() => {});
+    await clock.advance(50);
+    assert.deepEqual(committed, ["你好"]);
+    assert.deepEqual(f.texts, []);
+    assert.deepEqual(f.statuses, []);
+    assert.deepEqual(modes, ["begin", "status", "begin", "update", "commit"]);
   } finally { f.controller.dispose(); }
 });
 

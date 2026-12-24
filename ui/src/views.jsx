@@ -30,6 +30,7 @@ import {
 } from "./terminal-reconnect.mjs";
 import { sendFiles, shellFilePaths } from "./file-transfer";
 import { installRemoteInput } from "./remote-input";
+import { sendComposition } from "./composition-begin.mjs";
 import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { desktopTextInput } from "./desktop-text-input.mjs";
 import { useWindowVisibility } from "./window-visibility";
@@ -235,7 +236,7 @@ export const RemoteView = forwardRef(function RemoteView(
                 return api("/browser/insert-text", { id, text });
               });
             },
-            insertComposition: (id, value) => client.cageRunInput(async () => {
+            insertComposition: (id, value) => client.cageRunInput(() => sendComposition(async (value) => {
               if (value.mode !== "cancel" && (disposed || !current.current.visible ||
                   (desktop ? "desktop" : current.current.tabId) !== id))
                 throw new Error("输入位置已切换，请重新输入");
@@ -244,7 +245,7 @@ export const RemoteView = forwardRef(function RemoteView(
               if (value.mode !== "cancel" && !result.available)
                 throw new Error("输入位置已失去焦点，请重新输入");
               return result;
-            }, value),
+            }, value), value),
             tabId: () => desktop ? "desktop" : current.current.tabId,
             caretRect: async (session) => {
               const id = desktop ? "desktop" : current.current.tabId;
