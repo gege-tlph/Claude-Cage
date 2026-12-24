@@ -626,16 +626,23 @@ def save_usage(base, data, expected, confirm_subject, query_started=None, deadli
         for key in ("five_hour", "seven_day"):
             old = previous.get(key)
             new = valid_window(rate.get(key), now)
-            # A redraw of an older terminal must not roll back the more recent
-            # account window observed in another conversation.
-            redraw = query_started is None and old and new and all(old[field] == new[field] for field in ("resets_at", "used_percentage"))
-            older = old and new and (0 < new["resets_at"] < old["resets_at"] or
-                    (query_started is None and old["resets_at"] == new["resets_at"] and new["used_percentage"] < old["used_percentage"]))
-            if old and (not new or redraw or older or (query_started is not None and old["observed_at"] > query_started)):
-                windows[key] = old
-            elif new:
+            # A passive terminal can redraw an older reading. The sources can
+            # give one window's reset a second apart, so within a minute it is
+            # the same window, where usage only grows. A fresh usage query can
+            # correct the reset in either direction, unless another reading
+            # arrived while the query was running.
+            if old and new:
+                if query_started is not None:
+                    if old["observed_at"] > query_started:
+                        new = None
+                elif (0 < new["resets_at"] < old["resets_at"] - 60 or
+                      (abs(new["resets_at"] - old["resets_at"]) <= 60 and new["used_percentage"] <= old["used_percentage"])):
+                    new = None
+            if new:
                 windows[key] = {**new, "observed_at": now}
                 changed = True
+            elif old:
+                windows[key] = old
         # A user can run /login in an open Claude process. Ask the CLI for
         # its identity on changed readings only; never infer it from a path.
         if changed and expected and confirm_subject() == expected:
