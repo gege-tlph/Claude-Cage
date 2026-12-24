@@ -87,8 +87,10 @@ func TestToolsUpdateCompletesInterruptedPackagesFromEverySource(t *testing.T) {
 		"apt-get": `#!/bin/sh
 case " $* " in *" check "*) exit 100;; esac
 case " $* " in *" --simulate "*) step=simulate;; *" --fix-broken "*) step=complete;; *) step=other;; esac
-printf '%s %s\n' "$step" "$(grep '^Dir::Etc::source' "$APT_CONFIG" | tr '\n' ' ')" >> "$FIXTURE/calls"
-grep -q '^Acquire::http::Proxy ' "$APT_CONFIG" || echo "$step without the proxy" >> "$FIXTURE/calls"
+config=${APT_CONFIG:-}
+if [ "$1" = -c ]; then config=$2; fi
+printf '%s %s\n' "$step" "$(grep '^Dir::Etc::source' "$config" | tr '\n' ' ')" >> "$FIXTURE/calls"
+grep -q '^Acquire::http::Proxy ' "$config" || echo "$step without the proxy" >> "$FIXTURE/calls"
 `,
 	}
 	for name, body := range commands {
