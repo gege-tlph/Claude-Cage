@@ -79,6 +79,23 @@ for (const platform of ["darwin", "windows", "linux"]) {
     const box = await external.boundingBox();
     await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
     assert.deepEqual(opens,[],"disabled external session sent an open request");
+    // 归档 asks with what becomes of the session: its terminal here closes, one
+    // running elsewhere goes on.
+    for (const [id,said] of [
+      ["session:external","会话仍在其他窗口运行，归档后不会停止，可在 设置 › 已归档会话 中恢复。"],
+      ["session:desktop","会话仍在其他窗口运行，归档后不会停止，可在 设置 › 已归档会话 中恢复。"],
+      ["session:waiting","此关联的终端将会关闭，归档的会话可在 设置 › 已归档会话 中恢复。"],
+      ["terminal:owned-terminal","此关联的终端将会关闭，归档的会话可在 设置 › 已归档会话 中恢复。"],
+    ]) {
+      const row = page.locator(`[data-tab-id="${id}"]`);
+      await row.hover();
+      await row.getByRole("button",{name:"归档",exact:true}).click();
+      const dialog = page.getByRole("dialog",{name:"归档这段会话？",exact:true});
+      await dialog.waitFor();
+      assert.ok((await dialog.innerText()).includes(said),`${id}: ${await dialog.innerText()}`);
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({state:"hidden"});
+    }
     assert.equal(await owned.isEnabled(),true,"owned live terminal was disabled");
     await owned.click();
     await owned.press("ArrowDown");
