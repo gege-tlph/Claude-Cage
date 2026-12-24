@@ -347,9 +347,11 @@ export function SettingsPanel({
   // workbench, carrying the flow through.
   const settingsTool = async (name) => {
     if (name === "split-retry") {
-      const next = { ...draft, tls_client_hello_split: true };
-      setDraft(next);
       const where = probeFailure?.where;
+      // On a failed save: what it tried, not the settings it went back to.
+      const next = { ...(where ? draft : reverted?.draft ?? draft), tls_client_hello_split: true };
+      setDraft(next);
+      setReverted(null);
       if (!(await (where ? probes[where].run(next) : check("", next)))) throw new Error("probe");
       return;
     }
@@ -518,7 +520,7 @@ export function SettingsPanel({
   const goToSection = async (target) => {
     const [id, tab] = String(target).split(":");
     if (tab && id === "project") setEnvTab(tab);
-    if (id !== section && accountDirty && !(await onConfirm({ title: "放弃尚未保存的修改？", body: "设置项修改将被丢弃，并还原为修改前的设置项。", confirm: "放弃修改" }))) return;
+    if (id !== section && (accountDirty || resourcePending && !applying) && !(await onConfirm({ title: "放弃尚未保存的修改？", body: "设置项修改将被丢弃，并还原为修改前的设置项。", confirm: "放弃修改" }))) return;
     if (id !== section && proxyDirty && !applying && !(await onConfirm({ title: "放弃尚未应用的代理修改？", body: "设置项修改将被丢弃，并还原为修改前的设置项。", confirm: "放弃修改" }))) return;
     // Only once the section is changing: a canceled one opens nothing later.
     if (id === "network" && tab === "ferry") setFerrySignIn((n) => n + 1);

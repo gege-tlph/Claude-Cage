@@ -132,4 +132,64 @@ for (const goes of [false, true]) run(`beside a page of the browser, the new ter
   assert.ok(half.x > space.x + space.width * 0.45, "the page on the right, still");
 });
 
+// 换账号继续 in a terminal's title bar. The backend takes the old terminal off
+// the list, checks the other account's sign-in, then makes the new one
+// (claude_switch.go); refused: that check fails.
+const handover = (refused = "") => async (page, env) => {
+  const session = { id: SESSION, account_id: "a", account_label: "账号 A", desktop_terminal_id: "t1" };
+  const answer = () => ({ session, supported: true, source_id: "source", switch_policy: "ask", candidates: [{ id: "b", label: "账号 B" }] });
+  await page.route(`**/api/cli/sessions/${SESSION}/account`, async (route) => {
+    if (route.request().postDataJSON().action !== "switch") return route.fulfill({ json: answer() });
+    env.leave("t1");
+    env.drop("t1");
+    await listRead(env);
+    await wait(300);
+    env.between = { panes: await panes(page), reopen: await page.getByRole("button", { name: "继续会话", exact: true }).count() };
+    if (refused) return route.fulfill({ status: 409, contentType: "text/plain; charset=utf-8", body: refused });
+    env.state.terminals = [...env.state.terminals, { ...claude, id: "t-other", workspace: env.state.settings.workspace }];
+    session.desktop_terminal_id = "t-other";
+    return route.fulfill({ json: answer() });
+  });
+  await page.route(`**/api/cli/sessions/${SESSION}/open`, (route) => route.fulfill({ json: { id: SESSION, desktop_terminal_id: "t-other" } }));
+};
+const handOver = async (page) => {
+  await page.locator('[data-terminal-pane="terminal:t1"] .session-account-trigger').click();
+  await page.getByRole("dialog", { name: "会话账号" }).getByRole("button", { name: "换账号继续", exact: true }).click();
+  await page.getByRole("dialog", { name: /把这段对话交给/ }).getByRole("button", { name: "换账号继续", exact: true }).click();
+};
+const account = { claude_account_id: "a", claude_account_label: "账号 A", claude_account_source: "managed" };
+const pair = [{ ...claude, ...account }, { id: "t2", title: "终端 2" }];
+
+run("换账号继续: the terminal keeps the screen until the new one is there", { running: true, terminals: pair, prepare: handover() }, async ({ page, env, openTab }) => {
+  await openTab("t1");
+  await watchPanes(page);
+  await handOver(page);
+  await page.locator('[data-terminal-pane="terminal:t-other"]:not([hidden])').waitFor();
+  await listRead(env);
+  assert.deepEqual(env.between, { panes: ["t1 100*"], reopen: 0 }, "the old terminal waits, with nothing to press");
+  assert.deepEqual(await arrangements(page), ["t1", "t-other"]);
+  // The new one ends as any other does.
+  env.leave("t-other");
+  await page.locator('[data-terminal-pane="terminal:t-other"]').getByRole("button", { name: "继续会话", exact: true }).waitFor();
+});
+
+run("换账号继续 in a split keeps both panes", { running: true, terminals: pair.slice(0, 1), prepare: handover() }, async ({ page, env, openTab }) => {
+  await openTab("t1");
+  await lane(page).getByRole("button", { name: "向右拆分", exact: true }).click();
+  await plain(page).click();
+  await page.locator('[data-terminal-pane="terminal:term-new-1"]:not([hidden])').waitFor();
+  await watchPanes(page);
+  await handOver(page);
+  await page.locator('[data-terminal-pane="terminal:t-other"]:not([hidden])').waitFor();
+  await listRead(env);
+  assert.deepEqual(await arrangements(page), [["t1", "term-new-1"], ["t-other", "term-new-1"]].map((at) => at.sort().join(" ")), "the split never came apart");
+  assert.deepEqual((await panes(page)).map((pane) => pane.split(" ")[0]), ["t-other", "term-new-1"], "the new one in the old one's pane");
+});
+
+run("换账号继续 that fails: the ended terminal goes", { running: true, terminals: pair, prepare: handover("目标账号身份无法确认，保留待恢复历史") }, async ({ page, env, openTab }) => {
+  await openTab("t1");
+  await handOver(page);
+  await page.locator('[data-terminal-pane="terminal:t1"]').waitFor({ state: "detached" });
+});
+
 await runCases("reopen in a split");
