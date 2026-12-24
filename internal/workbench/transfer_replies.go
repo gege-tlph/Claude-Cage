@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
@@ -220,6 +222,9 @@ const (
 	pluginSaysNothing  = "操作未完成。"
 	// Its program was started again and knows nothing of the export.
 	pluginSaysForgotten = "未找到账号导出任务，请核对保存文件。"
+	// It takes no such name for an account: for the list it does not say whose
+	// name, for an import it is the one just typed.
+	pluginSaysLabel = "请填写 1 到 64 个可见字符作为账号名称。"
 	// pluginDialog is where the plugin waits for a system dialog. All else it
 	// waits for in that file is `cage info`.
 	pluginDialog = "location=native.py:98"
@@ -338,6 +343,8 @@ func (s *Server) transferCause(tool, text, detail, mark string, since time.Time)
 		return usererror.Unrecognized(action, detail, "重试；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
 	case text == pluginSaysForgotten:
 		return transferEnded(tool)
+	case text == pluginSaysLabel && tool == "export_choices":
+		return s.transferLabelCause(action)
 	case known:
 		return usererror.Fail(action, cause[0], cause[1], nil)
 	case saving:
@@ -345,6 +352,32 @@ func (s *Server) transferCause(tool, text, detail, mark string, since time.Time)
 		return usererror.Unrecognized(action, text, "重试；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
 	}
 	return nil
+}
+
+// transferLabelCause names the first account whose name the plugin refuses, for
+// which it lists none of them. It takes up to 64 characters that Python calls
+// printable, which are those of unicode.IsPrint but for a character that only
+// one of the two knows yet.
+func (s *Server) transferLabelCause(action string) *usererror.Failure {
+	s.claudeAccounts.mu.Lock()
+	list, _ := s.loadClaudeAccounts()
+	s.claudeAccounts.mu.Unlock()
+	for _, a := range list.Accounts {
+		label := cmp.Or(a.Label, a.Email, a.Name)
+		if utf8.RuneCountInString(label) > 64 {
+			return usererror.Fail(action, fmt.Sprintf("原因是账号 #%02d 的备注超过 64 个字符", a.Number), "在账号卡片改短备注后重试", nil)
+		}
+		for _, r := range label {
+			switch {
+			case unicode.IsPrint(r):
+			case unicode.Is(unicode.Zs, r):
+				return usererror.Fail(action, fmt.Sprintf("原因是账号 #%02d 的备注里有全角空格或不换行空格", a.Number), "在账号卡片换成普通空格后重试", nil)
+			default:
+				return usererror.Fail(action, fmt.Sprintf("原因是账号 #%02d 的备注里有组合表情或不可见字符", a.Number), "在账号卡片去掉这些字符后重试", nil)
+			}
+		}
+	}
+	return usererror.Fail(action, "原因是有账号的备注里有组合表情或不可见字符", "在账号卡片去掉这些字符后重试", nil)
 }
 
 // transferJobCause is why the job that the plugin waited for did not end well.
