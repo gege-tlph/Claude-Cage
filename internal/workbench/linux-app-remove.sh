@@ -30,6 +30,21 @@ for path in record.get("vendor_files", []): print(path)' "$record_dir/app.json")
         [[ $path != *..* ]] && sudo rm -f -- "$path" ;;
     esac
   done
+  # Google's package had replaced the names Chromium goes by where Chrome is
+  # missing (agent-vm.setup.sh) and took them along: tools that look for
+  # Chrome find Chromium again.
+  if [[ $package == google-chrome-stable && -x /usr/bin/chromium ]]; then
+    sudo mkdir -p /opt/google/chrome
+    for alias in /usr/bin/google-chrome /usr/bin/google-chrome-stable /opt/google/chrome/chrome; do
+      [[ -e $alias ]] || sudo ln -sfn /usr/bin/chromium "$alias"
+    done
+  fi
+fi
+# A browser can have become the one this home opens web addresses with; they
+# go to the workbench's browser again, as each opening of an application sets
+# (guestOpenScript in internal/cage).
+if [[ -e /usr/local/share/applications/workbench-web.desktop ]]; then
+  xdg-mime default workbench-web.desktop x-scheme-handler/http x-scheme-handler/https || :
 fi
 sudo rm -f "/etc/apt/sources.list.d/desktop-app-$app_id.list" "/usr/share/keyrings/desktop-app-$app_id.gpg" "/usr/local/share/applications/desktop-app-$app_id.desktop"
 # The browser no longer hands these links anywhere.
