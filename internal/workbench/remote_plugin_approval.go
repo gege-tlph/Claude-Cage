@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -204,63 +205,74 @@ func (c *remoteApprovalConn) pingLoop(ctx context.Context) {
 	}
 }
 
-// remoteApprovalHub holds the currently attached desktop client approval stream
-// on the remote server.
+// remoteApprovalHub holds the approval streams of the desktop clients
+// connected to the remote server: several computers can be at the same time.
 type remoteApprovalHub struct {
-	mu     sync.Mutex
-	active *remoteApprovalConn
+	mu    sync.Mutex
+	conns []*remoteApprovalConn
 }
 
 func (h *remoteApprovalHub) attach(conn *remoteApprovalConn) {
 	h.mu.Lock()
-	previous := h.active
-	h.active = conn
+	h.conns = append(h.conns, conn)
 	h.mu.Unlock()
-	if previous != nil && previous != conn {
-		previous.close()
-	}
 }
 
 func (h *remoteApprovalHub) detach(conn *remoteApprovalConn) {
 	h.mu.Lock()
-	if h.active == conn {
-		h.active = nil
-	}
+	h.conns = slices.DeleteFunc(h.conns, func(c *remoteApprovalConn) bool { return c == conn })
 	h.mu.Unlock()
 }
 
 func (h *remoteApprovalHub) connected() bool {
 	h.mu.Lock()
-	active := h.active
-	h.mu.Unlock()
-	if active == nil {
-		return false
-	}
-	select {
-	case <-active.closed:
-		return false
-	default:
-		return true
-	}
+	defer h.mu.Unlock()
+	return slices.ContainsFunc(h.conns, func(conn *remoteApprovalConn) bool {
+		select {
+		case <-conn.closed:
+			return false
+		default:
+			return true
+		}
+	})
 }
 
+// ask puts the question to every connected client. The first answer counts
+// and withdraws the question from the others. A client whose connection is
+// stuck holds up neither the others nor the end of ctx.
 func (h *remoteApprovalHub) ask(ctx context.Context, prompt remoteApprovalPrompt) (desktop.Scope, bool) {
 	h.mu.Lock()
-	active := h.active
+	conns := slices.Clone(h.conns)
 	h.mu.Unlock()
-	if active == nil {
-		return desktop.Deny, false
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	replies := make(chan approvalReply, len(conns))
+	for _, conn := range conns {
+		go func() {
+			scope, answered := conn.ask(ctx, prompt)
+			replies <- approvalReply{scope, answered}
+		}()
 	}
-	return active.ask(ctx, prompt)
+	for range conns {
+		select {
+		case reply := <-replies:
+			if reply.answered {
+				return reply.scope, true
+			}
+		case <-ctx.Done():
+			return desktop.Deny, false
+		}
+	}
+	return desktop.Deny, false
 }
 
 func (h *remoteApprovalHub) close() {
 	h.mu.Lock()
-	active := h.active
-	h.active = nil
+	conns := h.conns
+	h.conns = nil
 	h.mu.Unlock()
-	if active != nil {
-		active.close()
+	for _, conn := range conns {
+		conn.close()
 	}
 }
 

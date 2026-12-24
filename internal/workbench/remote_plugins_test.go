@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -296,6 +297,110 @@ func TestRemoteApprovalChannelRoundTripAndSecurity(t *testing.T) {
 	// 5. Client-side validation rejects invisible/control characters even if forged.
 	if err := validateRemoteApprovalPrompt(remoteApprovalPrompt{Kind: "command", Command: "echo \u202eok", Dir: "/srv/app"}); err == nil {
 		t.Fatal("expected bidi control character to be rejected on client side")
+	}
+}
+
+// Two computers connected to one remote host both show its question; the
+// first answer counts and takes the question away on the other.
+func TestRemoteApprovalAsksEveryConnectedComputer(t *testing.T) {
+	remote := testServer(t)
+	session, cancel := startTestRemoteSession(t, remote, true)
+	defer cancel()
+	hub := &remote.remoteApprovals
+
+	type computer struct {
+		shown     chan struct{}
+		answer    chan approvalReply
+		withdrawn chan struct{}
+		stop      func()
+	}
+	connect := func(name string) *computer {
+		c := &computer{shown: make(chan struct{}, 9), answer: make(chan approvalReply), withdrawn: make(chan struct{}, 9)}
+		ctx, stop := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runRemoteApprovalClient(ctx, session, name, remoteApprovalAsks{native: func(ctx context.Context, _, _ string, _ bool) (desktop.Scope, bool) {
+				c.shown <- struct{}{}
+				select {
+				case reply := <-c.answer:
+					return reply.scope, reply.answered
+				case <-ctx.Done():
+					c.withdrawn <- struct{}{}
+					return desktop.Deny, false
+				}
+			}})
+		}()
+		c.stop = func() { stop(); <-done }
+		t.Cleanup(c.stop)
+		return c
+	}
+	attached := func(want int) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			hub.mu.Lock()
+			got := len(hub.conns)
+			hub.mu.Unlock()
+			if got == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%d approval channels, want %d", got, want)
+			}
+		}
+	}
+	wait := func(what string, ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out: " + what)
+		}
+	}
+	ask := func() <-chan approvalReply {
+		replies := make(chan approvalReply, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			scope, answered := hub.ask(ctx, remoteApprovalPrompt{Kind: "command", Command: "git pull", Dir: "/srv/app"})
+			replies <- approvalReply{scope, answered}
+		}()
+		return replies
+	}
+
+	first, second := connect("first"), connect("second")
+	attached(2)
+	// A connection that takes nothing in holds up neither of them.
+	stuck, _ := net.Pipe()
+	hub.attach(newRemoteApprovalConn(stuck))
+
+	reply := ask()
+	wait("the question on the first computer", first.shown)
+	wait("the question on the second computer", second.shown)
+	first.answer <- approvalReply{desktop.Once, true}
+	if got := <-reply; got != (approvalReply{desktop.Once, true}) {
+		t.Fatalf("answered on the first computer: %+v", got)
+	}
+	wait("the question leaving the second computer", second.withdrawn)
+
+	// One that could not show it leaves the question to the other.
+	reply = ask()
+	wait("the next question on the first computer", first.shown)
+	wait("the next question on the second computer", second.shown)
+	first.answer <- approvalReply{desktop.Deny, false}
+	second.answer <- approvalReply{desktop.Always, true}
+	if got := <-reply; got != (approvalReply{desktop.Always, true}) {
+		t.Fatalf("answered on the second computer: %+v", got)
+	}
+
+	// One that goes away leaves the other connected.
+	second.stop()
+	attached(2)
+	reply = ask()
+	wait("the question on the computer still connected", first.shown)
+	first.answer <- approvalReply{desktop.Deny, true}
+	if got := <-reply; got != (approvalReply{desktop.Deny, true}) {
+		t.Fatalf("answered on the computer still connected: %+v", got)
 	}
 }
 
