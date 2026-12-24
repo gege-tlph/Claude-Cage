@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { ChevronDown, ChevronUp, GripHorizontal, PanelLeft, X } from "lucide-react";
 import { api, writeClipboard } from "./api";
 import { clientStorageKey } from "./client-context.mjs";
+import { queueCall } from "./plugin-calls.mjs";
 import { createPluginViewHost, ProtocolError, ERRORS } from "./plugin-view-host.mjs";
 import {
   COLLAPSED_FLOATING_WIDTH,
@@ -51,18 +52,20 @@ const currentViewport = () => ({ width: window.innerWidth, height: window.innerH
 // app only through the messages handled here. transfer: the page is that of
 // the plugin that moves accounts, which has the workbench's own part of it and
 // a strip for what the page does not say (plugin-transfer.mjs); onStart starts
-// the environment for it, onTool runs a failure's buttons.
-export function PluginView({ plugin, view, visible = true, presentation, transfer = false, onStart, onTool, onResize, onConfirm, onOpenUrl, onNotify }) {
+// the environment for it, onTool runs a failure's buttons. asks: a call to the
+// plugin's tools may wait for the user's answer (plugin-calls.mjs).
+export function PluginView({ plugin, view, visible = true, presentation, transfer = false, asks = true, onStart, onTool, onResize, onConfirm, onOpenUrl, onNotify }) {
   const tr = useTranslation();
   const frame = useRef(null);
   const actions = useRef({});
   const mode = presentation || (view.presentation === "floating" ? "floating" : "page");
-  actions.current = { onStart, onConfirm, onOpenUrl, onNotify, onResize, visible };
+  actions.current = { onStart, onConfirm, onOpenUrl, onNotify, onResize, visible, asks };
   const [notice, setNotice] = useState(null);
   const moving = useRef(null);
   const openUrls = (view.open_urls || []).join("\n");
   useEffect(() => {
     if (!view.url) return undefined;
+    let open = true;
     const send = message => frame.current?.contentWindow?.postMessage(message, "*");
     const key = stateKey(plugin, view.id);
     const told = transferToldKey();
@@ -76,9 +79,11 @@ export function PluginView({ plugin, view, visible = true, presentation, transfe
       plugin, view: view.id, presentation: mode, openUrls: openUrls ? openUrls.split("\n") : [],
       locale: activeInterfaceLanguage(),
       call: async request => {
-        const send = () => api("/host-tools/call", { plugin, view: view.id, ...request });
+        const call = () => api("/host-tools/call", { plugin, view: view.id, ...request });
+        // Asking for the list of tools asks the user nothing.
+        const turn = () => actions.current.asks && request.method === "tools/call" ? queueCall(call, () => open) : call();
         try {
-          return await (move ? move.call(request, send) : send());
+          return await (move ? move.call(request, turn) : turn());
         } catch (error) {
           throw new ProtocolError(error.code || ERRORS.failed, error.detail || error.message);
         }
@@ -96,7 +101,8 @@ export function PluginView({ plugin, view, visible = true, presentation, transfe
     });
     const receive = event => {
       if (!frame.current || event.source !== frame.current.contentWindow) return;
-      void host.handle(event.data).then(reply => { if (reply) send(reply); });
+      // Not to the page that took this one's place in the frame.
+      void host.handle(event.data).then(reply => { if (reply && open) send(reply); });
     };
     let theme = JSON.stringify(currentTheme());
     const observer = new MutationObserver(() => {
@@ -114,6 +120,7 @@ export function PluginView({ plugin, view, visible = true, presentation, transfe
     window.addEventListener("message", receive);
     document.addEventListener("visibilitychange", visibility);
     return () => {
+      open = false;
       window.removeEventListener("message", receive);
       document.removeEventListener("visibilitychange", visibility);
       observer.disconnect();
@@ -339,6 +346,7 @@ export function FloatingPluginView({ page, stackIndex = 0, zIndex = 18, onFocus,
           plugin={page.plugin}
           view={page.view}
           presentation="floating"
+          asks={page.asks}
           visible={!collapsed}
           onResize={handleResize}
           onConfirm={onConfirm}

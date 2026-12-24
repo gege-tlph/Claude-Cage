@@ -22,6 +22,7 @@ import { DesktopRowStatus, rowState } from "./desktop-row-status";
 import { Fold } from "./fold";
 import { useListMotion } from "./list-motion.mjs";
 import { alwaysAsks, grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
+import { mayAsk } from "./plugin-calls.mjs";
 import { useTypingBack } from "./typing-focus.js";
 
 const permissions = {
@@ -492,6 +493,7 @@ export function pluginPages(model) {
         title,
         floating: view.presentation === "floating",
         standalone: Boolean(plugin.standalone),
+        asks: mayAsk(plugin),
         icon: plugin.icon ? runtimeURL(`/host-tools/icon?name=${encodeURIComponent(plugin.name)}`) : "",
       });
     }
