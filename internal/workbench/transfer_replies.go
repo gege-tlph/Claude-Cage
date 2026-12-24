@@ -661,10 +661,12 @@ func (t *transferPlugin) chosen(arguments json.RawMessage) string {
 }
 
 // browserLeft names the browser of an exported account that the plugin does not
-// find in the account file: 普通终端's, or one stored apart (browserApart).
+// find in the account file: one stored apart (browserApart), or 普通终端's, also
+// when the default login has a directory of its own by now.
 func (s *Server) browserLeft(id string) []LoginTransferLeft {
 	s.claudeAccounts.mu.Lock()
 	list, err := s.loadClaudeAccounts()
+	terminal := s.claudeAccounts.defaultReading.subject()
 	s.claudeAccounts.mu.Unlock()
 	a := list.find(id)
 	if err != nil || a == nil {
@@ -673,7 +675,7 @@ func (s *Server) browserLeft(id string) []LoginTransferLeft {
 	switch {
 	case a.browserApart():
 		return []LoginTransferLeft{{Kind: leftOwnBrowser}}
-	case list.TerminalBrowser != "" && list.terminalAccount().ID == a.ID:
+	case list.TerminalBrowser != "" && (list.terminalAccount().ID == a.ID || a.Source == "managed" && !a.BrowserProfile && a.signedInByDefault(terminal)):
 		return []LoginTransferLeft{{Kind: leftTerminalBrowser}}
 	}
 	return nil

@@ -40,9 +40,16 @@ if request.get('operation')=='secrets':
     reply={'secrets':json.loads((home/'keyring.json').read_text())}
 elif request.get('operation')=='snapshot':
     assert set(request)=={'operation','code'}
-    path=place(request['code'])
-    text=base64.b64encode(path.read_bytes()).decode() if path.exists() else None
-    reply={'vmDesktopExtras':{'files':{'.claude/.credentials.json':text}}} if text else {}
+    default=request['code']=='default'
+    path=home/'.claude/.credentials.json' if default else place(request['code'])
+    files={}
+    if path.exists():
+        files['.claude/.credentials.json']={'claudeAiOauth':json.loads(path.read_bytes()).get('claudeAiOauth')}
+        path=(home if default else path.parent)/'.claude.json'
+        if path.exists():
+            data=json.loads(path.read_bytes())
+            files['.claude/.claude.json']={key:data[key] for key in ('oauthAccount','hasCompletedOnboarding') if key in data}
+    reply={'vmDesktopExtras':{'files':{name:base64.b64encode(json.dumps(value).encode()).decode() for name,value in files.items()}}} if files else {}
 else:
     assert set(request)=={'account','cookies','code_auth','code_account'} and request['cookies']==[]
     path=place(request['code_account'])
@@ -919,6 +926,54 @@ class Export(Transfer):
         self.assertEqual((list(reply["vmDesktopExtras"]["files"]), result["account"], result["browser"]), ([".config/Claude/config.json"], "default", ""))
         self.open_windows.add("default")
         self.assertEqual(self.ask(**request)[1]["code"], "window_open")
+
+    def test_a_sign_in_that_the_ordinary_terminal_renewed(self):
+        """An account signed in there was copied into its own directory once.
+        The copy that lives longer goes out, and another account's never."""
+        own, shell = Path(f".local/share/workbench/claude-accounts/{ACCOUNT}/config"), Path(".claude")
+        person = {"accountUuid": "person-1", "organizationUuid": "organization-1", "emailAddress": "a@example.org"}
+
+        def exported(oauth=None, account=person, own_oauth=None, own_account=person, **raw):
+            shutil.rmtree(self.home)
+            files = {own / ".credentials.json": {"claudeAiOauth": {"accessToken": "own", "refreshToken": "own", "expiresAt": 2000, **(own_oauth or {})}},
+                     own / ".claude.json": {"oauthAccount": own_account},
+                     shell / ".credentials.json": {"claudeAiOauth": {"accessToken": "shell", "refreshToken": "shell", "expiresAt": 3000, **(oauth or {})}, "mcpOAuth": TOKEN},
+                     Path(".claude.json"): {"oauthAccount": account, "hasCompletedOnboarding": True, "projects": TOKEN}}
+            contents = {name.as_posix(): json.dumps(value).encode() for name, value in files.items()} | raw
+            self.seed(self.home, {name: content for name, content in contents.items() if content is not None})
+            before = self.tree()
+            reply, result = self.ask(browser="", desktop="")
+            self.assertEqual((self.tree(), result["result"], result["failures"]), (before, "ok", {}))
+            found = {name: base64.b64decode(text).decode() for name, text in reply.get("vmDesktopExtras", {"files": {}})["files"].items()}
+            self.assertNotIn(TOKEN, "".join(found.values()))
+            if not found:
+                self.assertEqual(result["claude_code"], "missing")
+                return None
+            self.assertEqual((set(found), result["claude_code"]), ({".claude/.credentials.json", ".claude/.claude.json"}, "included"))
+            token = json.loads(found[".claude/.credentials.json"])["claudeAiOauth"]["refreshToken"]
+            # The two files of one directory stay together.
+            self.assertEqual("hasCompletedOnboarding" in found[".claude/.claude.json"], token == "shell")
+            return token
+
+        self.assertEqual(exported(), "shell")
+        self.assertEqual(exported({"accessToken": ""}), "shell")  # The other token signs in, too.
+        for oauth in ({"expiresAt": 1000}, {"expiresAt": 2000}, {"expiresAt": None}, {"expiresAt": "3000"}, {"expiresAt": True}, {"accessToken": "", "refreshToken": ""}):
+            with self.subTest(oauth=oauth):
+                self.assertEqual(exported(oauth), "own")
+        self.assertEqual(exported(own_oauth={"expiresAt": None}), "own")
+        self.assertIsNone(exported(own_oauth={"accessToken": "", "refreshToken": ""}, account=dict(person, accountUuid="person-2")))
+        for account in (dict(person, accountUuid="person-2"), dict(person, organizationUuid="organization-2"), dict(person, accountUuid=None),
+                        dict(person, organizationUuid=""), {"accountUuid": "person-1"}, {"emailAddress": "a@example.org"}, {}, None, [], "person-1"):
+            with self.subTest(account=account):
+                self.assertEqual(exported(account=account), "own")
+                self.assertEqual(exported(own_account=account), "own")
+                # Neither says whose it is.
+                if not isinstance(account, dict) or len([key for key in account if key.endswith("Uuid") and account[key]]) < 2:
+                    self.assertEqual(exported(account=account, own_account=account), "own")
+        for name in (".claude/.credentials.json", ".claude.json"):
+            for content in (None, b"{", b"[]"):
+                with self.subTest(name, content=content):
+                    self.assertEqual(exported(**{name: content}), "own")
 
     def test_whether_the_default_desktop_is_signed_in(self):
         folder, old = self.home / ".config/Claude", grant(GRANTS)

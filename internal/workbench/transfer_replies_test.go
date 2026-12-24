@@ -421,6 +421,10 @@ func TestExportSaysWhatIsInTheFile(t *testing.T) {
 		{ID: terminal, Source: "default", Status: "ready", Email: "terminal@example.org"},
 		{ID: apart, Source: "managed", Label: "apart", BrowserProfile: true, BrowserInstanceID: "56789abcdef0123456789abc", DesktopDedicatedNetwork: true},
 		{ID: plain, Source: "managed", Label: "plain", BrowserProfile: true, BrowserInstanceID: "6789abcdef0123456789abcd"},
+		// Signed in from 普通终端, then given a directory of its own.
+		{ID: "789abcdef0123456789abcde", Source: "managed", Label: "archived", Email: "archived@example.org", Organization: "o", ProfileID: "89abcdef0123456789abcdef"},
+		{ID: "9abcdef0123456789abcdef0", Source: "managed", Label: "elsewhere", Email: "archived@example.org", Organization: "other"},
+		{ID: "abcdef0123456789abcdef01", Source: "managed", Label: "both", Email: "both@example.org", BrowserProfile: true, BrowserInstanceID: "bcdef0123456789abcdef012"},
 	}}
 	// As an earlier version left the file: a save gives each account a name.
 	if err := writePrivate(filepath.Join(h.profile, "claude-accounts.json"), list.stored()); err != nil {
@@ -446,7 +450,8 @@ func TestExportSaysWhatIsInTheFile(t *testing.T) {
 		}
 	}
 	h.answer("export_choices", transferTestAnswer{Content: map[string]any{"accounts": []any{
-		map[string]any{"selection": "t", "label": "terminal@example.org"}, map[string]any{"selection": "a", "label": "apart"}, map[string]any{"selection": "p", "label": "plain"}}}})
+		map[string]any{"selection": "t", "label": "terminal@example.org"}, map[string]any{"selection": "a", "label": "apart"}, map[string]any{"selection": "p", "label": "plain"},
+		map[string]any{"selection": "r", "label": "archived"}, map[string]any{"selection": "e", "label": "elsewhere"}, map[string]any{"selection": "b", "label": "both"}}}})
 	h.call("export_choices", "{}")
 
 	included := map[string]any{"browser": true, "code": true, "desktop": true}
@@ -468,6 +473,14 @@ func TestExportSaysWhatIsInTheFile(t *testing.T) {
 		{"a browser stored apart", "a", transferTestAnswer{Content: map[string]any{"running": false, "included": map[string]any{"browser": false, "code": true, "desktop": false}},
 			Record: recordOf("4", "snapshot", map[string]any{"claude_code": "included"})}, "done",
 			map[string]any{"browser": false, "code": true, "desktop": false}, "own_network_browser", ""},
+		{"the default login with a directory of its own", "r", transferTestAnswer{Content: map[string]any{"running": false, "included": map[string]any{"browser": false, "code": true, "desktop": false}},
+			Record: recordOf("6", "snapshot", map[string]any{"claude_code": "included"})}, "done",
+			map[string]any{"browser": false, "code": true, "desktop": false}, "terminal_browser", ""},
+		{"an account that 普通终端 is not signed in to", "e", transferTestAnswer{Content: map[string]any{"running": false, "included": map[string]any{"browser": false, "code": true, "desktop": false}},
+			Record: recordOf("7", "snapshot", map[string]any{"claude_code": "included"})}, "done",
+			map[string]any{"browser": false, "code": true, "desktop": false}, "", ""},
+		{"the default login with a browser of its own", "b", transferTestAnswer{Content: map[string]any{"running": false, "included": included},
+			Record: recordOf("8", "snapshot", map[string]any{"browser": "included", "claude_code": "included", "desktop": "included"})}, "done", included, "", ""},
 		{"nothing read back", "p", transferTestAnswer{Content: map[string]any{"running": false, "included": included}}, "failed", nil, "",
 			"导出账号数据失败，原因是没有读到登录数据的核对结果，文件已经保存。解决建议：删除这个文件，再重新导出。"},
 		{"cancelled", "p", transferTestAnswer{Content: map[string]any{"running": false, "cancelled": true, "included": map[string]any{}}}, "cancelled", nil, "", ""},
@@ -476,6 +489,12 @@ func TestExportSaysWhatIsInTheFile(t *testing.T) {
 	} {
 		h.answer("export_current", transferTestAnswer{Content: map[string]any{"running": true}})
 		h.answer("export_status", c.status)
+		h.claudeAccounts.mu.Lock()
+		h.claudeAccounts.defaultReading = claudeGuestSnapshot{LoggedIn: true, Email: "archived@example.org", Organization: "o"}
+		if c.selection == "b" {
+			h.claudeAccounts.defaultReading = claudeGuestSnapshot{LoggedIn: true, Email: "both@example.org"}
+		}
+		h.claudeAccounts.mu.Unlock()
 		release := h.hold("export_status")
 		h.call("export_current", `{"source":"local","selection":"`+c.selection+`"}`)
 		if _, reply := status(window); reply["state"] != "running" {
