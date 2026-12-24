@@ -540,7 +540,7 @@ try {
         $old = Join-Path $scenario 'installed'; $stage = Join-Path $scenario 'staged'; $receipt = Join-Path $scenario 'receipt.json'
         App $old 'old'; App $stage 'new'
         Write-File (Join-Path $old 'my-project/work.txt') 'read-only work'
-        foreach ($path in 'program.txt', 'resources/customizable.txt', 'my-project/work.txt') { [IO.File]::SetAttributes((Join-Path $old $path), 'ReadOnly') }
+        foreach ($path in 'program.txt', 'resources/customizable.txt', 'my-project/work.txt', 'resources') { [IO.File]::SetAttributes((Join-Path $old $path), 'ReadOnly') }
         Prepare $old $stage $receipt
         $backup = Commit $old $stage $receipt
         Check (!(Test-Path -LiteralPath $backup)) 'Read-only program files of the previous version were left behind.'
@@ -551,6 +551,68 @@ try {
         Check (!(Test-Path -LiteralPath (Join-Path $old 'program.txt'))) 'Uninstalling left a read-only program file.'
         Check ((Get-Content (Join-Path $old 'my-project/work.txt') -Raw) -eq 'read-only work') 'Uninstalling took a read-only personal file.'
         [IO.File]::SetAttributes((Join-Path $old 'my-project/work.txt'), 'Normal')
+    }
+    # An exchange that stops, by the installer's own steps, and what repairs it.
+    function Programs([string]$Path, [string]$Version) {
+        foreach ($name in 'Cage.exe', 'resources/cage.exe', 'README.txt') { Write-File (Join-Path $Path $name) ($name + ' ' + $Version) }
+        App $Path $Version
+    }
+    function Exchange([string]$Name, [int]$Steps, [scriptblock]$Before) {
+        $at = Join-Path $root ('exchange-' + $Name)
+        $e = @{old = (Join-Path $at 'installed'); stage = (Join-Path $at 'nsaC0DE.tmp'); backup = (Join-Path $at 'nsbBEEF.tmp'); report = (Join-Path $at 'report.txt')}
+        $e.receipt = $e.old + '.cage-installation.json'
+        Programs $e.old 'old'; Programs $e.stage 'new'
+        Write-File (Join-Path $e.old 'notes.txt') 'my notes'
+        $all = @(@('prepare','-Source',$e.old,'-Target',$e.stage,'-Backup',$e.backup,'-Receipt',$e.receipt,'-KeepInPlace','CageData','-Deferred'), @('detach','-Source',$e.old,'-Target',$e.backup,'-Receipt',$e.receipt),
+            @('move','-Source',$e.backup,'-Target',$e.stage,'-Receipt',$e.receipt), @('attach','-Source',$e.stage,'-Target',$e.old), @('cleanup','-Source',$e.backup,'-Target',$e.old,'-Receipt',$e.receipt))
+        for ($step = 0; $step -lt $Steps; $step++) {
+            if ($Before -and $step -eq $Steps - 1) { & $Before $e; Invoke-Helper (@('-Operation') + $all[$step]) 3 } else { Invoke-Helper (@('-Operation') + $all[$step]) }
+        }
+        return $e
+    }
+    function Settle($e, [string[]]$More) {
+        Invoke-Helper (@('-Operation','settle','-Target',$e.old,'-Receipt',$e.receipt,'-ReportFile',$e.report) + $More)
+        $outcome = [IO.File]::ReadAllLines($e.report, [Text.Encoding]::Unicode)[0]
+        [IO.File]::Delete($e.report)
+        return $outcome
+    }
+    if ($windows) {
+        # Security software takes a program of the new version away: before
+        # the previous version is gone for good, the installer stops (3).
+        foreach ($taken in 'Cage.exe', 'resources/cage.exe') {
+            foreach ($stop in 1, 2, 5) {
+                $e = Exchange ($taken.Replace('/', '-') + $stop) $stop { param($e) [IO.File]::Delete((Join-Path $(if ($stop -eq 5) { $e.old } else { $e.stage }) $taken)) }
+                if ($stop -gt 1) { Check ((Settle $e @('-Direction','back')) -eq 'previous') ('The previous version did not come back without the new ' + $taken + ' at step ' + $stop) }
+                Check ((Get-Content (Join-Path $e.old $taken) -Raw) -eq ($taken + ' old')) ('The previous ' + $taken + ' was lost at step ' + $stop)
+                Check ((Get-Content (Join-Path $e.old 'notes.txt') -Raw) -eq 'my notes') 'A personal file was lost with a program of the new version.'
+            }
+        }
+        # Once the previous version is being deleted there is no way back: a
+        # missing file that no start needs does not keep the App closed.
+        $e = Exchange 'cleaning' 4
+        $record = Get-Content -LiteralPath $e.receipt -Raw -Encoding UTF8 | ConvertFrom-Json
+        $record | Add-Member -NotePropertyName phase -NotePropertyValue 'cleaning'
+        [IO.File]::WriteAllText($e.receipt, ($record | ConvertTo-Json -Depth 12))
+        [IO.File]::Delete((Join-Path $e.backup 'Cage.exe')); [IO.File]::Delete((Join-Path $e.old 'README.txt'))
+        Check ((Settle $e) -eq 'installed') 'A missing document keeps the new version closed.'
+        Check (!(Test-Path -LiteralPath $e.backup) -and (Get-Content (Join-Path $e.old 'resources/cage.exe') -Raw) -eq 'resources/cage.exe new') 'The new version was not completed.'
+        $e = Exchange 'cleaning-program' 4
+        $record = Get-Content -LiteralPath $e.receipt -Raw -Encoding UTF8 | ConvertFrom-Json
+        $record | Add-Member -NotePropertyName phase -NotePropertyValue 'cleaning'
+        [IO.File]::WriteAllText($e.receipt, ($record | ConvertTo-Json -Depth 12))
+        [IO.File]::Delete((Join-Path $e.backup 'Cage.exe')); [IO.File]::Delete((Join-Path $e.old 'resources/cage.exe'))
+        Check ((Settle $e) -eq 'damaged') 'A version without its backend was completed.'
+        # The user deleted the installation and the temporary folders, then
+        # runs the installer.
+        $e = Exchange 'deleted' 3
+        foreach ($folder in $e.old, $e.stage, $e.backup) { [IO.Directory]::Delete($folder, $true) }
+        Check ((Settle $e @('-Salvage')) -eq 'damaged' -and !(Test-Path -LiteralPath $e.receipt)) 'A deleted installation cannot be installed again.'
+        # A personal file is a folder of the same name by now.
+        $e = Exchange 'retyped' 3
+        [IO.File]::Delete((Join-Path $e.stage 'notes.txt'))
+        Write-File (Join-Path $e.stage 'notes.txt/inside.txt') 'inside'
+        Check ((Settle $e) -eq 'previous') 'A file that became a folder stopped the repair.'
+        Check ((Get-Content (Join-Path $e.old 'notes.txt/inside.txt') -Raw) -eq 'inside') 'The folder in place of a file was lost.'
     }
     # Packaged Windows installations keep their default storage in CageData.
     # A registered VM may hold its disk open; the update must neither move

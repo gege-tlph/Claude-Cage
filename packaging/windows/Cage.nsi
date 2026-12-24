@@ -799,6 +799,15 @@ Function FinishCancelledUpgrade
   ${EndIf}
 FunctionEnd
 
+; A program of the new version is gone, which is what the exit code 3 of
+; installation-files.ps1 says: the previous version comes back.
+Function StopWithoutPrograms
+  Call FinishCancelledUpgrade
+  MessageBox MB_ICONSTOP "$(CageSetupMissing)$\r$\n$(CageSetupMissingFix)" /SD IDOK
+  SetErrorLevel 2
+  Abort "$(CageSetupMissing)"
+FunctionEnd
+
 Section "Cage" Main
   !insertmacro InstallPhase "acquiring_installation_lock"
   !insertmacro AcquireInstallationMutex
@@ -1019,6 +1028,10 @@ Section "Cage" Main
   StrCpy $HelperExit $0
   Call WriteInstallDiagnostic
   DetailPrint "$1"
+  ${If} $0 == 3
+    Call DiscardStage
+    Call StopWithoutPrograms
+  ${EndIf}
   ${If} $0 != 0
     Call DiscardStage
     SetErrorLevel 2
@@ -1057,6 +1070,10 @@ Section "Cage" Main
     Pop $1
     StrCpy $HelperExit $0
     Call WriteInstallDiagnostic
+    ${If} $0 == 3
+      DetailPrint "$1"
+      Call StopWithoutPrograms
+    ${EndIf}
     ${If} $0 != 0
       DetailPrint "$1"
       Call FinishCancelledUpgrade
@@ -1137,6 +1154,9 @@ Section "Cage" Main
     StrCpy $HelperExit $0
     Call WriteInstallDiagnostic
     DetailPrint "$1"
+    ${If} $0 == 3
+      Call StopWithoutPrograms
+    ${EndIf}
     ${If} $0 != 0
       DetailPrint "$(CageSetupDetail11)"
       MessageBox MB_ICONSTOP "$(CageSetupDetail12)$\r$\n$(CageSetupDetail12Fix)" /SD IDOK
