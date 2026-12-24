@@ -35,6 +35,12 @@ export function unassignedTerminalTabs(tabs, projects, projectGroups = []) {
   return tabs.filter(tab => tab.kind === "terminal" && !folders.has(tab.workspace));
 }
 
+// Archiving a session closes its terminal here and stops a turn sent from a
+// phone (active). One running anywhere else, as in the editor's terminal or in
+// Claude Desktop, goes on.
+export const archiveLeavesRunning = (session, tabs) => Boolean(session.running && !session.paused && !session.active
+  && !tabs.some(tab => tab.kind === "terminal" && !tab.closed && tab.cli_session_id === session.id));
+
 export const SESSION_PREVIEW_LIMIT = 5;
 
 // A collapsed project shows its first rows, plus the open one wherever it sits:
