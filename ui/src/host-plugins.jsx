@@ -491,6 +491,7 @@ export function pluginPages(model) {
         view,
         title,
         floating: view.presentation === "floating",
+        standalone: Boolean(plugin.standalone),
         icon: plugin.icon ? runtimeURL(`/host-tools/icon?name=${encodeURIComponent(plugin.name)}`) : "",
       });
     }
