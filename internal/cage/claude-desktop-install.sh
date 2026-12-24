@@ -41,6 +41,7 @@ temporary=$(mktemp -d)
 # update or a repair, and once the installation is done
 # (ClaudeDesktopInstallScript).
 undo_action=
+created=()
 cleanup_install() {
   # 停止安装 sends TERM to every process of the operation. Nothing is
   # printed: a stop leaves nobody to read it, and the last line of a failure
@@ -48,7 +49,7 @@ cleanup_install() {
   trap '' TERM
   set +e
   if [[ -n $undo_action ]]; then
-    if [[ -e $temporary/sources ]]; then cage_remove_new_source_files "$temporary/sources"; fi
+    if (( ${#created[@]} )); then sudo rm -f -- "${created[@]}"; fi
     cage_undo_installation claude-desktop "$undo_action" "$temporary/started"
   fi
   rm -rf -- "$temporary" ${_curl_compat_home:+"$_curl_compat_home"}
@@ -59,6 +60,9 @@ trap cleanup_install EXIT
 trap 'exit 143' TERM PIPE
 : > "$temporary/started"
 undo_action=$(cage_undo_action claude-desktop)
+for file in "$source_file" "$source_key"; do
+  if [[ ! -e $file ]]; then created+=("$file"); fi
+done
 printf 'CAGE_DESKTOP_STEP deps\n'
 printf '正在准备安装依赖…\n'
 # An update cut off in the unpack leaves the package half installed, and APT
@@ -74,7 +78,6 @@ cage_remove_cut_installations claude-desktop
 # Satisfy the vendor's kde-cli-tools | ... | libglib2.0-bin dependency before
 # resolving Claude, so apt does not pull in a KDE/Qt desktop toolchain.
 apt_get install -y --no-install-recommends ca-certificates curl gnupg dbus-x11 xauth x11-utils x11-xserver-utils tigervnc-standalone-server tigervnc-tools openbox gnome-keyring gcr bubblewrap socat openssh-client libglib2.0-bin ibus ibus-gtk3 gir1.2-ibus-1.0 gir1.2-gtk-3.0 python3-gi python3-pil python3-xlib xsettingsd
-cage_apt_source_files > "$temporary/sources"
 printf 'CAGE_DESKTOP_STEP source\n'
 printf '正在验证 Anthropic 安装源…\n'
 cage_curl_download "$temporary/key.asc" --proto '=https' --proto-redir '=https' -fSL --connect-timeout 15 https://downloads.claude.ai/claude-desktop/key.asc -o "$temporary/key.asc"

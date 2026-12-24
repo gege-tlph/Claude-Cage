@@ -153,6 +153,11 @@ for name in "${targets[@]}"; do
   if [[ -e $ROOT/packages/$name ]]; then read -r state version < "$ROOT/packages/$name"; fi
   if [[ $state == ii && -z $again && -z ${NEWER:-} ]]; then continue; fi
   if [[ $name != acme-app ]] && ! has "$name" "$config"; then echo "E: Unable to locate package $name" >&2; exit 100; fi
+  if [[ -n ${MEANWHILE:-} ]]; then
+    mkdir -p "$ROOT/etc/apt/keyrings"
+    echo key > "$ROOT/etc/apt/keyrings/docker.asc"
+    echo "deb [signed-by=$ROOT/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian trixie stable" > "$sources/docker.list"
+  fi
   reach download
   : > "$ROOT/var/lib/dpkg/updates/0001"
   printf 'iHR 2.0\n' > "$ROOT/packages/$name"
@@ -169,7 +174,7 @@ for name in "${targets[@]}"; do
   printf '%s\n' "${program[$name]}" "${tree[$name]}/locales/en.pak" > "$ROOT/var/lib/dpkg/info/$name.list"
   printf 'iU 2.0\n' > "$ROOT/packages/$name"
   if [[ $name == google-chrome-stable ]]; then
-    printf 'Types: deb\nURIs: https://dl.google.com/linux/chrome-stable/deb/\n' > "$sources/google-chrome.sources"
+    printf 'Types: deb\nURIs: https://dl.google.com/linux/chrome-stable/deb/\nSigned-By: %s\n' "$ROOT/usr/share/keyrings/google-chrome.gpg" > "$sources/google-chrome.sources"
     echo keyring > "$ROOT/usr/share/keyrings/google-chrome.gpg"
   fi
   reach configure
@@ -405,6 +410,40 @@ func TestStoppedFirstInstallationLeavesNothing(t *testing.T) {
 				e.mustInstall(chrome)
 			}
 		})
+	}
+}
+
+// A source and its key that were added in a terminal while the download ran
+// are not the installation's to remove.
+func TestStoppedInstallationKeepsSourcesAddedMeanwhile(t *testing.T) {
+	for _, name := range []string{"chrome-app", "Claude Desktop"} {
+		for _, stop := range []string{"STOP_AT=download", "STOP_AT=configure"} {
+			t.Run(name+" "+stageName(stop), func(t *testing.T) {
+				t.Parallel()
+				e := newPackageEnvironment(t)
+				before := e.tree()
+				var out string
+				var err error
+				switch name {
+				case "Claude Desktop":
+					out, err = e.installClaudeDesktop(stop, "MEANWHILE=1")
+				default:
+					out, err = e.install(browserPluginTarget(t, name), stop, "MEANWHILE=1")
+				}
+				if err == nil {
+					t.Fatalf("the installation went through\n%s", out)
+				}
+				var added []string
+				for _, file := range strings.Split(e.tree(), "\n") {
+					if !strings.Contains("\n"+before+"\n", "\n"+file+"\n") {
+						added = append(added, file)
+					}
+				}
+				if len(added) != 2 || !strings.Contains(added[0]+added[1], "docker.list") {
+					t.Fatalf("what is new: %v\n%s", added, out)
+				}
+			})
+		}
 	}
 }
 
