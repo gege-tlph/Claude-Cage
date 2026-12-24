@@ -82,6 +82,7 @@ import { DesktopPanes, useAccountDesktops } from "./account-desktops";
 import {
   CLAUDE_DESKTOP_UPDATE_CONFIRM,
   claudeDesktopUpdateEventAction,
+  desktopAlone,
   desktopDialogTitles,
   desktopLabel,
   fallbackDesktopInstance,
@@ -1466,10 +1467,11 @@ function App() {
       return api("/desktop-instances/" + made.id + "/browser", {});
     });
   };
-  // An account card's Claude Desktop: a running one shows; a stopped one, or
-  // none yet, starts on the account's display, as 新建 Desktop does (the
-  // start registers the account's browser by the same rules). The default
-  // Desktop shows its own page.
+  // An account card's Claude Desktop: a running one shows, in front of the
+  // account's browser where that shares its display; a stopped one, or none
+  // yet, starts on the account's display, as 新建 Desktop does (the start
+  // registers the account's browser by the same rules). The default Desktop
+  // shows its own page.
   const openAccountDesktop = async (profile) => {
     if (profile.desktop_instance_id === "default") {
       accountDesktops.clear();
@@ -1477,7 +1479,7 @@ function App() {
       return;
     }
     const entry = accountDesktops.catalog?.instances?.find(item => item.id === profile.desktop_instance_id);
-    if (entry) return accountDesktops.act(entry, entry.running && !entry.browser_only ? "show" : "start");
+    if (entry) return accountDesktops.act(entry, desktopAlone(entry) ? "show" : "start");
     return accountDesktops.act({ id: profile.id, number: profile.number, label: profile.label || profile.email }, "start", false, true);
   };
   // A Desktop window that listed its local sessions before 更换绑定账号

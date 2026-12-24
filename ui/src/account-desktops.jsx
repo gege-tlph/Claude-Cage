@@ -41,6 +41,7 @@ import { ferryNode, nodeName, viaUsable } from "./account-exit.mjs";
 import {
   addDesktopBeside,
   canDeleteDesktop,
+  desktopAlone,
   desktopClipboardState,
   desktopDialogTitles,
   desktopInstances,
@@ -406,8 +407,9 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     try {
       if (action !== "stop") {
         // A unit with the account browser only starts its Desktop on 「Claude
-        // Desktop」 (upstream 3fef1ebc).
-        if (action === "start" && panesRef.current.some(p => p.id === account.id) && account.running && !account.browser_only) {
+        // Desktop」 (upstream 3fef1ebc); one that runs beside its account's
+        // browser comes to the front.
+        if (action === "start" && panesRef.current.some(p => p.id === account.id) && desktopAlone(account)) {
           onShow(); focus(account.id); return true;
         }
         // create: a Desktop of the account account.id, or of none yet. Made
@@ -1337,8 +1339,11 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
       ...(authorizing ? [["browser-resume", tr("返回授权页"), Undo2]] : []),
       // 普通终端's browser has no Desktop and no Code sign-in of its own: the
       // terminals sign in, and their pages open here.
-      ...(a.browser_only && !a.terminal_browser ? [["start", "Claude Desktop", Monitor]] : []),
+      ...((a.browser_only || a.running) && !a.terminal_browser ? [["start", "Claude Desktop", Monitor]] : []),
     ];
+    // Starting Desktop restarts the browser and takes the route; one that
+    // runs only comes to the front.
+    const startWaits = !(a.running && !a.browser_only) && (blocked || Boolean(enrollmentID) || authorizing);
     const name = [a.number > 0 && `#${String(a.number).padStart(2, "0")}`, desktopLabel(a, privacyMasked())].filter(Boolean).join(" ") || tr("账号浏览器");
     // Not tr("打开"): the Chinese key 「打开」 is already a switch's 「Turn on」
     // in en.json, and one key has one translation. 「打开 {0}」 is 「Open {0}」;
@@ -1365,7 +1370,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
         </button>
         {openMenu?.id === a.id && <PopupMenu anchor={openMenu.anchor} label={openLabel} onClose={() => setOpenMenu(null)} className="account-browser-menu">
           {items.map(([action, label, Icon]) => <button key={action} type="button" role="menuitem" className="popup-menu-item"
-            disabled={run || action !== "browser" && blocked || action === "start" && (Boolean(enrollmentID) || authorizing)}
+            disabled={run || (action === "start" ? startWaits : action !== "browser" && blocked)}
             onClick={() => { setOpenMenu(null); void model.act(a, action); }}>
             <Icon size={14} aria-hidden="true" /><span>{label}</span>
           </button>)}
