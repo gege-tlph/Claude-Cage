@@ -190,7 +190,7 @@ func (h *transferTest) questions() []uiApprovalRequest {
 	return slices.Clone(h.asked)
 }
 
-type transferReply struct {
+type pageReply struct {
 	status  int
 	Content map[string]any `json:"structuredContent"`
 	IsError bool           `json:"isError"`
@@ -202,14 +202,14 @@ type transferReply struct {
 	body    string
 }
 
-func (r transferReply) text() string {
+func (r pageReply) text() string {
 	if len(r.Texts) == 0 {
 		return ""
 	}
 	return r.Texts[0].Text
 }
 
-func (h *transferTest) callAs(by func(*http.Request), tool, arguments string) transferReply {
+func (h *transferTest) callAs(by func(*http.Request), tool, arguments string) pageReply {
 	h.t.Helper()
 	body, _ := json.Marshal(map[string]any{"plugin": hostbridge.MigrationPlugin, "view": "importer", "method": "tools/call", "name": tool, "arguments": json.RawMessage(arguments)})
 	r := httptest.NewRequest(http.MethodPost, "/api/host-tools/call", strings.NewReader(string(body)))
@@ -217,14 +217,14 @@ func (h *transferTest) callAs(by func(*http.Request), tool, arguments string) tr
 	by(r)
 	w := httptest.NewRecorder()
 	h.callHostTool(w, r)
-	reply := transferReply{status: w.Code, body: w.Body.String()}
+	reply := pageReply{status: w.Code, body: w.Body.String()}
 	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
 		h.t.Fatalf("%s: %v: %s", tool, err, w.Body)
 	}
 	return reply
 }
 
-func (h *transferTest) call(tool, arguments string) transferReply {
+func (h *transferTest) call(tool, arguments string) pageReply {
 	h.t.Helper()
 	window, _, _ := pluginCallers(h.Server)
 	return h.callAs(window, tool, arguments)
@@ -466,6 +466,15 @@ func TestExportIsFollowedAndNotCutShort(t *testing.T) {
 	}
 	if reply := h.call("export_status", "{}"); reply.IsError || reply.Content["running"] != true {
 		t.Errorf("under way: %+v", reply)
+	}
+	asked, calls := len(h.questions()), len(h.called())
+	for tool, action := range map[string]string{"export_current": "导出账号数据失败", "import_here": "导入账号数据失败"} {
+		if reply := h.call(tool, `{"source":"local","selection":"a"}`); !reply.IsError || !strings.HasPrefix(reply.text(), action+"，原因是容器迁移正在导出账号数据。") {
+			t.Errorf("%s beside it: %+v", tool, reply)
+		}
+	}
+	if slices.Contains(h.called()[calls:], "import_here") || len(h.questions()) != asked {
+		t.Error("the user was asked about work that cannot begin")
 	}
 	run := h.transfer.running()
 	for body, action := range map[string]string{
