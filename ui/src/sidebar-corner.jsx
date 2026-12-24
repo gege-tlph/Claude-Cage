@@ -31,15 +31,18 @@ export function SidebarCorner({ mark, peek, floating, onClick }) {
   // Under the floating sidebar, whose own button is over it, it stays: there
   // it is when the sidebar goes.
   const shown = out || floating;
+  // A click counts anywhere on the two, also from the one to the other: the
+  // corner slides over the tab while the pointer rests there.
   return (
     <div className="sidebar-corner" ref={own} data-shown={shown ? "" : undefined}
-      data-sidebar-peek=""
+      data-sidebar-peek="" onClick={onClick}
+      onPointerDown={(event) => { peek.onPointerDown(event); if (event.button === 0) clearTimeout(timer.current); }}
       onPointerEnter={(event) => { peek.onPointerEnter(event); if (event.pointerType === "mouse") later(() => setOut(true), COME_AFTER); }}
       onPointerLeave={(event) => { peek.onPointerLeave(event); later(go, GO_AFTER); }}
       onFocus={(event) => { if (event.target.matches(":focus-visible")) { clearTimeout(timer.current); setOut(true); } }}
       onBlur={() => later(go, GO_AFTER)}>
-      <button type="button" className={`sidebar-corner-tab ${mark ? shownMark(mark) : ""}`} tabIndex={-1} aria-hidden="true" title={tr("展开侧栏")} onClick={onClick} />
-      <div className="sidebar-corner-panel"><ExpandSidebar mark={mark} floating={floating} onClick={onClick} /></div>
+      <button type="button" className={`sidebar-corner-tab ${mark ? shownMark(mark) : ""}`} tabIndex={-1} aria-hidden="true" title={tr("展开侧栏")} />
+      <div className="sidebar-corner-panel"><ExpandSidebar mark={mark} floating={floating} /></div>
     </div>
   );
 }

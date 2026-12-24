@@ -14,7 +14,8 @@ const areas = ".workspace-sidebar, .status-bar, .sidebar-toggle";
 const beside = (event) => event.button === 0 ? event.target.closest?.(buttons)
   : event.button === 2 && event.target.closest?.(areas) && !event.target.closest("input, textarea");
 
-const toggles = ".sidebar-toggle, .sidebar-corner-tab";
+// 展开侧栏 and 收起侧栏, with the corner around the button.
+const toggles = ".sidebar-toggle, [data-sidebar-peek]";
 
 // What takes the keyboard shows it in every case, however it got it.
 const field = "input, textarea, select, [contenteditable]";

@@ -17,6 +17,9 @@
 }
 .sidebar-peek.used { transition: opacity 200ms var(--ease-out), visibility 0s 200ms; }
 .sidebar-peek.open { opacity: 1; visibility: visible; transition-delay: 0s; }
+/* The empty corner around 展开侧栏 (TopToggle), up to 首页 beside it. */
+.sidebar-top-corner { position: absolute; inset: 0 auto auto 0; width: 46px; height: var(--workbench-header-height); }
+.sidebar-top-corner + .sidebar-toggle { position: relative; }
 
 /* Something in the collapsed sidebar waits: on 展开侧栏, and on the row. */
 .sidebar-expand { position: relative; }
