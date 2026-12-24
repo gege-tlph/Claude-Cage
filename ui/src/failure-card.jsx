@@ -106,7 +106,8 @@ function ToolButton({ name, primary, onTool, labels, held = false }) {
       <span className="failure-tool-icon" aria-hidden="true">{tool.icon}</span>{label}
     </button>;
   }
-  return <ActionButton className={`failure-tool${primary ? " primary" : ""}`} phase={phase.phase} icon={tool.icon} busyLabel={tr(tool.busy)}
+  // once: the card can outlast what its tool did (an outage's recheck).
+  return <ActionButton once className={`failure-tool${primary ? " primary" : ""}`} phase={phase.phase} icon={tool.icon} busyLabel={tr(tool.busy)}
     disabled={held && name !== "diagnostics" && phase.phase === "idle"} onClick={run}>{label}</ActionButton>;
 }
 

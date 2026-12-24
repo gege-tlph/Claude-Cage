@@ -51,7 +51,8 @@ run("in a split, the user who went to the other pane keeps the keyboard there", 
   assert.ok(await page.evaluate(() => Boolean(document.activeElement?.closest('[data-terminal-pane="terminal:term-new-1"]'))), "the keyboard moved");
 });
 
-for (const goes of [false, true]) run(`beside a page of the browser, the new terminal has the same half${goes ? ", also for a user who went to the page" : ""}`, { running: true, terminals: [claude], opens: early() }, async ({ page, env, openTab, openBrowser }) => {
+// The terminal of the row, in the left half beside the browser's page.
+const besidePage = async (page, openBrowser) => {
   await openBrowser();
   await page.locator(".browser-lane:not([hidden])").waitFor();
   const space = await page.locator(".workspace").boundingBox(), row = await page.locator('.workspace-sidebar [data-tab-id="terminal:t1"]').boundingBox();
@@ -63,6 +64,64 @@ for (const goes of [false, true]) run(`beside a page of the browser, the new ter
   await page.mouse.up();
   await lane(page).locator(".xterm-rows").getByText("npm test").waitFor();
   assert.deepEqual(await panes(page), ["t1 50*"]);
+  return space;
+};
+
+for (const [name, first] of [["继续会话", claude], ["新建终端", { ...claude, title: "终端", kind: "shell", cli_session_id: undefined }]])
+  run(`${name} beside a page: who types in the page's address keeps the keyboard`, { running: true, terminals: [first], opens: () => wait(1500), creates: () => wait(1500) }, async ({ page, env, openBrowser }) => {
+    await besidePage(page, openBrowser);
+    env.leave("t1");
+    const button = lane(page).getByRole("button", { name, exact: true }), bar = page.locator(".browser-lane input").first();
+    await button.waitFor();
+    // The page's half is the active one already.
+    await bar.click();
+    await button.click();
+    await wait(300);
+    await bar.click();
+    await bar.press("Control+A");
+    await page.keyboard.type("exam");
+    await page.locator('[data-terminal-pane^="terminal:term-"]:not([hidden])').waitFor();
+    // A Claude terminal takes the keyboard only once its start is over.
+    for (const part of ["ple", ".", "com"]) { await wait(name === "继续会话" ? 3000 : 400); await page.keyboard.type(part); }
+    assert.equal(await bar.inputValue(), "example.com", "the terminal took the keyboard");
+  });
+
+const OTHER = "87654321-1234-4321-aaaa-123456789002";
+run("two ended sessions side by side: 继续会话 on one does not take back the other's", { running: true, terminals: [claude], prepare: async (page, env) => {
+  // One after the other, as mobileConnectMu has them (mobile_cli_http.go); a
+  // request that was taken back makes no terminal.
+  let line = Promise.resolve();
+  const cancelled = new Set();
+  page.on("requestfailed", (request) => cancelled.add(request));
+  await page.route("**/api/cli/sessions/*/open", async (route) => {
+    const id = route.request().url().split("/").at(-2), before = line;
+    let release;
+    line = new Promise((done) => { release = done; });
+    await before;
+    await wait(1200);
+    if (!cancelled.has(route.request())) {
+      const old = env.state.terminals.find((item) => item.cli_session_id === id), terminal = { ...old, id: "again-" + old.id, closed: false };
+      env.state.terminals = [...env.state.terminals.filter((item) => item.cli_session_id !== id), terminal];
+      await route.fulfill({ json: { id, desktop_terminal_id: terminal.id } });
+    }
+    release();
+  });
+} }, async ({ page, env, openTab }) => {
+  await beside(page, env, openTab);
+  Object.assign(env.state.terminals.find((item) => item.id === "term-new-1"), { kind: "claude", cli_session_id: OTHER, title: "第二个会话" });
+  await listRead(env);
+  env.leave("term-new-1");
+  const resume = (id) => page.locator(`[data-terminal-pane="terminal:${id}"] .terminal-note`).getByRole("button", { name: "继续会话" });
+  await resume("term-new-1").waitFor();
+  await listRead(env);
+  await resume("t1").click();
+  await wait(500);
+  await resume("term-new-1").click();
+  for (const id of ["again-t1", "again-term-new-1"]) await page.locator(`[data-terminal-pane="terminal:${id}"]:not([hidden])`).waitFor();
+});
+
+for (const goes of [false, true]) run(`beside a page of the browser, the new terminal has the same half${goes ? ", also for a user who went to the page" : ""}`, { running: true, terminals: [claude], opens: early() }, async ({ page, env, openTab, openBrowser }) => {
+  const space = await besidePage(page, openBrowser);
   env.leave("t1");
   await lane(page).getByRole("button", { name: "继续会话", exact: true }).click();
   if (goes) await page.locator('.browser-lane [data-tab-id="page-1"]').first().click();

@@ -43,7 +43,7 @@ import { networkDot, networkHealthy } from "./safety-state.mjs";
 import { useListMotion } from "./list-motion.mjs";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { isInert } from "./inert.mjs";
-import { useTypingBack } from "./typing-focus.js";
+import { typingIn, useTypingBack } from "./typing-focus.js";
 import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
 import { ProductName } from "./product-name.jsx";
@@ -384,8 +384,8 @@ export function WorkspaceSidebar({
   const closeAppearance = () => {
     const path = appearanceFor;
     setAppearanceFor("");
-    // Return focus to the row's "..." button; compare datasets instead of building a selector from the path.
-    requestAnimationFrame(() => [...document.querySelectorAll("[data-sidebar-project]")]
+    // Return focus to the row's "..." button, unless the terminal has it back; compare datasets instead of building a selector from the path.
+    requestAnimationFrame(() => typingIn() || [...document.querySelectorAll("[data-sidebar-project]")]
       .find(node => node.dataset.sidebarProject === path)?.querySelector(".project-more-button")?.focus());
   };
   useEffect(() => {
