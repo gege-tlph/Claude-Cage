@@ -7849,6 +7849,7 @@
   "Claude Desktop 将关闭并更新，完成后自动重新打开，请确认应用内的工作已保存。": "Claude Desktop will close and update, then reopen when done. Make sure your work in the app is saved.",
   "即将重启浏览器和编辑器，编辑器里的终端将结束运行，请确认你的工作已保存。工作台终端继续运行。": "The browser and the editor are about to restart, and terminals in the editor will end. Make sure your work is saved. Workbench terminals keep running.",
   "此关联的终端将会关闭，归档的会话可在 设置 › 已归档会话 中恢复。": "The linked terminal will close. Archived sessions can be restored in Settings › Archived sessions.",
+  "会话仍在其他窗口运行，归档后不会停止，可在 设置 › 已归档会话 中恢复。": "The session is running in another window and keeps running after it is archived. It can be restored in Settings › Archived sessions.",
   "下次可从停下的地方继续安装，确认停止当前安装吗？": "Next time the installation can continue from where it stopped. Stop the current installation?",
   "设置项修改将被丢弃，并还原为修改前的设置项。": "Your changes to the settings will be discarded and the settings restored to what they were before.",
   "旧 Ubuntu 环境将移到数据目录的 state/guests-removed 文件夹，Debian 环境将重新创建，旧环境里的文件和登录状态无法继承。": "The old Ubuntu environment will be moved to the state/guests-removed folder in the data directory and a Debian environment will be created. Files and sign-ins from the old environment cannot be carried over.",

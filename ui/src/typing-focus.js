@@ -19,6 +19,15 @@ const toggles = ".sidebar-toggle, .status-sidebar-reveal";
 // What takes the keyboard shows it in every case, however it got it.
 const field = "input, textarea, select, [contenteditable]";
 
+// Whether a field away from the terminals has the keyboard, as the address bar
+// or a new name: a terminal that gets ready does not take it from there. Not
+// what an environment's screen types with (remote-input.js), nor a field gone
+// from the page, which loses the keyboard only with the next frame.
+export const typingElsewhere = () => {
+  const node = document.activeElement;
+  return Boolean(node?.matches?.(field) && !node.closest(".xterm, .remote-text-input") && node.getClientRects().length);
+};
+
 // The terminal a menu could not give the keyboard back to, as what was opened
 // from it, or by the click that closed it, has the focus: that one owes it now.
 // It can be open already (layers), or come until the click is over: some menus

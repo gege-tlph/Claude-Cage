@@ -68,9 +68,9 @@ const pluginText = (plugin, fallbackSource = null) => plugin.built_in && builtIn
   || localizedPluginText(plugin, "description", activeInterfaceLanguage(), fallbackSource)
   || plugin.description || translate("插件没有提供说明");
 const permissionText = list => list?.length ? list.map(name => permissions[name]?.title ? translate(permissions[name].title) : name).join(translate("、")) : translate("未声明任何权限");
-// The app explains in problem when a plugin needs a newer app: a guest plugin,
-// an unmet engines range or more than one MCP server. A plugin that
-// contributes something the app does not read is marked needs_feature.
+// The app explains in problem why it does not start a plugin: a guest plugin or
+// more than one MCP server. A plugin that uses something the app does not read,
+// or whose engines range starts above what it reads, is marked needs_feature.
 // Otherwise an unsupported plugin was not built for this system.
 const unsupportedLabel = item => item.needs_feature ? translate("暂不支持")
   : item.problem ? translate("需要更新 Cage lite") : translate("不支持此系统");
