@@ -24,12 +24,19 @@ func lookupLocation(ctx context.Context, client *http.Client, address net.IP, op
 	}, nil
 }
 
-// locationOptions is p's lookup options for rule: the provider whose location
-// for an address last passed rule is asked first, so the exit check and the
-// automatic time zone keep one provider's answer (exitpolicy.Placements).
-func (s *Server) locationOptions(p Preferences, rule cage.ExitPolicy) exitpolicy.LookupOptions {
+// locationOptions is p's lookup options for cfg: the provider whose location
+// for an address last passed cfg's exit rule is asked first, so the exit check
+// and the automatic time zone keep one provider's answer
+// (exitpolicy.Placements). Every lookup of the environment's exit chooses an
+// automatic time zone the same way (exitpolicy.AutoTimezone). takesTimezone
+// is set where cfg takes the zone over; an exit check only shows it, and does
+// not wait for more providers.
+func (s *Server) locationOptions(p Preferences, cfg cage.Config, takesTimezone bool) exitpolicy.LookupOptions {
 	options := p.locationOptions()
-	options.First = s.exitPlacements.First(rule)
+	options.First = s.exitPlacements.First(cfg.ExitPolicy)
+	if p.AutoTimezone {
+		options.Timezone = &exitpolicy.AutoTimezone{Rule: cfg.ExitPolicy, Current: cfg.Timezone, Ask: takesTimezone}
+	}
 	return options
 }
 

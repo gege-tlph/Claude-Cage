@@ -676,7 +676,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if err != nil {
 		return err
 	}
-	loc, probeErr := probeEnvironmentLocation(ctx, cfg, s.locationOptions(preferences, cfg.ExitPolicy))
+	loc, probeErr := probeEnvironmentLocation(ctx, cfg, s.locationOptions(preferences, cfg, syncTimezone && !s.vmRunning()))
 	if s.operationContext().Err() != nil {
 		return s.operationContext().Err()
 	}
@@ -997,7 +997,7 @@ func (s *Server) probeCandidateLocation(ctx context.Context, old, candidate cage
 			return Location{}, nil, err
 		}
 	}
-	loc, err := probeEnvironmentLocation(ctx, probeCfg, s.locationOptions(prefs, candidate.ExitPolicy))
+	loc, err := probeEnvironmentLocation(ctx, probeCfg, s.locationOptions(prefs, candidate, true))
 	return loc, observed, err
 }
 
