@@ -37,7 +37,7 @@ export const FRAME_WAIT = 1_000;
 export const FADE_MS = 150;
 // A GPU output's connection outlives the window, minimized or in the tray, by
 // this much (watchAway).
-export const KEPT_AFTER_WINDOW = 60_000;
+export const KEPT_AFTER_WINDOW = 300_000;
 
 // Tells onAway whether the window has been gone for KEPT_AFTER_WINDOW: no as
 // soon as it is back. Returns how to stop waiting.

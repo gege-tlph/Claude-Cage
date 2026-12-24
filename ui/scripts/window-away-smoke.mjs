@@ -1,5 +1,5 @@
 // A display on its own GPU output (gpu-head.mjs) while the window is minimized
-// or in the tray: its connection stays for a minute, so a short absence costs
+// or in the tray: its connection stays for KEPT_AFTER_WINDOW, so a short absence costs
 // nothing; then it ends, so that the guest's browser does not go on drawing
 // for nobody, and comes back with the window. Never a word of a lost or
 // returning connection, the keyboard back where it was. A Desktop's app draws
@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { createWorkbench, splitDesktopRight } from "./workbench-fixture.mjs";
 import { startDisplay } from "./rfb-wire-fixture.mjs";
+import { KEPT_AFTER_WINDOW } from "../src/screen-connection.mjs";
 
 const ids = ["a".repeat(24), "b".repeat(24)];
 const accounts = ids.map((id, index) => ({ id, number: index + 1, label: ["工作", "实验室"][index], status: "ready", enabled: true }));
@@ -55,6 +56,8 @@ const tab = (visible) => page.evaluate((visible) => {
 const open = () => display.stats.connections - display.stats.closed;
 const settle = () => page.waitForTimeout(300);
 const pass = async (ms) => { await page.clock.runFor(ms); await settle(); };
+// Until left ms before the limit (after it, when negative), counted from the absence's start.
+const passLimit = async (left) => { await page.clock.fastForward(KEPT_AFTER_WINDOW - 5000); await pass(5000 - left); };
 // Everything the screens ever say about their connection.
 const listen = () => page.evaluate(() => {
   window.said = [];
@@ -90,8 +93,8 @@ async function absences(name, scope, count, hide, kept = 0) {
   // Short absences, however many: the same connections.
   for (let time = 0; time < 3; time++) {
     await hide(false);
-    await pass(59_000);
-    assert.equal(open(), count, `${name}: a connection ended within the minute`);
+    await passLimit(1000);
+    assert.equal(open(), count, `${name}: a connection ended before the limit`);
     await hide(true);
     await pass(500);
   }
@@ -100,10 +103,10 @@ async function absences(name, scope, count, hide, kept = 0) {
 
   // Away for longer: every one that rests ends, and none is tried again meanwhile.
   await hide(false);
-  await pass(59_000);
+  await passLimit(1000);
   assert.equal(open(), count);
   await pass(1500);
-  assert.equal(open(), kept, `${name}: screens connected after a minute`);
+  assert.equal(open(), kept, `${name}: screens connected after the limit`);
   await page.clock.fastForward(600_000);
   await settle();
   assert.equal(display.stats.connections, made, `${name}: a hidden window connected again`);
@@ -118,9 +121,9 @@ async function absences(name, scope, count, hide, kept = 0) {
   await settle();
   assert.ok(typed(key).at(-1) > made, `${name}: a key does not reach the new connection`);
 
-  // The minute counts from the last time the window went.
+  // The limit counts from the last time the window went.
   await hide(false);
-  await pass(59_000);
+  await passLimit(1000);
   assert.equal(open(), count, `${name}: the next absence is cut short`);
   await hide(true);
   await pass(500);
@@ -138,7 +141,7 @@ try {
   const address = page.locator(".chrome input").first();
   await address.focus();
   await shell(false);
-  await pass(61_000);
+  await passLimit(-1000);
   assert.equal(open(), 0);
   await shell(true);
   await screens("body", 1);
@@ -155,7 +158,7 @@ try {
 
   assert.deepEqual(await page.evaluate(() => window.said), [], "the screens spoke of their connection");
   assert.deepEqual(errors, []);
-  console.log("A GPU output's connection outlives a hidden window by a minute, each time anew; after that it ends without a word and is back with the window, the keyboard with it, on the browser page and in an account's browser; a Desktop beside it stays connected.");
+  console.log(`A GPU output's connection outlives a hidden window by ${KEPT_AFTER_WINDOW / 60_000} minutes, each time anew; after that it ends without a word and is back with the window, the keyboard with it, on the browser page and in an account's browser; a Desktop beside it stays connected.`);
 } finally {
   await browser.close();
   await display.close();
