@@ -44,6 +44,20 @@ func testPairedBrowser(t *testing.T, ctx context.Context, s *Server, phone *mobi
 	var opens, desktopFrames atomic.Int32
 	var desktopVisible atomic.Bool
 	s.desktopDisplayUpdate = func(show bool) error { desktopVisible.Store(show); return nil }
+	// Desktop can run on without a window, until it is started again.
+	var desktopHidden atomic.Bool
+	var desktopRaised atomic.Int32
+	s.accountWindowRun = func(_ context.Context, script string) ([]byte, error) {
+		if script == accountWindowScript("default", "desktop") {
+			desktopHidden.Store(false)
+			desktopRaised.Add(1)
+			return []byte("front\n"), nil
+		}
+		if desktopHidden.Load() {
+			return []byte("hidden\n"), nil
+		}
+		return []byte("shown\n"), nil
+	}
 	var slowFrame, desktopDensity atomic.Bool
 	var desktopOpenStatus, desktopFrameStatus atomic.Int32
 	receiving := make(chan struct{})
@@ -260,6 +274,17 @@ func testPairedBrowser(t *testing.T, ctx context.Context, s *Server, phone *mobi
 	// Both surfaces can use the same UUID. Closing one must leave the other usable.
 	screen("POST", id+"/close", "{}", 200)
 	do("GET", id+"/frame", "", 200)
+	// A Desktop whose window was closed there shows it again on the phone.
+	if desktopRaised.Load() != 0 {
+		t.Fatal("a Desktop with its window was started again")
+	}
+	desktopHidden.Store(true)
+	screen("POST", "open", open, 200)
+	if job := awaitJobIdle(t, &s.jobs); job.Kind != "claude-desktop-start" || job.Error != "" || desktopRaised.Load() != 1 {
+		t.Fatalf("the window was not brought back: %+v", job)
+	}
+	screen("GET", id+"/frame", "", 200)
+	screen("POST", id+"/close", "{}", 200)
 	desktopOpenStatus.Store(503)
 	screen("POST", "open", open, 200)
 	screen("GET", id+"/frame", "", 425)

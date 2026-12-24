@@ -56,6 +56,8 @@ export function ClaudeDesktop({
   onStatus,
   onFallback,
   refreshSignal = 0,
+  // How many times Claude Desktop was asked for, on this page too.
+  openSignal = 0,
   onRunningChange,
   onTool,
   // Asks before an install or repair starts (desktop-install-confirm.mjs).
@@ -308,6 +310,19 @@ export function ClaudeDesktop({
     if (!refreshSignal || !environmentUp) return;
     void refresh();
   }, [refreshSignal, environmentUp]);
+  // Desktop hides its window when it is closed there (Ctrl+W) and runs on,
+  // over an empty picture. Asked for again, it is opened again, which only
+  // brings the window back; with its window there nothing changes here.
+  const lookedFor = useRef(-1);
+  const ownJobRunning = Boolean(status.job?.running && ownJob);
+  useEffect(() => {
+    if (!desktop || lookedFor.current === openSignal) return;
+    lookedFor.current = openSignal;
+    if (!running || ownJobRunning) return;
+    let live = true;
+    api("/claude-desktop/window").then(({ hidden }) => { if (live && hidden) void run("start"); }, () => {});
+    return () => { live = false; };
+  }, [openSignal, Boolean(desktop), running, ownJobRunning]);
   useEffect(() => {
     if (!screenVisible || !status.vm_running || status.job?.running) return;
     let disposed = false;
