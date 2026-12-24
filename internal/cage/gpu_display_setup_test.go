@@ -33,6 +33,7 @@ func TestGPUDisplaySetup(t *testing.T) {
   printf '%s\n' "$*" >> '` + log + `'
   case "$1" in
     tee|mv|rm|install) "$@" ;;
+    systemctl) if [ "$2" = enable ]; then : > '` + slash + `/enabled'; fi ;;
     env) cat >/dev/null
       case "$*" in
         *" -s purge "*) cat '` + slash + `/simulate' 2>/dev/null ;;
@@ -53,12 +54,14 @@ dpkg-query() {
 getent() { [ -f '` + slash + `/accounts' ]; }
 id() { [ -f '` + slash + `/accounts' ]; }
 systemctl() {
+  if [ "$1" = is-enabled ]; then [ "$3" = gpu-display.service ] && [ -f '` + slash + `/enabled' ]; return; fi
   if [ "$1" = is-active ] && [ -f '` + slash + `/active' ]; then echo active; return 0; fi
   return 1
 }
 cage_prepare_debian_sources() { :; }
 `
-		script := profile.Linux(gpuDisplaySetup)
+		// As in a start after one that finished.
+		script := "guest_units_changed=\n" + guestUnits + profile.Linux(gpuDisplaySetup)
 		for _, p := range []string{"/sys/bus/pci/devices", "/etc/default/grub.d", "/etc/systemd/system", "/sys/class/drm"} {
 			script = strings.ReplaceAll(script, p, slash+p)
 		}
@@ -114,7 +117,7 @@ cage_prepare_debian_sources() { :; }
 				"usermod -a -G gpu-desktops alex",
 				"usermod -a -G gpu-desktops web",
 				"systemctl daemon-reload",
-				"systemctl enable gpu-display.service",
+				"systemctl enable --no-reload gpu-display.service",
 			} {
 				if !strings.Contains(recorded, want) {
 					t.Errorf("missing %q in:\n%s", want, recorded)

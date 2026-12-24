@@ -183,6 +183,7 @@ case "$app_source" in
     fi
     version=$(dpkg-query -W -f='${Version}' "$package")
     program=$(app_program package "$package" "$declared") || stop_with "desktop-app-program-missing programs=$program kept=0"
+    cage_discard_former_packages "$package" || :
     ;;
   deb)
     step release
