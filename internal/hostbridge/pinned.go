@@ -11,10 +11,10 @@ import (
 // identity of the environment, between computers.
 const MigrationPlugin = "environment-import"
 
-// migrationReleased opens MigrationPlugin to users. While it is false the
-// plugin is judged by its engines range alone, as every other one, and so
-// is not available.
-const migrationReleased = false
+// migrationReleased opens MigrationPlugin to users. Were it false, the plugin
+// would be judged by its engines range alone, as every other one, and so
+// would not be available.
+const migrationReleased = true
 
 // pinnedRelease is the one release of a market plugin this application runs.
 type pinnedRelease struct {
@@ -67,27 +67,24 @@ func listedRelease(raw string) MarketEntry {
 	return entry
 }
 
-// pinnedForTest stands in for migrationReleased and the release in tests.
+// pinnedForTest stands in for the release in tests.
 var pinnedForTest atomic.Pointer[pinnedRelease]
 
-// PinMigrationForTest opens MigrationPlugin with the plugin in dir as its
-// release, or with the real one when dir is empty, until the returned function
-// is called. Outside a test it panics.
+// PinMigrationForTest makes the plugin in dir the release of MigrationPlugin
+// until the returned function is called. Outside a test it panics.
 func PinMigrationForTest(dir string) (func(), error) {
 	if flag.Lookup("test.v") == nil {
-		panic("only a test opens a plugin that is not released")
+		panic("only a test replaces the release of a plugin")
+	}
+	manifest, err := LoadManifest(dir)
+	if err != nil {
+		return nil, err
 	}
 	release := pinnedReleases[MigrationPlugin]
-	if dir != "" {
-		manifest, err := LoadManifest(dir)
-		if err != nil {
-			return nil, err
-		}
-		if release.content, err = PluginDigest(dir, MigrationPlugin); err != nil {
-			return nil, err
-		}
-		release.entry.Version = manifest.Version
+	if release.content, err = PluginDigest(dir, MigrationPlugin); err != nil {
+		return nil, err
 	}
+	release.entry.Version = manifest.Version
 	previous := pinnedForTest.Swap(&release)
 	return func() { pinnedForTest.Store(previous) }, nil
 }

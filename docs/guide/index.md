@@ -42,6 +42,7 @@ macOS、Windows 和 Linux 上统一运行同一个轻量化 Debian 13 环境，�
 | 收藏网页、无痕浏览、清理 Cookie、安装扩展 | [浏览器与网站数据](browser.md) |
 | 在 Cage 内使用 Claude Desktop | [Claude Desktop](desktop.md) |
 | 从插件市场安装 MCP 与扩展插件、管理主机授权 | [插件与插件市场](plugins.md) |
+| 把一个账号的登录搬到另一台电脑 | [容器迁移](plugins.md#把账号搬到另一台电脑容器迁移) |
 | 扫码配对手机、审批工具、使用手机远程浏览器 | [手机连接与远程会话](mobile.md) |
 | 部署到无 KVM 的 VPS、连接服务器和管理远端项目 | [云端部署与 SSH](cloud.md) |
 | 在 Cage 登录私网，从本机与环境双向使用 SSH | [Tailscale 与 SSH 私网](tailscale.md) |
