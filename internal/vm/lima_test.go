@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -120,6 +122,84 @@ func TestCageDebianMirrors(t *testing.T) {
 				t.Fatalf("unexpected image or missing pin: %+v", images[i])
 			}
 		}
+	}
+}
+
+// vmFiles is what the folder of the VM name holds, by path in it.
+func vmFiles(t *testing.T, name string) map[string]string {
+	t.Helper()
+	dir := filepath.Join(os.Getenv("LIMA_HOME"), name)
+	files := map[string]string{}
+	if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		files[strings.TrimPrefix(path, dir)] = string(data)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// A renamed VM has the files a clone of it has, moved and not copied, and
+// its own config. A name in use is refused, and both VMs stay whole.
+func TestLimaRename(t *testing.T) {
+	placeholderQEMU(t)
+	l := newTestLima(t)
+	ctx := t.Context()
+	none := []Mount{}
+	if err := l.Create(ctx, "build", "template:debian-13", Settings{Mounts: &none}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(os.Getenv("LIMA_HOME"), "build")
+	for name, data := range map[string]string{"disk": "a disk", "cidata.iso": "boot data", "cage-running.json": "{}",
+		filenames.VzIdentifier: "an identifier", "old.pid": "1", "old.sock": "", "old.tmp": "half"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.Clone(ctx, "build", "clone"); err != nil {
+		t.Fatal(err)
+	}
+	before, want := vmFiles(t, "build"), vmFiles(t, "clone")
+	if err := l.Rename(ctx, "build", "clone"); err == nil {
+		t.Fatal("took the name of another VM")
+	}
+	if !maps.Equal(vmFiles(t, "build"), before) || !maps.Equal(vmFiles(t, "clone"), want) {
+		t.Fatal("a refused rename changed a VM")
+	}
+	disk, err := os.Stat(filepath.Join(dir, "disk"))
+	// Windows reads which file it is when first asked, by its name of now.
+	if err != nil || !os.SameFile(disk, disk) {
+		t.Fatal(err)
+	}
+	if err := l.Rename(ctx, "build", "base"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Get(ctx, "build"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the old name: %v", err)
+	}
+	moved, err := os.Stat(filepath.Join(os.Getenv("LIMA_HOME"), "base", "disk"))
+	if err != nil || !os.SameFile(disk, moved) {
+		t.Fatalf("the disk was copied: %v", err)
+	}
+	config := string(filepath.Separator) + filenames.LimaYAML
+	got := vmFiles(t, "base")
+	if got[config] != before[config] || want[config] == before[config] {
+		t.Fatal("the config of the renamed VM is not its own")
+	}
+	delete(got, config)
+	delete(want, config)
+	if !maps.Equal(got, want) {
+		t.Fatalf("a renamed VM holds\n%q\na clone of it\n%q", got, want)
+	}
+	if err := l.Clone(ctx, "base", "project"); err != nil {
+		t.Fatalf("clone of the renamed VM: %v", err)
+	}
+	if err := l.Rename(ctx, "gone", "new"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a VM that is not there: %v", err)
 	}
 }
 

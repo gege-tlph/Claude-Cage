@@ -231,10 +231,10 @@ func (e *app) setupCmd(ctx context.Context, args []string) int {
 }
 
 // swapBase puts the finished build in the base's place: the old base and its
-// markers go, the build is cloned to the base's name and marked ready, last
-// the build goes. Under the base's lock, so that no start clones the base
-// meanwhile. Lima has no rename, so the disk is copied once more; the build
-// is kept if the copy cannot be made, and said.
+// markers go, the build takes the base's name and is marked ready. A build
+// that cannot be moved, as when another program holds its disk, is cloned
+// instead, and goes last. Under the base's lock, so that no start clones the
+// base meanwhile. The build is kept if there can be no base, and said.
 func (e *app) swapBase(ctx context.Context, b vm.Backend) bool {
 	w := e.io.Stderr
 	unlock, err := e.lockVM(ctx, vmname.Template)
@@ -256,22 +256,37 @@ func (e *app) swapBase(ctx context.Context, b vm.Backend) bool {
 		fmt.Fprintf(w, "Error: could not replace the base VM. The new one is VM '%s'; 'agent-vm setup' again builds another.\n", building)
 		return false
 	}
-	if err := b.Clone(ctx, building, vmname.Template); err != nil {
-		fmt.Fprintf(w, "Error: could not copy the new base VM to '%s': %v\nThere is no base now. The new one is VM '%s'; 'agent-vm setup' again builds another.\n", vmname.Template, err, building)
-		return false
+	moveErr := b.Rename(ctx, building, vmname.Template)
+	if moveErr != nil {
+		fmt.Fprintf(e.io.Stdout, "Copying the new base VM, which could not be moved: %s\n", diagnostics.Redact(moveErr.Error()))
+		if err := b.Clone(ctx, building, vmname.Template); err != nil {
+			fmt.Fprintf(w, "Error: could not copy the new base VM to '%s': %v\nThere is no base now. The new one is VM '%s'; 'agent-vm setup' again builds another.\n", vmname.Template, err, building)
+			return false
+		}
 	}
-	// The clone copies the build's running record. The base never runs, and a
+	// A base that cannot be marked ready goes back to being the build, which
+	// the next setup resumes.
+	keepBuild := func() {
+		if moveErr == nil {
+			if err := b.Rename(context.WithoutCancel(ctx), vmname.Template, building); err != nil {
+				fmt.Fprintf(w, "Warning: could not keep the new base VM as '%s': %v\n", building, err)
+			}
+		}
+	}
+	// The base has the build's running record. The base never runs, and a
 	// record whose PID is later reused would hold every configuration change.
 	if err := os.Remove(filepath.Join(LimaHome(e.state), vmname.Template, "cage-running.json")); err != nil && !os.IsNotExist(err) {
-		fmt.Fprintf(w, "Warning: could not remove the copied running record from the base VM: %v\n", err)
+		fmt.Fprintf(w, "Warning: could not remove the build's running record from the base VM: %v\n", err)
 	}
 	// The version last: it says the base can be cloned.
 	if err := e.state.Write(state.BaseBuiltBy, []byte(version.Version+"\n")); err != nil {
 		fmt.Fprintf(w, "Error: could not record the version that built the base: %v\nThe base VM is not marked ready: 'agent-vm setup' again.\n", err)
+		keepBuild()
 		return false
 	}
 	if err := e.state.Write(state.BaseVersion, []byte(strconv.FormatInt(time.Now().Unix(), 10)+"\n")); err != nil {
 		fmt.Fprintf(w, "Error: could not record when the base was built: %v\nThe base VM is not marked ready: 'agent-vm setup' again.\n", err)
+		keepBuild()
 		return false
 	}
 	if !e.deleteVM(ctx, building) {

@@ -116,6 +116,25 @@ func (f *Fake) Clone(_ context.Context, from, to string) error {
 	return nil
 }
 
+func (f *Fake) Rename(_ context.Context, from, to string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("rename %s %s", from, to); err != nil {
+		return err
+	}
+	v, ok := f.VMs[from]
+	if !ok {
+		return fmt.Errorf("%w: %s", vm.ErrNotFound, from)
+	}
+	if v.Status == vm.Running {
+		return fmt.Errorf("cannot rename the running VM %s", from)
+	}
+	delete(f.VMs, from)
+	v.Name = to
+	f.VMs[to] = v
+	return nil
+}
+
 func (f *Fake) Edit(_ context.Context, name string, s vm.Settings) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
