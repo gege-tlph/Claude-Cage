@@ -2,7 +2,9 @@ package workbench
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"runtime"
@@ -320,6 +322,38 @@ func (d *desktopGateway) stopLocalCard(ctx context.Context, in switchRequest) er
 		d.clearSelection()
 	}
 	return nil
+}
+
+// localAccount reads the account of this computer's workbench while it is the
+// one on screen. ok is false for any other view and when it cannot be read: a
+// backend that does not answer is no lock, and its window offers the SSH hosts.
+func (d *desktopGateway) localAccount(ctx context.Context) (view accountView, ok bool) {
+	d.mu.RLock()
+	t := d.active
+	d.mu.RUnlock()
+	if t == nil || t.mode != "local" {
+		return view, false
+	}
+	session, err := t.acquire()
+	if err != nil {
+		return view, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, session.Origin+"/api/account", nil)
+	if err != nil {
+		return view, false
+	}
+	response, err := session.Client.Do(req)
+	if err != nil {
+		return view, false
+	}
+	defer response.Body.Close()
+	// The view carries the avatar, up to 256 KiB with its record.
+	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&view) != nil {
+		return accountView{}, false
+	}
+	return view, true
 }
 
 func suspendLocalView(ctx context.Context, t *desktopTarget) error {

@@ -51,17 +51,23 @@ type pluginSettingsData struct {
 }
 
 func (s *Server) readPluginSettings() map[string]pluginSettingsRecord {
-	plugins := map[string]pluginSettingsRecord{}
-	data, err := os.ReadFile(filepath.Join(s.profile, pluginSettingsFile))
-	if err != nil {
-		return plugins
+	// A file that cannot be read gives no values, so required settings ask again.
+	plugins, _ := loadPluginSettings(s.profile)
+	return plugins
+}
+
+// loadPluginSettings reads the settings kept in profile. The map is never nil;
+// the error is a file that is there and could not be read.
+func loadPluginSettings(profile string) (map[string]pluginSettingsRecord, error) {
+	data, err := os.ReadFile(filepath.Join(profile, pluginSettingsFile))
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
 	}
 	var file pluginSettingsData
-	// A file that cannot be read gives no values, so required settings ask again.
-	if json.Unmarshal(data, &file) == nil && file.Plugins != nil {
-		plugins = file.Plugins
+	if err != nil || json.Unmarshal(data, &file) != nil || file.Plugins == nil {
+		return map[string]pluginSettingsRecord{}, err
 	}
-	return plugins
+	return file.Plugins, nil
 }
 
 func (s *Server) writePluginSettings(plugins map[string]pluginSettingsRecord) error {
@@ -234,8 +240,15 @@ func (s *Server) pluginSettingsEnv(_ context.Context, manifest hostbridge.Manife
 			return nil, err
 		}
 	}
+	return pluginSettingsVars(manifest, record, secrets)
+}
+
+// pluginSettingsVars are the variables of the plugin's settings, with the
+// secrets given by setting id. Settings without a value are left out; it fails
+// with a MissingSettingsError when a required one is among them.
+func pluginSettingsVars(manifest hostbridge.Manifest, record pluginSettingsRecord, secrets map[string]string) ([]string, error) {
 	var env, missing []string
-	for _, setting := range settings {
+	for _, setting := range pluginSettingsOf(manifest) {
 		value := secrets[setting.ID]
 		if setting.Type != hostbridge.SettingSecret {
 			value = pluginSettingValue(setting, record)

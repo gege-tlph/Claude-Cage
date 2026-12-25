@@ -171,6 +171,61 @@ class DeviceResetTest(unittest.TestCase):
         self.assertEqual(deleted["status"], "ok")
         self.assertEqual(self.resetter.list_batches(), [])
 
+    def test_imported_identity_leaves_the_data_and_the_ssh_keys(self):
+        res = MOD.dispatch(self.resetter, {
+            "action": "reset", "items": [], "irreversible": False, "rotate_os": True, "rotate_ssh": False,
+            "hostname": "WORK-2", "machine_id": "b" * 32,
+            "old_mac": "02:aa:bb:cc:dd:ee", "new_mac": "06:01:22:33:44:55",
+        })
+        self.assertEqual((res["status"], res["batch_id"], res["os_rotated"], res["outcomes"]), ("ok", "", True, []))
+        self.assertEqual((self.etc_dir / "hostname").read_text(encoding="utf-8").strip(), "WORK-2")
+        self.assertEqual((self.dbus_dir / "machine-id").read_text(encoding="utf-8").strip(), "b" * 32)
+        self.assertIn("06:01:22:33:44:55", (self.etc_dir / "netplan" / "50-cloud-init.yaml").read_text(encoding="utf-8"))
+        self.assertEqual((self.etc_dir / "ssh" / "ssh_host_ed25519_key").read_text(encoding="utf-8"), "old-key")
+        self.assertTrue((self.ext_root / "browser-panes-0123456789abcdef" / "manifest.json").exists())
+        self.assertEqual((self.browser_home / "profile" / "Default" / "Cookies").read_bytes(), b"cookie-data")
+        self.assertTrue((self.work_home / ".claude" / "settings.json").exists())
+        self.assertFalse((self.work_home / ".device-reset-recovery").exists())
+
+    def test_check_names_the_identifiers_the_system_does_not_have(self):
+        root = Path(self.tmp.name)
+        self.resetter.net_root, self.resetter.dmi_root = root / "net", root / "dmi"
+        for folder, address in (("lo", "00:00:00:00:00:00"), ("eth0", "02:aa:bb:cc:dd:ee")):
+            (root / "net" / folder).mkdir(parents=True)
+            (root / "net" / folder / "address").write_text(address + "\n", encoding="utf-8")
+        (root / "dmi").mkdir()
+        for name, value in (("product_uuid", "0A1B2C3D-0000-4000-8000-000000000000"), ("product_serial", "SYSTEM000001"), ("board_serial", "BOARD0000001")):
+            (root / "dmi" / name).write_text(value + "\n", encoding="utf-8")
+        same = {
+            "action": "check", "hostname": "OLD-HOST", "machine_id": "0123456789abcdef0123456789abcdef", "new_mac": "02:aa:bb:cc:dd:ee",
+            # An identifier the package lacks, and one this system does not show, are not compared.
+            "smbios": {"product_uuid": "0a1b2c3d-0000-4000-8000-000000000000", "product_serial": "SYSTEM000001", "board_serial": "", "chassis_serial": "CHASSIS00001"},
+        }
+        with mock.patch.object(MOD.socket, "gethostname", return_value="OLD-HOST"):
+            self.assertEqual(MOD.dispatch(self.resetter, same), {"status": "ok", "differs": [], "browser_used": False})
+            for name, value in (("hostname", "OTHER"), ("machine_id", "f" * 32), ("new_mac", "02:00:00:00:00:01")):
+                self.assertEqual(MOD.dispatch(self.resetter, {**same, name: value})["differs"], [name])
+            for name, value in (("product_uuid", "ffffffff-0000-4000-8000-000000000000"), ("board_serial", "BOARD0000002")):
+                self.assertEqual(MOD.dispatch(self.resetter, {**same, "smbios": {**same["smbios"], name: value}})["differs"], [name])
+        # The running name counts, not the saved one alone.
+        with mock.patch.object(MOD.socket, "gethostname", return_value="localhost"):
+            self.assertEqual(MOD.dispatch(self.resetter, same)["differs"], ["hostname"])
+
+    def test_check_sees_a_display_whose_browser_was_opened(self):
+        request = {"action": "check", "display": "b" * 24}
+        before = sorted(str(p) for p in self.work_home.rglob("*"))
+        self.assertEqual(MOD.dispatch(self.resetter, request), {"status": "ok", "differs": [], "browser_used": False})
+        self.assertEqual(sorted(str(p) for p in self.work_home.rglob("*")), before)
+        profile = self.work_home / ".local" / "share" / "desktop-profiles" / ("b" * 24) / "home" / ".config" / "chromium" / "Default"
+        for place in (profile / "Cookies", profile / "Network" / "Cookies"):
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.write_bytes(b"")
+            self.assertTrue(MOD.dispatch(self.resetter, request)["browser_used"])
+            place.unlink()
+        self.assertFalse(MOD.dispatch(self.resetter, request)["browser_used"])
+        with self.assertRaises(MOD.Refused):
+            MOD.dispatch(self.resetter, {"action": "check", "display": "../../etc"})
+
     def test_restore_keeps_claude_data_while_the_history_mounts_stay(self):
         res = self.resetter.reset({"items": ["claude_code", "system_traces"], "irreversible": False})
         (self.work_home / ".claude").mkdir()

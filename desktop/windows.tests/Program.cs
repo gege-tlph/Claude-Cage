@@ -2,6 +2,14 @@ using Cage.Windows;
 
 if (args is ["--install-update"])
 {
+    // A helper whose preparation passed: it installs nothing.
+    if (Environment.GetEnvironmentVariable("CAGE_UPDATER_TEST_HELPER") is { } helperAnswer)
+    {
+        await Console.In.ReadLineAsync();
+        Console.WriteLine(helperAnswer);
+        await Console.In.ReadLineAsync();
+        return;
+    }
     Environment.ExitCode = await UpdateInstaller.Run();
     return;
 }
@@ -38,6 +46,21 @@ if (args is ["app-update", "check" or "download"])
     Environment.Exit(1);
 }
 
+// Whether the environment runs, as an update at start asks first.
+if (args is ["prepare-update", "--json", "--check"])
+{
+    File.AppendAllText(Path.Combine(Backend.Root, "environment-asked"), "x");
+    Console.WriteLine(Environment.GetEnvironmentVariable("CAGE_UPDATER_TEST_ENVIRONMENT") ?? "{\"status\":\"stopped\"}");
+    return;
+}
+
+// Whether the environment lets the update go on, once the helper is ready.
+if (args is ["prepare-update", "--json"])
+{
+    Console.WriteLine(Environment.GetEnvironmentVariable("CAGE_UPDATER_TEST_PREPARATION") ?? "{\"status\":\"error\"}");
+    return;
+}
+
 // The recovery integration tests launch a copy of this executable through the
 // same subprocess/JSON boundary used by the shipped updater.
 if (args is ["prepare-update", "--json", "--stop"])
@@ -64,6 +87,27 @@ if (args is ["render-tray-menu", var trayDirectory, ..var trayOptions])
     // --scaled: at the primary screen's scale, as the menu shows there.
     if (trayOptions is ["--scaled"]) Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
     TrayMenuTests.Render(trayDirectory);
+    return;
+}
+// Only what works in folders of its own and opens no window.
+if (args is ["--recovery-only"])
+{
+    AppStartTests.Run();
+    await InstallationRecoveryTests.Run();
+    return;
+}
+if (args is ["begin-recovery", var interruptedTarget])
+{
+    Environment.ExitCode = await InstallationRecovery.Begin(interruptedTarget, Environment.ProcessPath!, InstallationRecoveryTests.CopyHost() with { Open = () => throw new InvalidOperationException("the hand-over asked") });
+    return;
+}
+if (args is [InstallationRecovery.Argument, var recoveredTarget, var recoveryStarter, var recoveryStarted, var recoverySignal])
+{
+    // A copy that something ends at once, or that never gets to its window.
+    var copyMode = Environment.GetEnvironmentVariable(InstallationRecoveryTests.CopyMode);
+    if (copyMode == "ends") Environment.Exit(3);
+    if (copyMode == "hangs") Thread.Sleep(TimeSpan.FromMinutes(1));
+    Environment.ExitCode = await InstallationRecovery.Run(recoveredTarget, recoveryStarter, recoveryStarted, recoverySignal, InstallationRecoveryTests.CopyHost());
     return;
 }
 // Manual check: the update window through a whole update, as the helper
@@ -98,16 +142,22 @@ catch (Backend.DesktopFailure error) when (error.Message.StartsWith("launch=") &
 Console.WriteLine("Desktop startup: process exits, malformed output, launch failures, structured errors and ready entry passed.");
 await AppUpdaterTests.Run();
 InstallerDiagnosticTests.Run();
+await UpdateTimingTests.Run();
 if (args is ["--app-updater-only"]) return;
 TrayStateTests.Run();
+WaitingQuestionsTests.Run();
 
 #if WINDOWS
 NativeInputTests.Run();
 GpuHeadsTests.Run();
 HostRefreshTests.Run();
 TrayMenuTests.Run();
+WaitingQuestionsTests.RunLight();
+WorkbenchViewTests.Run();
 await SingleInstanceTests.Run();
 await UpdateWaitTests.Run();
+AppStartTests.Run();
+await InstallationRecoveryTests.Run();
 // Use an in-memory data object to leave the developer's clipboard intact.
 using (var preview = new System.Drawing.Bitmap(2, 2))
 {
@@ -401,11 +451,12 @@ try
     catch (System.Reflection.TargetInvocationException error) when (error.InnerException is IOException) { pendingRecovery = error.InnerException.Message; }
     Check(pendingRecovery != null, "updater accepted a partially restored installation");
     Check(pendingRecovery!.Contains(candidate) && pendingRecovery.Contains(backup), "recovery error omitted the preserved directories");
+    Check(!pendingRecovery.Contains(".json"), "recovery error sends the user to the transaction record");
     Check(File.Exists(recoveryReceipt), "recovery validation removed the persistent receipt");
     string? pendingUpdate = null;
     try { UpdateRecovery.EnsureNoPendingTransaction(snapshotSource); }
     catch (IOException error) { pendingUpdate = error.Message; }
-    Check(pendingUpdate != null && pendingUpdate.Contains(recoveryReceipt), "update started an installer that a pending receipt blocks");
+    Check(pendingUpdate != null && !pendingUpdate.Contains(".json"), "update started an installer that a pending receipt blocks");
     Check(File.Exists(recoveryReceipt), "pending transaction check removed the persistent receipt");
     File.Delete(recoveryReceipt);
     UpdateRecovery.EnsureNoPendingTransaction(snapshotSource);

@@ -43,6 +43,8 @@
   overscroll-behavior: contain;
   animation: popover-in 130ms var(--ease-out, ease-out);
 }
+/* Drawn above every page, the lock too. */
+.inline-select-list[inert] { visibility: hidden; }
 .inline-select-list--inline {
   position: relative;
   z-index: auto;

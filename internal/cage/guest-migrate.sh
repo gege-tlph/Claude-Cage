@@ -56,12 +56,14 @@ for former in cage-webvnc cage-browser cage-window-manager cage-display-governor
   if [ -e "/etc/systemd/system/$former.service" ]; then
     sudo systemctl stop "$former.service" 2>/dev/null || true
     sudo rm -f "/etc/systemd/system/$former.service"
+    guest_units_changed=1
   fi
 done
 # The compressed memory reserve stays in place; only its unit is renamed.
 if [ -e /etc/systemd/system/cage-memory.service ]; then
-  sudo systemctl disable cage-memory.service >/dev/null 2>&1 || true
+  sudo systemctl disable --no-reload cage-memory.service >/dev/null 2>&1 || true
   sudo rm -f /etc/systemd/system/cage-memory.service
+  guest_units_changed=1
 fi
 if [ -f /run/cage-zram-device ] && [ ! -e /run/memory-reserve-device ]; then
   sudo mv /run/cage-zram-device /run/memory-reserve-device
@@ -75,12 +77,13 @@ sudo rm -f /etc/pulse/client.conf.d/99-cage.conf
 if systemctl is-active --quiet cage-claude-desktop.service; then
   if [ ! -e /etc/systemd/system/desktop-session.service ] && [ ! -L /etc/systemd/system/desktop-session.service ]; then
     sudo ln -s cage-claude-desktop.service /etc/systemd/system/desktop-session.service
+    guest_units_changed=1
   fi
   if [ -d /run/cage-desktop ] && [ ! -e /run/desktop-session ] && [ ! -L /run/desktop-session ]; then
     sudo ln -s /run/cage-desktop /run/desktop-session
   fi
 fi
-sudo systemctl daemon-reload
+guest_units_load
 # Workbench terminals select their prompt by a variable whose name changed.
 # Only the exact block earlier versions appended is replaced.
 python3 - <<'LEGACY_PROMPT'

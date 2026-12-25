@@ -47,7 +47,7 @@ workspace=$(cat /home/cage/.config/workbench/editor-workspace)
 exec /usr/bin/code-server --bind-addr 127.0.0.1:18080 --config /home/cage/.config/workbench/code-server.yaml --disable-telemetry --disable-update-check --disable-workspace-trust --disable-proxy "$workspace"
 SCRIPT
 sudo chmod 0755 /usr/local/libexec/editor-start
-sudo tee /etc/systemd/system/code-editor.service >/dev/null <<'UNIT'
+guest_unit /etc/systemd/system/code-editor.service <<'UNIT'
 [Unit]
 Description=Code editor
 [Service]
@@ -98,7 +98,7 @@ fi
 # burst of 20 leaves room for a unit started again with a display that
 # restarts under it. A unit that still gave up is cleared before the
 # workbench restarts the browser (issue 1362).
-sudo tee /etc/systemd/system/browser-display.service >/dev/null <<'UNIT'
+guest_unit /etc/systemd/system/browser-display.service <<'UNIT'
 [Unit]
 Description=Virtual browser display
 Wants=display-governor.service
@@ -129,7 +129,7 @@ sudo tee /etc/workbench/openbox.xml >/dev/null <<'WINDOW_CONFIG'
 <applications><application type="normal"><decor>no</decor><maximized>yes</maximized></application></applications>
 </openbox_config>
 WINDOW_CONFIG
-sudo tee /etc/systemd/system/browser-window-manager.service >/dev/null <<'UNIT'
+guest_unit /etc/systemd/system/browser-window-manager.service <<'UNIT'
 [Unit]
 Description=Browser window geometry and focus (no desktop shell)
 Requires=browser-display.service
@@ -145,7 +145,7 @@ LogNamespace=services
 Restart=on-failure
 RestartSec=2
 UNIT
-sudo tee /etc/systemd/system/browser-session.service >/dev/null <<'UNIT'
+guest_unit /etc/systemd/system/browser-session.service <<'UNIT'
 [Unit]
 Description=Persistent browser
 Requires=browser-display.service browser-window-manager.service
@@ -168,7 +168,7 @@ RestartSec=2
 UNIT
 # Starts, restarts and stops with the display it paces. The display only
 # wants it: a guest without python3-xlib keeps its full refresh rate.
-sudo tee /etc/systemd/system/display-governor.service >/dev/null <<'UNIT'
+guest_unit /etc/systemd/system/display-governor.service <<'UNIT'
 [Unit]
 Description=Browser display pacing
 PartOf=browser-display.service
@@ -184,7 +184,7 @@ LogNamespace=services
 Restart=on-failure
 RestartSec=5
 UNIT
-sudo tee /etc/systemd/system/browser-web-viewer.service >/dev/null <<'UNIT'
+guest_unit /etc/systemd/system/browser-web-viewer.service <<'UNIT'
 [Unit]
 Description=Browser web access
 Requires=browser-display.service
@@ -207,11 +207,11 @@ UNIT
 # is synced before power off. Services (browser, editor, Desktop, journal)
 # are not session scopes and keep their own timeouts.
 sudo install -d -m 0755 /etc/systemd/system/session-.scope.d
-sudo tee /etc/systemd/system/session-.scope.d/stop-timeout.conf >/dev/null <<'UNIT'
+guest_unit /etc/systemd/system/session-.scope.d/stop-timeout.conf <<'UNIT'
 [Scope]
 TimeoutStopSec=10s
 UNIT
-sudo systemctl daemon-reload
+guest_units_load
 
 if ! grep -q 'WORKBENCH_TERMINAL_PROMPT' /home/cage/.bashrc; then
   sudo tee -a /home/cage/.bashrc >/dev/null <<'PROMPT'

@@ -6,10 +6,13 @@ import "./password-vault.css";
 import { useTranslation } from "./interface-language.mjs";
 import { AccountProof, onThisComputer, useAccount, useProof } from "./account";
 import { Modal } from "./modal";
+import { useListMotion } from "./list-motion.mjs";
 import { PopupMenu } from "./popup-menu";
 import { ActionButton, useAction, usePhase } from "./action-button";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { withHttps } from "./web-address.mjs";
+import { PageWait } from "./page-wait.jsx";
+import { useWait } from "./page-wait.mjs";
 
 const emptyBrowser = { available: false, entries: [], candidates: [] };
 export function usePasswordVault(ready, tab) {
@@ -24,7 +27,7 @@ export function usePasswordVault(ready, tab) {
       const revision = mutation.current;
       clearTimeout(timer);
       try {
-        const value = await api("/vault/browser", { action: "status", tab });
+        const value = await api("/vault/browser", { action: "status", tab }, undefined, {}, { read: true });
         waiting = Boolean(value?.candidates?.some(candidate => candidate.provisional));
         if (!cancelled && revision === mutation.current) setState({ ...emptyBrowser, ...value,
           entries: value?.entries || [], candidates: value?.candidates || [], tab });
@@ -222,7 +225,8 @@ export function PasswordVaultSettings({ onConfirm }) {
       .catch(() => {});
     return () => { live = false; };
   }, [trustedLocal, elsewhere]);
-  const [store, setStore] = useState(null), [loadError, setLoadError] = useState("");
+  const [store, setStore] = useState(null), [loadError, setLoadError] = useState(null);
+  const wait = useWait(!store && !loadError);
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState(null), [verify, setVerify] = useState(null), [menu, setMenu] = useState(null);
   const [revealed, setRevealed] = useState(null), [copied, setCopied] = useState(null);
@@ -243,10 +247,9 @@ export function PasswordVaultSettings({ onConfirm }) {
   const refresh = async () => {
     const data = await api("/vault");
     // A missing or null list reads as empty instead of failing the page (12-13).
-    if (alive.current) { setStore({ entries: data?.entries || [], blocked: data?.blocked || [] }); setLoadError(""); }
+    if (alive.current) { setStore({ entries: data?.entries || [], blocked: data?.blocked || [] }); setLoadError(null); }
   };
-  // Read quietly: the list or the empty state comes when it is read.
-  const load = () => refresh().catch(error => { if (alive.current) setLoadError(error.message); });
+  const load = () => refresh().then(() => true, error => { if (alive.current) setLoadError(error); return false; });
   useEffect(() => {
     alive.current = true;
     void load();
@@ -311,14 +314,13 @@ export function PasswordVaultSettings({ onConfirm }) {
     catch (error) { if (alive.current) setRowFailure({ id: origin, text: failedBecause(tr, "恢复提示失败，原因是{0}", error) }); }
   };
   const entries = (store?.entries || []).filter(entry => `${entry.origin} ${entry.username}`.toLowerCase().includes(search.toLowerCase()));
+  const list = useRef(null);
+  useListMotion(list, entries.map(entry => entry.id), { still: search });
   const rowError = id => rowFailure?.id === id && !rowFailure.copy && <small className="account-row-error" role="alert">{rowFailure.text}</small>;
   return <section className="vault-settings">
     <div className="section-title"><h3>{tr("密码保险箱")}</h3></div>
-    {!store && loadError && <div className="vault-load-failed">
-      <p className="account-error" role="alert">{failedBecause(tr, "读取密码保险箱失败，原因是{0}", loadError)}</p>
-      <button type="button" className="quiet-button" onClick={load}>{tr("重试")}</button>
-    </div>}
-    {store && <>
+    {(!store || wait) && <PageWait wait={wait} error={loadError} path="/vault" failed="读取密码保险箱失败，原因是{0}" onRetry={load} />}
+    {store && !wait && <>
       <div className="vault-toolbar">
         {store.entries.length > 0 && <div className="vault-search">
           <Search size={15} aria-hidden="true" />
@@ -326,7 +328,7 @@ export function PasswordVaultSettings({ onConfirm }) {
         </div>}
         <button type="button" className="quiet-button vault-add" onClick={() => { setRowFailure(null); setEditing({ origin: "", username: "" }); }}><Plus size={15} aria-hidden="true" />{tr("添加密码")}</button>
       </div>
-      {entries.length ? <div className="settings-card vault-list">{entries.map(entry => {
+      {entries.length ? <div ref={list} className="settings-card vault-list">{entries.map(entry => {
         const shown = revealed?.id === entry.id;
         const copyFailed = rowFailure?.id === entry.id && rowFailure.copy;
         const lockedOut = elsewhere ? tr("仅限在本机操作") : noSystemSignIn ? tr("需先设置账户密码") : undefined;
@@ -376,7 +378,7 @@ export function PasswordVaultSettings({ onConfirm }) {
       </button>
     </PopupMenu>}
     {editing && <VaultEntryDialog entry={editing} onConfirm={onConfirm} onClose={() => setEditing(null)}
-      onSaved={async () => { setEditing(null); setRevealed(null); await refresh().catch(error => { if (alive.current) setLoadError(error.message); }); }} />}
+      onSaved={async () => { setEditing(null); setRevealed(null); await load(); }} />}
     {verify && <VaultVerifyDialog entry={verify.entry} mode={verify.mode} systemOnly={trustedLocal}
       onClose={() => setVerify(null)} onVerified={result => verified(verify.entry, verify.mode, result)} />}
   </section>;

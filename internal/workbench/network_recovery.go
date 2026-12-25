@@ -30,11 +30,21 @@ type networkRecovery struct {
 	// runs before Next, once per recovery (pressureAdvanced).
 	pressureBackoff  bool
 	pressureAdvanced bool
+	// wipeFailures counts the attempts in a row that could not clear the
+	// sign-ins a reset left in the environment (guestWipeRechecks).
+	wipeFailures int
 }
+
+// guestWipeRechecks is how many automatic rechecks in a row may fail to clear
+// the sign-ins a reset left in the environment. Each one ends the browser,
+// Claude Desktop and Claude there, so after these the network stays closed
+// until the user checks again or restarts the environment.
+const guestWipeRechecks = 3
 
 // hostPressureMaxWait bounds how long host memory pressure alone postpones an
 // automatic recheck. A Windows host running a large guest can stay below 10%
-// free memory for hours while a full check still passes (#955).
+// free memory for hours while a full check still passes (#955), so the first
+// recheck does not wait for it at all.
 const hostPressureMaxWait = 2 * time.Minute
 
 // guestPressureMaxWait bounds the wait for the environment's own memory. The
@@ -197,6 +207,11 @@ func (s *Server) recoverNetwork() {
 	resources, err := cage.ReadResourceStatus(s.instanceDir())
 	guestPressure := resources.Pressure && time.Since(resources.ObservedAt) <= 10*time.Second
 	hostPressure := resources.HostPressure && time.Since(resources.UpdatedAt) <= 10*time.Second
+	if hostPressure && r.Attempts == 0 && resources.Guest != nil && !resources.Pressure && time.Since(resources.ObservedAt) <= 10*time.Second {
+		// The check runs in the environment, which has room by its own fresh
+		// sample. Only a failed check makes the next one wait for the host.
+		hostPressure = false
+	}
 	if err == nil && !r.pressureSince.IsZero() {
 		waited := time.Since(r.pressureSince)
 		switch {
@@ -318,6 +333,21 @@ func (s *Server) finishNetworkRecovery(expected networkRecovery, err error) erro
 			return err
 		}
 		s.recovery.Epoch = current.Epoch
+	}
+	if _, left := errors.AsType[*guestWipeError](err); left {
+		s.recovery.wipeFailures++
+	} else {
+		s.recovery.wipeFailures = 0
+	}
+	if s.recovery.wipeFailures >= guestWipeRechecks {
+		s.recovery = networkRecovery{}
+		s.safety.monitorError = diagnostics.Redact(err.Error())
+		if s.safety.interruption == nil {
+			s.safety.interruption = &networkInterruption{runID: expected.RunID, configuration: expected.Configuration}
+		}
+		s.recordInterruptionCheckLocked(s.safety.interruption, s.safety.monitorError, time.Time{})
+		diagnostics.Log("warn", "network", fmt.Sprintf("no further automatic recheck: sign-ins in the environment were not cleared in %d attempts", guestWipeRechecks))
+		return err
 	}
 	s.recovery.Attempts++
 	delay := time.Duration(min(300, 15<<min(s.recovery.Attempts, 5))) * time.Second

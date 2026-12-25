@@ -5,7 +5,7 @@
 // a right click on the bar lists it and chooses what the bar shows. The bar only carries reminders
 // that outlive the page where they arose (待重启, host mode, a failure).
 import React, { useLayoutEffect, useState, useSyncExternalStore } from "react";
-import { ChevronUp, Eye, EyeOff, RefreshCw, Settings2, TerminalSquare, Undo2, ZapOff } from "lucide-react";
+import { ChevronUp, Eye, EyeOff, Play, RefreshCw, Settings2, TerminalSquare, Undo2, ZapOff } from "lucide-react";
 import { restartSettingNames } from "./restart-pending.mjs";
 import { gpuStalled, subscribeGpuStall } from "./gpu-stall.mjs";
 import { useTranslation } from "./interface-language.mjs";
@@ -13,6 +13,7 @@ import { PopupMenu, MenuGroup, SwitchItem } from "./popup-menu";
 import { EnvironmentShield } from "./environment-shield";
 import { NetworkSpeed } from "./network-speed";
 import { NetworkLatency } from "./network-latency";
+import { PressIcon } from "./press-icon.jsx";
 import { anthropicLabel, anthropicReason } from "./anthropic-state.mjs";
 import "./status-parts.css";
 
@@ -55,7 +56,12 @@ function UDPMark() {
 // holds the exit (address, then place), the time zone, the latency and the
 // speed. The mask itself stays in the bar (PrivacyMaskButton). On an open
 // network whose line does not reach Anthropic, that takes the place's place.
-export function NetworkChip({ label, healthy, warning, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
+// paused: the user paused the network. No place then, and the popup starts
+// with 恢复外网 (onResume; resumeHeld: why it waits), the pause's time beside it.
+// outage: the network closed by itself: { reason, line }, why and when it is
+// checked again, at the top of the popup. No place either; the bar's item
+// stays as it is until the network opens. stopped: there is no network.
+export function NetworkChip({ label, healthy, warning, paused, outage = null, stopped = false, pausedAt, resumeHeld, onResume, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const close = (then) => () => { setAnchor(null); then(); };
@@ -64,14 +70,30 @@ export function NetworkChip({ label, healthy, warning, place, anthropic, exitLin
   return <>
     <button className="status-network" aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-      <EnvironmentShield size={14} healthy={healthy} warning={warning} />
-      <span className="status-network-state">{label}</span>
+      <EnvironmentShield size={14} healthy={healthy} warning={warning} paused={paused} outage={Boolean(outage)} label={label} />
+      {/* Unless healthy the shield is called what this says. */}
+      <span className="status-network-state" aria-hidden={healthy ? undefined : true}>{label}</span>
       {unreachable
         ? <span className="status-network-anthropic" title={anthropicReason(anthropic, tr)}>· Anthropic {anthropicState}</span>
-        : place && <span className="status-network-place" data-fold="4" data-fold-key="location">· {place}</span>}
+        : !paused && !outage && !stopped && place && <span className="status-network-place" data-fold="4" data-fold-key="location">· {place}</span>}
       <ChevronUp size={12} className="status-network-chevron" aria-hidden="true" />
     </button>
     {anchor && <PopupMenu anchor={anchor} role="dialog" label={tr("网络")} className="status-network-menu" align="center" onClose={() => setAnchor(null)}>
+      {paused && <>
+        {/* The state it changes is the button's own: the focus goes back there. */}
+        <button type="button" className="popup-menu-item status-resume" disabled={Boolean(resumeHeld)} title={resumeHeld ? tr(resumeHeld) : undefined}
+          onClick={() => { anchor.focus(); setAnchor(null); onResume(); }}>
+          <Play size={14} /><span><span>{tr("恢复外网")}</span>{pausedAt && <small>{pausedAt}</small>}</span>
+        </button>
+        <div className="status-menu-sep" />
+      </>}
+      {outage && <>
+        <div className="status-outage">
+          <EnvironmentShield size={14} outage label={label} />
+          <span><strong>{outage.reason}</strong>{outage.line && <small>{outage.line}</small>}</span>
+        </div>
+        <div className="status-menu-sep" />
+      </>}
       <MenuGroup label={tr("网络")}>
         <div className="status-menu-row">
           <span className="status-menu-key">{tr("出口")}</span>
@@ -100,7 +122,7 @@ export function NetworkChip({ label, healthy, warning, place, anthropic, exitLin
       </MenuGroup>
       <div className="status-menu-sep" />
       <button type="button" className="popup-menu-item" onClick={close(onSafety)}>
-        <span className="status-menu-glyph" aria-hidden="true"><EnvironmentShield size={14} healthy={healthy} warning={warning} /></span><span>{tr("网络检查")}</span>
+        <span className="status-menu-glyph" aria-hidden="true"><EnvironmentShield size={14} healthy={healthy} warning={warning} outage={Boolean(outage)} /></span><span>{tr("网络检查")}</span>
       </button>
       <button type="button" className="popup-menu-item" onClick={close(onNetworkSettings)}>
         <Settings2 size={14} /><span>{tr("网络设置")}</span>
@@ -140,7 +162,7 @@ const BOLT = "M15.914 4a1.5 1.5 0 00-2.474-1.561l-9 9A1.5 1.5 0 005.5 14h4.002a.
 // GPU, the API, the outputs' refresh rate, 重启环境 during a stall
 // (onRestart, usable when canRestart) and 关闭 GPU 加速, which applies at the
 // next start (onTurnOff).
-export function GpuAccelerationButton({ info, onTurnOff, canRestart, onRestart }) {
+export function GpuAccelerationButton({ info, onTurnOff, canRestart, onRestart, restarting = false }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -156,10 +178,10 @@ export function GpuAccelerationButton({ info, onTurnOff, canRestart, onRestart }
   return <>
     <button className={`status-gpu${stalled ? " is-stalled" : ""}`} aria-label={name} title={name} aria-haspopup="dialog" aria-expanded={Boolean(anchor)}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-      <svg className="status-gpu-bolt" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+      <PressIcon busy={restarting} size={13}><svg className="status-gpu-bolt" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
         <path className="status-gpu-fill" d={BOLT} />
         <path className="status-gpu-outline" d={BOLT} />
-      </svg>
+      </svg></PressIcon>
     </button>
     {anchor && <PopupMenu anchor={anchor} role="dialog" label={name} className="status-gpu-menu" align="center" onClose={() => setAnchor(null)}>
       <MenuGroup label={name}>
@@ -256,13 +278,14 @@ export function statusMenuX(event) {
 // the environment runs with and nothing waits.
 // usable: 立即重启 and 放弃修改 can be sent (action-availability.mjs
 // canRestartNow: the environment runs, no job does, the backend is in reach).
-export function RestartButton({ pending, usable, onRestart, onDiscard }) {
+// restarting: 立即重启 was sent and has no answer yet.
+export function RestartButton({ pending, usable, onRestart, onDiscard, restarting = false }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   return <>
     <button className="status-restart-pending" disabled={!usable} aria-haspopup="menu" aria-expanded={Boolean(anchor)}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-      <RefreshCw size={12} />
+      <PressIcon busy={restarting} size={12}><RefreshCw size={12} /></PressIcon>
       <span>{tr("待重启")}</span>
     </button>
     {anchor && <PopupMenu anchor={anchor} label={tr("待重启")} className="status-restart-menu" onClose={() => setAnchor(null)}>

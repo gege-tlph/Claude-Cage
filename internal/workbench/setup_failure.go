@@ -114,6 +114,8 @@ func imageFailure(stage string, cause error, output string) *usererror.Failure {
 	return usererror.Because(reason, next, cause, tools...)
 }
 
+const aptHalfInstalledNext = "继续安装，不要手动删除 dpkg 的状态文件"
+
 // aptFailure: an APT call of the setup script failed (I3). The command, the
 // packages and the output tail stay in the log.
 func aptFailure(stage string, cause error, log string) *usererror.Failure {
@@ -134,7 +136,7 @@ func aptFailure(stage string, cause error, log string) *usererror.Failure {
 	case packageLockPermission(lower):
 		f = usererror.Because(packageLockPermissionReason(stage), packageLockPermissionNext, cause, usererror.ToolDiagnostics, usererror.ToolLog)
 	case halfInstalled:
-		f = usererror.Because("原因是"+stage+"时，软件包 "+pkg+" 停在上次被打断的半安装状态，软件源里没有它的安装包", "继续安装，不要手动删除 dpkg 的状态文件", cause, retry...)
+		f = usererror.Because("原因是"+stage+"时，软件包 "+pkg+" 停在上次被打断的半安装状态，软件源里没有它的安装包", aptHalfInstalledNext, cause, retry...)
 	case strings.Contains(lower, "dpkg was interrupted"):
 		f = usererror.Because("原因是"+stage+"时，上次中断的安装没能补完（dpkg）", "继续安装，不要手动删除 dpkg 的锁文件", cause, retry...)
 	case containsAny(lower, "temporary failure resolving", "could not resolve", "name or service not known", "something wicked happened resolving", "no address associated with hostname"):

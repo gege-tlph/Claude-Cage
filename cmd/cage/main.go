@@ -27,6 +27,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 	"github.com/Lee-xeo/Claude-Cage/internal/uilocale"
+	"github.com/Lee-xeo/Claude-Cage/internal/vm"
 	"github.com/Lee-xeo/Claude-Cage/internal/workbench"
 	"io"
 	"os/signal"
@@ -551,18 +552,24 @@ func run() int {
 		return desktopCommand(path, args[1:], os.Stdout)
 	}
 	if args[0] == "prepare-update" {
-		stop, returnJSON := false, false
+		stop, check, returnJSON := false, false, false
 		for _, argument := range args[1:] {
 			switch argument {
 			case "--stop":
 				stop = true
+			case "--check":
+				check = true
 			case "--json":
 				returnJSON = true
 			default:
 				return fail(fmt.Errorf("unknown prepare-update option: %s", argument))
 			}
 		}
-		result, err := workbench.PrepareDesktopUpdate(path, stop)
+		prepare := func() (workbench.DesktopResult, error) { return workbench.PrepareDesktopUpdate(path, stop) }
+		if check {
+			prepare = func() (workbench.DesktopResult, error) { return workbench.UpdateEnvironment(path) }
+		}
+		result, err := prepare()
 		if err != nil {
 			if returnJSON {
 				diagnostics.Log("error", "command", err.Error())
@@ -573,8 +580,16 @@ func run() int {
 		}
 		if returnJSON {
 			_ = json.NewEncoder(os.Stdout).Encode(result)
+		} else if check {
+			fmt.Println(result.Status)
 		} else if result.Status != "prepared" {
 			return fail(fmt.Errorf("%s", result.Message))
+		}
+		return 0
+	}
+	if migrationCapabilitiesRequested(args) {
+		if err := writeMigrationCapabilities(filepath.Dir(path), os.Stdout); err != nil {
+			return fail(err)
 		}
 		return 0
 	}
@@ -600,7 +615,7 @@ func run() int {
 	}
 	cfg, err := cage.Load(path)
 	management := args[0] == "stop" || args[0] == "list" || args[0] == "info"
-	if err != nil && !management {
+	if err != nil && (!management || migrationRequested(args)) {
 		return fail(err)
 	}
 
@@ -653,6 +668,13 @@ func run() int {
 		return 0
 	}
 	if args[0] == "run" {
+		if token := takeTransferToken(); token != "" {
+			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer cancel()
+			return loginTransfer(ctx, profile, token, args, cli.Stdio(), func() (transferGuest, error) {
+				return vm.NewLima(os.Getenv("AGENT_VM_LIMA_HOME"), state)
+			})
+		}
 		// Resolve the guest workdir from the caller before selecting the VM.
 		here, hereErr := os.Getwd()
 		if args, err = followRunDirectory(path, args, here, hereErr, os.Stderr, terminalConfirm(os.Stdin, os.Stderr)); err != nil {
@@ -661,6 +683,12 @@ func run() int {
 	}
 	if handled, err := containerOperation(path, args, cfg, keepProxy); handled {
 		if err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	if migrationRequested(args) {
+		if err := exportDevice(profile, state, cfg, os.Stdout); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -751,7 +779,10 @@ func run() int {
 		if result := cli.Main([]string{"--repair", "run", "true"}, cli.Stdio()); result != 0 {
 			return result
 		}
-		if err := workbench.RunMaintenanceScript(context.Background(), path, cage.ToolsUpdateScriptFor(os.Getenv(cage.InstallTLS12Env) == "1"), os.Stdout, os.Stderr); err != nil {
+		// Ctrl+C also stops the update inside the environment.
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := workbench.UpdateTools(ctx, path, os.Stdout, os.Stderr); err != nil {
 			return fail(err)
 		}
 		return 0

@@ -23,8 +23,11 @@ type Location struct {
 	IP, CountryCode, Region, City string
 	Country, RegionCode, Timezone string
 	// Source is the provider that answered, as LookupWithOptions names it.
-	Source    string
-	CheckedAt time.Time
+	Source string
+	// CountryOnly: the provider placed the address no closer than the country,
+	// so Timezone is only a guess for it.
+	CountryOnly bool
+	CheckedAt   time.Time
 }
 
 type State string

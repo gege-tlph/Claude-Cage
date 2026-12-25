@@ -13,6 +13,8 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -273,11 +275,11 @@ func connect(lifetime context.Context, p HostProfile, secrets ConnectSecrets, ph
 		return client.DialContext(ctx, "tcp", target)
 	}}
 	jar, _ := cookiejar.New(nil)
-	bound := &sessionTransport{base: transport, jar: jar, origin: manifest.Origin, ctx: life}
+	bound := newSessionTransport(life, transport, jar, manifest.Origin)
 	var once sync.Once
 	s := &Session{Manifest: manifest.Public(), Transport: bound, Context: life, Origin: manifest.Origin}
 	s.close = func() error {
-		once.Do(func() { cancelLife(); transport.CloseIdleConnections(); client.Close() })
+		once.Do(func() { cancelLife(); bound.closeIdleConnections(); client.Close() })
 		return nil
 	}
 	bound.invalidate = s.Close
@@ -315,12 +317,55 @@ func connect(lifetime context.Context, p HostProfile, secrets ConnectSecrets, ph
 	return s, nil
 }
 
+// LongAnswerWait is how long the workbench may take to answer a request of
+// longAnswers. It stays above the workbench's own limit on each of them,
+// so that its answer, and not this wait, ends the request: the longest is a
+// plugin page's call, two minutes for the user's approval and one for the tool.
+const LongAnswerWait = 4 * time.Minute
+
+// longAnswers are the requests (POST) the workbench answers only once their
+// work has ended, which can take longer than the usual wait for an answer.
+// Cut short, one is reported as a lost connection, and the workbench drops
+// the work of those that follow the request.
+var longAnswers = []string{
+	"/api/host-tools/call",
+	"/api/desktop-apps/*/*/check",
+	"/api/claude-desktop/check",
+	"/api/environment/cache/inventory",
+	"/api/environment/cache/clean",
+	"/api/environment/cache/restore",
+	"/api/environment/device-reset/restore",
+	"/api/environment/disk-space",
+	"/api/ferry/devices/revoke",
+	"/api/settings/dns-check",
+}
+
+func longAnswer(r *http.Request) bool {
+	return r.Method == http.MethodPost && slices.ContainsFunc(longAnswers, func(pattern string) bool {
+		match, _ := path.Match(pattern, r.URL.Path)
+		return match
+	})
+}
+
 type sessionTransport struct {
-	base       *http.Transport
+	base *http.Transport
+	// long is base with LongAnswerWait, for the requests of longAnswers.
+	long       *http.Transport
 	jar        http.CookieJar
 	origin     string
 	ctx        context.Context
 	invalidate func() error
+}
+
+func newSessionTransport(ctx context.Context, base *http.Transport, jar http.CookieJar, origin string) *sessionTransport {
+	long := base.Clone()
+	long.ResponseHeaderTimeout = LongAnswerWait
+	return &sessionTransport{base: base, long: long, jar: jar, origin: origin, ctx: ctx}
+}
+
+func (t *sessionTransport) closeIdleConnections() {
+	t.base.CloseIdleConnections()
+	t.long.CloseIdleConnections()
 }
 
 func (t *sessionTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -346,7 +391,11 @@ func (t *sessionTransport) RoundTrip(request *http.Request) (*http.Response, err
 	for _, cookie := range t.jar.Cookies(req.URL) {
 		req.AddCookie(cookie)
 	}
-	response, err := t.base.RoundTrip(req)
+	transport := t.base
+	if longAnswer(req) {
+		transport = t.long
+	}
+	response, err := transport.RoundTrip(req)
 	if err != nil {
 		finish()
 		return nil, failure("remote_request_failed", "远程请求中断，请检查连接；已提交的操作不会自动重发")

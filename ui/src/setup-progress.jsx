@@ -115,7 +115,7 @@ export function SetupProgress({ job, onStop, onRetry, onTool, onEnter, disconnec
       {finished
         ? ending === "enter"
           ? <ActionButton className="primary" phase={entering ? "busy" : "idle"} busyLabel={tr("正在进入…")} disabled={disconnected} onClick={onEnter}>{tr("进入工作台")}</ActionButton>
-          : <ActionButton className="primary" phase="done">{tr("停止安装")}</ActionButton>
+          : <ActionButton once className="primary" phase="done">{tr("停止安装")}</ActionButton>
         : failed
           ? !job.failure?.tools?.length && <button type="button" className="primary" onClick={onRetry} disabled={disconnected}>{tr("继续安装")}</button>
           : <button type="button" onClick={onStop} disabled={disconnected || checking}>{tr("停止安装")}</button>}

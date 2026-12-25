@@ -52,3 +52,27 @@
   ${EndIf}
   ClearErrors
 !macroend
+
+; OUT is 1 when A and B name the same folder: Windows ignores case, and either
+; can end in a backslash.
+!macro SameInstallFolder A B OUT
+  Push $8
+  Push $9
+  StrCpy $8 "${A}"
+  StrCpy $9 "${B}"
+  StrCpy ${OUT} $8 1 -1
+  ${If} ${OUT} == "\"
+    StrCpy $8 $8 -1
+  ${EndIf}
+  StrCpy ${OUT} $9 1 -1
+  ${If} ${OUT} == "\"
+    StrCpy $9 $9 -1
+  ${EndIf}
+  ${If} $8 == $9
+    StrCpy ${OUT} 1
+  ${Else}
+    StrCpy ${OUT} 0
+  ${EndIf}
+  Pop $9
+  Pop $8
+!macroend

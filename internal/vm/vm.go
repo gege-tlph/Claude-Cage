@@ -182,6 +182,9 @@ type Backend interface {
 	Create(ctx context.Context, name, template string, s Settings, log io.Writer) error
 	// Clone copies the stopped VM from as to, stopped.
 	Clone(ctx context.Context, from, to string) error
+	// Rename gives the stopped VM from the name to, its disk and identity
+	// kept. When it fails, from is still there, whole.
+	Rename(ctx context.Context, from, to string) error
 	// Edit changes the stopped VM name.
 	Edit(ctx context.Context, name string, s Settings) error
 	// Start boots the stopped VM name, and returns once it is ready. log

@@ -44,7 +44,31 @@ apt_get() {
 temporary=$(mktemp -d)
 created_apt_list=
 created_apt_keyring=
+# first: the application has no record, so this run is its first installation
+# until it has written one. Stopped or failed before that, it leaves nothing
+# of the application: the page goes by the record and says 未安装. The package
+# and the files it added for APT go only with undo_action (cage_undo_action),
+# which is empty for a package that was installed before the run.
+first=
+undo_package=
+undo_action=
+undo_repository=
+undo_first_installation() {
+  sudo rm -f -- "/etc/apt/sources.list.d/desktop-app-$app_id.list" "/usr/share/keyrings/desktop-app-$app_id.gpg"
+  if [[ -n $undo_action ]]; then
+    if [[ -e $temporary/apt-before ]]; then cage_remove_new_source_files "$temporary/apt-before" "$undo_repository"; fi
+    cage_undo_installation "$undo_package" "$undo_action" "$temporary/started"
+    if [[ $undo_package == google-chrome-stable ]]; then restore_chromium_names; fi
+  fi
+  sudo rm -rf -- "/opt/desktop-apps/$app_id" "$record_dir"
+}
 cleanup_install() {
+  # 停止安装 sends TERM to every process of the operation. Nothing is
+  # printed: a stop leaves nobody to read it, and the last line of a failure
+  # is its reason.
+  trap '' TERM
+  set +e
+  if [[ -n $first ]]; then undo_first_installation; fi
   if [[ -n $created_apt_list ]]; then
     sudo rm -f -- "$created_apt_list" 2>/dev/null || :
   fi
@@ -55,11 +79,27 @@ cleanup_install() {
     rm -rf -- "$_curl_compat_home"
   fi
   rm -rf "$temporary"
-}
+} </dev/null >/dev/null 2>&1
 trap cleanup_install EXIT
+# Without a handler Bash runs the EXIT trap as it dies of the signal, and no
+# command in it. PIPE: the connection the output goes to ends before the stop.
+trap 'exit 143' TERM PIPE
 chmod 0755 "$temporary"
+: > "$temporary/started"
+new_package() {
+  if [[ -n $first ]]; then
+    undo_package=$1
+    undo_action=$(cage_undo_action "$1")
+  fi
+}
 previous_version=
-if sudo test -s "$record_dir/app.json"; then
+if ! sudo test -s "$record_dir/app.json"; then
+  first=1
+  if [[ $app_source == apt ]]; then
+    new_package "$app_package"
+    undo_repository=$app_repository
+  fi
+else
   previous_version=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("version",""))' "$record_dir/app.json" 2>/dev/null || :)
 fi
 # The page's bar follows the steps (desktop_install_progress.go); the
@@ -68,16 +108,25 @@ step() { printf 'CAGE_DESKTOP_STEP %s\n' "$1"; }
 export CAGE_SETUP_PROGRESS=1
 step deps
 printf '正在准备安装依赖…\n'
+list="/etc/apt/sources.list.d/desktop-app-$app_id.list"
+keyring="/usr/share/keyrings/desktop-app-$app_id.gpg"
+# Once the vendor's package has configured the application's repository, that
+# entry is the one APT uses: two entries with different keyrings make APT
+# refuse both. An installation cut off after that package was configured left
+# both, and no APT command of this operation would work.
+vendor_source() { sudo grep -rlsF -- "$app_repository" /etc/apt/sources.list.d 2>/dev/null | grep -vxF "$list" || :; }
+if [[ $app_source == apt && -e $list && -n $(vendor_source) ]]; then
+  sudo rm -f -- "$list" "$keyring"
+  declare -F cage_refresh_apt_sources >/dev/null && cage_refresh_apt_sources || :
+fi
 apt_get update
+cage_remove_cut_installations "$undo_package"
 # shellcheck disable=SC2086
 apt_get install -y --no-install-recommends $app_dependencies ${app_packages:-}
 
 # The sources and keyrings a vendor's package adds for itself are recorded so
 # that removing the application removes them too.
-apt_files() {
-  sudo find /etc/apt/sources.list.d /usr/share/keyrings /etc/apt/keyrings /etc/apt/trusted.gpg.d -maxdepth 1 -type f 2>/dev/null | sort || :
-}
-apt_files > "$temporary/apt-before"
+cage_apt_source_files > "$temporary/apt-before"
 
 # resolve: linux-app-resolve.sh, before this script.
 
@@ -142,15 +191,10 @@ program=
 case "$app_source" in
   apt)
     package=$app_package
-    list="/etc/apt/sources.list.d/desktop-app-$app_id.list"
-    keyring="/usr/share/keyrings/desktop-app-$app_id.gpg"
-    # Once the vendor's package has configured the same repository, it is the
-    # one apt uses: two entries with different keyrings make apt refuse both.
-    # That package came from the repository verified below, so its keyring is
-    # the vendor's own.
-    vendor_source=$(sudo grep -rlsF -- "$app_repository" /etc/apt/sources.list.d 2>/dev/null | grep -vxF "$list" || :)
+    # The vendor's package came from the repository verified below, so the
+    # keyring of its entry (vendor_source) is the vendor's own.
     step source
-    if [[ -z $vendor_source ]]; then
+    if [[ -z $(vendor_source) ]]; then
       printf '正在验证官方安装源…\n'
       cage_curl_download "$temporary/key" --proto '=https' --proto-redir '=https' -fSL --connect-timeout 15 "$app_key" -o "$temporary/key"
       mkdir -m 0700 "$temporary/gnupg"
@@ -174,7 +218,7 @@ case "$app_source" in
     apt_get install -y --no-install-recommends ${app_reinstall:+--reinstall} "$package"
     created_apt_list=
     created_apt_keyring=
-    if sudo grep -rlsF -- "$app_repository" /etc/apt/sources.list.d 2>/dev/null | grep -vqxF "$list"; then
+    if [[ -n $(vendor_source) ]]; then
       if sudo test -e "$list"; then
         sudo rm -f "$list" "$keyring"
         declare -F cage_refresh_apt_sources >/dev/null && cage_refresh_apt_sources || :
@@ -183,6 +227,7 @@ case "$app_source" in
     fi
     version=$(dpkg-query -W -f='${Version}' "$package")
     program=$(app_program package "$package" "$declared") || stop_with "desktop-app-program-missing programs=$program kept=0"
+    cage_discard_former_packages "$package" || :
     ;;
   deb)
     step release
@@ -191,6 +236,10 @@ case "$app_source" in
     download "$temporary/app.deb"
     package=$(dpkg-deb -f "$temporary/app.deb" Package)
     [[ $package =~ ^[a-z0-9][a-z0-9+.-]{1,62}$ ]] || stop_with desktop-app-package-invalid
+    new_package "$package"
+    # Its own scripts add the source: what appeared during the download did not
+    # come from it.
+    cage_apt_source_files > "$temporary/apt-before"
     printf '正在安装 %s…\n' "$release_version"
     apt_get install -y --no-install-recommends ${app_reinstall:+--reinstall} "$temporary/app.deb"
     version=$(dpkg-query -W -f='${Version}' "$package")
@@ -236,9 +285,12 @@ command = json.loads(sys.argv[1])
 command[0] = sys.argv[2]
 print(json.dumps(command))' "$app_command" "$program")
 step setup
-apt_files > "$temporary/apt-after"
+cage_apt_source_files > "$temporary/apt-after"
 added=$(comm -13 "$temporary/apt-before" "$temporary/apt-after" | grep -vxF "/etc/apt/sources.list.d/desktop-app-$app_id.list" | grep -vxF "/usr/share/keyrings/desktop-app-$app_id.gpg" || :)
 
+# With the record the application is installed: a stop from here on lets the
+# few steps left finish.
+trap '' TERM
 # The record is root's: what the session runs comes only from here.
 sudo install -d -m 0755 "$record_dir"
 # release is the vendor's name of the version (the resolver's or APT's), which
@@ -263,6 +315,7 @@ with open(temporary, "w") as output:
 os.chmod(temporary, 0o644)
 os.replace(temporary, path)
 RECORD
+first=
 # Rebuild the table of schemes from every installed application's record.
 sudo python3 -I - <<'SCHEMES'
 import json, os

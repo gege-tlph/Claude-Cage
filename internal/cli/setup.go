@@ -231,10 +231,10 @@ func (e *app) setupCmd(ctx context.Context, args []string) int {
 }
 
 // swapBase puts the finished build in the base's place: the old base and its
-// markers go, the build is cloned to the base's name and marked ready, last
-// the build goes. Under the base's lock, so that no start clones the base
-// meanwhile. Lima has no rename, so the disk is copied once more; the build
-// is kept if the copy cannot be made, and said.
+// markers go, the build takes the base's name and is marked ready. A build
+// that cannot be moved, as when another program holds its disk, is cloned
+// instead, and goes last. Under the base's lock, so that no start clones the
+// base meanwhile. The build is kept if there can be no base, and said.
 func (e *app) swapBase(ctx context.Context, b vm.Backend) bool {
 	w := e.io.Stderr
 	unlock, err := e.lockVM(ctx, vmname.Template)
@@ -256,22 +256,37 @@ func (e *app) swapBase(ctx context.Context, b vm.Backend) bool {
 		fmt.Fprintf(w, "Error: could not replace the base VM. The new one is VM '%s'; 'agent-vm setup' again builds another.\n", building)
 		return false
 	}
-	if err := b.Clone(ctx, building, vmname.Template); err != nil {
-		fmt.Fprintf(w, "Error: could not copy the new base VM to '%s': %v\nThere is no base now. The new one is VM '%s'; 'agent-vm setup' again builds another.\n", vmname.Template, err, building)
-		return false
+	moveErr := b.Rename(ctx, building, vmname.Template)
+	if moveErr != nil {
+		fmt.Fprintf(e.io.Stdout, "Copying the new base VM, which could not be moved: %s\n", diagnostics.Redact(moveErr.Error()))
+		if err := b.Clone(ctx, building, vmname.Template); err != nil {
+			fmt.Fprintf(w, "Error: could not copy the new base VM to '%s': %v\nThere is no base now. The new one is VM '%s'; 'agent-vm setup' again builds another.\n", vmname.Template, err, building)
+			return false
+		}
 	}
-	// The clone copies the build's running record. The base never runs, and a
+	// A base that cannot be marked ready goes back to being the build, which
+	// the next setup resumes.
+	keepBuild := func() {
+		if moveErr == nil {
+			if err := b.Rename(context.WithoutCancel(ctx), vmname.Template, building); err != nil {
+				fmt.Fprintf(w, "Warning: could not keep the new base VM as '%s': %v\n", building, err)
+			}
+		}
+	}
+	// The base has the build's running record. The base never runs, and a
 	// record whose PID is later reused would hold every configuration change.
 	if err := os.Remove(filepath.Join(LimaHome(e.state), vmname.Template, "cage-running.json")); err != nil && !os.IsNotExist(err) {
-		fmt.Fprintf(w, "Warning: could not remove the copied running record from the base VM: %v\n", err)
+		fmt.Fprintf(w, "Warning: could not remove the build's running record from the base VM: %v\n", err)
 	}
 	// The version last: it says the base can be cloned.
 	if err := e.state.Write(state.BaseBuiltBy, []byte(version.Version+"\n")); err != nil {
 		fmt.Fprintf(w, "Error: could not record the version that built the base: %v\nThe base VM is not marked ready: 'agent-vm setup' again.\n", err)
+		keepBuild()
 		return false
 	}
 	if err := e.state.Write(state.BaseVersion, []byte(strconv.FormatInt(time.Now().Unix(), 10)+"\n")); err != nil {
 		fmt.Fprintf(w, "Error: could not record when the base was built: %v\nThe base VM is not marked ready: 'agent-vm setup' again.\n", err)
+		keepBuild()
 		return false
 	}
 	if !e.deleteVM(ctx, building) {
@@ -416,10 +431,11 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	}
 	warnDomains(e.state, e.io.Stderr)
 	// A directory without a VM definition cannot be resumed.
-	if d := filepath.Join(LimaHome(e.state), building); isDirNoYAML(d) {
-		fmt.Fprintf(e.io.Stderr, "Detected partial VM state at %s (no lima.yaml): cleaning up.\n", d)
-		if err := host.RemoveAllWritable(d); err != nil {
-			fmt.Fprintf(e.io.Stderr, "Error: could not remove %s: %v\n", d, err)
+	buildDir := filepath.Join(LimaHome(e.state), building)
+	if isDirNoYAML(buildDir) {
+		fmt.Fprintf(e.io.Stderr, "Detected partial VM state at %s (no lima.yaml): cleaning up.\n", buildDir)
+		if err := host.RemoveAllWritable(buildDir); err != nil {
+			fmt.Fprintf(e.io.Stderr, "Error: could not remove %s: %v\n", buildDir, err)
 			return 1
 		}
 	}
@@ -436,6 +452,10 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		// start this disk. Built again, as when not resuming.
 		if resume && previous.DiskFromOtherDriver() {
 			fmt.Fprintf(e.io.Stderr, "The unfinished base VM has a %s disk the %s driver cannot start: building it again.\n", previous.DiskFormat, previous.VMType)
+			resume = false
+		}
+		if resume && buildDidNotBoot(buildDir) {
+			fmt.Fprintln(e.io.Stdout, rebuildNotice)
 			resume = false
 		}
 	}
@@ -509,32 +529,59 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		fmt.Fprintln(e.io.Stdout, "Creating base VM...")
 	}
 	none := []vm.Mount{}
-	if !resume && !windowed(func(w io.Writer) error {
-		template, err := hostimage.LinuxTemplate(string(e.state))
-		if err != nil {
-			return err
-		}
-		return b.Create(ctx, building, template, vm.Settings{CPUs: cpus, MemoryGiB: memory, DiskGiB: disk, Mounts: &none, NoContainerd: true}, w)
-	}) {
-		fmt.Fprintf(e.io.Stderr, "Error: Failed to create base VM. Full log: %s\n", logPath)
-		return 1
+	create := func() bool {
+		return windowed(func(w io.Writer) error {
+			template, err := hostimage.LinuxTemplate(string(e.state))
+			if err != nil {
+				return err
+			}
+			return b.Create(ctx, building, template, vm.Settings{CPUs: cpus, MemoryGiB: memory, DiskGiB: disk, Mounts: &none, NoContainerd: true}, w)
+		})
 	}
-	(&start{app: e, ctx: ctx, name: building}).printResources(e.io.Stdout)
-
-	fmt.Fprintln(e.io.Stdout, "Starting the selected base system...")
-	var startErr error
-	if !windowed(func(w io.Writer) error {
-		startErr = e.startVM(vm.WithFirstBoot(ctx), b, building, w)
-		return startErr
-	}) {
-		ha := filepath.Join(LimaHome(e.state), building, "ha.stderr.log")
-		if errors.Is(startErr, vm.ErrStartPending) {
-			fmt.Fprintf(e.io.Stderr, "Waiting for the base VM to start. Check %s for progress before retrying.\n", ha)
+	for started := false; !started; {
+		if !resume && !create() {
+			fmt.Fprintf(e.io.Stderr, "Error: Failed to create base VM. Full log: %s\n", logPath)
 			return 1
 		}
-		fmt.Fprintf(e.io.Stderr, "Error: Failed to start base VM. Full log: %s\nLima's own log: %s\n", logPath, ha)
-		host.WindowsStartHint(e.io.Stderr, logPath, ha)
-		return 1
+		(&start{app: e, ctx: ctx, name: building}).printResources(e.io.Stdout)
+
+		fmt.Fprintln(e.io.Stdout, "Starting the selected base system...")
+		var startErr error
+		rebuild := false
+		started = windowed(func(w io.Writer) error {
+			startCtx := vm.WithFirstBoot(ctx)
+			if resume {
+				startCtx = resumedStart(startCtx, buildDir)
+			}
+			startErr = e.startVM(startCtx, b, building, w)
+			if ctx.Err() == nil {
+				rebuild = noteBuildStart(buildDir, startErr) && resume
+			}
+			if rebuild {
+				fmt.Fprintf(log, "%v\n", startErr)
+				return nil
+			}
+			return startErr
+		})
+		if rebuild {
+			// Once: what is built now is not resumed.
+			fmt.Fprintln(e.io.Stdout, rebuildNotice)
+			if !e.deleteVM(ctx, building) {
+				return 1
+			}
+			resume, started = false, false
+			continue
+		}
+		if !started {
+			ha := filepath.Join(buildDir, "ha.stderr.log")
+			if errors.Is(startErr, vm.ErrStartPending) {
+				fmt.Fprintf(e.io.Stderr, "Waiting for the base VM to start. Check %s for progress before retrying.\n", ha)
+				return 1
+			}
+			fmt.Fprintf(e.io.Stderr, "Error: Failed to start base VM. Full log: %s\nLima's own log: %s\n", logPath, ha)
+			host.WindowsStartHint(e.io.Stderr, logPath, ha)
+			return 1
+		}
 	}
 	if offline != nil && !windowed(func(w io.Writer) error { return offline.copyIn(ctx, b, building, w) }) {
 		fmt.Fprintf(e.io.Stderr, "Error: Failed to copy the installation files. Full log: %s\n", logPath)
@@ -552,6 +599,11 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		choices := in.exports()
 		prelude := cageInstallEnv()
 		if prelude != "" {
+			if resume && offline == nil {
+				// Its earlier part may have been installed from the full
+				// package. First: the preparation in the prelude uses APT.
+				prelude = offlinepack.LeaveScript + prelude
+			}
 			prelude += "\nsetup_revision=" + setupRevision(choices, offline != nil) + "\n"
 		}
 		code, err := b.Shell(ctx, building, vm.ShellOpts{Args: []string{"bash", "-l"},

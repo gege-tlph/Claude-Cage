@@ -72,7 +72,7 @@ func (s *Server) saveBrowserHome(w http.ResponseWriter, r *http.Request, value s
 		if ready {
 			_ = s.setBrowserHome(r.Context(), token, previous)
 		}
-		requestError(w, errors.New("保存浏览器设置失败，请重试"))
+		requestError(w, preferencesSaveError(err, errors.New("保存浏览器设置失败，请重试")))
 		return
 	}
 	jsonReply(w, map[string]string{"browser_home_url": home})

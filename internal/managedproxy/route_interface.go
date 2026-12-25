@@ -76,14 +76,15 @@ type nodeDNSConfig struct {
 }
 
 func newNodeDNSConfig(ipv6 bool, proxyServers, defaultServers []string, rawPolicies map[string][]string) nodeDNSConfig {
+	local := newLocalServers() // One read of this computer's addresses for all lists.
 	cfg := nodeDNSConfig{
 		ipv6:             ipv6,
-		defaultResolvers: FilterNodeDNS(proxyServers),
+		defaultResolvers: filterNodeDNS(proxyServers, &local),
 	}
 	if len(cfg.defaultResolvers) == 0 {
-		cfg.defaultResolvers = FilterNodeDNS(defaultServers)
+		cfg.defaultResolvers = filterNodeDNS(defaultServers, &local)
 	}
-	for _, s := range FilterNodeDNS(defaultServers) {
+	for _, s := range filterNodeDNS(defaultServers, &local) {
 		if u, err := url.Parse(s); err == nil {
 			if _, err := netip.ParseAddr(u.Hostname()); err == nil {
 				cfg.bootstrapResolvers = append(cfg.bootstrapResolvers, s)
@@ -100,7 +101,7 @@ func newNodeDNSConfig(ipv6 bool, proxyServers, defaultServers []string, rawPolic
 			if host == "" {
 				continue
 			}
-			if filtered := FilterNodeDNS(servers); len(filtered) > 0 {
+			if filtered := filterNodeDNS(servers, &local); len(filtered) > 0 {
 				policies[host] = filtered
 			}
 		}
@@ -1205,7 +1206,7 @@ func findInterfaceByAddr(ifaces []hostInterface, addr netip.Addr) (hostInterface
 }
 
 func systemHostInterfaces() ([]hostInterface, error) {
-	ifaces, err := net.Interfaces()
+	ifaces, addrsOf, err := hostInterfaces()
 	if err != nil {
 		return nil, err
 	}
@@ -1214,7 +1215,7 @@ func systemHostInterfaces() ([]hostInterface, error) {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Name == "" {
 			continue
 		}
-		addrs, err := iface.Addrs()
+		addrs, err := addrsOf(iface)
 		if err != nil {
 			continue
 		}

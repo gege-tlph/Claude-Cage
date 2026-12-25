@@ -29,14 +29,41 @@ type guestRebootState struct {
 	handled time.Time
 	// restarts are the starts after a reboot in the last guestRebootWindow.
 	restarts []time.Time
+	// left is the time of the reboot that was not followed by a start, the
+	// leftReboots-th within guestRebootWindow.
+	left        time.Time
+	leftReboots int
 }
 
 // vmEndView is the end of the stopped environment as the status shows it.
 type vmEndView struct {
-	// Kind: reboot, poweroff, panic, crash (an exception, Code its NTSTATUS)
-	// or exit.
+	// Kind: reboot, poweroff, panic, crash (an exception, Code its
+	// NTSTATUS), exit, or host (hostEnded).
 	Kind string `json:"kind"`
 	Code int64  `json:"code"`
+	// Time tells this end from another one of the same kind.
+	Time time.Time `json:"time"`
+	// Reboots: how many reboots came within guestRebootWindow, when that
+	// many leave the environment stopped; 0 while Cage starts it again.
+	Reboots int `json:"reboots,omitempty"`
+}
+
+// hostEnded reports an end that came from the host system, not from the
+// virtual machine: QEMU was told to quit (its console closes, SIGTERM), or
+// Windows ended the process as the session signed out or shut down. Those
+// are the exit codes DBG_TERMINATE_PROCESS, STATUS_CONTROL_C_EXIT,
+// STATUS_DLL_INIT_FAILED and STATUS_DLL_INIT_FAILED_LOGOFF. A computer shut
+// down with the environment running is no fault to report the next morning.
+func hostEnded(r vmend.Record) bool {
+	switch r.Reason {
+	case "host-signal", "host-ui":
+		return true
+	}
+	switch r.Code {
+	case 0x40010004, 0xC000013A, 0xC0000142, 0xC000026B:
+		return true
+	}
+	return false
 }
 
 func vmEndKind(r vmend.Record) string {
@@ -47,6 +74,9 @@ func vmEndKind(r vmend.Record) string {
 		return "poweroff"
 	case vmend.GuestPanic:
 		return "panic"
+	}
+	if hostEnded(r) {
+		return "host"
 	}
 	// An exception's NTSTATUS has its top bit set; 0xffffffff is an exit
 	// code of -1, not an exception.
@@ -74,11 +104,19 @@ func (s *Server) vmEnd(running bool) *vmEndView {
 	if !ok {
 		return nil
 	}
-	return &vmEndView{Kind: vmEndKind(record), Code: record.Code}
+	view := &vmEndView{Kind: vmEndKind(record), Code: record.Code, Time: record.Time}
+	state := &s.guestReboot
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.left.Equal(record.Time) {
+		view.Reboots = state.leftReboots
+	}
+	return view
 }
 
 // restartAfterGuestReboot starts the stopped environment again once after
-// each reboot inside it.
+// each reboot inside it. A pause of the network stays: the reboot does not
+// ask for the network back.
 func (s *Server) restartAfterGuestReboot() {
 	s.mu.Lock()
 	closing, ready := s.closing, s.ready
@@ -106,10 +144,11 @@ func (s *Server) restartAfterGuestReboot() {
 	}
 	state.restarts = recent
 	if len(recent) >= guestRebootsAtMost {
+		state.left, state.leftReboots = record.Time, len(recent)+1
 		diagnostics.Log("warn", "guest-reboot", fmt.Sprintf("not started again: %d reboots in %v", len(recent), guestRebootWindow))
 		return
 	}
-	_, err := s.submitJobWithInitiator(jobInitiatorDesktop, "start", func() error {
+	_, err := s.submitJobKeepingPause(jobInitiatorDesktop, "start", func() error {
 		if err := s.prepareEnvironment(); err != nil {
 			return err
 		}

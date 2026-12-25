@@ -1,14 +1,25 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Folder, ListFilter, RefreshCw, Search, Trash2 } from "lucide-react";
-import { api } from "./api";
+import { cliRequest } from "./api";
 import { InlineSelect } from "./inline-select";
+import { Fold } from "./fold";
+import { useListMotion } from "./list-motion.mjs";
 import "./cli-sessions.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
+import { PageWait } from "./page-wait.jsx";
+import { useWait } from "./page-wait.mjs";
 import { reconcileSessionSnapshot, retainArchivedSelection, startSessionPolling } from "./cli-session-state.mjs";
 
-export const desktopSessionRequest = (path, options = {}) => api("/cli" + path, options.body, undefined, {}, options);
+export const desktopSessionRequest = cliRequest;
 export const sessionsChanged = () => window.dispatchEvent(new Event("cage-cli-sessions-changed"));
 const archiveDateCache = new Map();
+// One project's archived sessions.
+function ArchiveRows({ items, still, children }) {
+  const list = useRef(null);
+  useListMotion(list, items.map(session => session.id), { still });
+  return <div ref={list} className="archive-project-list">{children}</div>;
+}
+
 function formatArchiveDate(date) {
   const lang = activeInterfaceLanguage();
   let formatter = archiveDateCache.get(lang);
@@ -55,7 +66,7 @@ export function useCLISessions(enabled, visible) {
         setError(result.notice || "");
         setLoaded(true);
       },
-      onError: error => setError(error.message),
+      onError: error => { if (!error.lost) setError(error.message); },
     });
   }, [enabled, visible, revision]);
   const continued = view => {
@@ -67,12 +78,15 @@ export function useCLISessions(enabled, visible) {
 
 // canRestore: 取消归档 is offered (canArchiveSession: the lock, shared
 // beside the Desktop install, and the backend in reach); the restore
-// otherwise waits on the lock, or is refused.
-export function ArchivedSessions({ request = desktopSessionRequest, ready, canRestore = true, onRestored }) {
+// otherwise waits on the lock, or is refused. path: what request asks, for
+// the reason of a failed read.
+export function ArchivedSessions({ request = desktopSessionRequest, path = "/cli/sessions", ready, canRestore = true, onRestored }) {
   const tr = useTranslation();
   const [sessions, setSessions] = useState(null);
   const [error, setError] = useState("");
-  const [readError, setReadError] = useState("");
+  // Why the list could not be read ({ message }), until it is.
+  const [readError, setReadError] = useState(null);
+  const wait = useWait(!sessions && !readError);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState("");
   const [revision, setRevision] = useState(0);
@@ -83,16 +97,25 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, canRe
   const [bulkConfirm, setBulkConfirm] = useState(null);
   const [resultMessage, setResultMessage] = useState("");
   const [progress, setProgress] = useState(null);
+  // 重试 reads again at once: the polling starts over, and its first answer
+  // tells the button.
+  const answered = useRef(null);
+  const readAgain = () => new Promise(resolve => {
+    answered.current = resolve;
+    setRevision(value => value + 1);
+  });
   useEffect(() => {
     if (busy) return;
+    const settle = ok => { answered.current?.(ok); answered.current = null; };
     return startSessionPolling(signal => request("/sessions?archived=true", { signal }), {
       onResult: result => {
         const list = result.sessions || [];
         setSessions(previous => reconcileSessionSnapshot(previous, list));
         setSelected(previous => retainArchivedSelection(previous, list));
-        setReadError(result.notice || "");
+        setReadError(result.notice ? { message: result.notice } : null);
+        settle(true);
       },
-      onError: error => setReadError(error.message),
+      onError: error => { setReadError(error); settle(false); },
     });
   }, [request, revision, busy]);
   const change = async (items, operation) => {
@@ -172,24 +195,24 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, canRe
       </div>
       {hasDeleting && <p className="archive-note archive-bulk-note">{tr("所选会话包含删除未完成项，请取消选择这些会话后再取消归档。")}</p>}
     </div>}
-    {progress && <p role="status" className="archive-note">{tr("正在处理") + " "}{progress.done} / {progress.total}{" " + tr("个会话…")}</p>}
-    {resultMessage && <p role="status" className="archive-note">{resultMessage}</p>}
+    <Fold open={Boolean(progress)}>{progress && <p role="status" className="archive-note">{tr("正在处理") + " "}{progress.done} / {progress.total}{" " + tr("个会话…")}</p>}</Fold>
+    <Fold open={Boolean(resultMessage)}><p role="status" className="archive-note">{resultMessage}</p></Fold>
     {bulkConfirm && <div className="archive-confirm" role="group" aria-label={tr("确认批量永久删除会话")}>
       <p>{tr("永久删除所选的") + " "}{bulkConfirm.length}{" " + tr("个会话及其 Claude Code 原始对话和子代理记录？此操作无法撤销。")}</p>
       <div className="archived-session-actions"><button className="archive-button" disabled={busy} onClick={() => setBulkConfirm(null)}>{tr("取消")}</button>
         <button className="archive-button archive-delete" disabled={busy || !ready} onClick={() => change(bulkConfirm, "purge")}>{tr("永久删除所选会话")}</button></div>
     </div>}
-    {(error || readError) && <div role="alert" className="archive-error">{error || readError}
-      {readError && <button className="archive-button" onClick={() => setRevision(value => value + 1)} disabled={busy}>{tr("重新读取")}</button>}
+    {(!sessions || wait) && <PageWait wait={wait} error={readError} path={path} failed="读取已归档会话失败，原因是{0}" buttonClass="archive-button" onRetry={readAgain} />}
+    {(error || sessions && readError) && <div role="alert" className="archive-error">{error || readError.message}
+      {readError && <button className="archive-button" onClick={readAgain} disabled={busy}>{tr("重试")}</button>}
     </div>}
-    {!sessions && !readError && <p role="status">{tr("正在读取…")}</p>}
-    {sessions?.length === 0 && <p className="archive-note">{tr("暂无已归档会话。")}</p>}
+    {!wait && sessions?.length === 0 && <p className="archive-note">{tr("暂无已归档会话。")}</p>}
     {Boolean(sessions?.length) && !groups.size && <p className="archive-note">{tr("没有符合筛选条件的已归档会话。")}</p>}
     {[...groups].map(([path,items]) => <section className="archive-project" key={path} aria-label={projectLabel(path) + tr("的已归档会话")}>
       <header className="archive-project-heading">
         <ArchiveSelection items={items} selected={selected} onToggle={toggleSelection} disabled={busy} label={tr("全选项目 {0} 的当前筛选结果", (path))} />
         <Folder size={18}/><h3 title={path}>{projectLabel(path)}</h3><span>{items.length}{" " + tr("个会话")}</span></header>
-      <div className="archive-project-list">{items.map(session => {
+      <ArchiveRows items={items} still={`${filter} ${selectedProject} ${search}`}>{items.map(session => {
         const date = new Date(session.updated_at);
         return <article className="archived-session" key={session.id}>
           <div className="archived-session-row">
@@ -211,7 +234,7 @@ export function ArchivedSessions({ request = desktopSessionRequest, ready, canRe
               <button className="archive-button archive-delete" disabled={busy || !ready} onClick={() => change([session], "purge")}>{tr("永久删除")}</button></div>
           </div>}
         </article>;
-      })}</div>
+      })}</ArchiveRows>
     </section>)}
     {!ready && null}
   </section>;

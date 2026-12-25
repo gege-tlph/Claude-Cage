@@ -4,12 +4,12 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,6 +40,8 @@ type maintenanceProxy struct {
 	ctx               context.Context
 	dial              func(context.Context, string, string) (net.Conn, error)
 	transport         *http.Transport
+	// received hears of everything a download source sent.
+	received func()
 	// onReject hears of each refused destination once.
 	onReject    func(destination string)
 	mu          sync.Mutex
@@ -61,6 +63,9 @@ type maintenanceOptions struct {
 	// check: an update check, in a guest unit and on a port of its own and
 	// without the APT preparation, beside any other operation.
 	check bool
+	// watched: the operation has no limit on its length, so it ends once it
+	// has shown no progress for maintenanceStallTicks (maintenance_stall.go).
+	watched bool
 	// prepare takes the place of cage.DebianPrepareScript, the APT and
 	// Debian source preparation run before the script.
 	prepare string
@@ -191,7 +196,7 @@ func (p *maintenanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		done := make(chan struct{})
 		go func() { _, _ = io.Copy(remote, buffer); remote.Close(); close(done) }()
-		_, _ = io.Copy(local, remote)
+		_, _ = io.Copy(local, progressReader{remote, p.received})
 		local.Close()
 		remote.Close()
 		<-done
@@ -230,7 +235,7 @@ func (p *maintenanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(response.StatusCode)
-	_, _ = io.Copy(w, response.Body)
+	_, _ = io.Copy(w, progressReader{response.Body, p.received})
 }
 
 const maintenancePort = 18961
@@ -277,6 +282,10 @@ printf '%s\n' 'Dir::Cache::archives "/var/cache/apt/install-archives";' >> "$CAG
 umask 077
 cage_maintenance_dir=$(mktemp -d)
 trap 'rm -rf "$cage_maintenance_dir"' EXIT
+# A stop signals every process of the unit, and what is left of them once more
+# when this one, the unit's first, ends: it waits for the script below, which
+# may still be cleaning up.
+trap 'exit 143' TERM
 # Plain shell variables: the installers started below, the official ones
 # among them, inherit only the standard proxy variables.
 CAGE_INSTALL_PROXY='http://install:%s@127.0.0.1:%d'
@@ -360,34 +369,39 @@ umask 022
 `, token, port, shellescape.Quote(allowedAPTAppID), script)
 }
 
-// guestDisplayScale is the configured density: "1.5" stands for 优先流畅,
-// which is on for a new install (no saved preferences yet), as in serve,
-// and off with GPU 加速 (settleDisplay).
-func guestDisplayScale(profile string) (string, error) {
+// guestDisplayScale is the density of a start: "1.5" stands for 优先流畅. The
+// workbench names the one it runs with. A start from the command line reads
+// the saved one: on for a new install (no saved preferences yet), as in
+// serve, and off with GPU 加速 (settleDisplay). As there, a workbench.json
+// that cannot be read stops nothing: the start takes the defaults.
+func guestDisplayScale(profile string) string {
+	if scale := os.Getenv(cage.DisplayScaleEnv); scale == "1.5" || scale == "2" {
+		return scale
+	}
 	prefs := Preferences{BalancedDisplay: true, GPUDisplay: defaultGPUDisplay()}
-	data, err := os.ReadFile(filepath.Join(profile, "workbench.json"))
+	data, err := readPreferencesFile(filepath.Join(profile, "workbench.json"))
 	if err == nil {
-		prefs.BalancedDisplay = false
-		if err = json.Unmarshal(data, &prefs); err != nil {
-			return "", fmt.Errorf("读取工作台画质设置失败: %w", err)
-		}
-	} else if !os.IsNotExist(err) {
-		return "", err
+		prefs, err = decodePreferences(data, prefs)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		diagnostics.Log("warn", "settings", "workbench.json could not be read for the start; it uses the default display density: "+err.Error())
 	}
 	prefs.settleDisplay()
-	if prefs.BalancedDisplay {
-		return "1.5", nil
+	return prefs.displayScale()
+}
+
+// displayScale is the density of settled preferences.
+func (p Preferences) displayScale() string {
+	if p.BalancedDisplay {
+		return "1.5"
 	}
-	return "2", nil
+	return "2"
 }
 
 // Read the workbench preference at service startup so CLI and desktop launches
 // use the same setting without modifying the network configuration.
 func StartGuestServices(ctx context.Context, configPath string, stdout, stderr io.Writer) error {
-	scale, err := guestDisplayScale(filepath.Dir(configPath))
-	if err != nil {
-		return err
-	}
+	scale := guestDisplayScale(filepath.Dir(configPath))
 	themePrefix := ""
 	if v := resolvedGuestTheme(filepath.Dir(configPath)); v != "" {
 		themePrefix = cage.GuestThemeVar + "=" + v + "\n"
@@ -406,25 +420,64 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 }
 
 // stopMaintenanceUnit stops the guest's maintenance unit once its operation
-// is canceled (停止环境, 停止安装): the SSH session ends with the context, the
-// unit's apt and dpkg would run on. Tests replace it.
+// is canceled (停止环境, 停止安装) or stalled: the SSH session ends with the
+// context, the unit's apt and dpkg would run on, and the next operation could
+// not take the unit's name. It returns once the unit is gone. The scripts
+// that install an application take a first installation off again before they
+// end; what does not end within 10 s is killed, and the next installation or
+// 更新环境工具 does it (cage_remove_cut_installations). Tests replace it.
 var stopMaintenanceUnit = func(profile string) {
-	cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
+	cleanup, finish := context.WithTimeout(context.Background(), 20*time.Second)
 	defer finish()
 	s := &Server{profile: profile}
-	_, _ = s.guest(cleanup, "sudo systemctl stop maintenance-operation.service")
+	_, _ = s.guest(cleanup, stopMaintenanceUnitScript)
 }
 
-func RunMaintenanceScript(ctx context.Context, configPath, script string, stdout, stderr io.Writer) error {
+const stopMaintenanceUnitScript = `unit=maintenance-operation.service
+sudo timeout 10 systemctl stop "$unit" && exit 0
+sudo systemctl kill --signal=KILL "$unit"
+sudo systemctl stop "$unit"`
+
+// awaitStoppedUnit precedes an operation's systemd-run: a unit of that name
+// still stopping, as after a cancellation the guest answered late, would
+// refuse the new one. One that runs is another operation's and stays. The
+// operation's own script is on standard input, for systemd-run alone.
+func awaitStoppedUnit(unit string) string {
+	return `if [ "$(systemctl is-active ` + unit + `.service)" = deactivating ]; then sudo timeout 30 systemctl stop ` + unit + `.service </dev/null; fi; `
+}
+
+// maintenanceSSH prepares the operation's connection to the guest. Tests
+// replace it.
+var maintenanceSSH = func(s *Server, ctx context.Context, args ...string) *exec.Cmd {
+	return s.sshCommandWithForwarding(ctx, args...)
+}
+
+// maintenanceDial reaches the download sources through the selected proxy.
+// Tests replace it.
+var maintenanceDial = func(egress *cage.Egress) func(context.Context, string, string) (net.Conn, error) {
+	return egress.DialContext
+}
+
+// UpdateTools runs 更新环境工具 in the guest, for every kind of environment.
+// It takes as long as the route needs, and ends when nothing moves any more:
+// the guest's unit has no limit of its own.
+func UpdateTools(ctx context.Context, configPath string, stdout, stderr io.Writer) error {
 	cfg, err := cage.Load(configPath)
 	if err != nil {
 		return err
 	}
-	return runMaintenanceScript(ctx, configPath, cfg, cfg.GuestProfile.Linux(script), stdout, stderr)
+	script := cage.ToolsUpdateScriptFor(os.Getenv(cage.InstallTLS12Env) == "1")
+	return runMaintenanceScriptWith(ctx, configPath, cfg, cfg.GuestProfile.Linux(script), maintenanceOptions{watched: true}, stdout, stderr)
 }
 
-func runMaintenanceScript(ctx context.Context, configPath string, cfg cage.Config, script string, stdout, stderr io.Writer) error {
-	return runMaintenanceScriptWith(ctx, configPath, cfg, script, maintenanceOptions{}, stdout, stderr)
+// runMaintenanceScript does not watch the script's progress, so it stays
+// inside the workbench, whose operations the user sees and can stop.
+func runMaintenanceScript(ctx context.Context, configPath, script string, stdout, stderr io.Writer) error {
+	cfg, err := cage.Load(configPath)
+	if err != nil {
+		return err
+	}
+	return runMaintenanceScriptWith(ctx, configPath, cfg, cfg.GuestProfile.Linux(script), maintenanceOptions{}, stdout, stderr)
 }
 
 // runMaintenanceScriptWith is runMaintenanceScript for one operation that
@@ -449,14 +502,17 @@ func runMaintenanceScriptWith(ctx context.Context, configPath string, cfg cage.C
 	if stderr != nil {
 		stderr = &syncWriter{dst: stderr}
 	}
-	proxy := &maintenanceProxy{token: randomToken(), installHTTPSHosts: opts.installHTTPSHosts, ctx: ctx, dial: egress.DialContext, connections: make(map[net.Conn]bool)}
+	dial := maintenanceDial(egress)
+	proxy := &maintenanceProxy{token: randomToken(), installHTTPSHosts: opts.installHTTPSHosts, ctx: ctx, dial: dial, connections: make(map[net.Conn]bool)}
 	proxy.onReject = func(destination string) {
 		diagnostics.Log("warn", "maintenance", "blocked software source="+destination)
 		if stderr != nil {
 			_, _ = fmt.Fprintf(stderr, "安装代理拒绝了未放行的下载源：%s\n", destination)
 		}
 	}
-	proxy.transport = &http.Transport{Proxy: nil, DialContext: egress.DialContext, DisableKeepAlives: true}
+	proxy.transport = &http.Transport{Proxy: nil, DialContext: dial, DisableKeepAlives: true}
+	var progress maintenanceProgress
+	proxy.received = progress.moved
 	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = server.Serve(listener) }()
 	defer server.Close()
@@ -477,12 +533,17 @@ func runMaintenanceScriptWith(ctx context.Context, configPath string, cfg cage.C
 	}
 	forward := fmt.Sprintf("127.0.0.1:%d:%s", port, listener.Addr().String())
 	command := "sudo systemd-run --quiet --pipe --wait --collect --unit=" + unit + " --property=User=cage --property=RuntimeMaxSec=" + limit + " --property=KillMode=control-group --setenv=HOME=/home/cage "
-	command = cfg.GuestProfile.Linux(command) + "--working-directory=" + shellescape.Quote(guestPath(s.environmentDir())) + " /bin/bash -se"
-	cmd := s.sshCommandWithForwarding(ctx, "-o", "ExitOnForwardFailure=yes", "-R", forward, "-T", s.sshTarget(), "--", command)
+	command = awaitStoppedUnit(unit) + cfg.GuestProfile.Linux(command) + "--working-directory=" + shellescape.Quote(guestPath(s.environmentDir())) + " /bin/bash -se"
+	cmd := maintenanceSSH(s, ctx, "-o", "ExitOnForwardFailure=yes", "-R", forward, "-T", s.sshTarget(), "--", inGuestBash(command))
 	cmd.Stdin = strings.NewReader(maintenanceScriptOn(prepare+script, proxy.token, containerenv.Configured(profile), opts.allowedAPTAppID, port))
 	var output failureOutput
-	cmd.Stdout = output.writer(stdout)
-	cmd.Stderr = output.writer(stderr)
+	cmd.Stdout = progressWriter{output.writer(stdout), progress.moved}
+	cmd.Stderr = progressWriter{output.writer(stderr), progress.moved}
+	if opts.watched {
+		ticker := time.NewTicker(maintenanceStallTick)
+		defer ticker.Stop()
+		go progress.watch(ctx, ticker.C, cancel)
+	}
 	if err = cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			if opts.check {
@@ -491,6 +552,10 @@ func runMaintenanceScriptWith(ctx context.Context, configPath string, cfg cage.C
 				finish()
 			} else {
 				stopMaintenanceUnit(profile)
+			}
+			if progress.stalled.Load() {
+				diagnostics.Log("error", "maintenance", "software installation stopped: no output and no download data")
+				return usererror.New("更新环境工具", maintenanceStalledReason, maintenanceStalledNext, err)
 			}
 			return ctx.Err()
 		}

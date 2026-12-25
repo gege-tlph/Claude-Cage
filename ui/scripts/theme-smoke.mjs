@@ -42,7 +42,7 @@ const saved = async () => {
     await page.waitForTimeout(50);
   }
   savesSeen = saves();
-  await page.waitForFunction(() => !/正在保存|未保存/.test(document.querySelector(".appearance-save-state")?.textContent || ""));
+  await page.waitForFunction(() => !/未保存/.test(document.querySelector(".appearance-save-state")?.textContent || ""));
 };
 const edit = async (label, value) => {
   const input = page.getByLabel(label, { exact: true });

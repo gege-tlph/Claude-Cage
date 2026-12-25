@@ -25,6 +25,17 @@ export async function waitForJob(api, id, interval = 800) {
   }
 }
 
+// patient waits out a backend out of reach: a read (no body) is asked again
+// until it answers, as the workbench's own status is. For a wait whose page
+// may be gone, where a moment without an answer would end the flow half way.
+export const patient = (api, pause = 1000) => async (path, ...request) => {
+  for (;;) {
+    try { return await api(path, ...request); }
+    catch (error) { if (!error.unreachable || request[0] !== undefined) throw error; }
+    await new Promise((resolve) => setTimeout(resolve, pause));
+  }
+};
+
 // runFerryJob waits for a Ferry step's job (accepted: the job the request
 // returned): the one waiter of 恢复 Ferry 代理链, the setup and 从 Ferry 导入
 // (audit 12-12 UI L6). A replaced job counts by how it ended; one no longer
@@ -204,13 +215,22 @@ export async function enableInstallTLS12(api, carryOn) {
   return carryOn?.();
 }
 
-// restartEnvironment stops the environment, waits for the stop to end, then
-// starts it: one step for a setting that applies at start (a new exit's time
-// zone). The start runs on in the status bar.
-export async function restartEnvironment(api) {
-  const stopping = await api("/stop", {});
-  if (stopping?.id) ended(await waitForJob(api, stopping.id));
-  return api("/start", {});
+// restartEnvironment restarts the running environment for what it reads at its
+// start (a new exit's time zone) and waits for the end. One job: nothing can
+// come between the stop and the start and leave it stopped. A job that came
+// first is waited for (409 names one), and an environment stopped meanwhile
+// stays so: its next start reads the same.
+export async function restartEnvironment(api, interval) {
+  for (let tries = 1; ; tries++) {
+    await settleJob(api, interval);
+    if (!(await api("/status")).vm_running) return null;
+    try {
+      const job = await api("/environment/restart", {});
+      return ended(await waitForJob(api, job.id, interval));
+    } catch (error) {
+      if (error.status !== 409 || tries === 3) throw error;
+    }
+  }
 }
 
 // ENVIRONMENT_TOOLS_CONFIRM is the confirmation 更新环境工具 asks first

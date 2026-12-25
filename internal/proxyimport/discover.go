@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -83,7 +84,7 @@ const vortexCacheError = "私有缓存不含可读的节点；用服务商的明
 
 const privateConfigError = "私有格式，无法导入；请改用服务商提供的 Clash/Mihomo 订阅"
 
-const encryptedConfigError = "配置文件使用 age 加密，Cage lite 不会解密私有配置，无法直接导入。请从原客户端或服务商导出明文 Clash/Mihomo YAML 后通过“添加来源”导入，或手动添加节点"
+const encryptedConfigError = "配置文件使用 age 加密，Cage lite 不会解密私有配置，无法直接导入。请从原客户端或服务商导出明文 Clash/Mihomo YAML 后通过“添加订阅”导入，或手动添加节点"
 
 type Location struct {
 	Client, Directory string
@@ -891,15 +892,7 @@ func nodeData(root, providers string, data []byte, selected map[string]string) (
 	if managedproxy.UnmarshalClashConfig(data, &input) != nil {
 		return nil, "", errors.New("配置格式无效")
 	}
-	var nodeDNS []string
-	if input.DNS.Kind == yaml.MappingNode {
-		var dnsCfg struct {
-			Servers []string `yaml:"proxy-server-nameserver"`
-		}
-		if input.DNS.Decode(&dnsCfg) == nil {
-			nodeDNS = managedproxy.FilterNodeDNS(dnsCfg.Servers)
-		}
-	}
+	nodeDNS := managedproxy.ReadNodeDNS(&input.DNS)
 	if len(input.Proxies) == 0 {
 		input.Proxies = input.Payload
 	}
@@ -977,17 +970,18 @@ func nodeData(root, providers string, data []byte, selected map[string]string) (
 		}
 	}
 	output := map[string]any{"proxies": unique}
+	nodes := slices.Clone(unique)
+	for _, provider := range inline {
+		payload, _ := provider["payload"].([]any)
+		for _, item := range payload {
+			node, _ := item.(map[string]any)
+			nodes = append(nodes, node)
+		}
+	}
 	if len(input.Hosts) != 0 {
 		used := managedproxy.NodeHosts{}
-		for _, node := range unique {
+		for _, node := range nodes {
 			input.Hosts.Collect(node, used)
-		}
-		for _, provider := range inline {
-			payload, _ := provider["payload"].([]any)
-			for _, item := range payload {
-				node, _ := item.(map[string]any)
-				input.Hosts.Collect(node, used)
-			}
 		}
 		if len(used) > 0 {
 			output["hosts"] = used
@@ -996,8 +990,8 @@ func nodeData(root, providers string, data []byte, selected map[string]string) (
 	if len(inline) > 0 {
 		output["proxy-providers"] = inline
 	}
-	if len(nodeDNS) > 0 {
-		output["dns"] = map[string]any{"proxy-server-nameserver": nodeDNS}
+	if section := nodeDNS.Section(nodeDNS.Policy(nodes, input.Hosts)); section != nil {
+		output["dns"] = section
 	}
 	result, err := json.Marshal(output)
 	var warnings []string

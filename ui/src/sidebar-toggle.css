@@ -1,0 +1,24 @@
+/* The sidebar's icon (sidebar-toggle.jsx): only its bar changes. */
+/* One place in the window for the button, whichever header holds it: 16px from
+   the left, over the navigation's icons, and 5px from the top. */
+.sidebar-toggle, .sidebar-top > .sidebar-toggle { color: var(--muted); }
+.sidebar-toggle:hover, .sidebar-top > .sidebar-toggle:hover { color: var(--strong); }
+.sidebar-toggle { --from-header: 4px; --from-top: 5px; align-self: flex-start; margin-block-start: var(--from-top); margin-inline-start: var(--from-header); }
+.sidebar-top > .sidebar-toggle { --from-header: -2px; }
+.management-header > .sidebar-toggle { --from-header: -8px; }
+.browser-tab-bar > .sidebar-toggle { --from-top: 1px; }
+.browser-tab-rail-heading > .sidebar-toggle { --from-header: 8px; --from-top: 1px; }
+.split-chrome .browser-tab-bar > .sidebar-toggle, .workspace-split .content-heading > .sidebar-toggle { --from-header: 10px; }
+.sidebar-toggle-icon { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linejoin: round; }
+.sidebar-toggle-bar { width: 5.2px; fill: currentColor; stroke: none; transition: width 200ms var(--ease-out), opacity 200ms var(--ease-out); }
+[data-state="collapsed"] > .sidebar-toggle-bar { width: 1.7px; }
+[data-state="floating"] > .sidebar-toggle-bar { opacity: 0.45; }
+/* A button that took another's place goes on from what that one showed. */
+@starting-style {
+  .sidebar-toggle[data-clicked], .sidebar-top > .sidebar-toggle[data-clicked] { background: var(--hover); color: var(--strong); }
+  [data-from="docked"] > .sidebar-toggle-bar { width: 5.2px; opacity: 1; }
+  [data-from="collapsed"] > .sidebar-toggle-bar { width: 1.7px; opacity: 1; }
+  [data-from="floating"] > .sidebar-toggle-bar { width: 5.2px; opacity: 0.45; }
+}
+:root[data-reduced-motion="true"] .sidebar-toggle-bar { transition: none; }
+@media (prefers-reduced-motion: reduce) { .sidebar-toggle-bar { transition: none; } }

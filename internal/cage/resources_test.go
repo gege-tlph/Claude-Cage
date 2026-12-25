@@ -138,17 +138,84 @@ func TestMemoryPolicyKeepsMaximumWhenHostIsCalmAndReclaimsUnderHostPressure(t *t
 	}
 	p.target = further
 
-	// While the host remains under pressure, a busy guest must neither grow nor
-	// shrink further, and guest pressure resets the host-pressure shrink timer.
+	// While the host remains under pressure, a guest short of memory gets one
+	// step back, and guest pressure resets the host-pressure shrink timer.
 	busy := ResourceSample{Total: p.target - 128<<20, Available: 128 << 20, Balloon: p.maximum - p.target}
-	if got := p.next(pressureStart.Add(hostPressureReclaimDelay+6*time.Second), busy, true); got != p.target {
-		t.Fatalf("busy guest changed target under host pressure: got %d want %d", got, p.target)
+	if got, want := p.next(pressureStart.Add(hostPressureReclaimDelay+6*time.Second), busy, true), p.target+512<<20; got != want {
+		t.Fatalf("busy guest under host pressure: got %d want %d", got, want)
 	}
+	p.target += 512 << 20
 	idle.Total = p.target - 128<<20
 	idle.Available = p.target - 2*gib
 	idle.Balloon = p.maximum - p.target
 	if got := p.next(pressureStart.Add(hostPressureReclaimDelay+8*time.Second), idle, true); got != p.target {
 		t.Fatalf("shrunk immediately after guest burst subsided: got %d want %d", got, p.target)
+	}
+}
+
+// The host stays short of memory the whole time: an idle guest is shrunk, gets
+// back what it needs when it works again, no more, and is shrunk once more
+// when it is done.
+func TestMemoryPolicyGivesAShortGuestBackWhatItNeedsUnderHostPressure(t *testing.T) {
+	const gib, mib = uint64(1 << 30), uint64(1 << 20)
+	p := memoryPolicy{maximum: 8 * gib, target: 8 * gib}
+	now := time.Now()
+	// run has the guest hold need bytes for a while; what does not fit is on
+	// its swap disk. It follows each target before the next sample.
+	run := func(need uint64) (largestStep uint64) {
+		t.Helper()
+		for range 600 {
+			s := ResourceSample{Total: p.target - 128*mib, Balloon: p.maximum - p.target, SwapTotal: 8 * gib, SwapFree: 8 * gib}
+			inRAM := min(need, s.Total)
+			s.Available = s.Total - inRAM
+			s.SwapFree -= need - inRAM
+			next := p.next(now, s, true)
+			if next > p.target {
+				largestStep = max(largestStep, next-p.target)
+			}
+			p.target = next
+			now = now.Add(2 * time.Second)
+		}
+		return largestStep
+	}
+	run(gib + 512*mib)
+	idle := p.target
+	if idle > 3*gib+256*mib {
+		t.Fatalf("idle guest kept %d MiB", idle>>20)
+	}
+	const need = 4*gib + 512*mib
+	step := run(need)
+	budget := ResourceSample{Total: 8*gib - 128*mib, Available: 8*gib - 128*mib - need}.memoryBudget(p.maximum)
+	if p.target < need+512*mib || p.target > budget || step == 0 || step > 512*mib {
+		t.Fatalf("working guest has %d MiB, needs %d, budget %d, largest step %d", p.target>>20, need>>20, budget>>20, step>>20)
+	}
+	if run(gib + 512*mib); p.target != idle {
+		t.Fatalf("idle again, the guest kept %d MiB, before %d", p.target>>20, idle>>20)
+	}
+}
+
+// A guest short of memory keeps its target under host pressure while a figure
+// is missing, while it has not taken the last step yet, and when the target
+// already covers its use.
+func TestMemoryPolicyGivesBackOnlyOnFullEvidence(t *testing.T) {
+	const gib = uint64(1 << 30)
+	short := ResourceSample{Total: 4 * gib, Available: 128 << 20, Balloon: 4 * gib}
+	for _, tc := range []struct {
+		name   string
+		change func(*ResourceSample)
+		want   uint64
+	}{
+		{"short", func(*ResourceSample) {}, 4*gib + 512<<20},
+		{"figure missing", func(s *ResourceSample) { s.reclaimIncomplete = true }, 4 * gib},
+		{"last step not taken", func(s *ResourceSample) { s.Balloon += 256 << 20; s.Total -= 256 << 20 }, 4 * gib},
+		{"stalls with room", func(s *ResourceSample) { s.Available, s.Stall = 3*gib, 5 }, 4 * gib},
+	} {
+		s := short
+		tc.change(&s)
+		p := memoryPolicy{maximum: 8 * gib, target: 4 * gib}
+		if got := p.next(time.Now(), s, true); got != tc.want {
+			t.Errorf("%s: target %d MiB, want %d", tc.name, got>>20, tc.want>>20)
+		}
 	}
 }
 

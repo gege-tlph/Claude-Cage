@@ -5,8 +5,11 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"image"
@@ -236,6 +239,24 @@ func (a *localAccount) exists() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.record != nil
+}
+
+// identity tells one account of this computer from another, for a phone that
+// keeps its unsent messages while the computer is locked. A new password keeps
+// it; a keyless reset or a new account has another data key and changes it.
+// Empty while locked. It says nothing about the key.
+func (a *localAccount) identity() string {
+	if a == nil {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.key) != 32 {
+		return ""
+	}
+	mac := hmac.New(sha256.New, a.key)
+	mac.Write([]byte("Cage account identity v1"))
+	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
 // markMissingAccount lets a client tell a first run from a locked account:

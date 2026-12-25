@@ -81,6 +81,10 @@ foreach ($name in @('conpty.dll', 'OpenConsole.exe')) {
 }
 $conptyLicense = Join-Path $target 'resources/licenses/conpty/LICENSE'
 if (-not (Test-Path -LiteralPath $conptyLicense -PathType Leaf)) { throw "Installer did not include $conptyLicense" }
+$python = Join-Path $target 'resources/runtime/python'
+Assert-WindowsPythonRuntime $python
+Invoke-BuildTool (Join-Path $python 'python.exe') @('-I', '-B', '-c', 'import ctypes, gzip, hashlib, msvcrt, sqlite3, subprocess, zlib')
+if (-not (Test-Path -LiteralPath (Join-Path $target 'resources/licenses/python/LICENSE') -PathType Leaf)) { throw 'Installer did not include the Python license.' }
 # Use the same isolated profile, process lifetime and retained diagnostics as
 # build acceptance. The pre-existing default profile holds preservation markers.
 Assert-WindowsWorkbench -AppDirectory $target

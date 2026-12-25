@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -75,7 +74,7 @@ func TestWatchFirmware(t *testing.T) {
 			hold := func(*limatype.Instance) (qemuEnder, error) { return fakeQEMU{&ended}, nil }
 			done := make(chan struct{})
 			go func() {
-				watchFirmware(ctx, cancel, &limatype.Instance{Dir: dir}, since, start, hold)
+				watchFirmware(ctx, cancel, &limatype.Instance{Dir: dir}, since, start, firmwareWait, hold)
 				close(done)
 			}()
 			if c.giveUpBy > 0 {
@@ -115,35 +114,5 @@ func TestNoFirmwareFailure(t *testing.T) {
 	}
 	if errors.Is(fmt.Errorf("%w", tried), errHostCPUBoot) {
 		t.Fatal("the firmware's error reads as the processor watch's")
-	}
-}
-
-// The modes a start left out for a firmware that then did not run without a
-// direct display either go off the record; what was there before stays.
-func TestForgetGPUModes(t *testing.T) {
-	dir := t.TempDir()
-	host := "gpu|10de|windows 26300|cage 1"
-	for _, mode := range []string{gpuModeZinkBlob, gpuModeZink, gpuModeD3D12} {
-		if err := recordGPUFallback(dir, gpuChoice{fingerprint: host, mode: mode}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := forgetGPUModes(dir, []string{gpuModeZink, gpuModeD3D12}); err != nil {
-		t.Fatal(err)
-	}
-	if got := failedGPUModes(dir, host); !slices.Equal(got, []string{gpuModeZinkBlob}) {
-		t.Fatalf("left %v", got)
-	}
-	if err := forgetGPUModes(dir, []string{gpuModeZinkBlob}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, gpuFallbackFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("an empty record stays (it reads as Direct3D 12's): %v", err)
-	}
-	if got := failedGPUModes(dir, host); got != nil {
-		t.Fatalf("after all are forgotten: %v", got)
-	}
-	if err := forgetGPUModes(dir, []string{gpuModeZink}); err != nil {
-		t.Fatalf("without a record: %v", err)
 	}
 }

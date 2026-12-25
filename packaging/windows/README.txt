@@ -17,6 +17,9 @@ Beside QEMU (resources/runtime/qemu) are Mesa's OpenGL on Direct3D 12
 resources/licenses/mesa) and
 Microsoft's dxil.dll from the DirectX Shader Compiler (license terms in
 resources/licenses/dxc), used only by the GPU display.
+Python (resources/runtime/python; license in resources/licenses/python) runs
+only the environment-import plugin. It is not added to PATH and does not change
+a Python you have installed.
 
 Requirements: Windows 10 22H2 (build 19045), Windows 10 Enterprise or IoT
 Enterprise LTSC 2021 (build 19044) or Windows 11, Intel/AMD 64-bit
@@ -36,10 +39,16 @@ Projects and links inside the installation folder are retained. Modified files
 that conflict with the new program, and unrecognized libraries in program load
 directories, are kept in Cage-preserved-files inside that folder. Changes made
 during installation can also be retained in its late-* subdirectories.
-If recovery is interrupted, a .cage-installation.json record beside the
-application folder identifies the retained installation, staged and backup
-folders. Keep the record and those folders until recovery is complete.
-Automatic updates stop application launch while recovery remains incomplete.
+If an installation or update is interrupted, for example by a power cut, open
+Cage as usual: it completes or undoes the interrupted installation first and
+then starts. Running the installer or the uninstaller does the same. A
+.cage-installation.json record and the ns*.tmp folders beside the application
+folder belong to this repair; do not delete them before it has finished. If a
+file is in use, Cage names it and tries again after you have closed the other
+program. If that does not help, "Open Releases Page" in the same window leads to
+the installer: install into the folder the window names. Configuration, projects
+and environment disks are kept. An interrupted first installation has no shortcut
+yet: run the installer again.
 Stop the environment and quit Cage before running an installer manually.
 In-app updates stop the environment after your confirmation, verify the new
 installer and publisher, and restart the application after installation.
@@ -47,14 +56,16 @@ If installation fails while the original program is intact, Cage reopens it
 without replacing its directory. If the new version cannot become ready, Cage
 attempts to restore the previous program and keeps the latest personal files.
 Unsigned development builds cannot install automatic updates.
+Without a trusted publisher certificate Cage only reports new versions. To
+update inside the app from then on, install the full package once and keep
+"Trust the Cage lite publisher certificate" checked.
 
 When upgrading from Windows v0.1.7 to a version containing the updater fix,
 install the full fixed package manually once. Save work, stop the environment,
 and quit Cage, then run the installer under the same Windows user and keep the
 existing installation folder. Accounts, configuration, credentials, projects
 and environment disks are preserved. After checking the reopened application,
-use in-app updates for subsequent versions. Resolve any pending recovery record
-before attempting another installation.
+use in-app updates for subsequent versions.
 
 Uninstall using Windows Settings > Apps > Installed apps (Windows 11) or
 Apps & features (Windows 10). Uninstall removes application files and shortcuts.
@@ -62,6 +73,10 @@ It preserves user data in %USERPROFILE%\.claude-cage and all shared projects.
 If personal files remain inside the installation folder, the folder remains
 available for a later installation.
 Microsoft WebView2 is a shared runtime and is not removed by Cage uninstall.
+The publisher certificate "Cage lite" trusted during installation also stays.
+To remove it, open certmgr.msc, go to Trusted Root Certification Authorities >
+Certificates and delete "Cage lite", or run in PowerShell:
+  Remove-Item Cert:\CurrentUser\Root\C907D4C6B1C3806D5BF839C232977ACD79A8C1D5
 
 Getting started: https://github.com/Lee-xeo/Claude-Cage/blob/main/docs/windows.md
 Issues: https://github.com/Lee-xeo/Claude-Cage/issues

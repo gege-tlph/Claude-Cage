@@ -1,7 +1,9 @@
 // The crab's moods wherever the mark moves (crab-motion.mjs):
 //   (a) the home page while stopped: asleep, three z's rising; no wave on
 //       arriving asleep; without motion (the system's or the app's setting)
-//       nothing moves and the z's stay in place
+//       nothing moves and the z's stay in place. Its loops are held and
+//       moved by a timer (crab-loops.mjs), not run for every frame of the
+//       screen; none moves while the window is hidden or settings cover it
 //   (b) 启动环境 on the home page: it wakes once, then works while busy
 //   (c) ready: idle; each arrival at the home page waves once (hello)
 //   (d) the browser and Desktop veils at rest: asleep; 启动环境 from the
@@ -14,17 +16,39 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createWorkbench } from "./workbench-fixture.mjs";
+import { createWorkbench, openSettings } from "./workbench-fixture.mjs";
 
 const shots = process.env.CAGE_CRAB_SHOTS || "";
 const schemes = ["light", "dark"];
+const windowShown = (page, shown) => page.evaluate(shown => {
+  window.cageWindowVisible = shown;
+  window.dispatchEvent(new Event("cage-window-visibility"));
+}, shown);
 // ahead: animations held further on, by name (the z's in full flight while
-// the crab wakes).
-const holdAt = (page, t, ahead = {}) => page.evaluate(([t, ahead]) => document.getAnimations().forEach(a => {
-  a.pause();
-  a.currentTime = t + (ahead[a.animationName] || 0);
-}), [t, ahead]);
-const play = page => page.evaluate(() => document.getAnimations().forEach(a => a.play()));
+// the crab wakes). The window counts as hidden meanwhile, so that the crab's
+// own timer does not move them.
+const holdAt = async (page, t, ahead = {}) => {
+  await windowShown(page, false);
+  await page.evaluate(([t, ahead]) => document.getAnimations().forEach(a => {
+    a.ran ??= a.playState === "running";
+    a.pause();
+    a.currentTime = t + (ahead[a.animationName] || 0);
+  }), [t, ahead]);
+};
+const play = async page => {
+  await page.evaluate(() => document.getAnimations().forEach(a => { if (a.ran) a.play(); }));
+  await windowShown(page, true);
+};
+// The mark's animations without an end: their states, and whether the
+// picture moves within ms (asleep it does at least every 0.4 s).
+const endless = logo => logo.evaluate(node => node.getAnimations({ subtree: true })
+  .filter(a => a.effect.getTiming().iterations === Infinity).map(a => ({ state: a.playState, time: a.currentTime })));
+const held = async logo => (await endless(logo)).map(loop => loop.state);
+const moves = async (logo, ms = 1000) => {
+  const before = await endless(logo);
+  await logo.page().waitForTimeout(ms);
+  return (await endless(logo)).some((loop, index) => loop.time !== before[index]?.time);
+};
 const style = (locator, property) => locator.evaluate((node, property) => getComputedStyle(node)[property], property);
 
 // One strip: the logo and the room its z's take, at each time, in both
@@ -125,6 +149,17 @@ try {
   assert.equal(await homeLogo.locator(".cage-mark-intro").count(), 0, "the home page's cage is already shut");
   await page.waitForTimeout(1500);
   assert.equal(await waves(), 0, "a sleeping crab does not wave");
+  assert.deepEqual(await held(homeLogo), Array(4).fill("paused"), "the breath and the z's run for every frame of the screen");
+  assert.ok(await moves(homeLogo));
+  await windowShown(page, false);
+  assert.equal(await moves(homeLogo), false, "the crab moves in a hidden window");
+  await windowShown(page, true);
+  assert.ok(await moves(homeLogo), "the crab stays still after the window came back");
+  await openSettings(page);
+  assert.equal(await moves(homeLogo), false, "the crab moves under the settings");
+  await page.keyboard.press("Escape");
+  await page.getByRole("region", { name: "设置", exact: true }).waitFor({ state: "hidden" });
+  assert.ok(await moves(homeLogo), "the crab stays still after the settings closed");
   await strip(browser, page, homeLogo, "sleep-home", "sleep · 首页「环境已停止」时（64 px）· 一个循环 3.6 s", [0, 400, 800, 1200, 1600, 2000, 2400, 2800, 3200]);
   await whole(page, "home-stopped", 2000);
   await strip(browser, page, homeLogo, "wake-home", "wake · 首页按「启动环境」时，一次（560 ms），之后 work", [0, 80, 150, 220, 300, 380, 450, 560], {
@@ -147,6 +182,8 @@ try {
   assert.equal(await style(homeLogo.locator(".cage-mark-z-2"), "animationName"), "none");
   assert.equal(await style(homeLogo.locator(".cage-mark-z-2"), "opacity"), "1");
   await page.evaluate(() => { document.documentElement.dataset.reducedMotion = "false"; });
+  assert.ok(await moves(homeLogo), "the crab stays still after motion was allowed again");
+  assert.deepEqual(await held(homeLogo), Array(4).fill("paused"));
 
   // (b) 启动环境, held: the crab wakes once, then works.
   const startGate = new Promise(resolve => { releaseStart = resolve; });
@@ -165,6 +202,8 @@ try {
   assert.equal(await style(homeLogo.locator(".cage-mark-eyes"), "animationName"), "crab-idle-blink");
   assert.equal(await style(homeLogo.locator(".cage-mark-gaze"), "animationName"), "crab-glance");
   assert.equal(await waves(), 0, "becoming ready is not an arrival");
+  assert.deepEqual(await held(homeLogo), ["paused", "paused"], "the blinks and glances run for every frame of the screen");
+  assert.ok(await moves(homeLogo, 4500), "the idle crab does not blink");
   await page.waitForTimeout(600);
   await strip(browser, page, homeLogo, "idle-home", "idle · 首页「环境已就绪」时：不规则眨眼（含一次连眨）、偶尔左右看", [0, 3850, 4500, 8650, 8800, 8980, 9300, 13950]);
   await whole(page, "home-ready", 4500);
@@ -208,13 +247,15 @@ try {
   assert.equal(await desktopVeil.locator(".cage-mark").getAttribute("data-crab-mood"), "sleep");
   assert.equal(await desktopVeil.locator(".cage-mark-intro").count(), 0, "a veil at rest shows the cage shut");
   await page.waitForTimeout(1200);
+  assert.deepEqual(await held(desktopVeil.locator(".cage-mark")), Array(4).fill("paused"));
+  assert.ok(await moves(desktopVeil.locator(".cage-mark")));
   await whole(page, "veil-desktop-stopped", 2000);
 
   // 启动环境 from the browser's veil: rest becomes a wait; the crab wakes
   // into work and the cage stays shut.
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
   await veil.getByRole("heading", { name: "环境已停止", exact: true }).waitFor();
-  await page.waitForTimeout(900);
+  assert.ok(await moves(veilLogo), "the crab stays still on a page shown again");
   await page.unroute("**/api/start");
   await page.route("**/api/start", route => {
     state.status.job = { id: "start-veil", kind: "start", running: true, message: "正在验证代理出口…" };

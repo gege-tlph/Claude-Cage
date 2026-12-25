@@ -39,6 +39,8 @@ type accountNetworkLink struct {
 type accountNetworks struct {
 	mu    sync.Mutex
 	links map[string]*accountNetworkLink
+	// command stands in for sshCommandWithForwarding in tests.
+	command func(context.Context, ...string) *exec.Cmd
 }
 
 var (
@@ -241,6 +243,12 @@ func (s *Server) boundGuestAccount(id, subject string) (*claudeAccount, error) {
 // ensureAccountNetwork connects the account's namespace to its route: the
 // exit, through via when the account chose a 前置.
 func (s *Server) ensureAccountNetwork(ctx context.Context, id, exit, via string) error {
+	return s.connectAccountNetwork(ctx, id, exit, via, nil)
+}
+
+// connectAccountNetwork is ensureAccountNetwork. admit, when set, can still
+// refuse once the link lock is held.
+func (s *Server) connectAccountNetwork(ctx context.Context, id, exit, via string, admit func() error) error {
 	if !validClaudeID(id) || !validClaudeID(exit) || via != "" && !validClaudeID(via) || !s.accountDesktopsSupported() {
 		return errUnsupportedAccountNetwork
 	}
@@ -254,6 +262,11 @@ func (s *Server) ensureAccountNetwork(ctx context.Context, id, exit, via string)
 	m := &s.accountNetworks
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if admit != nil {
+		if err := admit(); err != nil {
+			return err
+		}
+	}
 	gate, err := cage.OpenGateClient(s.instanceDir())
 	if err != nil {
 		return err
@@ -302,7 +315,11 @@ func (s *Server) ensureAccountNetwork(ctx context.Context, id, exit, via string)
 	cmdline := "set -eu; sudo /bin/bash -c " + shellescape.Quote(setupAccountNetwork) + " -- " + id +
 		"; exec sudo ip netns exec " + ns + " setpriv --reuid=\"$(id -u)\" --regid=\"$(id -g)\" --init-groups python3 -I -c " + shellescape.Quote(accountRelay) + " " + relayArgs
 	life, cancel := context.WithCancel(s.lifetimeContext())
-	cmd := s.sshCommandWithForwarding(life, "-T", "-o", "ExitOnForwardFailure=yes", "-R", remote+":"+forwardTarget, s.sshTarget(), "--", "/bin/bash -c "+shellescape.Quote(cmdline))
+	command := m.command
+	if command == nil {
+		command = s.sshCommandWithForwarding
+	}
+	cmd := command(life, "-T", "-o", "ExitOnForwardFailure=yes", "-R", remote+":"+forwardTarget, s.sshTarget(), "--", "/bin/bash -c "+shellescape.Quote(cmdline))
 	stderr := &limitedBuffer{max: 2048}
 	cmd.Stderr = stderr
 	in, err := cmd.StdinPipe()
@@ -1292,6 +1309,8 @@ func (s *Server) setAccountNode(list *claudeAccountList, in claudeAccountInput) 
 	}
 	a.ProxyNodeID, a.ProxyViaID = node, via
 	a.DesktopDedicatedNetwork = false
+	// Nothing of the account runs, so no link has to follow this change.
+	s.accountMoves.forget(a.ID)
 	return restart, nil
 }
 

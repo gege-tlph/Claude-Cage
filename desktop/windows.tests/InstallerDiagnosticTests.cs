@@ -59,6 +59,15 @@ internal static class InstallerDiagnosticTests
             Check(Detail("{\"helperExit\":\"application_file_in_use\",\"busyFile\":\"Cage.exe\",\"pad\":\"" + new string('x', 16384) + "\"}") == "", "oversized record was read");
             Check(Detail("{\"helperExit\":\"application_file_in_use\",\"busyFile\":\"Cage.exe\"}", DateTime.UtcNow.AddMinutes(5)) == "", "stale record from an earlier setup was used");
 
+            // Only the steps that take in the patched folder give up the patch.
+            foreach (var (phase, refused) in new[] { ("copying_patched_application", true), ("verifying_patched_application", true), ("checking_destination", false), ("preparing_file_transaction", false), ("publishing_application", false), ("completed", false) })
+            {
+                File.WriteAllText(record, "{\"phase\":\"" + phase + "\",\"status\":\"failed\",\"helperExit\":\"1\"}\r\n");
+                Check(UpdateInstaller.PatchRefused(record, started) == refused, "a failure at " + phase + (refused ? " kept" : " gave up") + " the patch");
+                Check(!UpdateInstaller.PatchRefused(record, DateTime.UtcNow.AddMinutes(5)), "an earlier setup's record gave up the patch");
+            }
+            Check(!UpdateInstaller.PatchRefused(Path.Combine(root, "missing.json"), started), "a missing record gave up the patch");
+
             // #488: an image that cannot be opened for another reason than a
             // sharing violation, and an installer below Medium integrity. The
             // whole text is the one the App shows (ui/src/update-failure.test.mjs).

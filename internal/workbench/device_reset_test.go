@@ -248,6 +248,7 @@ func TestDeviceResetRebuildRecoverableRestoreAndDelete(t *testing.T) {
 		},
 	}
 
+	noted := keepImportNote(t, s)
 	// Execute L3 rebuild with custom hostname (recoverable default)
 	w := desktopRequestForTest(s, http.MethodPost, "/api/environment/device-reset/execute",
 		[]byte(`{"mode":"rebuild","items":["browser_profile"],"irreversible":false,"custom_profile":{"hostname":"NEW-CUSTOM1","username":"newdev9","browser_username":"newweb8"}}`))
@@ -268,8 +269,12 @@ func TestDeviceResetRebuildRecoverableRestoreAndDelete(t *testing.T) {
 		t.Fatalf("expected 1 ready archive, got %+v", archives)
 	}
 	archiveID := archives[0].ID
+	if noted() {
+		t.Error("the notes of imported packages outlived the environment")
+	}
 
 	// Restore archived old VM
+	noted = keepImportNote(t, s)
 	w = desktopRequestForTest(s, http.MethodPost, "/api/environment/device-reset/restore",
 		[]byte(`{"kind":"archive","id":"`+archiveID+`"}`))
 	if w.Code != http.StatusOK {
@@ -282,6 +287,9 @@ func TestDeviceResetRebuildRecoverableRestoreAndDelete(t *testing.T) {
 	restoredProfile, err := guestprofile.Load(profileDir)
 	if err != nil || restoredProfile == nil || restoredProfile.Hostname != "OLD-BOX1" || restoredProfile.Username != "olduser1" {
 		t.Fatalf("old profile not restored: %+v, %v", restoredProfile, err)
+	}
+	if noted() {
+		t.Error("the notes of the replaced environment's packages stayed")
 	}
 	// The replaced new environment must be kept as a rollback target, never discarded.
 	left := s.listDeviceResetArchives()
@@ -307,6 +315,7 @@ func TestDeviceResetRebuildAutoRollbackOnFailure(t *testing.T) {
 			return errors.New("simulated setup failure")
 		},
 	}
+	noted := keepImportNote(t, s)
 
 	w := desktopRequestForTest(s, http.MethodPost, "/api/environment/device-reset/execute",
 		[]byte(`{"mode":"rebuild","items":[],"irreversible":true,"confirm_irreversible":true}`))
@@ -333,6 +342,9 @@ func TestDeviceResetRebuildAutoRollbackOnFailure(t *testing.T) {
 	}
 	if len(s.listDeviceResetArchives()) != 0 {
 		t.Fatal("failed rebuild left stale archive behind")
+	}
+	if !noted() {
+		t.Error("the environment is back without the notes of its packages")
 	}
 }
 
@@ -616,7 +628,11 @@ func TestContainerRebuildPreservesDataOnValidationOrCleanupFailure(t *testing.T)
 				}
 				return networkCheckError{errors.New("validation incomplete")}
 			}
+			noted := keepImportNote(t, s)
 			err := s.executeContainerRebuild(context.Background(), env, &guestprofile.Profile{}, deviceResetSummary{}, dir, manifest, tc.irreversible)
+			if noted() != !tc.cleanupFailure {
+				t.Errorf("the notes of the old container's packages are there %v", noted())
+			}
 			if err == nil {
 				t.Fatal("reported success")
 			}

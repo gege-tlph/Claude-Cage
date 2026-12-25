@@ -207,7 +207,7 @@ func (s *Server) imageInput(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "图片目标尚未绑定，请重新点击输入框后粘贴", http.StatusConflict)
 			return
 		}
-		if _, err = s.guestFiles(ctx, "desktop", "POST", "/upload?id="+input.Transfer, bytes.NewReader(data), "image.png"); err == nil {
+		if _, err = s.guestFiles(ctx, "desktop", "POST", "/upload?id="+input.Transfer+"&name=image.png", bytes.NewReader(data), "image.png"); err == nil {
 			body, _ := json.Marshal(map[string]string{"id": input.Transfer})
 			var result map[string]any
 			result, err = s.guestFiles(ctx, "desktop", "POST", "/finish-image", bytes.NewReader(body), "")

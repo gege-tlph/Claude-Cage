@@ -51,17 +51,19 @@ const text = (value, limit = 2000) => typeof value === "string" && value.length 
 
 // createPluginViewHost answers one page's requests. The functions it is given
 // do the work: call reaches the plugin's tools through the app, and the rest
-// use the workbench's own dialogs, browser, clipboard and storage.
+// use the workbench's own dialogs, browser, clipboard and storage. A page only
+// hears of configureNetwork where it is given (plugin-transfer.mjs).
 export function createPluginViewHost({
   plugin, view, openUrls = [], hasServer = true, presentation = "page",
-  call, confirm, openUrl, copy, notify, loadState, saveState, resize, theme, locale = "zh-CN",
+  call, confirm, openUrl, copy, notify, loadState, saveState, resize, theme, configureNetwork, locale = "zh-CN",
 }) {
   let initialized = false, running = 0;
   const methods = {
     "ui/initialize": params => {
       if (params?.protocolVersion !== PROTOCOL_VERSION) throw new ProtocolError(ERRORS.invalidParams, "unsupported protocolVersion");
       initialized = true;
-      return { protocolVersion: PROTOCOL_VERSION, plugin, view, presentation, theme: theme(), locale, state: loadState() ?? null };
+      return { protocolVersion: PROTOCOL_VERSION, plugin, view, presentation, theme: theme(), locale, state: loadState() ?? null,
+        ...(configureNetwork ? { capabilities: { configureNetwork: true } } : {}) };
     },
     "tools/list": async () => {
       if (!hasServer) throw new ProtocolError(ERRORS.unavailable, "this page has no server");
@@ -116,6 +118,12 @@ export function createPluginViewHost({
       if (presentation === "floating" && typeof resize === "function") resize(next);
       return next;
     },
+  };
+  if (configureNetwork) methods["ui/configureNetwork"] = async params => {
+    // A node to set up is not among what it does: no "configured" for one.
+    if (params !== undefined && (!object(params) || Object.keys(params).length))
+      throw new ProtocolError(ERRORS.invalidParams, "no parameters are expected");
+    return { configured: Boolean((await configureNetwork()).configured) };
   };
 
   // handle returns the reply to send, or null for a message that needs none.

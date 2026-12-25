@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  ATTEMPT_TIMEOUT, FADE_MS, FRAME_WAIT, LOST_AFTER, QUICK_RETRIES, REOPEN_AFTER, SHOW_WAIT_AFTER, SLOW_RETRY, STABLE_AFTER,
-  screenConnection,
+  ATTEMPT_TIMEOUT, FADE_MS, FRAME_WAIT, KEPT_AFTER_WINDOW, LOST_AFTER, QUICK_RETRIES, REOPEN_AFTER, SHOW_WAIT_AFTER, SLOW_RETRY, STABLE_AFTER,
+  screenConnection, watchAway,
 } from "./screen-connection.mjs";
 
 // A clock the test advances by hand, and the view's side: every attempt the
@@ -316,4 +316,46 @@ test("disposed, it starts nothing more", () => {
   assert.equal(timers(), 0);
   advance(LOST_AFTER);
   assert.equal(attempts.length, 1);
+});
+
+test("a GPU output's connection outlives the window by five minutes, each time anew", () => {
+  // As useKeptOnHead runs it (remote-screen.jsx): anew whenever the window
+  // comes or goes, what waited before is stopped first.
+  const pending = [];
+  let now = 0, away = false, stop;
+  const timers = {
+    setTimeout(run, delay) { const entry = { at: now + delay, run }; pending.push(entry); return entry; },
+    clearTimeout(entry) { const index = pending.indexOf(entry); if (index >= 0) pending.splice(index, 1); },
+  };
+  const advance = (ms) => {
+    now += ms;
+    for (const entry of pending.filter(({ at }) => at <= now)) { pending.splice(pending.indexOf(entry), 1); entry.run(); }
+  };
+  const windowVisible = (visible) => { stop?.(); stop = watchAway(visible, value => { away = value; }, timers); };
+
+  windowVisible(true);
+  windowVisible(false);
+  assert.equal(away, false, "the window just went");
+  advance(KEPT_AFTER_WINDOW - 1);
+  assert.equal(away, false);
+  advance(1);
+  assert.equal(away, true);
+  windowVisible(true);
+  assert.equal(away, false, "back at once");
+  // Going again and again never adds up.
+  for (let time = 0; time < 5; time++) {
+    windowVisible(false);
+    advance(KEPT_AFTER_WINDOW - 1);
+    assert.equal(away, false);
+    windowVisible(true);
+    advance(1000);
+    assert.equal(away, false, "nothing waits while the window shows");
+  }
+  windowVisible(false);
+  advance(KEPT_AFTER_WINDOW);
+  assert.equal(away, true);
+  windowVisible(true);
+  windowVisible(false);
+  stop();
+  assert.equal(pending.length, 0, "the page closed: nothing waits");
 });

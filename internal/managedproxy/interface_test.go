@@ -113,10 +113,11 @@ func TestDarwinPhysicalInterfaceReportsScutilFailureInsteadOfNoNIC(t *testing.T)
 }
 
 func TestInterfaceAvailableChecksUpAndRoutableIPv4(t *testing.T) {
-	origList, origAddrs := listNetInterfaces, netInterfaceAddrs
+	origHost, origList, origAddrs := hostInterfaces, listNetInterfaces, netInterfaceAddrs
 	t.Cleanup(func() {
-		listNetInterfaces, netInterfaceAddrs = origList, origAddrs
+		hostInterfaces, listNetInterfaces, netInterfaceAddrs = origHost, origList, origAddrs
 	})
+	hostInterfaces = netHostInterfaces
 	listNetInterfaces = func() ([]net.Interface, error) {
 		return []net.Interface{
 			{Name: "wlp4s0", Flags: net.FlagUp | net.FlagRunning | net.FlagBroadcast},

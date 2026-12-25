@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SESSION_PREVIEW_LIMIT, TERMINAL_LIMIT, endedTerminalTargets, liveTerminalCount, previewSessionRows, projectSessionRows, runningTerminalTargets, sessionKey, terminalResultMatches, unassignedTerminalTabs } from "./session-order.mjs";
+import { SESSION_PREVIEW_LIMIT, TERMINAL_LIMIT, archiveLeavesRunning, endedTerminalTargets, liveTerminalCount, previewSessionRows, projectSessionRows, runningTerminalTargets, sessionKey, terminalResultMatches, unassignedTerminalTabs } from "./session-order.mjs";
 
 const sessions = [
   { id: "one", title: "第一段", pinned: true },
@@ -20,6 +20,20 @@ test("external running state blocks only history without an owned live terminal"
   const exited = projectSessionRows(tabs, running.map(session=>({...session,running:false})), {}, undefined, new Map());
   assert.equal(exited.some(row=>row.sessionRunningElsewhere),false);
   assert.equal(exited.some(row=>row.sessionClaudeDesktop),false);
+});
+test("archiving leaves only a session running in another window running", () => {
+  const tabs = [
+    { id: "terminal:owned", kind: "terminal", cli_session_id: "owned" },
+    { id: "terminal:old", kind: "terminal", cli_session_id: "external", closed: true },
+    { id: "page", kind: "web" },
+  ];
+  assert.equal(archiveLeavesRunning({ id: "external", running: true }, tabs), true, "its terminal here has ended");
+  assert.equal(archiveLeavesRunning({ id: "desktop", running: true, claude_desktop: true }, tabs), true);
+  assert.equal(archiveLeavesRunning({ id: "owned", running: true, active: true }, tabs), false, "its terminal here closes");
+  assert.equal(archiveLeavesRunning({ id: "phone", running: true, active: true }, tabs), false, "the turn sent from a phone stops");
+  assert.equal(archiveLeavesRunning({ id: "paused", running: true, paused: true }, tabs), false, "it does not run");
+  assert.equal(archiveLeavesRunning({ id: "stopped", running: false }, tabs), false);
+  assert.equal(archiveLeavesRunning({ id: "owned", title: "Closed from its tab" }, tabs), false);
 });
 test("default activity, stable clicks and terminal attachment", () => {
   const baseline = new Map();

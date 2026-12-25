@@ -23,6 +23,14 @@ const results = [
   { node_id: "dead", error: "测速超时" },
 ];
 
+// severalAtOnce answers a test of several nodes (node_ids) with what api
+// answers for each of them.
+const severalAtOnce = (api) => async (path, body) => {
+  if (path !== "/proxy/delay" || !body.node_ids) return api(path, body);
+  return { results: await Promise.all(body.node_ids.map((node_id) => api(path, { node_id })
+    .then((answer) => ({ node_id, delay: answer.delay }), (error) => ({ node_id, error: error.message })))) };
+};
+
 test("the Ferry exits the last update skipped are named once each, with their reasons", () => {
   const source = { skipped: [
     { index: 1, name: "🇦🇺 AU", reason: "节点端口应为 1–65535" },
@@ -160,14 +168,14 @@ test("restoreFerryChain keeps the first pair that answers, the exit in use first
     }
     throw new Error(path);
   };
-  const chosen = await restoreFerryChain(api, async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); });
+  const chosen = await restoreFerryChain(severalAtOnce(api), async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); });
   assert.deepEqual(jobs, ["route au vless", "route au ss"]);
   assert.equal(chosen.exit.id, "ss");
 
   // Nothing answers: the best relay alone keeps the network, and it says so.
   jobs.length = 0;
   const dead = async (path, body) => (path === "/proxy/delay" && ferryNodes.some((node) => node.id === body.node_id) ? Promise.reject(new Error("x")) : api(path, body));
-  await assert.rejects(restoreFerryChain(dead, async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); }), /前置节点都连不上 Ferry 出口（试了 6 个组合）/);
+  await assert.rejects(restoreFerryChain(severalAtOnce(dead), async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); }), /前置节点都连不上 Ferry 出口（试了 6 个组合）/);
   assert.equal(jobs.at(-1), "select au");
 });
 
@@ -189,7 +197,7 @@ test("restoreFerryChain applies nothing once its page was left", async () => {
     alive = false;
     return { delay: 50 };
   };
-  await assert.rejects(restoreFerryChain(api, async (action) => { jobs.push(action); }, { alive: () => alive }), { name: "AbortError" });
+  await assert.rejects(restoreFerryChain(severalAtOnce(api), async (action) => { jobs.push(action); }, { alive: () => alive }), { name: "AbortError" });
   assert.deepEqual(jobs, []);
   assert.ok(measured.length > 0 && measured.length <= 4);
 });
@@ -275,7 +283,7 @@ test("restoreFerryChain puts a working Ferry chain back when no pair works", asy
     throw new Error(path);
   };
   await assert.rejects(
-    restoreFerryChain(api, async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); }),
+    restoreFerryChain(severalAtOnce(api), async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); }),
     /前置节点都连不上 Ferry 出口（试了 4 个组合）；最后一次 🇭🇰 香港 01 → 🇯🇵 JP：测速失败：连接节点或前置失败/,
   );
   assert.deepEqual(jobs, ["route jp1 jpx", "route jp2 jpx", "route jp3 jpx", "route hk jpx", "route hk jpx"]);
@@ -352,7 +360,7 @@ test("restoreFerryChain puts a working exit used alone back when no pair works",
     }
     throw new Error(path);
   };
-  await assert.rejects(restoreFerryChain(api, async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); }), /前置节点都连不上 Ferry 出口/);
+  await assert.rejects(restoreFerryChain(severalAtOnce(api), async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); }), /前置节点都连不上 Ferry 出口/);
   assert.equal(jobs.at(-1), "select ss");
 });
 
@@ -383,6 +391,6 @@ test("restoreFerryChain falls back to the best relay when the put-back fails", a
     jobs.push(job);
     if (job === "select ss") throw Object.assign(new Error("节点不存在"), { jobEnded: true });
   };
-  await assert.rejects(restoreFerryChain(api, runJob), /前置节点都连不上 Ferry 出口/);
+  await assert.rejects(restoreFerryChain(severalAtOnce(api), runJob), /前置节点都连不上 Ferry 出口/);
   assert.deepEqual(jobs.slice(-2), ["select ss", "select au"]);
 });

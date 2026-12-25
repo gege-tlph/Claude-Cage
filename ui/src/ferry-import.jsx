@@ -11,6 +11,7 @@ import { useTranslation } from "./interface-language.mjs";
 import { runFerryJob } from "./failure-flows.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { hopsFromProxy, isGroup } from "./relay-group.mjs";
+import { useHeightMotion } from "./list-motion.mjs";
 
 // The subscription's expiry is past (ferryUsageExpired).
 const usageExpired = (usage) => ferryUsageExpired(usage);
@@ -110,16 +111,22 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
     }
   };
 
-  if (open && known) {
+  // The sign-in takes the card's place: the page moves to its height.
+  const box = useRef(null);
+  const signingIn = Boolean(open && known);
+  useHeightMotion(box, signingIn);
+  if (signingIn) {
     return (
-      <FerrySetup
-        inline
-        account={account}
-        known={known}
-        relaySource={relaySource}
-        onBack={() => setOpen(false)}
-        onDone={() => { setOpen(false); onChanged?.(); }}
-      />
+      <div ref={box}>
+        <FerrySetup
+          inline
+          account={account}
+          known={known}
+          relaySource={relaySource}
+          onBack={() => setOpen(false)}
+          onDone={() => { setOpen(false); onChanged?.(); }}
+        />
+      </div>
     );
   }
   // Signed in, but the Ferry or relay source was removed by hand: signing
@@ -145,6 +152,7 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
     }
   };
   return (
+    <div ref={box}>
     <section className="ferry-import" aria-label={tr("从 Ferry 导入")}>
       <div className="ferry-import-heading">
         <h4><FerryMark size={20} />{tr("从 Ferry 导入")}</h4>
@@ -194,5 +202,6 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
         </Modal>
       )}
     </section>
+    </div>
   );
 }

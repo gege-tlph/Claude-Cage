@@ -361,6 +361,7 @@ Cage 界面会按当前软件界面语言自动展示插件的名称与说明（
 | `ui/notify` | `{"message","tone"?:"info"或"error"}` | `{}`。不超过 500 个字符 |
 | `ui/setState` | `{"state":<任意 JSON>}` | `{}`。序列化后不超过 64 KiB，超过时返回 -32002。下次 `ui/initialize` 时在 `state` 里取回。状态保存在当前窗口，不跨设备同步 |
 | `ui/resize` | `{"width"?,"height"?}` | 调整 `floating` 浮窗的宽高（宽度钳位到 `220`–`720`，高度钳位到 `80`–`720`，并返回生效的尺寸）；非浮窗视图仅校验并返回钳位值 |
+| `ui/configureNetwork` | `{}` | `{"configured":true或false}`。环境已联网时直接返回 `true`；停止时询问用户并启动。只有 `ui/initialize` 的结果里有 `"capabilities":{"configureNetwork":true}` 的页面能调用，目前只有容器迁移（`environment-import`），其他页面返回 -32601 |
 
 `theme.tokens` 是工作台当前主题的颜色，名称为 `paper`、`ink`、`strong`、`muted`、`line`、`chrome`、`hover`、`selected`、`accent`、`link`、`focus`、`input`、`button`、`button-ink`、`success`、`danger`。值是 CSS 颜色，主题未定义的名称不会出现。
 
@@ -377,7 +378,7 @@ Cage 界面会按当前软件界面语言自动展示插件的名称与说明（
 | -32005 | 工具执行出错，或地址无法打开 |
 | -32700、-32600、-32601、-32602 | JSON-RPC 的标准错误：消息无法解析、不是有效请求、没有这个方法、参数不对 |
 
-页面发出的单条消息不超过 1 MiB（按序列化后的字符数计算），同一页面同时进行的请求不超过 8 个。工具自己报告的失败不算协议错误，返回结果并带 `isError: true`。
+页面发出的单条消息不超过 1 MiB（按序列化后的字符数计算），同一页面同时进行的请求不超过 8 个。可能要等用户确认的 `tools/call`（环境内没有声明权限的插件除外）在整个窗口里一次只进行一个，其余的依次等待。工具自己报告的失败不算协议错误，返回结果并带 `isError: true`。
 
 最小的页面脚本。用 `<script type="module" src="app.js"></script>` 加载，因为其中用到了顶层 `await`：
 

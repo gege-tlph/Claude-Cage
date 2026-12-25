@@ -62,6 +62,7 @@ internal static class TrayMenuTests
             ("running", TrayEnvironment.Running, "运行中 · 外网已放行", "停止环境", false),
             ("stopped", TrayEnvironment.Stopped, "已停止", "启动环境", false),
             ("starting", TrayEnvironment.Starting, "启动中", "正在启动环境…", false),
+            ("outage", TrayEnvironment.Running, "外网已关闭", "停止环境", false),
             ("update", TrayEnvironment.Running, "运行中 · 外网已放行", "停止环境", true),
             ("busy", TrayEnvironment.Busy, "应用中", "正在处理…", false),
             ("locked", TrayEnvironment.Unknown, "已锁定", "", false),
@@ -74,7 +75,7 @@ internal static class TrayMenuTests
             foreach (var state in states)
             {
                 using var menu = new TrayMenu();
-                var header = new TrayHeaderItem { Version = "0.2.5", Status = state.Status, Environment = state.Environment };
+                var header = new TrayHeaderItem { Version = "0.2.5", Status = state.Status, Environment = state.Environment, Outage = state.Name == "outage" };
                 ToolStripMenuItem Item(string text, TrayIconKind icon, bool destructive = false, bool badge = false, bool enabled = true) =>
                     new(text) { Tag = new TrayItemMetadata(text, icon, destructive, badge), Enabled = enabled };
                 var workbench = state.Env.Length > 0;

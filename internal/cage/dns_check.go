@@ -169,12 +169,14 @@ func (e *Egress) checkDNSEndpoint(ctx context.Context, endpoint, host string) DN
 // The queries go through the core's applied route, so only failures at its
 // hops count: a speed test meanwhile dials dead nodes too (cage-4d).
 func DNSNodeFailure(since time.Time, checks []DNSEndpointCheck) *usererror.Failure {
+	interrupted := true
 	for _, check := range checks {
 		if check.Result == "ok" {
 			return nil
 		}
+		interrupted = interrupted && check.TLS == "interrupted"
 	}
-	failure, _, _ := coreDialFailure(since, true)
+	failure, _, _ := coreDialFailure(since, true, interrupted)
 	if failure.Stage == "" {
 		return nil
 	}

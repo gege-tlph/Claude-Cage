@@ -101,8 +101,8 @@ const assertNoDesktopFiles = async () => {
 const openPanel = async () => {
   if (await panel.count()) return;
   const toolbar = page.getByRole("button", { name: "浏览器下载", exact: true });
-  if (await toolbar.count()) await toolbar.click();
-  else {
+  // It can be on its way out as it is looked for.
+  if (!await toolbar.count() || !await toolbar.click({ timeout: 1500 }).then(() => true, () => false)) {
     await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
     await page.getByRole("menuitem", { name: "浏览器下载", exact: true }).click();
   }

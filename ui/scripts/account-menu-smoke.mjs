@@ -270,7 +270,7 @@ try {
 } finally { await browser.close(); }
 
 // A long name with a state and an update: all within the footer, the name cut,
-// the state whole, the update's disc smaller than the avatar.
+// the state whole, the update's disc 24px in a row that keeps its height.
 const update = { phase: "available", currentVersion: "0.3.3", latestVersion: "0.3.4" };
 ({ browser, page, state, errors } = await createWorkbench({
   nativeRequest: async (body) => (body?.action === "appUpdate" ? update : null),
@@ -282,7 +282,7 @@ try {
   await disc.waitFor();
   const [bottom, row, round, avatar] = await Promise.all([page.locator(".sidebar-bottom"), trigger, disc, trigger.locator(".account-avatar")].map((item) => item.boundingBox()));
   assert.ok(row.x + row.width <= round.x && round.x + round.width <= bottom.x + bottom.width, "the long name pushes the update out of the sidebar");
-  assert.ok(round.width < avatar.width, "the update's disc is not smaller than the avatar");
+  assert.deepEqual([round.width, round.height, avatar.width, row.height], [24, 24, 18, 32], "the update's disc, the avatar or the row changed size");
   const cut = (selector) => trigger.locator(selector).evaluate((el) => el.scrollWidth > el.clientWidth);
   assert.deepEqual([await cut("strong"), await cut("small")], [true, false], "the name is to be cut, the state is not");
   await shot(page, "row-long-name");

@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, Globe2, Layers, Monitor, Pencil, Plus, RefreshCw, SlidersHorizontal, TerminalSquare, Timer, Trash2 } from "lucide-react";
+import { Fold } from "./fold";
+import { useListMotion } from "./list-motion.mjs";
 import { Modal, TerminalView } from "./views";
 import { api } from "./api";
 import { InlineSelect } from "./inline-select";
@@ -384,10 +386,13 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
   const masked = usePrivacyMask();
   const [renaming, setRenaming] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
+  // Opened from a failure it opens at once: the scroll below needs its height.
+  const [configAtOnce, setConfigAtOnce] = useState(false);
   // A failure's 账号出口 button opens 设置 here, in view.
   const card = useRef(null);
   useEffect(() => {
     if (!showSettings) return;
+    setConfigAtOnce(true);
     setConfigOpen(true);
     requestAnimationFrame(() => card.current?.scrollIntoView({ block: "nearest" }));
     onSettingsShown?.();
@@ -504,7 +509,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
       {profile.name ? <code dir="ltr">cage {profile.name}</code> : <span>{tr("未设置")}</span>}
     </p>
     <ProfileUsage quota={profile.quota} state={usage.state} />
-    {hasRoutingConfig && !configOpen && (
+    <Fold open={hasRoutingConfig && !configOpen}>
       <div className="claude-config-chips">
         {desktopNetwork && boundNodeName && (
           <button type="button" className="claude-config-chip" onClick={() => setConfigOpen(true)} title={tr("账号出口")}>
@@ -517,8 +522,8 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
           </button>
         )}
       </div>
-    )}
-    {configOpen && (
+    </Fold>
+    <Fold open={configOpen} instant={configAtOnce}>
       <div className="claude-profile-config">
         {/* 「单独保存历史」 at the top right, beside what identifies the account. */}
         <div className="claude-profile-config-head">
@@ -594,7 +599,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
           <button disabled={busy || group === (profile.handoff_group || "")}>{tr("保存")}</button>
         </form>
       </div>
-    )}
+    </Fold>
     {!fromTerminal && defaultActive > 0 && <p className="field-help">
       {tr("其中") + " "}{defaultActive}{" " + tr("个工作终端仍使用普通终端的登录。若普通终端已换号，请重新打开这些会话确认身份。")}
     </p>}
@@ -637,7 +642,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
         <Monitor size={14} />Claude Desktop</button>}
       <button className="quiet-button" disabled={busy || !!usageEnvironment || profile.code_unlinked || usage.state === "checking"} onClick={usage.check}>
         <RefreshCw size={14} className={usage.state === "checking" ? "spin" : undefined} />{tr("检查状态")}</button>
-      <button type="button" className={`quiet-button claude-config-toggle ${configOpen ? "open" : ""}`} aria-expanded={configOpen} onClick={() => setConfigOpen(!configOpen)}>
+      <button type="button" className={`quiet-button claude-config-toggle ${configOpen ? "open" : ""}`} aria-expanded={configOpen} onClick={() => { setConfigAtOnce(false); setConfigOpen(!configOpen); }}>
         <SlidersHorizontal size={13} />{tr("设置")}
         {hasRoutingConfig && <i className="claude-config-dot" aria-hidden="true" />}
       </button>
@@ -672,6 +677,8 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
   // keeps the same, so both end where the cards do (--claude-list-gutter).
   const listRef = useRef(null);
   const [listGutter, setListGutter] = useState(0);
+  useListMotion(listRef, (accounts || []).map((account) => account.id),
+    { rows: (node) => [...node.querySelectorAll(":scope > .claude-profile:not(.claude-detected)")], height: false });
   useEffect(() => {
     const list = listRef.current;
     if (!list || typeof ResizeObserver === "undefined") return;

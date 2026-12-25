@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useListMotion } from "./list-motion.mjs";
 import { Download, ExternalLink, FolderInput, Puzzle, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import { api, uploadFile } from './api';
 import { assertConnection, getClientContext } from './client-context.mjs';
@@ -86,6 +87,8 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }) {
   const tr = useTranslation();
   const [items, setItems] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState('');
   const [preview, setPreview] = useState(null), [importing, setImporting] = useState(false);
+  const list = useRef(null);
+  useListMotion(list, (items || []).map(item => item.id));
   const file = useRef(), alive = useRef(true), pending = useRef(null);
   const connection = useRef(getClientContext().connection_id);
   const load = async () => {
@@ -144,7 +147,7 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }) {
     </section>}
     {importing && <LocalExtensionImport existing={items || []} onUpdated={setItems} onClose={() => setImporting(false)} />}
     <div className="browser-setting-heading"><h3>{tr("已安装的扩展")}{items ? `（${items.length}）` : ''}</h3></div>
-    {items === null && !error ? <p role="status">{tr("正在读取扩展…")}</p> : items?.length === 0 ? <div className="extension-empty"><Puzzle size={28} /><strong>{tr("让浏览器更合用")}</strong></div> : items?.map(item => <article className="extension-item" key={item.id}>
+    {items === null && !error ? <p role="status">{tr("正在读取扩展…")}</p> : items?.length === 0 ? <div className="extension-empty"><Puzzle size={28} /><strong>{tr("让浏览器更合用")}</strong></div> : <div ref={list} className="extension-list">{items?.map(item => <article className="extension-item" key={item.id}>
       <div className="browser-setting-heading"><div><strong>{item.name}</strong><span className="extension-version">{item.version}</span></div>
         <label className="extension-enable">{item.enabled ? tr("已启用") : tr("已停用")}<input type="checkbox" role="switch" aria-label={tr("启用 {0}", (item.name))} checked={Boolean(item.enabled)} disabled={Boolean(busy) || item.mayDisable === false} onChange={() => act(item.enabled ? 'disable' : 'enable', item.id)} /></label></div>
       {item.description && <p>{item.description}</p>}{item.error && <p role="alert" className="browser-settings-error">{item.error}</p>}
@@ -153,7 +156,7 @@ export function BrowserExtensions({ onOpenPage, onInternal, onConfirm }) {
         {item.optionsUrl && <button disabled={Boolean(busy) || !item.enabled} onClick={() => act('options', item.id)}>{tr("扩展选项")}</button>}
         <button disabled={Boolean(busy) || item.mayDisable === false} onClick={() => act('remove', item.id)}><Trash2 size={14} />{item.managed ? tr("移除") : tr("管理")}</button>
       </div></div>
-    </article>)}
+    </article>)}</div>}
     <div className="browser-settings-links"><button onClick={() => onInternal('extensions')}><ExternalLink size={15} />{tr("Chromium 扩展管理")}</button>
       <button onClick={() => onOpenPage({ url: 'https://chromewebstore.google.com/', kind: 'web' })}><ExternalLink size={15} />{tr("打开扩展商店")}</button></div>
   </div>;

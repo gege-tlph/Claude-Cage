@@ -23,13 +23,28 @@ func TestMain(m *testing.M) {
 	if calls := os.Getenv("CAGE_TEST_STOP_CALLS"); calls != "" && len(os.Args) > 1 && os.Args[1] == "stop" {
 		os.Exit(simulateInstanceStop(calls, os.Args[1:]))
 	}
+	if mode := os.Getenv("TEST_MAINTENANCE_COMMAND"); mode != "" {
+		runTestMaintenanceCommand(mode)
+		return
+	}
+	if gate := os.Getenv("CAGE_TEST_BOOT_GATE"); gate != "" && len(os.Args) > 1 && os.Args[1] == "vm-start" {
+		os.Exit(simulateBoot(gate))
+	}
 	if os.Getenv("TEST_GUEST_SESSION_HANG") != "" {
 		// A guest control session that never starts its server.
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		return
 	}
+	if mode := os.Getenv("TEST_ACCOUNT_LINK"); mode != "" {
+		runTestAccountLink(mode)
+		return
+	}
 	if out := os.Getenv("TEST_CODEX_ENV_OUT"); out != "" {
 		runTestCodexEnvHelper(out)
+		return
+	}
+	if dir := os.Getenv("TEST_TRANSFER_PLUGIN"); dir != "" && len(os.Args) > 1 && os.Args[len(os.Args)-1] == "server.py" {
+		serveTransferPlugin(dir)
 		return
 	}
 	if os.Getenv("TEST_PLUGIN_SERVE") != "" {

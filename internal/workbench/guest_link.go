@@ -116,12 +116,19 @@ func (g *guestLink) Run(ctx context.Context, script string) ([]byte, error) {
 	return data, err
 }
 
+// inGuestBash is the remote command that runs script. SSH enters the user's
+// default shell, which may be one that does not read Bash syntax (fish);
+// Bash without its profile also keeps that shell's initialization from
+// changing the script's redirections and error behavior. Standard input
+// reaches the script's own commands.
+func inGuestBash(script string) string {
+	return "exec /bin/bash --noprofile --norc -c " + shellescape.Quote(script)
+}
+
 // output runs a script on a connection of its own. What it writes to stderr
 // is returned when asked for, and recorded when a diagnostic source is named.
 func (g *guestLink) output(ctx context.Context, script, diagnosticSource string, captureStderr bool) ([]byte, string, error) {
-	// SSH enters the user's default shell. Run control scripts in Bash so
-	// zsh initialization cannot change their redirection or error behavior.
-	cmd := g.Command(ctx, "exec /bin/bash --noprofile --norc -c "+shellescape.Quote(script))
+	cmd := g.Command(ctx, inGuestBash(script))
 	var stderr fileControlStderr
 	if captureStderr {
 		cmd.Stderr = &stderr
@@ -210,5 +217,5 @@ func (g *guestLink) QuickInput(ctx context.Context, script string, input []byte,
 // inputCommand runs the script on a connection of its own, in the shell the
 // shared connection would have used.
 func (g *guestLink) inputCommand(ctx context.Context, script string) *exec.Cmd {
-	return g.Command(ctx, "exec /bin/bash --noprofile --norc -c "+shellescape.Quote(script))
+	return g.Command(ctx, inGuestBash(script))
 }

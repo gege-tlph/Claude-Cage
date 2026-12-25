@@ -6,7 +6,7 @@
 .proxy-route-hop.is-group .proxy-hop-mode { padding-bottom: 6px; }
 .proxy-hop-kind { display: inline-flex; flex: none; padding: 2px; border-radius: 7px; background: var(--hover); }
 .proxy-hop-kind button { min-height: 24px; padding: 0 9px; border: 0; border-radius: 5px; background: none; color: var(--muted); font-size: 12px; }
-.proxy-hop-kind button[aria-pressed="true"] { background: var(--paper); color: var(--strong); box-shadow: var(--shadow-xs); }
+.proxy-hop-kind button[aria-pressed="true"] { background: var(--picked-face, var(--paper)); color: var(--strong); box-shadow: var(--picked-shadow, var(--shadow-xs)); }
 .proxy-group-panel { flex-basis: 100%; display: grid; gap: 8px; padding: 0 12px 10px 56px; }
 .proxy-group-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; }
 .proxy-group-label { flex: none; width: 32px; font-size: 12px; color: var(--muted); }

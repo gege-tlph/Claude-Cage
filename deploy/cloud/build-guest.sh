@@ -115,10 +115,12 @@ if [[ -n "${CAGE_DEBIAN_MIRROR:-}" ]]; then
 fi
 CLAUDE_CAGE_CONFIG="$cage_stage/profile/config.json" "$cage_binary" container-install-script tools > "$cage_stage/install-tools.sh"
 CLAUDE_CAGE_CONFIG="$cage_stage/profile/config.json" "$cage_binary" container-install-script services > "$cage_stage/install-services.sh"
-engine exec --interactive --user cage --workdir /home/cage "$cage_container_id" bash -l \
-  < "$cage_stage/install-tools.sh" > "$cage_stage/tools.log" 2>&1
-engine exec --interactive --user cage --workdir /home/cage "$cage_container_id" zsh -l \
-  < "$cage_stage/install-services.sh" > "$cage_stage/services.log" 2>&1
+# Both scripts are Bash, the APT functions they share included: zsh keeps
+# status, a variable of theirs, read-only and ends at the first package install.
+for cage_step in tools services; do
+  engine exec --interactive --user cage --workdir /home/cage "$cage_container_id" bash -l \
+    < "$cage_stage/install-$cage_step.sh" > "$cage_stage/$cage_step.log" 2>&1
+done
 # The host copies its current container helper in at every start
 # (/usr/local/lib/container-runtime). The image keeps no copy of this server.
 

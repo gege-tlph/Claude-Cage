@@ -22,7 +22,7 @@ load-module module-native-protocol-unix socket=/run/audio-output/native auth-ano
 set-default-sink null
 set-default-source fifo_input
 PULSE
-sudo tee /etc/systemd/system/audio-output.service >/dev/null <<'UNIT'
+guest_unit /etc/systemd/system/audio-output.service <<'UNIT'
 [Unit]
 Description=Virtual audio service
 [Service]
@@ -43,7 +43,7 @@ TimeoutStopSec=5
 NoNewPrivileges=true
 UNIT
 sudo chmod 0644 /etc/workbench/audio.pa /etc/pulse/client.conf.d/99-audio-output.conf /etc/systemd/system/audio-output.service
-sudo systemctl daemon-reload
+guest_units_load
 sudo systemctl reset-failed audio-output 2>/dev/null || true
 sudo systemctl restart audio-output
 for i in $(seq 1 50); do

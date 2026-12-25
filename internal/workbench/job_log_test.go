@@ -16,7 +16,7 @@ func TestJobLogRecordsProgressAndOutcome(t *testing.T) {
 		m.execution().message("正在验证代理出口…")
 		m.execution().message("正在验证代理出口…")
 		_, _ = m.execution().Write([]byte("lima: starting\n"))
-		m.execution().message("正在启动浏览器与共享文件…")
+		m.execution().message("正在连接浏览器…")
 		<-release
 		return errors.New("browser did not start")
 	})

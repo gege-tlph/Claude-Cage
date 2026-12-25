@@ -30,13 +30,13 @@ export async function runNativeDesktopChooser({
         await native("uploadHostFiles", { target: "desktop", id: request.id, selection: selection.fileSelection });
         assertConnection(connection);
         await api("/input/files/finish", body);
-        onStatus?.(handed ? handed() : "所选文件已交给应用，请在应用中确认上传结果");
+        onStatus?.(handed ? handed() : "所选文件已交给应用，请在应用中确认上传结果", "info");
         return "done";
       }
     } catch (error) {
       assertConnection(connection);
       failed = true;
-      onStatus?.(error.message);
+      onStatus?.(error.message, "error");
     }
   }
   try {
@@ -46,7 +46,7 @@ export async function runNativeDesktopChooser({
     assertConnection(connection);
     // A failed upload keeps its own reason; a cancellation the application
     // already took (409) is no news.
-    if (!failed && !state && error.status !== 409) onStatus?.(error.message);
+    if (!failed && !state && error.status !== 409) onStatus?.(error.message, "error");
     return "cancel";
   }
 }

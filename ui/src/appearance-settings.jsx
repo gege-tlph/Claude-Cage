@@ -2,7 +2,6 @@ import { InlineSelect } from "./inline-select";
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
   Download,
-  LoaderCircle,
   Monitor,
   Moon,
   Sun,
@@ -433,7 +432,7 @@ function ThemeEditor({ variant, label, value, vars, terminal, patch, setColor, c
       <div className="theme-editor-body">
         <div
           ref={tabList}
-          className="theme-editor-tabs"
+          className="theme-editor-tabs picked-slide"
           role="tablist"
           aria-orientation="vertical"
           aria-label={tr("颜色分组")}
@@ -526,7 +525,7 @@ function ThemeEditor({ variant, label, value, vars, terminal, patch, setColor, c
     </Modal>
   );
 }
-const ThemeLibrary = forwardRef(function ThemeLibrary({ appearance, update, saving, onError }, ref) {
+const ThemeLibrary = forwardRef(function ThemeLibrary({ appearance, update, onError }, ref) {
   const tr = useTranslation();
   const themes = appearance.customThemes;
   const matching = themes.find((item) => sameTheme(item, appearance));
@@ -666,7 +665,7 @@ const ThemeLibrary = forwardRef(function ThemeLibrary({ appearance, update, savi
       <div className="theme-library-heading">
         <h4>{tr("我的主题")}</h4>
         <div className="theme-file-actions">
-          <button disabled={busy || saving} onClick={importFile}>
+          <button disabled={busy} onClick={importFile}>
             <Upload size={14} />
             {tr("导入主题")}
           </button>
@@ -697,7 +696,7 @@ const ThemeLibrary = forwardRef(function ThemeLibrary({ appearance, update, savi
         <InlineSelect
           aria-label={tr("已保存的主题")}
           value={current?.id || ""}
-          disabled={busy || saving}
+          disabled={busy}
           onValueChange={(next) => {
             const item = themes.find((theme) => theme.id === next);
             if (item) apply(item);
@@ -721,7 +720,7 @@ const ThemeLibrary = forwardRef(function ThemeLibrary({ appearance, update, savi
           onChange={(e) => setName(e.target.value)}
         />
         <button
-          disabled={busy || saving || !name.trim()}
+          disabled={busy || !name.trim()}
           onClick={() => save(false)}
         >
           {tr("另存为主题")}
@@ -733,18 +732,18 @@ const ThemeLibrary = forwardRef(function ThemeLibrary({ appearance, update, savi
             {dirty ? tr("当前配色有未存入主题的修改") : tr("当前配色与已保存主题一致")}
           </span>
           {dirty && (
-            <button disabled={busy || saving} onClick={() => apply(current)}>
+            <button disabled={busy} onClick={() => apply(current)}>
               {tr("恢复已保存配色")}
             </button>
           )}
           <button
-            disabled={busy || saving || !name.trim()}
+            disabled={busy || !name.trim()}
             onClick={() => save(true)}
           >
             {tr("更新此主题")}
           </button>
           <button
-            disabled={busy || saving}
+            disabled={busy}
             onClick={() =>
               run(async () => {
                 if (!confirm(tr("删除主题“{0}”？当前配色会保留。", current.name)))
@@ -778,7 +777,7 @@ const ThemeLibrary = forwardRef(function ThemeLibrary({ appearance, update, savi
 });
 export function AppearanceSettings() {
   const tr = useTranslation();
-  const { appearance, theme, variant, loading, saving, error, update, retry } =
+  const { appearance, theme, variant, loading, error, update, retry } =
     useAppearance();
   const [codeFonts, setCodeFonts] = useState(
     isLinux ? [] : isWindows ? windowsCodeFontSuggestions : codeFontSuggestions,
@@ -795,25 +794,20 @@ export function AppearanceSettings() {
       <div className="section-title appearance-title-row">
         <h3>{tr("外观")}</h3>
         <div className="appearance-save-state" role="status">
-          {saving ? (
-            <>
-              <LoaderCircle size={13} className="spin" />
-              {tr("正在保存…")}
-            </>
-          ) : error ? (
+          {error && (
             <>
               <span>{tr("未保存")}</span>
               <button className="text-button" onClick={retry}>
                 {tr("重试保存")}
               </button>
             </>
-          ) : null}
+          )}
         </div>
       </div>
       <fieldset disabled={loading} className="appearance-fields">
         <div className="settings-card">
           <SettingRow label={tr("主题")}>
-            <div className="appearance-mode" role="group" aria-label={tr("主题模式")}>
+            <div className="appearance-mode picked-slide" role="group" aria-label={tr("主题模式")}>
               {[
                 ["light", "浅色", Sun],
                 ["dark", "深色", Moon],
@@ -872,7 +866,6 @@ export function AppearanceSettings() {
           key={String(loading)}
           appearance={appearance}
           update={update}
-          saving={saving}
           onError={setThemeError}
         />
         {themeError && (

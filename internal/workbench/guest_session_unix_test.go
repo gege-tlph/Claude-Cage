@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"al.essio.dev/pkg/shellescape"
 	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
 )
 
@@ -87,6 +88,50 @@ func TestGuestSharedPreservesPathWithProfileTemplateText(t *testing.T) {
 	reply, sent, err := s.guestShared(ctx, "printf %s '"+path+"'")
 	if err != nil || !sent || reply.code != 0 || string(reply.stdout) != path {
 		t.Fatalf("path returned by guest: %q, sent=%v, err=%v", reply.stdout, sent, err)
+	}
+}
+
+// The environment takes a limited number of connections, and every shared
+// project keeps one. The next project needs only that one: preparing the
+// folder and checking it go over the shared control connection.
+func TestProjectShareNeedsOneConnection(t *testing.T) {
+	for _, name := range []string{"python3", "bash"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Skip(name + " is unavailable")
+		}
+	}
+	s := testServer(t)
+	h := newFakeSSHHost(t)
+	bin := h.dir(t, "usr/bin")
+	for name, body := range map[string]string{
+		"sudo":       "exit 0",
+		"findmnt":    "exit 1",
+		"mountpoint": "test -f \"$HOME/attached\"",
+		// Any other connection is refused, as systemd does over its limit.
+		"ssh": "case \"$*\" in *'exec sshfs '*) ;; *) exit 255 ;; esac\n" +
+			"touch " + shellescape.Quote(h.path("attached")) + "\nexec cat",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	_, sent, err := s.link().session.run(ctx, ctx, func(ctx context.Context) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "python3", "-I", "-u", "-c", guestSessionServer)
+		cmd.Env = []string{"HOME=" + h.root, "PATH=" + bin + ":/usr/bin:/bin"}
+		return cmd
+	}, "true")
+	if err != nil || !sent {
+		t.Fatalf("opening the control connection: sent=%v, err=%v", sent, err)
+	}
+	project := settledTempDir(t)
+	t.Cleanup(s.link().session.close)
+	t.Cleanup(s.closeProjectShares)
+	if err := s.ensureProjectShare(project); err != nil {
+		t.Fatal(err)
+	}
+	if files, err := os.ReadDir(project); err != nil || len(files) != 0 {
+		t.Fatalf("the check left files in the project: %v, %v", files, err)
 	}
 }
 

@@ -206,6 +206,9 @@ func TestBaseCloudInitAPTProgressFollowsBoot(t *testing.T) {
 		e := m.execution()
 		e.setSetupProgress(&SetupProgress{Phase: "image", System: "debian-13"})
 		for _, line := range []string{
+			"Resuming installation in the existing base VM...",
+			"The unfinished base VM does not start: building it again...",
+			"Starting the selected base system...",
 			"CAGE_IMAGE_READY",
 			`time="2026-11-26T10:00:00+08:00" level=info msg="[cloud-init] Get:3 http://deb.debian.org/debian trixie/main Sources [10.5 MB]"`,
 			`time="2026-11-26T10:03:00+08:00" level=info msg="[cloud-init] Fetched 10.6 MB in 3min 2s (58.1 kB/s)"`,
@@ -223,6 +226,9 @@ func TestBaseCloudInitAPTProgressFollowsBoot(t *testing.T) {
 	}
 	awaitJobIdle(t, &m)
 	want := []string{
+		"packages/正在继续安装/debian-13",
+		"image/正在重新创建 Linux 基础环境/debian-13",
+		"image/正在重新创建 Linux 基础环境/debian-13",
 		"image/正在启动 Linux 基础环境/debian-13",
 		"image/正在下载 Debian 软件索引/debian-13",
 		"image/正在下载 Debian 软件索引/debian-13",

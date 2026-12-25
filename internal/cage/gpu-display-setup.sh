@@ -117,12 +117,20 @@ GRUB_DEFAULTS
   sudo usermod -a -G gpu-desktops cage || return 1
   sudo usermod -a -G gpu-desktops cage-browser || return 1
   # The service runs its own seatd for the outputs' account.
-  if systemctl list-unit-files seatd.service >/dev/null 2>&1; then sudo systemctl disable --now seatd.service >/dev/null 2>&1 || true; fi
+  if systemctl is-enabled --quiet seatd.service 2>/dev/null || systemctl is-active --quiet seatd.service; then
+    sudo systemctl disable --no-reload --now seatd.service >/dev/null 2>&1 || true
+    guest_units_changed=1
+  fi
   sudo tee /etc/systemd/system/gpu-display.service.new >/dev/null <<'UNIT' || return 1
 [Unit]
 Description=GPU display outputs
 Wants=systemd-udev-settle.service
 After=systemd-udev-settle.service
+# Started at boot, but the boot does not wait for the outputs (2 to 3 s): a
+# target waits for what it wants unless that is ordered after it, and the last
+# boot stage, after which the host may connect, waits for this target. What
+# uses the outputs is ordered after this service instead.
+After=multi-user.target
 ConditionPathExistsGlob=/dev/dri/card*
 [Service]
 Type=notify
@@ -141,11 +149,15 @@ WantedBy=multi-user.target
 UNIT
   if ! cmp -s /etc/systemd/system/gpu-display.service.new /etc/systemd/system/gpu-display.service; then
     sudo mv -f /etc/systemd/system/gpu-display.service.new /etc/systemd/system/gpu-display.service || return 1
-    sudo systemctl daemon-reload || return 1
+    guest_units_changed=1
   else
     sudo rm -f /etc/systemd/system/gpu-display.service.new
   fi
-  systemctl is-enabled --quiet gpu-display.service 2>/dev/null || sudo systemctl enable gpu-display.service >/dev/null 2>&1 || return 1
+  if ! systemctl is-enabled --quiet gpu-display.service 2>/dev/null; then
+    sudo systemctl enable --no-reload gpu-display.service >/dev/null 2>&1 || return 1
+    guest_units_changed=1
+  fi
+  guest_units_load || return 1
   if ls /sys/class/drm/card*-Virtual-* >/dev/null 2>&1; then
     sudo systemctl start gpu-display.service || return 1
   else

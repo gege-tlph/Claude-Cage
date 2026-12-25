@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Cage.Windows;
@@ -95,6 +96,27 @@ internal static partial class UpdatePolicy
             throw new InvalidDataException("更新文件不属于 Cage lite 的私有下载目录");
         PlainPath(path);
         return path;
+    }
+
+    // The folder holds every file of its own list, Cage.install-files.json, at
+    // the size stated there, and nothing else. This finds a folder whose
+    // building or deletion was cut off, or that lost files since; their
+    // content is the update installer's to check.
+    public static void RequireWholeStage(string stage)
+    {
+        const string list = "Cage.install-files.json";
+        var files = new DirectoryInfo(stage).EnumerateFiles("*", SearchOption.AllDirectories)
+            .ToDictionary(file => Path.GetRelativePath(stage, file.FullName).Replace('\\', '/'), file => file.Length, StringComparer.OrdinalIgnoreCase);
+        if (!files.Remove(list)) throw new InvalidDataException("the update folder has no file list");
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(stage, list)));
+        foreach (var entry in document.RootElement.GetProperty("files").EnumerateArray())
+        {
+            var path = entry.GetProperty("path").GetString() ?? "";
+            if (!files.Remove(path, out var length)) throw new InvalidDataException("the update folder lacks " + path);
+            if (entry.TryGetProperty("size", out var size) && size.GetInt64() != length)
+                throw new InvalidDataException($"the update folder holds {length} bytes of {path}");
+        }
+        if (files.Count > 0) throw new InvalidDataException("the update folder holds a file its list does not name");
     }
 
     public static void PlainPath(string path)

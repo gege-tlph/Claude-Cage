@@ -9,6 +9,8 @@ Their license texts and source notices are distributed in Contents/Resources/lic
 Mihomo's corresponding source is distributed alongside the macOS release.
 PDF metadata processing additionally uses pdfcpu, hhrutter/tiff and
 xdg-go/stringprep. Their license texts are included in THIRD_PARTY_LICENSES.
+The domain suffix table in golang.org/x/net/publicsuffix is the Public Suffix
+List (MPL-2.0, unmodified): https://publicsuffix.org/list/public_suffix_list.dat
 The root MIT license does not replace these third-party license terms.
 Windows installs additionally include the unmodified Microsoft Windows Console
 ConPTY binaries conpty.dll and OpenConsole.exe (MIT,
@@ -16,6 +18,9 @@ https://github.com/microsoft/terminal, package Microsoft.Windows.Console.ConPTY
 1.25.261109001). The license text is packaging/windows/conpty-license.txt and
 is installed under resources/licenses/conpty. macOS and Linux builds do not
 include these binaries: those hosts open a POSIX PTY and do not load ConPTY.
+Windows installs also include the unmodified Python 3.14.11 embeddable package
+(PSF-2.0, https://www.python.org), which runs only the environment-import
+plugin. Its license is installed under resources/licenses/python.
 The processor name table compiled into Cage
 (third_party/lima/pkg/driver/qemu/cpuchoice/names.csv) contains data from the
 Linux Hardware Project (linuxhw/LsCPU and linuxhw/DMI, https://linux-hardware.org),

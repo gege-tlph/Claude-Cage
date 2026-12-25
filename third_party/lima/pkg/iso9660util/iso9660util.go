@@ -56,6 +56,13 @@ func Write(isoPath, label string, layout []Entry, opts ...WriteOpt) error {
 	if err != nil {
 		return err
 	}
+	defer func() {
+		// Finalize removes the workspace while its files are still open, which
+		// fails on Windows, and an error on the way leaves it on any system.
+		if err := os.RemoveAll(workdir); err != nil {
+			logrus.WithError(err).Warn("failed to remove the workspace of an iso file")
+		}
+	}()
 	logrus.Debugf("Creating iso file %s", isoFile.Name())
 	logrus.Debugf("Using %s as workspace", workdir)
 	fs, err := iso9660.Create(backendFile, 0, 0, 0, workdir)

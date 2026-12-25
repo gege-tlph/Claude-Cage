@@ -73,7 +73,8 @@ button.action-button { gap: 0; overflow: hidden; transition: width 200ms cubic-b
 .action-button-slot .is-hidden { opacity: 0; transform: scale(0.6); }
 .action-button.has-icon .action-button-slot { width: 16px; margin-right: 7px; }
 .action-button.is-measuring, .action-button.is-measuring .action-button-slot { transition: none !important; }
-.action-button-label { display: inline-block; animation: action-button-label-in 130ms ease-out; }
+.action-button-label { display: inline-block; }
+.action-button-label[data-changed] { animation: action-button-label-in 130ms ease-out; }
 @keyframes action-button-label-in { from { opacity: 0; transform: translateY(4px); } }
 /* A working button keeps its colour; it only stops taking clicks. */
 button.action-button[aria-busy="true"]:disabled { opacity: 1; cursor: progress; }

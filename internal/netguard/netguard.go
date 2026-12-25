@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
 // FileName is the policy's file in agent-vm's state folder.
@@ -177,7 +179,7 @@ func internal(a netip.Addr) bool {
 // Allows reports whether the guest may reach dst over network ("tcp" or
 // "udp": nothing else is allowed).
 func (p *Policy) Allows(network string, dst netip.AddrPort) bool {
-	return p.allows(network, dst, hostAddrs)
+	return p.allows(network, dst, host.InterfaceAddrs)
 }
 
 func (p *Policy) allows(network string, dst netip.AddrPort, interfaceAddrs func() ([]net.Addr, error)) bool {
