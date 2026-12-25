@@ -616,12 +616,12 @@ function Get-VerifiedGitArchive {
                         break
                     } catch {
                         if ($attempt -ge 3) { throw }
-                        Write-Warning "Fetching the pinned QEMU source failed (attempt $attempt). Retrying."
+                        Write-Warning "Fetching the pinned source for $($Dependency.file) failed (attempt $attempt). Retrying."
                         Start-Sleep -Seconds (2 * $attempt)
                     }
                 }
                 $actualCommit = & $git '--git-dir' $checkout 'rev-parse' 'FETCH_HEAD'
-                if ($LASTEXITCODE -ne 0 -or $actualCommit -ne $Dependency.commit) { throw 'Fetched source commit does not match the pinned QEMU build.' }
+                if ($LASTEXITCODE -ne 0 -or $actualCommit -ne $Dependency.commit) { throw "Fetched source commit does not match the pinned commit of $($Dependency.file)." }
                 # Keep the pinned tar identical to the reviewed POSIX-generated archive.
                 Invoke-BuildTool $git @('--git-dir', $checkout, '-c', 'core.autocrlf=false', '-c', 'tar.umask=0002', 'archive', '--format=tar', "--prefix=$($Dependency.prefix)", "--output=$partial", $Dependency.commit)
             }
@@ -698,6 +698,39 @@ function Enter-WindowsQemuOutputLock {
             if ([DateTime]::UtcNow -ge $deadline) { throw "Timed out waiting for the QEMU runtime cache lock: $Directory.lock" }
             Start-Sleep -Milliseconds 250
         }
+    }
+}
+
+# Everything that decides whether a cached QEMU runtime can be used. The pins
+# cover SDL2 and msys2RuntimeRevision, so a new SDL2 package, or a deliberate
+# update of the other MSYS2 libraries, builds the runtime again.
+function Get-WindowsQemuFingerprint {
+    param($Dependencies, [string[]]$Inputs)
+    $text = $Dependencies.qemuSource.hash + $Dependencies.qemuKeycodemap.hash + $Dependencies.virglrendererSource.hash + $Dependencies.virglrendererPyYAML.hash +
+        $Dependencies.msys2SDL2.hash + (($Inputs | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join '')
+    $text += ConvertTo-Json -Compress -InputObject @([string]$Dependencies.msys2RuntimeRevision, $env:CC, $env:CXX)
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text)))
+}
+
+# The MSYS2 libraries a runtime carries whose installed version is another one,
+# as "source-package shipped -> installed". Empty without an MSYS2 installation.
+function Get-WindowsQemuLibraryDrift {
+    param([string]$Directory, [string]$MsysDirectory)
+    $database = if ($MsysDirectory) { Join-Path $MsysDirectory 'var/lib/pacman/local' }
+    if (-not $database -or -not (Test-Path -LiteralPath $database -PathType Container)) { return }
+    $installed = @{}
+    foreach ($package in (Get-ChildItem -LiteralPath $database -Directory)) {
+        $description = Join-Path $package.FullName 'desc'
+        if (-not (Test-Path -LiteralPath $description -PathType Leaf)) { continue }
+        $text = [IO.File]::ReadAllText($description)
+        if ($text -notmatch '(?m)^%BASE%\r?\n(\S+)') { continue }
+        $base = $Matches[1]
+        if ($text -notmatch '(?m)^%VERSION%\r?\n(\S+)') { continue }
+        $installed[$base] = @(@($installed[$base]) + $Matches[1] | Where-Object { $_ } | Select-Object -Unique)
+    }
+    foreach ($line in [IO.File]::ReadAllLines((Join-Path $Directory 'build-source-packages.txt'))) {
+        $base, $version = $line -split ' ', 2
+        if ($installed.ContainsKey($base) -and $version -notin $installed[$base]) { "$base $version -> $($installed[$base] -join ', ')" }
     }
 }
 
@@ -810,6 +843,23 @@ function Assert-MicrosoftSignature {
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
         throw "Not signed by Microsoft: $Path ($($signature.Status))"
+    }
+}
+
+# The Python that Cage starts the migration plugin with: the embeddable package
+# as published, each program file signed by the Python Software Foundation and
+# the C runtime by Microsoft.
+function Assert-WindowsPythonRuntime {
+    param([string]$Directory)
+    foreach ($name in @('python.exe', 'python3.dll', 'vcruntime140.dll', '_ctypes.pyd', '_hashlib.pyd', '_sqlite3.pyd', 'LICENSE.txt')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Directory $name) -PathType Leaf)) { throw "Missing Python runtime file: $name" }
+    }
+    foreach ($file in Get-ChildItem -LiteralPath $Directory -File -Recurse | Where-Object { $_.Extension -in @('.exe', '.dll', '.pyd') }) {
+        if ($file.Name -like 'vcruntime*.dll') { Assert-MicrosoftSignature $file.FullName; continue }
+        $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Python Software Foundation') {
+            throw "Not signed by the Python Software Foundation: $($file.FullName) ($($signature.Status))"
+        }
     }
 }
 

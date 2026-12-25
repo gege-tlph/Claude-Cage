@@ -51,8 +51,10 @@ if [ ! -e "/etc/systemd/system/user@.service.d/lima.conf" ]; then
 [Service]
 Delegate=yes
 EOF
+	# Every boot runs this script. systemd has already loaded a file from an
+	# earlier boot, and loading every unit again takes about 0.2 s.
+	systemctl daemon-reload
 fi
-systemctl daemon-reload
 
 # Set up sysctl
 sysctl_conf="/etc/sysctl.d/99-lima.conf"

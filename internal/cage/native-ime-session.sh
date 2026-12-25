@@ -11,14 +11,20 @@ if [ "${PHONE_INPUT:-}" = 1 ]; then input_root=/run/phone-desktop/input; fi
 mkdir -p "$input_root"
 chmod 700 "$input_root"
 bus_socket="$input_root/bus"
+# A socket address holds 107 bytes, and ibus-daemon only takes the whole path.
+# A long account name or home directory goes beyond them.
+if [ "$(printf %s "$bus_socket" | wc -c)" -gt 107 ] && [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+  bus_socket="$XDG_RUNTIME_DIR/ibus"
+fi
 export IBUS_ADDRESS="unix:path=$bus_socket"
 export GTK_IM_MODULE=ibus QT_IM_MODULE=ibus XMODIFIERS=@im=ibus
 bus_pid='' bridge_pid='' app_pid='' session_pid=''
 cleanup() {
   if [ -n "$app_pid" ]; then
-    kill -TERM "$app_pid" 2>/dev/null || true
     # Let Node close Chromium and flush its profile before closing the buses.
-    wait "$app_pid" 2>/dev/null || true
+    # One that has ended is not waited for: stopped in the moment it ends, Bash
+    # can wait for it for ever, and systemd kills the session after 90 seconds.
+    if kill -TERM "$app_pid" 2>/dev/null; then wait "$app_pid" 2>/dev/null || true; fi
   fi
   for pid in "$bridge_pid" "$bus_pid" "$session_pid"; do
     if [ -n "$pid" ]; then kill -TERM "$pid" 2>/dev/null || true; fi

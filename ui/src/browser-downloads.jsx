@@ -26,6 +26,8 @@ import { placeUnder } from "./place-under.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { desktopFilesPollDelay } from "./desktop-files-poll.mjs";
 import { sameState } from "./workspace-state.mjs";
+import { useListMotion } from "./list-motion.mjs";
+import { isInert } from "./inert.mjs";
 import {
   downloadPromptDecision,
   readDownloadPrompt,
@@ -59,7 +61,7 @@ export function useDownloadNotifications(
         observed.current.add(item.id);
       if (item.state === "failed" && previous.current.get(item.id)?.state !== "failed")
         onStatus(
-          translate("“{0}”未能保存：{1}", item.name, item.error ? translate(item.error) : translate("请在下载列表中重试")),
+          translate("“{0}”未能保存：{1}", item.name, item.error ? translate(item.error) : translate("请在下载列表中重试")), "error",
         );
       if (
         item.target === "desktop" &&
@@ -68,9 +70,9 @@ export function useDownloadNotifications(
         previous.current.get(item.id)?.state !== item.state
       ) {
         if (item.state === "downloading")
-          onStatus(translate("正在下载“{0}”", item.name));
+          onStatus(translate("正在下载“{0}”", item.name), "busy");
         if (item.state === "saved")
-          onStatus(translate("“{0}”已保存到下载暂存目录", item.name));
+          onStatus(translate("“{0}”已保存到下载暂存目录", item.name), "success");
       }
       if (item.openError && previous.current.get(item.id)?.openError !== item.openError)
         onStatus(`“${item.name}”${item.openError}`, "error");
@@ -148,7 +150,7 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
           if (request.directory || (request.kind && request.kind !== "chooser") || handled.get(request.id) === "done") continue;
           const state = await runNativeDesktopChooser({
             request, state: handled.get(request.id), connection, assertConnection, native, api,
-            onStatus: message => { if (!disposed) status.current?.(message); },
+            onStatus: (...said) => { if (!disposed) status.current?.(...said); },
             handed: () => handedTo.current ? translate("所选文件已交给 {0}", handedTo.current) : "所选文件已交给 Claude Desktop",
           });
           handled.set(request.id, state);
@@ -177,7 +179,7 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
         // Closing Desktop invalidates its outstanding file choosers.
         if (!disposed) {
           setFiles((previous) => (previous.uploads.length ? { ...previous, uploads: [] } : previous));
-          if (failures === 0 && error.status !== 409)
+          if (failures === 0 && error.status !== 409 && !error.lost)
             status.current?.(error.message);
           failures++;
         }
@@ -398,7 +400,7 @@ export function BrowserDownloads({
         setOpen(false);
     };
     const key = (event) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || isInert(content)) return;
       event.preventDefault();
       event.stopPropagation();
       restoreFocus();
@@ -449,6 +451,8 @@ export function BrowserDownloads({
   for (const item of saved)
     if (savedDownloadListed(item, desktop) && !hidden.has(item.id) && !items.some((entry) => entry.id === item.id))
       items.push({ ...item, localSaved: true, state: "saved" });
+  const list = useRef(null);
+  useListMotion(list, items.map((item) => item.id), { rows: (node) => [...node.querySelectorAll(":scope > .browser-download-item")], height: false });
   const finished = items.filter(finishedDownload);
   // Off this list at once; the controller's answer, or its refusal, follows.
   // The files stay where they are.
@@ -585,7 +589,7 @@ export function BrowserDownloads({
                 <X size={17} />
               </button>
             </header>
-            <div className="browser-download-list">
+            <div className="browser-download-list" ref={list}>
               {!items.length && (
                 <div className="browser-download-empty">
                   <ArrowDownToLine size={28} />

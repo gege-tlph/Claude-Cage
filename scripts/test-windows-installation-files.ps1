@@ -19,6 +19,13 @@ function New-FileLink([string]$Path, [string]$Target) {
         if ($LASTEXITCODE -ne 0) { throw 'Could not create the isolated file link fixture.' }
     } else { [IO.File]::CreateSymbolicLink($Path, $Target) | Out-Null }
 }
+# Windows lets only an administrator or developer mode make file links. The
+# checks that need one are left out elsewhere, never in the release checks.
+function Test-FileLinks {
+    [IO.Directory]::CreateDirectory($root) | Out-Null
+    try { New-FileLink (Join-Path $root 'link-probe') 'target'; [IO.File]::Delete((Join-Path $root 'link-probe')); return $true }
+    catch { if ($env:GITHUB_ACTIONS -eq 'true') { throw }; Write-Host 'SKIP: file symbolic links need an administrator or developer mode; their checks run in CI.'; return $false }
+}
 function Read-Link([string]$Path) {
     $entry = Get-Item -LiteralPath $Path -Force
     if ($windows) { return ([string]@($entry.Target)[0]).Replace('\', '/') }
@@ -235,6 +242,7 @@ function Test-InstallerTransaction {
     Write-Output 'PASS: production NSIS silently installed/uninstalled its text-only fixture through PowerShell 5.1 transactions; no application or VM was started.'
 }
 try {
+    $links = Test-FileLinks
     if ($InstallerSmoke) { Test-InstallerTransaction }
     # A payload that did not unpack (#488): the first short, else missing,
     # program file, files written of all and the free space, as ASCII JSON.
@@ -452,8 +460,10 @@ try {
     App $old 'old'; App $stage 'new'
     Write-File (Join-Path $scenario 'outside/target.txt') 'external link target'
     [IO.Directory]::CreateDirectory((Join-Path $old 'my-project')) | Out-Null
-    New-FileLink (Join-Path $old 'my-project/relative.txt') '../../outside/target.txt'
-    New-FileLink (Join-Path $old 'my-project/missing.txt') 'missing-target'
+    if ($links) {
+        New-FileLink (Join-Path $old 'my-project/relative.txt') '../../outside/target.txt'
+        New-FileLink (Join-Path $old 'my-project/missing.txt') 'missing-target'
+    }
     $junction = Join-Path $old 'my-project/junction'
     if ($windows) {
         & cmd.exe /c mklink /J $junction (Join-Path $scenario 'outside') | Out-Null
@@ -461,14 +471,16 @@ try {
     } else { [IO.Directory]::CreateSymbolicLink($junction, (Join-Path $scenario 'outside')) | Out-Null }
     Prepare $old $stage $receipt
     $null = Commit $old $stage $receipt
-    Check ((Read-Link (Join-Path $old 'my-project/relative.txt')) -eq '../../outside/target.txt') 'Relative symlink text changed during installation.'
-    Check ((Get-Content (Join-Path $old 'my-project/relative.txt') -Raw) -eq 'external link target') 'Relative symlink no longer reaches its target.'
-    Check ((Read-Link (Join-Path $old 'my-project/missing.txt')) -eq 'missing-target') 'Dangling symlink was lost.'
+    if ($links) {
+        Check ((Read-Link (Join-Path $old 'my-project/relative.txt')) -eq '../../outside/target.txt') 'Relative symlink text changed during installation.'
+        Check ((Get-Content (Join-Path $old 'my-project/relative.txt') -Raw) -eq 'external link target') 'Relative symlink no longer reaches its target.'
+        Check ((Read-Link (Join-Path $old 'my-project/missing.txt')) -eq 'missing-target') 'Dangling symlink was lost.'
+    }
     Check ((Get-Content (Join-Path $junction 'target.txt') -Raw) -eq 'external link target') 'Directory link was not retained.'
     $embedded = Join-Path $scenario 'embedded.json'; Copy-Item (Join-Path $old 'Cage.install-files.json') $embedded
     Invoke-Helper @('-Operation','uninstall','-Target',$old,'-Manifest',$embedded)
     Check ((Get-Content (Join-Path $scenario 'outside/target.txt') -Raw) -eq 'external link target') 'Uninstall changed an external link target.'
-    Check ((Read-Link (Join-Path $old 'my-project/relative.txt')) -eq '../../outside/target.txt') 'Uninstall removed a project link.'
+    if ($links) { Check ((Read-Link (Join-Path $old 'my-project/relative.txt')) -eq '../../outside/target.txt') 'Uninstall removed a project link.' }
     $scenario = Join-Path $root 'linked-program-directory'
     $old = Join-Path $scenario 'installed'; App $old 'old'
     $embedded = Join-Path $scenario 'embedded.json'; Copy-Item (Join-Path $old 'Cage.install-files.json') $embedded
@@ -497,7 +509,7 @@ try {
     App $old 'old'; App $stage 'new'
     Write-File (Join-Path $old 'first-project/work.txt') 'first user project'
     Write-File (Join-Path $old 'second-project/work.txt') 'second user project'
-    New-FileLink (Join-Path $old 'first-project/link.txt') 'work.txt'
+    if ($links) { New-FileLink (Join-Path $old 'first-project/link.txt') 'work.txt' }
     Prepare $old $stage $receipt
     $moves = @((Get-Content $receipt -Raw | ConvertFrom-Json).moves)
     $backup = $old + '-backup'; [IO.Directory]::Move($old, $backup)
@@ -507,7 +519,7 @@ try {
     [IO.Directory]::Move($backup, $old)
     Check ((Get-Content (Join-Path $old 'first-project/work.txt') -Raw) -eq 'first user project') 'Rollback missed an already moved project.'
     Check ((Get-Content (Join-Path $old 'second-project/work.txt') -Raw) -eq 'second user project') 'Rollback changed the project whose move failed.'
-    Check ((Read-Link (Join-Path $old 'first-project/link.txt')) -eq 'work.txt') 'Rollback changed a relative project link.'
+    if ($links) { Check ((Read-Link (Join-Path $old 'first-project/link.txt')) -eq 'work.txt') 'Rollback changed a relative project link.' }
     $scenario = Join-Path $root 'type-conflicts'
     $old = Join-Path $scenario 'installed'; $stage = Join-Path $scenario 'staged'; $receipt = Join-Path $scenario 'receipt.json'
     App $old 'old'; App $stage 'new'
@@ -522,6 +534,86 @@ try {
     $retained = @(Get-ChildItem (Join-Path $old 'Cage-preserved-files') -File -Recurse)
     Check (@($retained | Where-Object { (Get-Content $_.FullName -Raw) -eq 'obsolete library' }).Count -eq 1) 'Legacy DLL bytes were lost.'
     Check (@($retained | Where-Object { (Get-Content $_.FullName -Raw) -eq 'user directory' }).Count -eq 1) 'Conflicting user directory was lost.'
+    # A program folder copied back from a backup medium can be read-only.
+    if ($windows) {
+        $scenario = Join-Path $root 'read-only'
+        $old = Join-Path $scenario 'installed'; $stage = Join-Path $scenario 'staged'; $receipt = Join-Path $scenario 'receipt.json'
+        App $old 'old'; App $stage 'new'
+        Write-File (Join-Path $old 'my-project/work.txt') 'read-only work'
+        foreach ($path in 'program.txt', 'resources/customizable.txt', 'my-project/work.txt', 'resources') { [IO.File]::SetAttributes((Join-Path $old $path), 'ReadOnly') }
+        Prepare $old $stage $receipt
+        $backup = Commit $old $stage $receipt
+        Check (!(Test-Path -LiteralPath $backup)) 'Read-only program files of the previous version were left behind.'
+        Check ((Get-Content (Join-Path $old 'program.txt') -Raw) -eq 'new') 'A read-only program file was not updated.'
+        Check ((Get-Content (Join-Path $old 'my-project/work.txt') -Raw) -eq 'read-only work') 'A read-only personal file was lost.'
+        [IO.File]::SetAttributes((Join-Path $old 'program.txt'), 'ReadOnly')
+        Invoke-Helper @('-Operation','uninstall','-Target',$old,'-Manifest',(Join-Path $old 'Cage.install-files.json'))
+        Check (!(Test-Path -LiteralPath (Join-Path $old 'program.txt'))) 'Uninstalling left a read-only program file.'
+        Check ((Get-Content (Join-Path $old 'my-project/work.txt') -Raw) -eq 'read-only work') 'Uninstalling took a read-only personal file.'
+        [IO.File]::SetAttributes((Join-Path $old 'my-project/work.txt'), 'Normal')
+    }
+    # An exchange that stops, by the installer's own steps, and what repairs it.
+    function Programs([string]$Path, [string]$Version) {
+        foreach ($name in 'Cage.exe', 'resources/cage.exe', 'README.txt') { Write-File (Join-Path $Path $name) ($name + ' ' + $Version) }
+        App $Path $Version
+    }
+    function Exchange([string]$Name, [int]$Steps, [scriptblock]$Before) {
+        $at = Join-Path $root ('exchange-' + $Name)
+        $e = @{old = (Join-Path $at 'installed'); stage = (Join-Path $at 'nsaC0DE.tmp'); backup = (Join-Path $at 'nsbBEEF.tmp'); report = (Join-Path $at 'report.txt')}
+        $e.receipt = $e.old + '.cage-installation.json'
+        Programs $e.old 'old'; Programs $e.stage 'new'
+        Write-File (Join-Path $e.old 'notes.txt') 'my notes'
+        $all = @(@('prepare','-Source',$e.old,'-Target',$e.stage,'-Backup',$e.backup,'-Receipt',$e.receipt,'-KeepInPlace','CageData','-Deferred'), @('detach','-Source',$e.old,'-Target',$e.backup,'-Receipt',$e.receipt),
+            @('move','-Source',$e.backup,'-Target',$e.stage,'-Receipt',$e.receipt), @('attach','-Source',$e.stage,'-Target',$e.old), @('cleanup','-Source',$e.backup,'-Target',$e.old,'-Receipt',$e.receipt))
+        for ($step = 0; $step -lt $Steps; $step++) {
+            if ($Before -and $step -eq $Steps - 1) { & $Before $e; Invoke-Helper (@('-Operation') + $all[$step]) 3 } else { Invoke-Helper (@('-Operation') + $all[$step]) }
+        }
+        return $e
+    }
+    function Settle($e, [string[]]$More) {
+        Invoke-Helper (@('-Operation','settle','-Target',$e.old,'-Receipt',$e.receipt,'-ReportFile',$e.report) + $More)
+        $outcome = [IO.File]::ReadAllLines($e.report, [Text.Encoding]::Unicode)[0]
+        [IO.File]::Delete($e.report)
+        return $outcome
+    }
+    if ($windows) {
+        # Security software takes a program of the new version away: before
+        # the previous version is gone for good, the installer stops (3).
+        foreach ($taken in 'Cage.exe', 'resources/cage.exe') {
+            foreach ($stop in 1, 2, 5) {
+                $e = Exchange ($taken.Replace('/', '-') + $stop) $stop { param($e) [IO.File]::Delete((Join-Path $(if ($stop -eq 5) { $e.old } else { $e.stage }) $taken)) }
+                if ($stop -gt 1) { Check ((Settle $e @('-Direction','back')) -eq 'previous') ('The previous version did not come back without the new ' + $taken + ' at step ' + $stop) }
+                Check ((Get-Content (Join-Path $e.old $taken) -Raw) -eq ($taken + ' old')) ('The previous ' + $taken + ' was lost at step ' + $stop)
+                Check ((Get-Content (Join-Path $e.old 'notes.txt') -Raw) -eq 'my notes') 'A personal file was lost with a program of the new version.'
+            }
+        }
+        # Once the previous version is being deleted there is no way back: a
+        # missing file that no start needs does not keep the App closed.
+        $e = Exchange 'cleaning' 4
+        $record = Get-Content -LiteralPath $e.receipt -Raw -Encoding UTF8 | ConvertFrom-Json
+        $record | Add-Member -NotePropertyName phase -NotePropertyValue 'cleaning'
+        [IO.File]::WriteAllText($e.receipt, ($record | ConvertTo-Json -Depth 12))
+        [IO.File]::Delete((Join-Path $e.backup 'Cage.exe')); [IO.File]::Delete((Join-Path $e.old 'README.txt'))
+        Check ((Settle $e) -eq 'installed') 'A missing document keeps the new version closed.'
+        Check (!(Test-Path -LiteralPath $e.backup) -and (Get-Content (Join-Path $e.old 'resources/cage.exe') -Raw) -eq 'resources/cage.exe new') 'The new version was not completed.'
+        $e = Exchange 'cleaning-program' 4
+        $record = Get-Content -LiteralPath $e.receipt -Raw -Encoding UTF8 | ConvertFrom-Json
+        $record | Add-Member -NotePropertyName phase -NotePropertyValue 'cleaning'
+        [IO.File]::WriteAllText($e.receipt, ($record | ConvertTo-Json -Depth 12))
+        [IO.File]::Delete((Join-Path $e.backup 'Cage.exe')); [IO.File]::Delete((Join-Path $e.old 'resources/cage.exe'))
+        Check ((Settle $e) -eq 'damaged') 'A version without its backend was completed.'
+        # The user deleted the installation and the temporary folders, then
+        # runs the installer.
+        $e = Exchange 'deleted' 3
+        foreach ($folder in $e.old, $e.stage, $e.backup) { [IO.Directory]::Delete($folder, $true) }
+        Check ((Settle $e @('-Salvage')) -eq 'damaged' -and !(Test-Path -LiteralPath $e.receipt)) 'A deleted installation cannot be installed again.'
+        # A personal file is a folder of the same name by now.
+        $e = Exchange 'retyped' 3
+        [IO.File]::Delete((Join-Path $e.stage 'notes.txt'))
+        Write-File (Join-Path $e.stage 'notes.txt/inside.txt') 'inside'
+        Check ((Settle $e) -eq 'previous') 'A file that became a folder stopped the repair.'
+        Check ((Get-Content (Join-Path $e.old 'notes.txt/inside.txt') -Raw) -eq 'inside') 'The folder in place of a file was lost.'
+    }
     # Packaged Windows installations keep their default storage in CageData.
     # A registered VM may hold its disk open; the update must neither move
     # nor wait for it, and the installation folder itself stays (#108).
@@ -729,13 +821,13 @@ try {
     App $old 'failed-new-program'
     Write-File (Join-Path $old 'my-project/work.txt') 'saved while the new version was running'
     Write-File (Join-Path $old 'personal.txt') 'latest personal file'
-    New-FileLink (Join-Path $old 'my-project/latest-link.txt') 'work.txt'
+    if ($links) { New-FileLink (Join-Path $old 'my-project/latest-link.txt') 'work.txt' }
     Invoke-Helper @('-Operation','prepare','-Source',$old,'-Target',$stage,'-Receipt',$receipt,'-Backup',($old+'-backup'),'-LegacyTarget')
     $null = Commit $old $stage $receipt
     Check ((Get-Content (Join-Path $old 'program.txt') -Raw) -eq 'old-program') 'Legacy recovery did not restore the previous program.'
     Check ((Get-Content (Join-Path $old 'my-project/work.txt') -Raw) -eq 'saved while the new version was running') 'Legacy recovery put an old project at the active path.'
     Check ((Get-Content (Join-Path $old 'personal.txt') -Raw) -eq 'latest personal file') 'Legacy recovery put an old personal file at the active path.'
-    Check ((Read-Link (Join-Path $old 'my-project/latest-link.txt')) -eq 'work.txt') 'Legacy recovery lost the current relative link.'
+    if ($links) { Check ((Read-Link (Join-Path $old 'my-project/latest-link.txt')) -eq 'work.txt') 'Legacy recovery lost the current relative link.' }
     $previousCopies = @(Get-ChildItem (Join-Path $old 'Cage-preserved-files') -File -Recurse)
     Check (@($previousCopies | Where-Object { (Get-Content $_.FullName -Raw) -eq 'before attempted update' }).Count -eq 1) 'Legacy recovery deleted the previous project version.'
     Check (@($previousCopies | Where-Object { (Get-Content $_.FullName -Raw) -eq 'old personal file' }).Count -eq 1) 'Legacy recovery deleted the previous personal-file version.'
@@ -801,6 +893,8 @@ if ($env:LIB -ne $expected) { exit 3 }
     if ($windows) {
         & $HelperShell -NoProfile -File (Join-Path $PSScriptRoot 'test-windows-verified-file-deletion.ps1')
         if ($LASTEXITCODE -ne 0) { throw 'Verified-handle deletion regression failed.' }
+        & $HelperShell -NoProfile -File (Join-Path $PSScriptRoot 'test-windows-installation-recovery.ps1')
+        if ($LASTEXITCODE -ne 0) { throw 'Interrupted installation regression failed.' }
     }
     Write-Output "Installation file ownership: $checks checks passed."
 } finally {

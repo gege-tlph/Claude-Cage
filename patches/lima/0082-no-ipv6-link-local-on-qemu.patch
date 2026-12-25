@@ -1,0 +1,89 @@
+Subject: [PATCH] cidata: no IPv6 link-local address on QEMU's user-mode network
+
+diff --git a/pkg/cidata/cidata.TEMPLATE.d/network-config b/pkg/cidata/cidata.TEMPLATE.d/network-config
+index edc0f0b95..3fd6b57ad 100644
+--- a/pkg/cidata/cidata.TEMPLATE.d/network-config
++++ b/pkg/cidata/cidata.TEMPLATE.d/network-config
+@@ -5,6 +5,12 @@ ethernets:
+     match:
+       macaddress: '{{$nw.MACAddress}}'
+     dhcp4: true
++    {{- if and (eq $nw.Interface $.SlirpNICName) (eq $.VMType "qemu") }}
++    {{- /* The user-mode network has no IPv6. Without a link-local address,
++           booting does not wait a second or two for its duplicate address
++           detection. */}}
++    link-local: []
++    {{- end }}
+     set-name: {{$nw.Interface}}
+     {{- if eq $.Param.internal_netplanOptional "true" }}
+     optional: true
+diff --git a/pkg/cidata/template_test.go b/pkg/cidata/template_test.go
+index a95fd2cce..6b119fa74 100644
+--- a/pkg/cidata/template_test.go
++++ b/pkg/cidata/template_test.go
+@@ -9,6 +9,7 @@ import (
+ 	"strings"
+ 	"testing"
+ 
++	"github.com/goccy/go-yaml"
+ 	"gotest.tools/v3/assert"
+ 
+ 	"github.com/lima-vm/lima/v2/pkg/limatype"
+@@ -213,6 +214,57 @@ func TestTemplateNICRename(t *testing.T) {
+ 	}
+ }
+ 
++// QEMU's user-mode network has no IPv6, so its interface is not to wait for a
++// link-local address to pass duplicate address detection. Another network, and
++// that of another driver, keeps netplan's default.
++func TestTemplateIPv6LinkLocal(t *testing.T) {
++	for vmType, want := range map[limatype.VMType][]string{
++		limatype.QEMU: {"eth0"},
++		limatype.VZ:   nil,
++		limatype.WSL2: nil,
++	} {
++		args := &TemplateArgs{
++			Name:         "default",
++			User:         "foo",
++			UID:          501,
++			Home:         "/home/foo.guest",
++			Shell:        "/bin/bash",
++			SSHPubKeys:   []string{"ssh-rsa dummy foo@example.com"},
++			MountType:    "reverse-sshfs",
++			OS:           "Linux",
++			VMType:       vmType,
++			SlirpNICName: "eth0",
++			SlirpDNS:     "192.168.5.2",
++			DNSAddresses: []string{"192.168.5.2"},
++			Networks: []Network{
++				{MACAddress: "52:55:55:12:34:56", Interface: "eth0", Metric: 200},
++				{MACAddress: "52:55:55:ab:cd:ef", Interface: "lima0", Metric: 300},
++			},
++		}
++		layout, err := ExecuteTemplateCIDataISO(args)
++		assert.NilError(t, err)
++		network, err := readEntry(layout, "network-config")
++		assert.NilError(t, err)
++		var config struct {
++			Ethernets map[string]struct {
++				DHCP4     bool      `yaml:"dhcp4"`
++				LinkLocal *[]string `yaml:"link-local"`
++			} `yaml:"ethernets"`
++		}
++		assert.NilError(t, yaml.Unmarshal([]byte(network), &config))
++		var off []string
++		for name, nw := range config.Ethernets {
++			assert.Assert(t, nw.DHCP4, "%s: %s has no DHCP", vmType, name)
++			if nw.LinkLocal != nil {
++				assert.Equal(t, len(*nw.LinkLocal), 0)
++				off = append(off, name)
++			}
++		}
++		assert.Equal(t, len(config.Ethernets), 2)
++		assert.DeepEqual(t, off, want)
++	}
++}
++
+ func TestExecuteTemplateWindowsISO(t *testing.T) {
+ 	testCases := []struct {
+ 		name                        string

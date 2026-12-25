@@ -27,7 +27,9 @@ if [ "${1:-}" = configure-all ] || [ -n "$(ls -A /var/lib/dpkg/updates 2>/dev/nu
   lock_log=$(mktemp)
   trap 'rm -f "$lock_log"' EXIT
   while :; do
-    if env LC_ALL=C DEBIAN_FRONTEND=noninteractive dpkg --configure -a </dev/null 2>"$lock_log"; then
+    # Not with the caller's APT_CONFIG: the packages' scripts run below dpkg
+    # (cage_apt_get).
+    if env -u APT_CONFIG LC_ALL=C DEBIAN_FRONTEND=noninteractive dpkg --configure -a </dev/null 2>"$lock_log"; then
       cat "$lock_log" >&2
       break
     else

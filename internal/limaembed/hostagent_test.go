@@ -74,6 +74,7 @@ func TestHostagentQEMUEndReachesStartupLog(t *testing.T) {
 		`{"level":"debug","msg":"qemu[stderr]: warning: WHPX: no XSAVE"}`,
 		`{"level":"debug","msg":"qemu[stderr]: ATTENTION: default value of option force_gl_renderer overridden by environment."}`,
 		`{"level":"debug","msg":"qemu[stderr]: WHPX: Unexpected VP exit code 4"}`,
+		`{"level":"debug","msg":"qemu[stderr]: qcow2: Marking image as corrupt: L2 table offset 0x1 unaligned"}`,
 		`{"level":"info","msg":"Driver stopped due to error: ` + "`exit status 0xffffffff`" + `"}`,
 	} {
 		if _, err := log.Write([]byte(line + "\n")); err != nil {
@@ -84,6 +85,7 @@ func TestHostagentQEMUEndReachesStartupLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"level":"debug","msg":"qemu[stderr]: WHPX: Unexpected VP exit code 4"}` + "\n" +
+		`{"level":"debug","msg":"qemu[stderr]: qcow2: Marking image as corrupt: L2 table offset 0x1 unaligned"}` + "\n" +
 		`{"level":"info","msg":"Driver stopped due to error: ` + "`exit status 0xffffffff`" + `"}` + "\n"
 	if got := stderr.String(); got != want {
 		t.Fatalf("startup log %q, want %q", got, want)

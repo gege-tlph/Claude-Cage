@@ -44,6 +44,18 @@ func (s *Server) submitJobWithInitiator(initiator, kind string, run func() error
 }
 
 func (s *Server) submitJobWithTarget(initiator, kind, target string, run func() error) (Job, error) {
+	return s.submitJobWithIntent(initiator, kind, target, kind == "safety" || kind == "start" || kind == "restore", run)
+}
+
+// submitJobKeepingPause is submitJobWithInitiator for a job Cage starts by
+// itself: a pause of the network stays, whatever the kind.
+func (s *Server) submitJobKeepingPause(initiator, kind string, run func() error) (Job, error) {
+	return s.submitJobWithIntent(initiator, kind, "", false, run)
+}
+
+// submitJobWithIntent: resume ends a pause of the network once the job is
+// admitted.
+func (s *Server) submitJobWithIntent(initiator, kind, target string, resume bool, run func() error) (Job, error) {
 	agentInstall := initiator == jobInitiatorAgent && (kind == "guest-install" || kind == "start" && s.localVMStorage() && !s.limaPrepared())
 	s.mu.Lock()
 	if s.closing {
@@ -64,7 +76,7 @@ func (s *Server) submitJobWithTarget(initiator, kind, target string, run func() 
 		operation = s.op.RLocker()
 	}
 	job, err := s.jobs.submitWithInitiatorTarget(operation, kind, target, initiator, s.safety.pauseVersion, func() error {
-		if kind == "safety" || (kind == "start" || kind == "restore") {
+		if resume {
 			if err := s.saveNetworkIntentLocked(false); err != nil {
 				intentFailed = true
 				return err

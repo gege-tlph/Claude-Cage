@@ -29,7 +29,10 @@ const (
 // inside Linux guests so expanding a virtual disk immediately makes the new
 // capacity available to ext4 on next start. It skips when a shrink operation
 // is pending or awaiting host truncation.
-const GuestDiskGrowScript = `if ! systemd-detect-virt --container --quiet; then
+var GuestDiskGrowScript = guestUnits + "\n" + guestDiskGrow
+
+// guestDiskGrow is the part a start has among its sections.
+const guestDiskGrow = `if ! systemd-detect-virt --container --quiet; then
 # A shrink that never completed left its request behind, which kept the
 # service below from growing the filesystem ever again.
 sudo rm -f /var/lib/rootfs-resize/request /var/lib/rootfs-resize/done
@@ -66,7 +69,7 @@ fi
 resize2fs "$realdev" >/dev/null 2>&1 || true
 ROOTFS_GROW_EOF
 sudo chmod 0755 /usr/local/sbin/rootfs-grow
-sudo tee /etc/systemd/system/rootfs-grow.service >/dev/null <<'ROOTFS_GROW_UNIT'
+guest_unit /etc/systemd/system/rootfs-grow.service <<'ROOTFS_GROW_UNIT'
 [Unit]
 Description=Expand root filesystem when backing block device grows
 After=local-fs.target
@@ -77,8 +80,11 @@ ExecStart=/usr/local/sbin/rootfs-grow
 [Install]
 WantedBy=multi-user.target
 ROOTFS_GROW_UNIT
-sudo systemctl daemon-reload
-sudo systemctl enable rootfs-grow.service >/dev/null 2>&1 || true
+if [ -n "$guest_units_changed" ] || ! systemctl is-enabled --quiet rootfs-grow.service 2>/dev/null; then
+  sudo systemctl enable --no-reload rootfs-grow.service >/dev/null 2>&1 || true
+  guest_units_changed=1
+fi
+guest_units_load
 sudo /usr/local/sbin/rootfs-grow || true
 fi`
 

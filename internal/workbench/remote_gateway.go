@@ -135,6 +135,34 @@ func (g *remoteGateway) context() ClientContext {
 	return result
 }
 
+// clientWrite reports a request that changes what this computer keeps: its SSH
+// hosts, and which remote hosts may always use its plugins. Under the lock such
+// a write is not the user's: what was typed for the lock may have gone into a
+// form beneath it. The rest stays open: reading; choosing, cancelling and
+// leaving an environment, which ends at a lock of its own and asks for an
+// unlocked account itself where it stops one; and trusted-login, which unlocks.
+// Shell preferences and approvals are answered before this (server.go).
+func clientWrite(method, path string) bool {
+	if method == http.MethodGet || method == http.MethodHead {
+		return false
+	}
+	return path == "hosts" || strings.HasPrefix(path, "hosts/") || path == "ssh-config" || path == "plugins/grants"
+}
+
+// viewLocked reports whether the window shows the lock of this computer's
+// account. There is nothing to unlock without an account, and a passwordless
+// workspace opens by itself. A remote host's workbench has an account of its
+// own, while this computer's is locked on purpose (leaveLocal); with no
+// environment on screen there is no lock either.
+func (s *Server) viewLocked(r *http.Request) bool {
+	locked := func(v accountView) bool { return v.Exists && !v.Unlocked && !v.TrustedLocal }
+	if d := s.remote.desktop; d != nil {
+		v, ok := d.localAccount(r.Context())
+		return ok && locked(v)
+	}
+	return s.account != nil && !s.remote.isRemote() && locked(s.account.viewFor(s.hasTrustedView(r)))
+}
+
 func (s *Server) clientRequest(w http.ResponseWriter, r *http.Request) {
 	g := s.remote
 	if g == nil {
@@ -142,6 +170,10 @@ func (s *Server) clientRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/client/")
+	if clientWrite(r.Method, path) && s.viewLocked(r) {
+		http.Error(w, "请先解锁 Cage lite", http.StatusLocked)
+		return
+	}
 	if path == "ssh-config" {
 		s.clientSSHConfig(w, r)
 		return

@@ -108,7 +108,8 @@ case "${1:-}" in
     exec sudo -n -H -u cage /usr/local/bin/tailnet --browser-return
     ;;
   claude://*)
-    sudo -u cage /usr/local/libexec/claude-desktop-open "$1"
+    # The link signs in; it goes on stdin, as sudo records its arguments.
+    printf '%s' "$1" | sudo -u cage /usr/local/libexec/claude-desktop-open --stdin
     # Publish focus only after the running application accepted the handoff.
     # The browser service never receives the login URL or its credentials.
     set -- /desktop-focus

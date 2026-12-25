@@ -52,6 +52,9 @@ preflight() {
   # Unit templates and JSON below deliberately accept portable absolute paths.
   [[ "$config" =~ ^/[a-zA-Z0-9._/-]+$ && "$config" != *'/../'* && "$profile" != / ]] || exit 64
 }
+# A unit under this deployment's own name that runs the programs below $root;
+# anything else there was put by someone else.
+own_unit() { [[ -f "$units/$1" && ! -L "$units/$1" ]] && grep -qF -- "$root/" "$units/$1"; }
 vacant() {
   if exists "$root"; then owned || exit 65
   elif exists "$profile" && [[ -n $(ls -A -- "$profile") ]]; then exit 65
@@ -88,11 +91,26 @@ install)
   flock -n 9 || exit 67
   installed && { cat >/dev/null; exit 0; }
   [[ $(df -Pk "$root" | awk 'END {print $4}') -gt 7340032 ]] || exit 68
-  if exists "$root/kit-id"; then [[ $(cat "$root/kit-id") == "$digest" ]] || exit 65; fi
   stage=$(mktemp -d "$root/upload.XXXXXX")
   trap 'rm -rf -- "$stage"' EXIT
   cat > "$stage/payload.tar"
   (cd "$stage"; printf '%s  payload.tar\n' "$digest" | sha256sum -c --status -) || exit 69
+  # A deployment of this configuration that another version began and did not
+  # finish (no ready) has served nobody: this version takes it over. What the
+  # other version left running stops, and its engine's programs are unpacked
+  # over. An image it finished building stays: its container, if there is one,
+  # cannot change images, and the first start brings the environment's
+  # components up to this version. The recorded kit changes last, so an
+  # interruption here repeats this.
+  if exists "$root/kit-id" && [[ $(cat "$root/kit-id") != "$digest" ]]; then
+    for name in "$unit.service" "$engine.service"; do
+      if exists "$units/$name"; then own_unit "$name" || exit 65; fi
+    done
+    for name in "$unit.service" "$engine.service"; do
+      if exists "$units/$name"; then systemctl --user stop "$name" || true; fi
+    done
+    rm -f "$root/engine/tools/.complete"
+  fi
   printf '%s' "$digest" > "$root/kit-id"
   tar -xf "$stage/payload.tar" -C "$stage"
   rm "$stage/payload.tar"
@@ -153,7 +171,13 @@ install)
     sed -e "s|%h/.claude-cage/container-engine|$eng|g" \
         -e "s|%h/.claude-cage/config.json|$config|g" -e "s|%h/.local/lib/cage|$root/bin|g" \
         -e "s|cage-container-engine|$engine|g" "$src" > "$stage/$name"
-    if exists "$units/$name"; then cmp -s "$stage/$name" "$units/$name" || exit 65
+    if exists "$units/$name"; then
+      # Another version's template, left by its unfinished deployment.
+      cmp -s "$stage/$name" "$units/$name" || {
+        own_unit "$name" || exit 65
+        cat "$stage/$name" > "$units/$name.new"
+        mv -f "$units/$name.new" "$units/$name"
+      }
     else ln "$stage/$name" "$units/$name" 2>/dev/null || ( set -C; cat "$stage/$name" > "$units/$name" ); fi
   }
   write_unit "$engine.service" "$stage/cage-container-engine.service"

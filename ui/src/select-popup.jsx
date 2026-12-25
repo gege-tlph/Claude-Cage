@@ -22,7 +22,7 @@ export function useSelectPopup(visible, control, list, count) {
       list.current.style.width = previous;
       const width = Math.min(Math.max(rect.width, Math.min(natural, 320)), window.innerWidth - margin * 2);
       const height = Math.min(list.current.scrollHeight + 8, maxHeight);
-      const next = { position: "fixed", zIndex: 10000, boxSizing: "border-box", margin: 0, left: Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin)), top: upward ? Math.max(margin, rect.top - gap - height) : rect.bottom + gap, width, maxHeight, fontFamily: style.fontFamily, fontSize: style.fontSize, lineHeight: style.lineHeight };
+      const next = { position: "fixed", zIndex: 10000, boxSizing: "border-box", margin: 0, "--popover-from": upward ? "4px" : "-4px", left: Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin)), top: upward ? Math.max(margin, rect.top - gap - height) : rect.bottom + gap, width, maxHeight, fontFamily: style.fontFamily, fontSize: style.fontSize, lineHeight: style.lineHeight };
       for (const key of ["--ink", "--paper", "--line", "--selected", "--focus", "--muted", "--control-cursor"]) next[key] = style.getPropertyValue(key);
       setPosition(next);
     };

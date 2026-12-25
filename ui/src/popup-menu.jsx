@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { onCloseCommand, onCloseMenus, useAnchoredPlacement } from "./menu-placement.mjs";
 import { StatusIcon } from "./status-icon";
 import { composingKey } from "./ime-key.mjs";
+import { isInert } from "./inert.mjs";
+import { useTypingBack } from "./typing-focus.js";
 import "./popup-menu.css";
 
 // A menu under the button that opened it, drawn like the project menu: right
@@ -16,6 +18,8 @@ export function PopupMenu({ anchor, label, onClose, className = "", role = "menu
   closeRef.current = onClose;
   // Placed again when its content changes size (a list appearing inside).
   useAnchoredPlacement(node, anchor, align);
+  // Before the effect below that takes the focus.
+  const typing = useTypingBack(true, node, anchor);
 
   useLayoutEffect(() => {
     const element = node.current;
@@ -35,16 +39,17 @@ export function PopupMenu({ anchor, label, onClose, className = "", role = "menu
     // on document, whichever of them was registered first.
     const escape = (event) => {
       // Escape may end a composition in a field of the popup.
-      if (event.key !== "Escape" || event.defaultPrevented || composingKey(event)) return;
+      if (event.key !== "Escape" || event.defaultPrevented || composingKey(event) || isInert(element)) return;
       event.preventDefault();
       event.stopPropagation();
       dismiss(true);
     };
     const keydown = (event) => {
       // Enter may end a composition in a field of the popup.
-      if (event.defaultPrevented || composingKey(event)) return;
+      if (event.defaultPrevented || composingKey(event) || isInert(element)) return;
       if (event.key === "Tab" && element.contains(document.activeElement)) {
         // Focus goes back to the button first, so Tab continues from there.
+        typing.current = null;
         dismiss(true);
       } else if (element.contains(document.activeElement)) {
         moveFocus(element, event);
@@ -96,8 +101,10 @@ export function moveFocus(element, event) {
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
   // Home and End move the caret in a text field.
   if ((event.key === "Home" || event.key === "End") && document.activeElement?.matches?.('input:not([type="checkbox"]):not([role="switch"])')) return;
-  event.preventDefault();
   const items = [...element.querySelectorAll('button:not(:disabled), input[role="switch"]:not(:disabled), [data-autofocus]:not(:disabled)')];
+  // A popup of text alone (info-button.jsx) scrolls with these keys.
+  if (items.length === 1 && items[0] === document.activeElement && !items[0].matches("button, input")) return;
+  event.preventDefault();
   if (!items.length) return;
   const index = items.indexOf(document.activeElement);
   const next = event.key === "Home" ? 0
@@ -112,7 +119,8 @@ export function focusChecked(element) {
   const target = element?.querySelector("[data-autofocus]:not(:disabled)") ||
     element?.querySelector('[aria-checked="true"]:not(:disabled)') || element?.querySelector("button:not(:disabled)");
   target?.focus({ preventScroll: true });
-  target?.scrollIntoView?.({ block: "nearest" });
+  // Not a text body: taller than the popup, it would scroll past its own top.
+  if (target?.matches("button, input")) target.scrollIntoView?.({ block: "nearest" });
 }
 
 // One choice of a group; role "radio" outside a menu, "menuitemradio" in one.

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUpRight, LoaderCircle, RotateCw } from "lucide-react";
+import { Download, ArrowUpRight, LoaderCircle, RotateCw } from "lucide-react";
 import { api, native, nativeAvailable } from "./api";
 import { getClientContext } from "./client-context.mjs";
 import { Modal } from "./modal";
@@ -60,13 +60,14 @@ export function useAppUpdates() {
     if (state.phase === "ready" && !quiet) setInstallationPrompt(true);
   }, [state.phase, quiet]);
   // Once per version and window: after a failed download the button waits
-  // for the user, so a lasting failure is not fetched again every check.
+  // for the user, so a lasting failure is not fetched again every check. An
+  // installer that did not check out waits in later windows too (AppUpdater).
   useEffect(() => {
-    if (state.phase !== "available" || !state.latestVersion || coolingDown) return;
+    if (state.phase !== "available" || !state.latestVersion || state.downloadRefused || coolingDown) return;
     if (autoDownloaded.current === state.latestVersion) return;
     autoDownloaded.current = state.latestVersion;
     void run("install", { auto: true });
-  }, [state.phase, state.latestVersion, coolingDown, run]);
+  }, [state.phase, state.latestVersion, state.downloadRefused, coolingDown, run]);
 
   useEffect(() => {
     if (!coolingDown) return;
@@ -257,9 +258,9 @@ export function AppUpdateButton({ updates }) {
             <circle className="app-update-ring-value" cx="10" cy="10" r="7"
               strokeDasharray={circumference} strokeDashoffset={circumference * (1 - (downloading && percent !== null ? Math.max(percent, 2) / 100 : 0.25))} />
           </svg>
-        ) : failed ? <RotateCw size={13} strokeWidth={2.4} aria-hidden="true" />
-          : manual ? <ArrowUpRight size={14} strokeWidth={2.4} aria-hidden="true" />
-          : <ArrowDown size={14} strokeWidth={2.4} aria-hidden="true" />}
+        ) : failed ? <RotateCw size={16} strokeWidth={2} aria-hidden="true" />
+          : manual ? <ArrowUpRight size={16} strokeWidth={2} aria-hidden="true" />
+          : <Download size={16} strokeWidth={2} aria-hidden="true" />}
       </button>}
       {(failure || startupFailure) && (updateFailure(failure || startupFailure, "failed")
         ? <div className="app-update-error card"><FailureCard compact failure={{ ...updateFailure(failure || startupFailure, "failed"), tools: [] }} /></div>

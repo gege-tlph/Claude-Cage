@@ -1177,6 +1177,72 @@ class WorkerTests(unittest.TestCase):
                     self.display.set('program', {'text': 'guest'})
                     self.assertEqual(self.settled(), [{'text': 'guest'}])
 
+    def deliver(self):
+        """desktop-files.py hands a file to the focused application."""
+        with tempfile.NamedTemporaryFile(delete=False) as file:
+            self.addCleanup(os.unlink, file.name)
+        self.display.set('delivery', {'uris': [Path(file.name).as_uri()],
+                                      'targets': ['text/uri-list', 'application/x-host-delivery']})
+
+    def test_files_handed_to_an_application_are_no_copy(self):
+        for message, held in (({'text': 'host'}, {'text': 'host'}), ({'png': self.image(b'photo')}, None)):
+            for reason in (FakeDisplay.CLOSE, FakeDisplay.DESTROY):
+                with self.subTest(message=message, reason=reason):
+                    self.start()
+                    self.assertEqual(self.tell(**message, serial=1), [{'ack': 1}])
+                    self.deliver()
+                    self.assertEqual(self.settled(), [])
+                    self.assertEqual(self.display.owner, 'delivery')
+                    # The host counts on the display holding what it sent.
+                    self.display.owner_closes(reason)
+                    self.assertEqual(self.settled(), [])
+                    self.assertEqual(self.display.owner, 'worker')
+                    if held:
+                        self.assertEqual(self.display.content, held)
+                    else:
+                        self.assertEqual(self.display.content['image'].label, b'photo')
+                    self.display.set('program', {'text': 'guest'})
+                    self.assertEqual(self.settled(), [{'text': 'guest'}])
+
+    def test_only_what_a_delivery_replaced_goes_back(self):
+        # Nothing was shared yet.
+        self.start()
+        self.deliver()
+        self.display.owner_closes()
+        self.assertEqual(self.settled(), [])
+        self.assertIsNone(self.display.content)
+        # A copy made after the delivery goes away like any other.
+        self.assertEqual(self.tell(text='host', serial=1), [{'ack': 1}])
+        self.deliver()
+        self.assertEqual(self.settled(), [])
+        self.display.set('program', {'text': 'guest'})
+        self.assertEqual(self.settled(), [{'text': 'guest'}])
+        self.display.owner_closes()
+        self.assertEqual(self.settled(), [{'emptied': True}])
+        self.assertIsNone(self.display.content)
+        # Nor does it undo that a program cleared the clipboard.
+        self.assertEqual(self.tell(text='host', serial=2), [{'ack': 2}])
+        self.deliver()
+        self.assertEqual(self.settled(), [])
+        self.display.clear()
+        self.assertEqual(self.settled(), [{'emptied': True}])
+        self.assertIsNone(self.display.content)
+
+    def test_a_delivery_does_not_bring_back_what_had_gone(self):
+        self.start()
+        for serial, go in enumerate((self.display.clear, self.display.owner_closes), 1):
+            with self.subTest(go.__name__):
+                self.assertEqual(self.tell(text='host', serial=2 * serial), [{'ack': 2 * serial}])
+                self.display.set('program', {'text': f'secret {serial}'})
+                self.assertEqual(self.settled(), [{'text': f'secret {serial}'}])
+                go()
+                self.assertEqual(self.settled(), [{'emptied': True}])
+                self.deliver()
+                self.assertEqual(self.settled(), [])
+                self.display.owner_closes()
+                self.assertEqual(self.settled(), [{'emptied': True}])
+                self.assertIsNone(self.display.content)
+
     def test_host_content_replaces_what_is_there_and_is_not_reported(self):
         self.start({'text': 'older'})
         self.assertEqual(self.tell(text='host', serial=1), [{'ack': 1}])

@@ -144,6 +144,11 @@ func TestUpdateRepairsToolPackagesBeforeAPTRuns(t *testing.T) {
 	if complete < 0 || complete < strings.LastIndex(script, "\ncage_apt_get update\n") || complete > strings.LastIndex(script, "\ncage_install_chromium\n") {
 		t.Error("interrupted repository packages are not completed between apt-get update and the Chromium step")
 	}
+	// A package without a source, whose first installation was cut off, would
+	// stop the completion: it goes before.
+	if cut := strings.Index(script, "\ncage_remove_cut_installations\n"); cut < strings.LastIndex(script, "\ncage_apt_get update\n") || cut > complete {
+		t.Error("cut-off first installations are not removed between apt-get update and the completion")
+	}
 	// What the update wrote outside dpkg is on disk before the update reports done.
 	if claude, sync := strings.LastIndex(script, "\ncage_install_tool claude\n"), strings.LastIndex(script, "\nsync\n"); claude < 0 || sync < claude {
 		t.Error("the update does not sync after installing Claude Code")

@@ -52,4 +52,7 @@ export const browserRequest = (path, options) => requestAPI("/api/mobile/browser
 export const desktopRequest = (path, options) => requestAPI("/api/mobile/desktop" + path, options);
 
 export const sessionPath = (id) => "/sessions/" + encodeURIComponent(id);
+// Both show nothing but why. 401: this page may not read the computer any more.
+// 423: the computer is locked, or closed its window and runs on.
 export const accessDenied = (error) => error.status === 401 || error.status === 423;
+export const accessLost = (error) => error.status === 401;

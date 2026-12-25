@@ -10,6 +10,9 @@
 .tailscale-account { color: var(--muted); font-size: 12px; margin: 8px 0 0; overflow-wrap: anywhere; }
 .tailscale-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; min-height: 36px; }
 .tailscale-section { display: flex; flex-direction: column; gap: 12px; min-width: 0; border-top: 1px solid var(--border); padding-top: 18px; }
+/* The gap above a folded part opens and closes with it. */
+.tailscale-section > .fold { margin-top: -12px; }
+.tailscale-section > .fold > .fold-body::before { content: ""; display: block; height: 12px; }
 .tailscale-section h3 { margin: 0; font-size: 14px; }
 .tailscale-section h3 > span { margin-left: 8px; color: var(--muted); font-weight: 400; }
 .tailscale-section .field-help { margin: 0; }
@@ -52,6 +55,9 @@
 .tailscale-keys { display: flex; flex-direction: column; gap: 10px; }
 .tailscale-key code { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
 .tailscale-panel > .tailscale-footer { margin: 0; font-size: 11px; line-height: 1.7; }
+.tailscale-copied { color: var(--success); }
+.tailscale-copy-failed { color: var(--danger); }
+small.tailscale-copy-failed { display: block; margin-top: 4px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .tailscale-notice { display: flex; gap: 6px; align-items: center; font-size: 12px; margin: 0; color: var(--accent); }
 .tailscale-health { border-left: 2px solid var(--accent); padding: 0 12px; font-size: 12px; }
 .tailscale-health p { margin: 6px 0 0; overflow-wrap: anywhere; }

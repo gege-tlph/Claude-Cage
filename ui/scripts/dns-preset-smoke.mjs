@@ -106,6 +106,8 @@ async function exercise(page, scope, { saved, checks, shot }) {
   if (shot) await shot("check");
   await failure.getByRole("button", { name: "改用 Quad9", exact: true }).click();
   await failure.waitFor({ state: "detached" });
+  // The old results go at once, the new ones come with the answer.
+  await results.locator("strong").first().waitFor();
   assert.equal(await primary.inputValue(), QUAD9);
   assert.equal(await fallback.inputValue(), QUAD9_ALT);
   assert.deepEqual([checks.at(-1).dns_url, checks.at(-1).dns_fallback_urls], [QUAD9, [QUAD9_ALT]]);
@@ -196,9 +198,17 @@ for (const theme of ["light", "dark"]) {
     assert.equal(checks.length, checked + 1);
     assert.equal(checks.at(-1).outbound_interface, "WLAN");
     assert.equal(state.settings.outbound_interface ?? "", "", "the adapter is not saved before 保存");
+    // The install reads the saved settings: 下一步 waits for 保存, and 上一步
+    // asks before the changes are dropped.
+    const next = page.getByRole("button", { name: "下一步：安装", exact: true });
+    assert.equal(await next.isDisabled(), true, "下一步：安装 with changes not saved");
+    await page.getByRole("button", { name: "上一步", exact: true }).click();
+    await page.getByRole("dialog", { name: "放弃尚未保存的修改？" }).getByRole("button", { name: "取消", exact: true }).click();
+    assert.equal(await nic.getByRole("button", { name: "WLAN" }).count(), 1, "取消 keeps the changes");
     const savedSettings = page.waitForRequest((request) => request.url().endsWith("/api/settings") && request.method() === "POST");
     await block.getByRole("button", { name: "保存", exact: true }).click();
     assert.equal((await savedSettings).postDataJSON().outbound_interface, "WLAN");
+    await page.locator(".initialization-actions .primary:enabled").waitFor();
     assert.deepEqual(f.errors, []);
     pass.push(`first run (${theme})`);
   } finally { await f.browser.close(); }

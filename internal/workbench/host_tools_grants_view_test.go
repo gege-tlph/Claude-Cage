@@ -12,7 +12,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 )
 
-// The authorization page lists every "always allow", host mode first, and
+// The plugin settings page lists every "always allow", host mode first, and
 // says which allow nothing now; each is taken back by its key.
 func TestHostGrantViewsListEveryAlwaysAllow(t *testing.T) {
 	s := testServer(t)

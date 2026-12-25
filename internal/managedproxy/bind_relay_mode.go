@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -76,11 +77,18 @@ func bindRelayWanted(profile, iface string) bool {
 // BindRelayNetwork names the IPv4 network iface is on ("192.168.1.0/24"),
 // or "" without one.
 func BindRelayNetwork(iface string) string {
-	i, err := net.InterfaceByName(iface)
+	if iface == "" {
+		return ""
+	}
+	interfaces, addrsOf, err := hostInterfaces()
 	if err != nil {
 		return ""
 	}
-	addrs, err := i.Addrs()
+	i := slices.IndexFunc(interfaces, func(i net.Interface) bool { return i.Name == iface })
+	if i < 0 {
+		return ""
+	}
+	addrs, err := addrsOf(interfaces[i])
 	if err != nil {
 		return ""
 	}

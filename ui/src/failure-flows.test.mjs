@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ENVIRONMENT_TOOLS_CONFIRM, FERRY_LOCAL_ROUTE_REMOVED_CONFIRM, FERRY_ROUTE_REMOVED_CONFIRM, LOCAL_ROUTE_REMOVED_CONFIRM, ROUTE_REMOVED_CONFIRM, TOOL_CANCELED, confirmRouteRemoved, reapplyNode, refreshSource, runFerryJob, settleJob, updateEnvironmentTools, waitForJob } from "./failure-flows.mjs";
+import { ENVIRONMENT_TOOLS_CONFIRM, FERRY_LOCAL_ROUTE_REMOVED_CONFIRM, FERRY_ROUTE_REMOVED_CONFIRM, LOCAL_ROUTE_REMOVED_CONFIRM, ROUTE_REMOVED_CONFIRM, TOOL_CANCELED, confirmRouteRemoved, patient, reapplyNode, refreshSource, restartEnvironment, runFerryJob, settleJob, updateEnvironmentTools, waitForJob } from "./failure-flows.mjs";
 
 // A fake /status that runs job "r1" for a given number of reads.
 function backend(reads) {
@@ -160,7 +160,10 @@ function ferryBackend({ vmRunning = false, known = {} } = {}) {
   const api = async (path, body) => {
     if (path === "/proxy") return proxy;
     if (path === "/ferry") return { source: "f", exits: [{ name: "🇦🇺 AU", region: "AU" }], ...known };
-    if (path === "/proxy/delay") return { delay: { au: 80, jp: 120 }[body.node_id] || 200 };
+    if (path === "/proxy/delay") {
+      const delay = (id) => ({ au: 80, jp: 120 })[id] || 200;
+      return body.node_ids ? { results: body.node_ids.map((id) => ({ node_id: id, delay: delay(id) })) } : { delay: delay(body.node_id) };
+    }
     if (path === "/status") return { job: last, vm_running: vmRunning, ready: false };
     if (path === "/proxy/refresh" || path === "/proxy/route" || path === "/start" || path === "/safety/check") {
       posted.push([path, body]);
@@ -255,4 +258,57 @@ test("a local import asks about the new configuration, not the subscription", as
     assert.doesNotMatch(asked[0].title + asked[0].body + asked[0].confirm, /订阅/);
     assert.deepEqual(asked, [expected]);
   }
+});
+
+// A backend with the environment running and one job slot: refusals answers
+// that many restarts with 409, stops ends the environment meanwhile.
+function restartBackend({ refusals = 0, running = true, ended = {} } = {}) {
+  const calls = [];
+  let job = { id: "route", running: false };
+  const api = async (path, body) => {
+    if (body !== undefined) calls.push(path);
+    if (path === "/status") return { vm_running: running, job };
+    if (path === "/environment/restart") {
+      if (refusals-- > 0) throw Object.assign(new Error("另一个操作仍在进行，请稍候"), { status: 409 });
+      job = { id: "r1", running: false, ...ended };
+      return { id: "r1" };
+    }
+    throw new Error(path);
+  };
+  return { api, calls };
+}
+
+test("restartEnvironment is one job, waited for to its end", async () => {
+  const { api, calls } = restartBackend();
+  assert.equal((await restartEnvironment(api, 0)).id, "r1");
+  assert.deepEqual(calls, ["/environment/restart"]);
+  await assert.rejects(restartEnvironment(restartBackend({ ended: { error: "虚拟机没有启动" } }).api, 0), (e) => e.jobEnded && e.message === "虚拟机没有启动");
+  await assert.rejects(restartEnvironment(restartBackend({ ended: { canceled: true } }).api, 0), (e) => e.canceled);
+});
+
+test("restartEnvironment waits for a job that came first, and leaves a stopped environment stopped", async () => {
+  const busy = restartBackend({ refusals: 1 });
+  assert.equal((await restartEnvironment(busy.api, 0)).id, "r1");
+  assert.equal(busy.calls.length, 2);
+  const stuck = restartBackend({ refusals: 9 });
+  await assert.rejects(restartEnvironment(stuck.api, 0), /另一个操作仍在进行/);
+  assert.equal(stuck.calls.length, 3);
+  const stopped = restartBackend({ running: false });
+  assert.equal(await restartEnvironment(stopped.api, 0), null);
+  assert.deepEqual(stopped.calls, []);
+});
+
+test("patient asks a read again while the backend is out of reach, never a request", async () => {
+  let away = 2;
+  const calls = [];
+  const api = async (path, body) => {
+    calls.push([path, body]);
+    if (away-- > 0) throw Object.assign(new Error("连接中断"), { unreachable: true });
+    return "ok";
+  };
+  assert.equal(await patient(api, 0)("/status"), "ok");
+  assert.equal(calls.length, 3);
+  away = 1;
+  await assert.rejects(patient(api, 0)("/environment/restart", {}), /连接中断/);
+  await assert.rejects(patient(async () => { throw Object.assign(new Error("无效"), { status: 400 }); }, 0)("/status"), /无效/);
 });

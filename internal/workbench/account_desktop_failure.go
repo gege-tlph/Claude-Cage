@@ -17,6 +17,10 @@ var (
 	errAccountDesktopBusy    = usererror.Fail(openAccountDesktop, "原因是另一个操作仍在进行", "等它结束后重新打开", nil)
 	errAccountDesktopStopped = usererror.Fail(openAccountDesktop, "原因是环境没有运行", "启动环境后重新打开", nil, usererror.ToolStart)
 	errAccountDesktopRoute   = usererror.Fail(openAccountDesktop, "原因是此账号的线路网络还没有准备好", "重新打开；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
+	// It runs, but its window did not show or did not come before the
+	// browser's on their display (raiseAccountWindow).
+	errAccountDesktopNoWindow = usererror.Fail(openAccountDesktop, "原因是 Claude Desktop 在运行，但 10 秒内没有显示窗口", "关闭此 Desktop 后重新打开", nil, usererror.ToolDiagnostics, usererror.ToolLog)
+	errAccountDesktopBehind   = usererror.Fail(openAccountDesktop, "原因是窗口 3 秒内没有切到前面", "重新打开；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
 	// The account's Desktop is the default one: a browser display is none.
 	errAccountDesktopElsewhere = usererror.Fail(openAccountDesktop, "原因是此账号的 Desktop 是默认 Desktop", "从默认 Desktop 打开", nil)
 )

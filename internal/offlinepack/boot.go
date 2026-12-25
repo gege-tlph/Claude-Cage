@@ -15,6 +15,14 @@ const FinishedMarker = "/etc/workbench/offline-install-finished"
 // copied repositories (guest-prepare.sh), removed at the end.
 const AptConfig = "/etc/apt/apt.conf.d/00cage-offline"
 
+// LeaveScript is for an installation from the data that goes on without it:
+// APT returns to the system's sources, and nothing reads the copied files
+// again. The packages and tool releases that guest-prepare.sh moved to the
+// ordinary download caches stay there.
+const LeaveScript = "sudo rm -f " + AptConfig + "\n" +
+	"sudo rm -rf " + GuestRoot + "\n" +
+	"sudo find /var/lib/apt/lists -maxdepth 1 -type f -name '_var_cache_cage-offline_*' -delete\n"
+
 // BootScript wraps the Debian preparation that runs at every boot (the APT
 // bootstrap and the mirror probe), a dependency script Lima runs just before
 // installing its own dependencies, for a base built from the data. Until the

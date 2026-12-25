@@ -55,6 +55,9 @@ type Manifest struct {
 	// Contributes makes the manifest the second format. After parsing it is
 	// never nil.
 	Contributes *Contributes `json:"contributes,omitempty"`
+	// content is the PluginDigest of the folder the manifest was read from, of
+	// a pinned plugin (pinnedReleases) only.
+	content string
 }
 
 // validIcon reports whether name is a picture path inside the plugin.
@@ -115,7 +118,15 @@ func LoadManifest(dir string) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	return parseManifest(data)
+	manifest, err := parseManifest(data)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if _, pinned := pinnedTo(manifest.Name); pinned {
+		// A folder that cannot be read is not the pinned release.
+		manifest.content, _ = packFolder(dir, manifest.Name, nil)
+	}
+	return manifest, nil
 }
 
 // Supported reports whether the plugin runs on this system.
@@ -253,6 +264,12 @@ type External struct {
 	// somewhere other than this computer; Dir is then only where its files
 	// are kept here.
 	Spawn func(context.Context) (*exec.Cmd, error)
+	// Interpreter, if set, runs the plugin in place of the bare program name
+	// its command starts with, which is then not looked up on the PATH.
+	Interpreter string
+	// Contained ends, with the plugin's program, every program it started. On
+	// Windows they end also when this process does, however it ends.
+	Contained bool
 
 	mu      sync.Mutex
 	session *mcp.ClientSession
@@ -374,6 +391,9 @@ func (e *External) open(ctx context.Context, projectDir string) (*mcp.ClientSess
 		// A bare name is found on the PATH the program is given, which may
 		// be longer than this process's own.
 		args := expanded[1:]
+		if bareProgram != "" && e.Interpreter != "" {
+			program, bareProgram = e.Interpreter, ""
+		}
 		if filepath.Base(program) == program {
 			resolved, prefix, err := resolveHostCommand(ctx, program, env)
 			if err != nil {
@@ -396,7 +416,12 @@ func (e *External) open(ctx context.Context, projectDir string) (*mcp.ClientSess
 	client := mcp.NewClient(&mcp.Implementation{Name: "computer", Version: "1"}, nil)
 	connect, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	session, err := client.Connect(connect, &mcp.CommandTransport{Command: cmd, TerminateDuration: 2 * time.Second}, nil)
+	var transport mcp.Transport = &mcp.CommandTransport{Command: cmd, TerminateDuration: 2 * time.Second}
+	if e.Contained {
+		ownGroup(cmd)
+		transport = containedTransport{transport, cmd}
+	}
+	session, err := client.Connect(connect, transport, nil)
 	if err != nil {
 		if bareProgram != "" && (errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)) {
 			return nil, nil, nil, &MissingProgramError{Plugin: e.Manifest.Name, Program: bareProgram, Err: err}
@@ -610,6 +635,33 @@ func (e *External) PageTools() []*mcp.Tool {
 	return tools
 }
 
+// containedTransport ends the programs that cmd's process started when the
+// connection to it closes.
+type containedTransport struct {
+	mcp.Transport
+	cmd *exec.Cmd
+}
+
+func (t containedTransport) Connect(ctx context.Context) (mcp.Connection, error) {
+	connection, err := t.Transport.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The program has been asked nothing yet, so it has started nothing.
+	return containedConnection{connection, sync.OnceFunc(containProcess(t.cmd))}, nil
+}
+
+type containedConnection struct {
+	mcp.Connection
+	end func()
+}
+
+func (c containedConnection) Close() error {
+	err := c.Connection.Close()
+	c.end()
+	return err
+}
+
 // ErrCallTimedOut is a tool that did not answer within the time it was given.
 var ErrCallTimedOut = errors.New("the tool did not answer in time")
 
@@ -619,10 +671,36 @@ var ErrCallTimedOut = errors.New("the tool did not answer in time")
 // the call is let through, or it fails with ErrCallTimedOut; the time the
 // user takes to decide does not count.
 func (e *External) CallFromView(ctx context.Context, name string, arguments json.RawMessage, wait time.Duration) (*mcp.CallToolResult, error) {
-	if !slices.ContainsFunc(e.PageTools(), func(tool *mcp.Tool) bool { return tool.Name == name }) {
-		return nil, &RefusedError{fmt.Errorf("plugin %s, tool %s: %w", e.Manifest.Name, name, ErrNotForPage)}
+	if err := e.offeredToPages(name); err != nil {
+		return nil, err
 	}
 	return e.callWithin(ctx, name, arguments, true, wait)
+}
+
+func (e *External) offeredToPages(name string) error {
+	if !slices.ContainsFunc(e.PageTools(), func(tool *mcp.Tool) bool { return tool.Name == name }) {
+		return &RefusedError{fmt.Errorf("plugin %s, tool %s: %w", e.Manifest.Name, name, ErrNotForPage)}
+	}
+	return nil
+}
+
+// ApproveFromView asks for a call from the plugin's own page, as CallFromView
+// does, without making it: CallApproved does, and may outlast ctx.
+func (e *External) ApproveFromView(ctx context.Context, name string, arguments json.RawMessage) error {
+	if err := e.offeredToPages(name); err != nil {
+		return err
+	}
+	return e.approve(ctx, name, arguments, true)
+}
+
+// CallApproved calls one of the page's tools without asking: a call that
+// ApproveFromView let through, or the application's own look at work the user
+// already allowed. The time to answer is limited as in CallFromView.
+func (e *External) CallApproved(ctx context.Context, name string, arguments json.RawMessage, wait time.Duration) (*mcp.CallToolResult, error) {
+	if err := e.offeredToPages(name); err != nil {
+		return nil, err
+	}
+	return e.answer(ctx, name, arguments, true, wait)
 }
 
 func (e *External) call(ctx context.Context, name string, arguments json.RawMessage, fromView bool) (*mcp.CallToolResult, error) {
@@ -630,11 +708,25 @@ func (e *External) call(ctx context.Context, name string, arguments json.RawMess
 }
 
 func (e *External) callWithin(ctx context.Context, name string, arguments json.RawMessage, fromView bool, wait time.Duration) (*mcp.CallToolResult, error) {
+	if err := e.approve(ctx, name, arguments, fromView); err != nil {
+		return nil, err
+	}
+	return e.answer(ctx, name, arguments, fromView, wait)
+}
+
+func (e *External) approve(ctx context.Context, name string, arguments json.RawMessage, fromView bool) error {
 	if e.Approve != nil {
 		if err := e.Approve(ctx, ToolRequest{Plugin: e.Manifest.Name, Tool: name, Arguments: string(arguments), FromView: fromView}); err != nil {
-			return nil, &RefusedError{err}
+			return &RefusedError{err}
 		}
 	}
+	if err := stopped(ctx); err != nil {
+		return &RefusedError{err}
+	}
+	return nil
+}
+
+func (e *External) answer(ctx context.Context, name string, arguments json.RawMessage, fromView bool, wait time.Duration) (*mcp.CallToolResult, error) {
 	if wait > 0 {
 		outer := ctx
 		limited, cancel := context.WithTimeout(ctx, wait)
@@ -644,9 +736,10 @@ func (e *External) callWithin(ctx context.Context, name string, arguments json.R
 		if err != nil && limited.Err() != nil && outer.Err() == nil {
 			return nil, ErrCallTimedOut
 		}
-		return result, err
+		return result, cutShort(ctx, err)
 	}
-	return e.run(ctx, name, arguments, fromView)
+	result, err := e.run(ctx, name, arguments, fromView)
+	return result, cutShort(ctx, err)
 }
 
 // run calls the tool, starting the plugin's program again once if it is gone.
@@ -669,13 +762,14 @@ func (e *External) run(ctx context.Context, name string, arguments json.RawMessa
 		return result, err
 	}
 	// The program may have exited; run it again once. Its tools must be the
-	// ones already offered, or the call is not what was approved.
+	// ones already offered, or the call is not what was approved. The start
+	// is finished even when this call is given up: later ones need it.
 	e.mu.Lock()
 	if e.session == session {
 		_ = session.Close()
 		e.session = nil
 		offered, offeredPrompts := e.tools, e.prompts
-		if restart := e.startLocked(ctx); restart != nil {
+		if restart := e.startLocked(context.WithoutCancel(ctx)); restart != nil {
 			e.mu.Unlock()
 			return nil, errors.Join(err, restart)
 		}
@@ -717,7 +811,7 @@ func (e *External) getPrompt(ctx context.Context, name string, arguments map[str
 			_ = session.Close()
 			e.session = nil
 			offered, offeredPrompts := e.tools, e.prompts
-			if restart := e.startLocked(ctx); restart != nil {
+			if restart := e.startLocked(context.WithoutCancel(ctx)); restart != nil {
 				e.mu.Unlock()
 				return nil, errors.Join(err, restart)
 			}

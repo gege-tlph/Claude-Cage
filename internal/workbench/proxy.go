@@ -530,7 +530,11 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	udpOpen := s.udpOpenLocked()
 	s.mu.Unlock()
-	jsonReply(w, map[string]any{"route": route, "route_hops": routeHops, "route_error": routeError, "sources": sources, "selected": p.Selected, "port": p.Port, "running": running, "active": active, "state": state, "state_label": label, "network_open": state == "ready", "core_available": coreErr == nil, "core_error": coreError, "version": version.Version, "revision": p.Revision, "bootstrap_dns": strings.Join(p.NodeResolvers(), "、"), "udp_blocked": !udpOpen, "ipv6_blocked": true, "local_relays": append([]int{}, p.LocalRelays...), "account_via": accountVia, "account_via_auto": accountViaAuto})
+	// restart_to_apply: a route applied now gives the environment another
+	// proxy address, so a running one restarts (applyProxy). The interface asks
+	// first; a route applied behind the same address, also after the last one
+	// went with its source, keeps it running.
+	jsonReply(w, map[string]any{"restart_to_apply": cfg.ProxyURL != p.Endpoint(), "route": route, "route_hops": routeHops, "route_error": routeError, "sources": sources, "selected": p.Selected, "port": p.Port, "running": running, "active": active, "state": state, "state_label": label, "network_open": state == "ready", "core_available": coreErr == nil, "core_error": coreError, "version": version.Version, "revision": p.Revision, "bootstrap_dns": strings.Join(p.NodeResolvers(), "、"), "udp_blocked": !udpOpen, "ipv6_blocked": true, "local_relays": append([]int{}, p.LocalRelays...), "account_via": accountVia, "account_via_auto": accountViaAuto})
 }
 func (s *Server) proxyMutation(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("action") == "import-local" && !s.requireLocalConfigAccess(w, r) {
@@ -839,8 +843,10 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		// Accounts on a Ferry exit this update drops move with it.
 		sourceID, before := p.Sources[index].ID, slices.Clone(p.Sources[index].Nodes)
 		defer func() {
+			// The update can be applied although the network check after it
+			// failed. ferryFollowAccounts goes by the store on disk.
+			s.ferryFollowAccounts(sourceID, before)
 			if result == nil {
-				s.ferryFollowAccounts(sourceID, before)
 				s.ferryServedAgain()
 			}
 		}()
@@ -1269,8 +1275,35 @@ func (s *Server) applyAutomatically(p managedproxy.Store, cfg cage.Config) error
 	s.mu.Lock()
 	recheck := s.recovery.RunID != "" || s.safety.Gate != nil && s.safety.Gate.Mode == cage.GateOpen
 	s.mu.Unlock()
+	return s.applyAndRecheck(p, cfg, recheck)
+}
+
+// exitRefused is a check that ended before it had a report, because the exit
+// does not meet the rules: as final as a critical check that failed.
+type exitRefused struct{ error }
+
+func (e exitRefused) Unwrap() error { return e.error }
+
+// exitVerdict is a verdict on the exit as an error, nil when it passed. Only
+// a failed one is final: an unknown one can pass the next time.
+func exitVerdict(state cage.CheckState, message string) error {
+	switch state {
+	case cage.CheckPassed:
+		return nil
+	case cage.CheckFailed:
+		return exitRefused{errors.New(message)}
+	}
+	return errors.New(message)
+}
+
+// applyAndRecheck is applyProxy, then with recheck a check of the network by
+// itself when the one after the apply fails for a reason that can pass.
+func (s *Server) applyAndRecheck(p managedproxy.Store, cfg cage.Config, recheck bool) error {
 	err := s.applyProxy(p, cfg, proxyApplyOptions{})
 	if err == nil || !recheck || errors.Is(err, context.Canceled) || !s.vmRunning() {
+		return err
+	}
+	if _, refused := errors.AsType[exitRefused](err); refused {
 		return err
 	}
 	s.mu.Lock()
@@ -1443,17 +1476,25 @@ const (
 	proxyDelayMaxIDs  = 300
 )
 
+// proxyDelayCoreGone is the Failure of a node that was not measured because
+// the core did not answer: it says nothing about the node.
+const proxyDelayCoreGone = "core"
+
 type proxyDelayResult struct {
 	NodeID string `json:"node_id"`
 	Delay  int    `json:"delay,omitempty"`
 	Target string `json:"target,omitempty"`
 	Error  string `json:"error,omitempty"`
-	// Failure: the DelayFailure code (unloaded, timeout, upstream), if any.
+	// Failure: the DelayFailure code (unloaded, timeout, upstream) or
+	// proxyDelayCoreGone, if any.
 	Failure string `json:"failure,omitempty"`
 }
 
 // delayFailureCode is the fixed code of a delay test that failed, or "".
 func delayFailureCode(err error) string {
+	if managedproxy.CoreUnreachable(err) {
+		return proxyDelayCoreGone
+	}
 	var failure *managedproxy.DelayFailure
 	if errors.As(err, &failure) {
 		return failure.Code
@@ -1475,12 +1516,27 @@ func delayTestError(w http.ResponseWriter, err error) {
 	http.Error(w, err.Error(), http.StatusConflict)
 }
 
+// proxyDelayInput can bound a test of several nodes, for a caller that asks
+// again for the nodes in no result: a request forwarded to the backend fails
+// after 30 seconds without a reply.
+type proxyDelayInput struct {
+	proxyInput
+	// WithinMS: after this long no further node is started; those under way
+	// are measured to their end, ten seconds at most.
+	WithinMS int `json:"within_ms"`
+	// SettleMS after the first node that works, and ByMS after the start, the
+	// reply goes out without the nodes under way.
+	SettleMS int `json:"settle_ms"`
+	ByMS     int `json:"by_ms"`
+}
+
 // proxyDelay measures one node (node_id, reply {"delay", "target"}) or several
 // (node_ids, reply {"results", "best"}). It never changes the selected node:
 // "best" is the fastest successful node, which the caller may apply with
-// proxy.select, so the usual exit and network checks still run.
+// proxy.select, so the usual exit and network checks still run. A node that a
+// bound of proxyDelayInput left unmeasured is in no result.
 func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
-	var in proxyInput
+	var in proxyDelayInput
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -1549,6 +1605,19 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	results := make([]proxyDelayResult, len(in.NodeIDs))
+	failures := make([]error, len(in.NodeIDs))
+	ctx, giveUp := context.WithCancel(r.Context())
+	defer giveUp()
+	after := func(ms int, end func()) {
+		if ms > 0 {
+			timer := time.AfterFunc(time.Duration(ms)*time.Millisecond, end)
+			context.AfterFunc(ctx, func() { timer.Stop() })
+		}
+	}
+	after(in.ByMS, giveUp)
+	late := make(chan struct{})
+	after(in.WithinMS, func() { close(late) })
+	settle := sync.OnceFunc(func() { after(in.SettleMS, giveUp) })
 	jobs := make(chan int)
 	var wg sync.WaitGroup
 	for range min(proxyDelayWorkers, len(in.NodeIDs)) {
@@ -1561,19 +1630,35 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 					results[i] = proxyDelayResult{NodeID: id, Error: reason}
 					continue
 				}
-				delay, target, err := measureProxyDelay(r.Context(), s.profile, id)
+				delay, target, err := measureProxyDelay(ctx, s.profile, id)
+				if err != nil && ctx.Err() != nil {
+					continue // given up: this says nothing about the node
+				}
 				results[i] = proxyDelayResult{NodeID: id, Delay: delay, Target: delayTarget(target)}
 				if err != nil {
-					results[i] = proxyDelayResult{NodeID: id, Error: err.Error(), Failure: delayFailureCode(err)}
+					results[i], failures[i] = proxyDelayResult{NodeID: id, Error: err.Error(), Failure: delayFailureCode(err)}, err
+				} else if delay > 0 {
+					settle()
 				}
 			}
 		}()
 	}
+dispatch:
 	for i := range in.NodeIDs {
-		if r.Context().Err() != nil {
-			break
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case <-late:
+			break dispatch
+		default:
 		}
-		jobs <- i
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case <-late:
+			break dispatch
+		case jobs <- i:
+		}
 	}
 	close(jobs)
 	wg.Wait()
@@ -1581,12 +1666,18 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 		requestError(w, errors.New("测速已取消"))
 		return
 	}
+	results = slices.DeleteFunc(results, func(result proxyDelayResult) bool { return result.NodeID == "" })
 	best := ""
 	bestDelay := 0
 	for _, result := range results {
 		if result.Error == "" && result.Delay > 0 && (best == "" || result.Delay < bestDelay) {
 			best, bestDelay = result.NodeID, result.Delay
 		}
+	}
+	// As for one node: without the core nothing was measured.
+	if gone := slices.IndexFunc(failures, managedproxy.CoreUnreachable); best == "" && gone >= 0 {
+		delayTestError(w, failures[gone])
+		return
 	}
 	jsonReply(w, map[string]any{"results": results, "best": best})
 }

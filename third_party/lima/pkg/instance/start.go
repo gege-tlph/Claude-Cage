@@ -105,6 +105,12 @@ func Prepare(ctx context.Context, inst *limatype.Instance, guestAgent string) (*
 	kernel := filepath.Join(inst.Dir, filenames.Kernel)
 	kernelCmdline := filepath.Join(inst.Dir, filenames.KernelCmdline)
 	initrd := filepath.Join(inst.Dir, filenames.Initrd)
+	// WSL2 has no disk file: its image stays as it is.
+	if len(inst.Config.Images) > 0 && inst.VMType != limatype.WSL2 && !osutil.FileExists(disk) {
+		if err := removeUnusedImage(imagePath); err != nil {
+			return nil, err
+		}
+	}
 	if !osutil.FileExists(imagePath) && !osutil.FileExists(disk) {
 		var ensuredImage bool
 		var targetVariant, targetArchVariant string
@@ -209,6 +215,23 @@ func Prepare(ctx context.Context, inst *limatype.Instance, guestAgent string) (*
 		GuestAgent:          guestAgent,
 		NerdctlArchiveCache: nerdctlArchiveCache,
 	}, nil
+}
+
+// removeUnusedImage removes an image that never became the disk, and what
+// interrupted copies left of it. Nothing ran from it, and it can be cut off:
+// earlier versions copied straight to its name. It is copied again from the
+// download cache.
+func removeUnusedImage(imagePath string) error {
+	leftovers, err := filepath.Glob(imagePath + ".tmp.*")
+	if err != nil {
+		return err
+	}
+	for _, path := range append(leftovers, imagePath) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("failed to remove the unused image: %w", err)
+		}
+	}
+	return nil
 }
 
 // StartWithPaths starts the hostagent in the background, which in turn will start the instance.
@@ -365,13 +388,34 @@ func StartWithPaths(ctx context.Context, inst *limatype.Instance, launchHostAgen
 		watchErrCh <- watchHostAgentEvents(ctx, inst, haStdoutPath, haStderrPath, begin, showProgress)
 	}()
 
+	return waitHostAgentEvents(watchErrCh, exited, cancel, lastEventWait)
+}
+
+// lastEventWait bounds the time the watch gets to read the events of a
+// hostagent that has exited; it polls the log several times within it.
+const lastEventWait = time.Second
+
+// waitHostAgentEvents returns how the watch of the hostagent's events ended,
+// or how the hostagent did. Its last event says why it exited, which its exit
+// status does not, so the watch may still read that one first. cancel ends
+// the watch.
+func waitHostAgentEvents(watchErrCh, exited <-chan error, cancel context.CancelFunc, wait time.Duration) error {
 	select {
 	case err := <-watchErrCh:
 		return err
-	case err := <-exited:
-		cancel()
-		<-watchErrCh
-		return err
+	case exitErr := <-exited:
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case err := <-watchErrCh:
+			if err != nil {
+				return err
+			}
+		case <-timer.C:
+			cancel()
+			<-watchErrCh
+		}
+		return exitErr
 	}
 }
 

@@ -176,7 +176,8 @@ try {
       await page.evaluate(() => window.cageNativeAction("newTerminal"));
       await page.getByRole("menuitem", { name: "Claude 终端" }).waitFor();
       await page.keyboard.press("Escape");
-      assert.equal(await page.locator(":focus").getAttribute("title"), projectB);
+      // Asked for with the keys while typing in the terminal: back to it.
+      await page.waitForFunction(() => document.activeElement?.closest(".xterm"));
       // Rename works even when the environment is stopped.
       Object.assign(state.status, { ready: false, vm_running: false });
       await page.reload();

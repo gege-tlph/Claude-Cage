@@ -347,6 +347,28 @@ func (m *mobileCLIStore) activeAccounts() map[string]int {
 	}
 	return count
 }
+
+// removeAll deletes every session record and forgets what is in memory. The
+// caller has stopped the runs (stopAll) and lets no new one begin; one whose
+// result could not be saved is dropped here, or the next read would write its
+// record again.
+func (m *mobileCLIStore) removeAll(profile string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.active, m.catalog, m.generation = nil, nil, ""
+	m.running, m.desktop, m.unverified, m.unchecked = nil, nil, nil, nil
+	return host.RemoveAllWritable(filepath.Join(profile, "mobile-cli-sessions"))
+}
+
+// removeSessionRecords is removeAll once no reading of the environment's
+// sessions is under way: one that ended after it would record them again. The
+// environment is stopped, so none begins. The caller holds s.op.
+func (s *Server) removeSessionRecords() error {
+	s.conversationMu.Lock()
+	defer s.conversationMu.Unlock()
+	s.conversationDiscovered, s.conversationViews = conversationDiscovery{}, nil
+	return s.mobileCLI.removeAll(s.profile)
+}
 func (m *mobileCLIStore) stopAll() {
 	m.mu.Lock()
 	done := make([]chan struct{}, 0, len(m.active))

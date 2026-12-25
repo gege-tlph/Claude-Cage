@@ -118,6 +118,8 @@ cage_cache_claude() (
   flock -w 60 9
   local mirror="https://cdn.npmmirror.com/packages/%40anthropic-ai/$package/$wanted/$package-$wanted.tgz"
   cage_download_tool "$url" "$checksum" "$cache/$package.tgz" sha512sum "$mirror"
+  # Tells this archive from those of earlier versions (cage_discard_former_downloads).
+  printf '%s\n' "$wanted" > "$cache/version"
   npm cache add --offline --ignore-scripts "$cache/$package.tgz" </dev/null
 )
 
@@ -378,6 +380,108 @@ cage_install_tool_package() {
   fi
 }
 
+# An update keeps the archive of the version now installed, which a repair needs,
+# and removes those of the versions before it: nothing installs them again, and
+# each stayed on the environment's disk for good. It follows the update of
+# TOOL, removes nothing unless the installed program answers with its version,
+# and never fails the update. Only what the downloads above left is removed:
+# the archives in folders named by their checksum, and the copy of a Claude
+# Code archive that npm cache add stored under the same checksum. A partial
+# download stays, and so does everything else in npm's cache.
+cage_discard_former_downloads() (
+  set +e
+  shopt -s nullglob
+  tool="$1" downloads="$HOME/.cache/tool-downloads" removed=0 npm_cache=''
+  hex='^([0-9a-f]{64}|[0-9a-f]{128})$'
+  arch="$(dpkg --print-architecture)" || exit 0
+  case "$tool" in
+    gh) name=GH wanted="$CAGE_GH_VERSION"; files=("$downloads"/*/gh.deb) ;;
+    code-server) name=CODE_SERVER wanted="$CAGE_CODE_SERVER_VERSION"; files=("$downloads"/*/code-server.deb) ;;
+    mise) name=MISE wanted="$CAGE_MISE_VERSION"; files=("$downloads"/*/mise.tar.gz "$downloads"/*/*/mise.tar.gz) ;;
+    claude) files=("$downloads"/*/claude-code-linux-*.tgz) ;;
+    *) exit 0 ;;
+  esac
+  if [ "${#files[@]}" -lt 2 ]; then exit 0; fi
+  case "$tool" in
+    gh) current="$(gh --version | awk '$1 == "gh" && $2 == "version" { print $3 }' | cage_tool_version)" ;;
+    code-server) current="$(code-server --version | cage_tool_version)" ;;
+    mise) current="$(MISE_DISABLE_UPDATE_WARNING=1 "$HOME/.local/bin/mise" --version | cage_tool_version)" ;;
+    claude) current="$(DISABLE_AUTOUPDATER=1 claude --version | cage_tool_version)" ;;
+  esac
+  current="${current#v}"
+  if [ -z "$current" ]; then exit 0; fi
+  # keep: the folder of the version in use.
+  if [ "$tool" = claude ]; then
+    keep="$(grep -lxF -- "$current" /dev/null "$downloads"/*/version | head -n 1)"
+    if [ -z "$keep" ]; then
+      # An archive of an earlier Cage version carries no note of its version.
+      # The one in use is the newest, or close to it.
+      while IFS= read -r file; do
+        if [ "$(tar -xzOf "$file" package/package.json 2>/dev/null | jq -r .version)" = "$current" ]; then
+          keep="${file%/*}/version"
+          printf '%s\n' "$current" > "$keep"
+          break
+        fi
+      done < <(ls -t -- "${files[@]}")
+    fi
+    keep="${keep%/version}"
+    keep="${keep##*/}"
+    npm_cache="$(npm config get cache)"
+  else
+    if ! dpkg --compare-versions "$current" ge "$wanted"; then exit 0; fi
+    keep="CAGE_${name}_${arch^^}_SHA256"
+    keep="${!keep:-}"
+  fi
+  if [ -z "$keep" ]; then exit 0; fi
+  for file in "${files[@]}"; do
+    folder="${file%/*}"
+    sum="${file#"$downloads/"}"
+    sum="${sum%%/*}"
+    directory="$downloads/$sum"
+    if [ "$sum" = "$keep" ] || ! [[ "$sum" =~ $hex && "${folder##*/}" =~ $hex ]]; then continue; fi
+    if [ -L "$directory" ] || [ -L "$folder" ] || [ -L "$file" ] || [ ! -f "$file" ]; then continue; fi
+    # Not while another installation holds the folder.
+    exec 9>>"$directory/lock" || continue
+    flock -n 9 || continue
+    if [ -n "$npm_cache" ]; then
+      rm -f -- "$npm_cache/_cacache/content-v2/sha512/${sum:0:2}/${sum:2:2}/${sum:4}" || continue
+    fi
+    rm -f -- "$file" "$directory/version" || continue
+    removed=$((removed + 1))
+    # The folder goes with its archive unless it holds more, such as a
+    # partial download.
+    if [ "$folder" != "$directory" ]; then rmdir -- "$folder" 2>/dev/null; fi
+    rest=("$directory"/*)
+    if [ "${rest[*]}" = "$directory/lock" ]; then rm -f -- "$directory/lock" && rmdir -- "$directory"; fi
+  done
+  if (( removed > 0 )); then printf 'Removed %s archives of earlier %s versions.\n' "$removed" "$tool"; fi
+) </dev/null
+
+# The same for repository packages: APT keeps every archive it downloaded. For
+# each PACKAGE that is installed the archives of its earlier versions go. One
+# of a later version, not installed yet, stays, and so does any file that is
+# not named as APT names it.
+cage_discard_former_packages() (
+  set +e
+  shopt -s nullglob
+  removed=0
+  eval "$(APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-config shell cache Dir::Cache::archives/d)"
+  cache="${cache:-}"
+  if [ -z "$cache" ]; then exit 0; fi
+  for package in "$@"; do
+    while IFS=$'\t' read -r state installed installed_arch; do
+      if [ "$state" != installed ]; then continue; fi
+      for file in "${cache%/}/$package"_*.deb; do
+        if [ -L "$file" ] || [ ! -f "$file" ]; then continue; fi
+        IFS=$'\t' read -r name version arch < <(dpkg-deb -W --showformat='${Package}\t${Version}\t${Architecture}\n' "$file" 2>/dev/null) || continue
+        if [ "$name" != "$package" ] || [ "$arch" != "$installed_arch" ] || [ "${file##*/}" != "${name}_${version//:/%3a}_$arch.deb" ]; then continue; fi
+        if dpkg --compare-versions "$version" lt "$installed" && sudo rm -f -- "$file"; then removed=$((removed + 1)); fi
+      done
+    done < <(dpkg-query -W -f='${db:Status-Status}\t${Version}\t${Architecture}\n' "$package" 2>/dev/null)
+  done
+  if (( removed > 0 )); then printf 'Removed %s archives of earlier package versions.\n' "$removed"; fi
+) </dev/null
+
 # A power cut or a killed environment while dpkg unpacks code-server or gh
 # leaves the package half installed (dpkg status H, reinstall required).
 # dpkg --configure -a cannot finish an unpack, and from then on every apt-get
@@ -432,4 +536,110 @@ cage_complete_interrupted_packages() {
   fi
   if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources; fi
   CAGE_APT_CONFIG="$config" cage_apt_get install --fix-broken -y --no-install-recommends --no-remove -o Acquire::Retries=3
+}
+
+# The dpkg action that takes PACKAGE off the system again should the
+# installation about to start not finish: --purge for a package the system
+# does not have, --remove where only the settings of a removed one are left,
+# and nothing for one that is installed. One half installed counts as installed
+# when dpkg has a list of its files: an update of it was cut off. A first
+# installation cut off in its unpack has none.
+cage_undo_action() {
+  local state name="${1%%:*}" info="${DPKG_ADMINDIR:-${DPKG_ROOT:-}/var/lib/dpkg}/info"
+  state="$(dpkg-query -W -f='${db:Status-Abbrev}' "$1" 2>/dev/null)" || state=""
+  case "$state" in
+    ''|?n*) echo --purge ;;
+    ?c*) echo --remove ;;
+    ?H*) if [ ! -e "$info/$name.list" ] && ! compgen -G "$info/$name:*.list" >/dev/null; then echo --purge; fi ;;
+  esac
+}
+
+# Takes PACKAGE off the system with ACTION (cage_undo_action), in whatever
+# state an installation that did not finish left it. dpkg has no list of the
+# files it was still unpacking: they are beside their places, named .dpkg-new,
+# and .dpkg-tmp is what a place held before. Folders under /opt that are empty
+# then and were touched after the file SINCE go too. A dpkg that was told to
+# stop keeps its lock until it has ended. Without SINCE the package is not this
+# operation's own: a dpkg that held the lock may have been installing it, and
+# one that is done with it leaves nothing to undo.
+cage_undo_installation() {
+  local package="$1" action="$2" since="${3:-}" state output attempt root="${DPKG_ROOT:-}"
+  state="$(dpkg-query -W -f='${db:Status-Abbrev}' "$package" 2>/dev/null)" || return 0
+  case "$state" in ''|?n*) return 0 ;; esac
+  for attempt in 1 2 3 4; do
+    if [ -z "$since" ] && [ -z "$(cage_undo_action "$package")" ]; then return 0; fi
+    if output="$(sudo env LC_ALL=C DEBIAN_FRONTEND=noninteractive dpkg "$action" --force-remove-reinstreq "$package" </dev/null 2>&1)"; then break; fi
+    if [ "$attempt" = 4 ] || [[ "$output" != *' lock was locked by '* ]]; then
+      printf '%s\n' "$output" >&2
+      return 1
+    fi
+    sleep 1
+  done
+  case "$state" in ?H*) ;; *) return 0 ;; esac
+  # shellcheck disable=SC2016 # sh expands it
+  sudo timeout -s KILL 5 find "$root/opt" "$root/usr" -xdev ! -type d \( \
+    -name '*.dpkg-tmp' -exec sh -c 'for old; do mv -Tf -- "$old" "${old%.dpkg-tmp}"; done' sh {} + -o \
+    -name '*.dpkg-new' -delete \) 2>/dev/null || :
+  if [ -n "$since" ]; then
+    sudo timeout -s KILL 5 find "$root/opt" -xdev -mindepth 1 -type d -empty -cnewer "$since" -delete 2>/dev/null || :
+  fi
+}
+
+# Whether APT can put PACKAGE back from a source this operation reads: its
+# version on the system or the candidate. dpkg's own record is no source.
+cage_apt_has_archive() {
+  local policy
+  policy="$(env LC_ALL=C APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-cache policy "$1" 2>/dev/null)" || return 0
+  awk '
+    $1 == "Installed:" || $1 == "Candidate:" { known = 1; wanted[$2] = 1; next }
+    $2 ~ /\// { if (version in wanted && $2 != "/var/lib/dpkg/status") found = 1; next }
+    $1 == "***" { version = $2; next }
+    { version = $1 }
+    END { exit known && !found }
+  ' <<<"$policy"
+}
+
+# A first installation cut off in its unpack (停止安装, a stopped environment,
+# a power loss) stops every later apt-get install as well: APT insists on
+# unpacking that package again and finds no archive of it where this operation
+# does not read the package's own source. Nothing of the package was in use
+# yet, so it goes. PACKAGE, which the caller installs from the start, goes
+# wherever it can come from. One that an update left half installed stays for
+# APT to complete, and code-server and gh are cage_repair_tool_packages'.
+cage_remove_cut_installations() {
+  local name state states
+  states="$(dpkg-query -W -f='${binary:Package} ${db:Status-Abbrev}\n' 2>/dev/null)" || states=""
+  while read -r name state <&3; do
+    [[ "$state" == ?H* ]] || continue
+    case "${name%%:*}" in code-server|gh) continue ;; esac
+    if [ -z "$(cage_undo_action "$name")" ]; then continue; fi
+    if [ "${name%%:*}" != "${1:-}" ] && cage_apt_has_archive "$name"; then continue; fi
+    printf 'Removing %s, whose first installation was cut off.\n' "$name"
+    cage_undo_installation "$name" --purge || :
+  done 3<<<"$states"
+}
+
+# The source and key files APT reads: those that appear during an
+# installation are the vendor's.
+cage_apt_source_files() {
+  sudo find /etc/apt/sources.list.d /usr/share/keyrings /etc/apt/keyrings /etc/apt/trusted.gpg.d -maxdepth 1 -type f 2>/dev/null | sort || :
+}
+
+# Removes those that are not in the list BEFORE (cage_apt_source_files). With
+# REPOSITORY, where the package came from, only the sources that name it go and
+# the keys these name: any other was added in a terminal meanwhile.
+cage_remove_new_source_files() {
+  local file added repository="${2:-}"
+  added="$(comm -13 "$1" <(cage_apt_source_files))"
+  if [ -n "$added" ] && [ -n "$repository" ]; then
+    added="$(while IFS= read -r file; do
+      if sudo grep -qsF -- "$repository" "$file" </dev/null; then
+        printf '%s\n' "$file"
+        sudo grep -hoF -- "$added" "$file" </dev/null || :
+      fi
+    done <<<"$added")"
+  fi
+  while IFS= read -r file; do
+    if [ -n "$file" ]; then sudo rm -f -- "$file" </dev/null; fi
+  done <<<"$added"
 }

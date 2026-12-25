@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/guestos"
 	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
@@ -64,6 +67,140 @@ func (s *Server) abandonedVMRunning(ctx context.Context, name string) (bool, err
 	}
 	// A Broken VM whose config is readable still has one of its processes.
 	return inst.Status == vm.Running || inst.Orphaned || inst.Status == vm.Broken && inst.ConfigErr == nil, nil
+}
+
+// oldStateRemoval deletes what is left of old environments, but not the system
+// images downloaded for them: guest-media/ubuntu-*, and those in the download
+// cache (limaDownloads) that the cache in use does not have. Links are
+// removed, never followed.
+type oldStateRemoval struct {
+	// downloads is the download cache in use.
+	downloads string
+	failures  []error
+}
+
+// limaDownloads is where a storage folder keeps its downloads, one folder each
+// with the file in data. At the default location that is the state folder.
+var limaDownloads = filepath.Join("cache", "lima", "download", "by-url-sha256")
+
+// cache deletes the folder dir, which is path in the storage folder, but the
+// downloads in it.
+func (r *oldStateRemoval) cache(dir, path string) {
+	r.each(dir, func(child string, entry os.DirEntry) {
+		name := filepath.Join(path, entry.Name())
+		switch {
+		case entry.IsDir() && path == limaDownloads && !r.downloaded(child, entry.Name()):
+		case entry.IsDir() && strings.HasPrefix(limaDownloads+string(filepath.Separator), name+string(filepath.Separator)):
+			r.cache(child, name)
+		default:
+			r.remove(child)
+		}
+	})
+}
+
+// downloaded reports whether the download in dir is unfinished or in the cache
+// in use as well.
+func (r *oldStateRemoval) downloaded(dir, name string) bool {
+	old, err := os.Lstat(filepath.Join(dir, "data"))
+	if err != nil || !old.Mode().IsRegular() {
+		return true
+	}
+	used, err := os.Stat(filepath.Join(r.downloads, name, "data"))
+	return r.downloads != "" && err == nil && used.Size() == old.Size()
+}
+
+func (r *oldStateRemoval) remove(path string) {
+	if err := host.RemoveAllWritable(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		r.failures = append(r.failures, err)
+	}
+}
+
+// each calls visit for what is in dir, a real directory, then removes dir if
+// nothing is left in it.
+func (r *oldStateRemoval) each(dir string, visit func(path string, entry os.DirEntry)) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		r.failures = append(r.failures, err)
+		return
+	}
+	for _, entry := range entries {
+		visit(filepath.Join(dir, entry.Name()), entry)
+	}
+	_ = os.Remove(dir)
+}
+
+// state deletes a folder with the files of an environment laid out as in the
+// state folder: a copy of that, or one environment set aside in it.
+func (r *oldStateRemoval) state(dir string, entry os.DirEntry) {
+	if !entry.IsDir() {
+		r.remove(dir)
+		return
+	}
+	r.each(dir, func(path string, entry os.DirEntry) {
+		switch {
+		case entry.IsDir() && entry.Name() == removedGuestsDir:
+			r.each(path, r.state)
+		case entry.IsDir() && entry.Name() == "cache":
+			r.cache(path, "cache")
+		case entry.IsDir() && entry.Name() == "guest-media":
+			r.each(path, func(media string, entry os.DirEntry) {
+				if image, _ := filepath.Match("ubuntu-*", entry.Name()); !image || !entry.IsDir() {
+					r.remove(media)
+				}
+			})
+		default:
+			r.remove(path)
+		}
+	})
+}
+
+// removeSetAsideGuests deletes the environments setAsideAbandonedEnvironment
+// moved whose folder chosen names, but not the images downloaded for them.
+func removeSetAsideGuests(stateDir string, chosen func(name string) bool) error {
+	var r oldStateRemoval
+	root := filepath.Join(stateDir, removedGuestsDir)
+	info, err := os.Lstat(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		// A link in its place: only with all of them, which "" stands for.
+		if chosen("") {
+			r.remove(root)
+		}
+		return errors.Join(r.failures...)
+	}
+	r.each(root, func(path string, entry os.DirEntry) {
+		if chosen(entry.Name()) {
+			r.state(path, entry)
+		}
+	})
+	return errors.Join(r.failures...)
+}
+
+// removeKeptState deletes a copy of the state folder that a move or a reset of
+// the environment's storage kept.
+func (s *Server) removeKeptState(dir string) error {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var r oldStateRemoval
+	if location, err := cage.GetStorageLocation(s.profile); err == nil {
+		r.downloads = filepath.Join(location.Directory, limaDownloads)
+	}
+	r.state(dir, fs.FileInfoToDirEntry(info))
+	err = errors.Join(r.failures...)
+	if err != nil {
+		diagnostics.Log("error", "storage", "deleting an old copy of the environment storage: "+diagnostics.Redact(err.Error()))
+	}
+	return err
 }
 
 // setAsideAbandonedEnvironment moves every file of an environment created

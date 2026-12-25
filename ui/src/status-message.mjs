@@ -14,17 +14,19 @@ import { desktopPercent, stepCount } from "./job-steps.mjs";
 // or an account's browser says its step, and why it failed, on its own page
 // and its row in the sidebar (desktop-install-job.mjs openingJob): here the
 // resting text stays. Claude Desktop's install and update say theirs here
-// too, with the percent (also for 更新 started on 设置 › 关于).
-export function statusMessage({ job, running = false, ready = false, remote = false } = {}) {
+// too, with the percent (also for 更新 started on 设置 › 关于). page: the page
+// on screen says the same: "step" the running step, which then rests here
+// without the sweep; "failure" the failure, which then is not said here.
+export function statusMessage({ job, running = false, ready = false, remote = false, page = "" } = {}) {
   if (job?.running && !openingJob(job)) {
     const text = job.stage || job.message || "";
     // How far it is: 更新环境工具 2/8, 更新 Claude Desktop 45% (job-steps.mjs).
     const count = stepCount(job);
     const percent = desktopPercent(job);
     const tail = count ? `${count.at}/${count.total}` : percent != null ? `${percent}%` : "";
-    return { text, tone: text ? "busy" : "", raw: "", ...(tail ? { count: tail } : {}) };
+    return { text, tone: text && page !== "step" ? "busy" : "", raw: "", ...(tail ? { count: tail } : {}) };
   }
-  if (job?.error && !job.canceled && !openingJob(job)) {
+  if (job?.error && !job.canceled && !openingJob(job) && page !== "failure") {
     const level = job.failure?.level;
     return { text: job.stage || "失败", tone: level === "warn" ? "warn" : level === "info" ? "" : "fail", raw: job.error };
   }

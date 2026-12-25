@@ -8,6 +8,8 @@ import { FailureCard } from "./failure-card";
 import { updateFailure } from "./update-failure.mjs";
 import { StatusIcon } from "./status-icon";
 import { ActionButton } from "./action-button";
+import { PageWait } from "./page-wait.jsx";
+import { useWait } from "./page-wait.mjs";
 // The app icon, not the workbench's cage mascot; drawn by
 // packaging/windows/make-icons.py from the icon's large design, one image per
 // display scale so the pixels are not resampled. Files, not inlined: Chrome
@@ -25,12 +27,12 @@ const appIconSet = [[appIcon64, 1], [appIcon80, 1.25], [appIcon96, 1.5], [appIco
 import { ProductName } from "./product-name.jsx";
 import { EnvironmentVersions } from "./environment-versions";
 import { DiagnosticsCard } from "./diagnostics.jsx";
+import { REPOSITORY } from "./repository.mjs";
 
-const repository = "https://github.com/gege-tlph/Claude-Cage";
 const links = [
-  ["releases", "发行说明", `${repository}/releases`],
-  ["license", "许可证", `${repository}/blob/main/LICENSE`],
-  ["third-party", "第三方许可", `${repository}/blob/main/THIRD_PARTY_LICENSES`],
+  ["releases", "发行说明", `${REPOSITORY}/releases`],
+  ["license", "许可证", `${REPOSITORY}/blob/main/LICENSE`],
+  ["third-party", "第三方许可", `${REPOSITORY}/blob/main/THIRD_PARTY_LICENSES`],
 ];
 const activePhases = new Set(["checking", "downloading", "downloaded", "verifying", "installing"]);
 
@@ -88,7 +90,9 @@ export function AboutSettings({ updates, status, onConfirm, availability }) {
   const own = updates?.available ? updates : null;
   const [build, setBuild] = useState(null);
   const [result, setResult] = useState(null);
-  const [loading, setLoading] = useState(true);
+  // Why the version could not be read, until it is.
+  const [readError, setReadError] = useState(null);
+  const wait = useWait(!build && !readError);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [clock, setClock] = useState(Date.now);
@@ -103,12 +107,22 @@ export function AboutSettings({ updates, status, onConfirm, availability }) {
     return () => clearTimeout(timer);
   }, [clock, coolingDown, retryAt, own]);
   const request = useRef(null);
+  const page = useRef(null);
+  const read = async () => {
+    const { signal } = page.current;
+    try {
+      const next = await api("/client/about", undefined, undefined, {}, { signal });
+      if (!signal.aborted) { setBuild(next); setReadError(null); }
+      return true;
+    } catch (error) {
+      if (!signal.aborted) setReadError(error);
+      return false;
+    }
+  };
   useEffect(() => {
-    const controller = new AbortController();
-    api("/client/about", undefined, undefined, {}, { signal: controller.signal })
-      .then(setBuild).catch(error => { if (!controller.signal.aborted) setError(error.message); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => { controller.abort(); request.current?.abort(); };
+    page.current = new AbortController();
+    void read();
+    return () => { page.current.abort(); request.current?.abort(); };
   }, []);
   const check = async () => {
     setError("");
@@ -124,7 +138,7 @@ export function AboutSettings({ updates, status, onConfirm, availability }) {
     setBusy(true); setResult(null);
     try {
       const next = await api("/client/about", {}, undefined, {}, { signal: controller.signal });
-      setBuild(next.build); setResult(next); setCheckedAt(next.checkedAt || ""); setClock(Date.now());
+      setBuild(next.build); setReadError(null); setResult(next); setCheckedAt(next.checkedAt || ""); setClock(Date.now());
     } catch (error) { if (!controller.signal.aborted) setError(error.message); }
     finally {
       request.current = null;
@@ -140,9 +154,9 @@ export function AboutSettings({ updates, status, onConfirm, availability }) {
 
   const failure = item?.error && own && updateFailure(item.error, own.state.phase);
   const row = updateRow(item, own, checking, failure, tr);
-  const version = loading ? tr("正在读取…") : build?.version || tr("未知");
+  const version = build?.version || tr("未知");
   const channel = build?.version?.includes("-") ? tr("预发行版") : tr("正式版");
-  const commit = build?.commit ? <code title={build.commit}>{build.commit.slice(0, 12)}</code> : <span>{loading ? tr("正在读取…") : tr("未记录")}</span>;
+  const commit = build?.commit ? <code title={build.commit}>{build.commit.slice(0, 12)}</code> : <span>{tr("未记录")}</span>;
   const checkButton = <ActionButton phase={checking ? "busy" : "idle"} busyLabel={tr("正在检查")} disabled={coolingDown} onClick={check}>
     {coolingDown ? tr("等待重试") : tr("检查更新")}</ActionButton>;
   const action = row.action === "download" ? <button className="primary" onClick={() => void own.run("install")}>{tr("下载更新")}</button>
@@ -162,9 +176,13 @@ export function AboutSettings({ updates, status, onConfirm, availability }) {
         <img className="about-logo" src={appIcon64} srcSet={appIconSet} alt="" width={64} height={64} />
         <div className="about-identity-copy">
           <strong><ProductName /></strong>
-          <span>{build?.version ? `${version} · ${channel}` : version}</span>
-          {/* The build stays here; only the tray shows the version alone. */}
-          <span className="about-commit">{commit}{build?.modified && <span className="about-tag">{tr("含未提交修改")}</span>}</span>
+          {build && !wait ? <>
+            <span>{build.version ? `${version} · ${channel}` : version}</span>
+            {/* The build stays here; only the tray shows the version alone. */}
+            <span className="about-commit">{commit}{build.modified && <span className="about-tag">{tr("含未提交修改")}</span>}</span>
+          </> : <div className="about-unread">
+            <PageWait wait={wait} error={readError} path="/client/about" failed="读取软件版本失败，原因是{0}" onRetry={read} />
+          </div>}
         </div>
       </div>
       <div className="settings-row about-update-row" aria-live="polite" aria-busy={row.icon === "busy"}>

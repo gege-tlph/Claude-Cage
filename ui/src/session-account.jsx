@@ -3,9 +3,11 @@ import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
 import { InlineSelect } from "./inline-select";
 import { onCloseMenus } from "./menu-placement.mjs";
+import { isInert } from "./inert.mjs";
 import "./session-account.css";
 import { useTranslation } from "./interface-language.mjs";
 import { labelName, usePrivacyMask } from "./privacy-mask.mjs";
+import { Fold } from "./fold";
 
 const failures = {rate_limit:"请求受到限流，请核对额度后选择等待或接续",authentication_failed:"账号登录失效，请重新登录",account_on_hold:"账号受限，自动接续已停止",overloaded:"服务暂时过载，保留原账号",server_error:"服务暂时异常，保留原账号"};
 
@@ -44,7 +46,7 @@ export function SessionAccount({ id, request, onChanged, onConfirm, compact = fa
     let live=true,timer;
     const load=async()=>{
       try {
-        const result=await current.current.request(path,{body:{action:"inspect"}});
+        const result=await current.current.request(path,{body:{action:"inspect"},read:true});
         if(live) {
           setView(result); setTarget(previous=>result.candidates.some(a=>a.id===previous)?previous:(result.candidates[0]?.id || ""));
           const next=result.session.desktop_terminal_id;
@@ -70,7 +72,7 @@ export function SessionAccount({ id, request, onChanged, onConfirm, compact = fa
   useEffect(() => {
     if(!header || !open)return;
     const outside=(event)=>{ if(anchor.current && !anchor.current.contains(event.target) && !event.target.closest?.('[role="dialog"]')) setOpen(false); };
-    const keydown=(event)=>{ if(event.key==="Escape" && !event.defaultPrevented){ event.preventDefault(); setOpen(false); anchor.current?.querySelector("button")?.focus(); } };
+    const keydown=(event)=>{ if(event.key==="Escape" && !event.defaultPrevented && !isInert(anchor.current)){ event.preventDefault(); setOpen(false); anchor.current?.querySelector("button")?.focus(); } };
     const closeCommand=()=>setOpen(false);
     document.addEventListener("click",outside,true); document.addEventListener("keydown",keydown); document.addEventListener("cage-close-modal",closeCommand);
     // Its own confirmation opens over it and needs it; settings would be under it.
@@ -151,6 +153,6 @@ export function SessionAccount({ id, request, onChanged, onConfirm, compact = fa
     {!defaultOpen && <button type="button" className="quiet-button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>
       {session.account_label || tr("Claude 账号")} · {state || tr("换账号")}
     </button>}
-    {open && <div className="session-account-options">{options}</div>}
+    <Fold open={open}><div className="session-account-options">{options}</div></Fold>
   </section>;
 }

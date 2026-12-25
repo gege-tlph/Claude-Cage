@@ -142,7 +142,9 @@ try {
   assert.equal(above.x, below.x);
   assert.ok(above.y + above.height < below.y);
 
+  const toggled = await page.getByRole("button", { name: "收起侧栏", exact: true }).boundingBox();
   await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
+  assert.deepEqual(await page.getByRole("button", { name: "展开侧栏", exact: true }).first().boundingBox(), toggled, "the sidebar's button moved when it was hidden");
   const expandSidebar = workspace.getByRole("button", { name: "展开侧栏", exact: true });
   const leftExpandSidebar = newPane.getByRole("button", { name: "展开侧栏", exact: true });
   await leftExpandSidebar.waitFor();

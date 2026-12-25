@@ -3,7 +3,6 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.WinForms;
 
 namespace Cage.Windows;
 
@@ -21,7 +20,7 @@ internal sealed record SavedAppearance(
 
 internal sealed class MainWindow : Form
 {
-    private WebView2 web = new() { Dock = DockStyle.Fill, Visible = false };
+    private WorkbenchView web = new() { Dock = DockStyle.Fill, Visible = false };
 
     // Reloading the interface recreates WebView2 while a bridge request may
     // still be awaiting: then IsDisposed is false and CoreWebView2 is null,
@@ -61,6 +60,10 @@ internal sealed class MainWindow : Form
     // The tray icon shown, by state (Resources/tray-*.ico).
     private string? trayIconState;
     private readonly Dictionary<string, Icon> trayIcons = new();
+    // Carries the mark of the questions that wait while it has one
+    // (WaitingQuestions); whether the mark is on it now.
+    private readonly TaskbarButton taskbarButton;
+    private bool taskbarMarked;
     private readonly AppUpdater updater;
     private int expectedPort;
     private bool controllerNeedsUpdate, allowQuit, bootstrapping, completingUpdate, initializing, webFailed, quitProbeInFlight, pickerOpen;
@@ -98,7 +101,12 @@ internal sealed class MainWindow : Form
             // The page can release the native field while the window is inactive.
             if (ActiveControl == nativeInput && !nativeInput.Visible) web.Focus();
         };
-        Deactivate += (_, _) => { PublishFocus(false); Script("window.dispatchEvent(new Event('cage-window-deactivated'));"); };
+        taskbarButton = new TaskbarButton(this);
+        Deactivate += (_, _) => {
+            PublishFocus(false); Script("window.dispatchEvent(new Event('cage-window-deactivated'));");
+            // Posted: which window is active now is known only after this.
+            if (IsHandleCreated && !IsDisposed) BeginInvoke(() => { trayState.Questions.Left(TaskbarButton.InFront(this)); UpdateTrayIcon(); });
+        };
         AutoScaleMode = AutoScaleMode.Dpi; AutoScaleDimensions = new SizeF(96, 96);
         Text = "Cage lite";
         chrome = LoadSavedAppearance() ?? WindowChrome.SystemDefault();
@@ -186,6 +194,7 @@ internal sealed class MainWindow : Form
             await Initialize();
         };
         Resize += (_, _) => PublishVisibility(); VisibleChanged += (_, _) => PublishVisibility();
+        VisibleChanged += (_, _) => UpdateTrayIcon();
         Resize += (_, _) => PublishViewport(); VisibleChanged += (_, _) => PublishViewport();
         // The GPU outputs shown over the page follow this window; hidden to
         // the tray or under a status page, they hide too, and the page
@@ -210,12 +219,10 @@ internal sealed class MainWindow : Form
         };
         FormClosing += (_, e) => {
             SaveWindowPlacement();
-            // A pending update being completed keeps running behind the
-            // tray: closing would end the backend in the middle of it.
-            if (!allowQuit && (completingUpdate || web.Visible && !webFailed) && e.CloseReason is not (CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing)) { e.Cancel = true; Hide(); }
+            if (updater.ClosesToTray(allowQuit, completingUpdate, starting, pageShown: web.Visible && !webFailed, forced: e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing)) { e.Cancel = true; web.HideToTray(this); }
         };
         FormClosed += (_, _) => {
-            lifetime.Cancel(); updater.Dispose(); tray.Dispose(); trayMenu.Dispose(); web.Dispose();
+            lifetime.Cancel(); updater.Dispose(); tray.Dispose(); trayMenu.Dispose(); web.Dispose(); taskbarButton.Dispose();
             foreach (var icon in trayIcons.Values) icon.Dispose();
         };
         ToolStripItem AddTrayItem(string source, TrayIconKind icon, EventHandler action, bool destructive = false)
@@ -322,6 +329,14 @@ internal sealed class MainWindow : Form
         ApplyWindowChrome();
     }
 
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        // A new taskbar button comes without the mark.
+        if (m.Msg != TaskbarButton.Created) return;
+        taskbarMarked = false; UpdateTaskbarMark();
+    }
+
     protected override void OnSystemColorsChanged(EventArgs e)
     {
         base.OnSystemColorsChanged(e);
@@ -380,6 +395,16 @@ internal sealed class MainWindow : Form
     private async Task RequestQuit()
     {
         RestoreWindow();
+        if (updater.ConfirmationSettling)
+        {
+            if (quitProbeInFlight) return;
+            // The update helper gives the new version two minutes as well.
+            quitProbeInFlight = true;
+            try { await updater.ConfirmationSettled(() => retry.Visible || existing.Visible, TimeSpan.FromMinutes(2), lifetime.Token); }
+            catch (OperationCanceledException) { return; }
+            finally { quitProbeInFlight = false; }
+            if (allowQuit || IsDisposed) return;
+        }
         if (!web.Visible || web.IsDisposed || web.CoreWebView2 == null || webFailed)
         {
             allowQuit = true; Close(); return;
@@ -472,6 +497,7 @@ internal sealed class MainWindow : Form
     {
         trayHeader.Version = AppUpdater.Version;
         trayHeader.Environment = trayState.Environment;
+        trayHeader.Outage = trayState.Outage;
         trayHeader.Status = trayState.Status(InterfaceLanguage.Text("未连接"));
         environmentTrayItem.Visible = trayState.Workbench && trayState.Environment is not (TrayEnvironment.Unknown or TrayEnvironment.Error);
         offeredEnvironmentCommand = trayState.EnvironmentCommand;
@@ -493,26 +519,40 @@ internal sealed class MainWindow : Form
     }
 
     // The tray icon follows the environment: the app icon, its
-    // crab grey when stopped, with a dot while busy (orange), on an error
-    // (red) or when a newer release is out (blue) (tray T3).
-    // Its tooltip names the state as the menu's header does.
+    // crab grey when stopped, with a dot while busy (orange), on an error or
+    // with its network closed by itself (red), or when a newer release is out
+    // (blue) (tray T3).
+    // Its tooltip names the state as the menu's header does. A question that
+    // waits comes before the environment while the window is hidden; shown,
+    // the window has a taskbar button to carry the mark.
     private void UpdateTrayIcon()
     {
         if (InvokeRequired) { BeginInvoke(UpdateTrayIcon); return; }
+        UpdateTaskbarMark();
         if (tray == null) return;
-        var state = trayState.Icon(trayUpdateVersion != null);
-        var status = trayState.Status(InterfaceLanguage.Text("未连接"));
+        var state = trayState.Icon(trayUpdateVersion != null, Visible);
+        var status = trayState.Tip(InterfaceLanguage.Text("未连接"), InterfaceLanguage.Text("等待授权"), Visible);
         var text = status.Length > 0 ? "Cage lite · " + status : "Cage lite";
         tray.Text = text.Length > 127 ? text[..127] : text;
         if (state == trayIconState) return;
-        if (!trayIcons.TryGetValue(state, out var icon))
-        {
-            using var stream = typeof(MainWindow).Assembly.GetManifestResourceStream($"Cage.Tray.tray-{state}.ico");
-            if (stream == null) return;
-            trayIcons[state] = icon = new Icon(stream, SystemInformation.SmallIconSize);
-        }
+        if (StateIcon("tray-" + state) is not { } icon) return;
         trayIconState = state;
         tray.Icon = icon;
+    }
+
+    private void UpdateTaskbarMark()
+    {
+        var marked = trayState.Asks;
+        if (!Visible || marked == taskbarMarked) return;
+        taskbarMarked = marked;
+        taskbarButton.SetOverlay(marked ? StateIcon("approval-dot") : null, InterfaceLanguage.Text("等待授权"));
+    }
+
+    private Icon? StateIcon(string name)
+    {
+        if (trayIcons.TryGetValue(name, out var icon)) return icon;
+        using var stream = typeof(MainWindow).Assembly.GetManifestResourceStream($"Cage.Tray.{name}.ico");
+        return stream == null ? null : trayIcons[name] = new Icon(stream, SystemInformation.SmallIconSize);
     }
 
     // A page that stays in place (a navigation within it, or one that was
@@ -579,11 +619,11 @@ internal sealed class MainWindow : Form
                 status.Show(); status.BringToFront();
                 retry.Hide(); existing.Hide(); complete.Hide();
                 Controls.Remove(web); web.Dispose();
-                web = new WebView2 { Dock = DockStyle.Fill, Visible = false, DefaultBackgroundColor = (chrome ?? WindowChrome.SystemDefault()).Background };
+                web = new WorkbenchView { Dock = DockStyle.Fill, Visible = false, DefaultBackgroundColor = (chrome ?? WindowChrome.SystemDefault()).Background };
                 Controls.Add(web); status.BringToFront();
                 web.SizeChanged += (_, _) => PublishViewport();
             }
-            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Backend.Root, "webview2"));
+            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Backend.Root, "webview2"), WorkbenchView.Options);
             await web.EnsureCoreWebView2Async(environment);
             web.DefaultBackgroundColor = (chrome ?? WindowChrome.SystemDefault()).Background;
             smokePhase = "webview_initialized";
@@ -1120,7 +1160,8 @@ internal sealed class MainWindow : Form
                     result = true; break;
                 case "trayState":
                     trayState.PageSays(TrayReport.Parse(request.Text("environment"), request.Text("status"), request.Text("network"),
-                        request.TryGetProperty("workbench", out var workbench) && workbench.ValueKind == JsonValueKind.True));
+                        request.TryGetProperty("workbench", out var workbench) && workbench.ValueKind == JsonValueKind.True,
+                        request.TryGetProperty("outage", out var outage) && outage.ValueKind == JsonValueKind.True));
                     UpdateTrayIcon();
                     result = true; break;
                 case "accountDevice":
@@ -1159,7 +1200,17 @@ internal sealed class MainWindow : Form
                     result = new { delivered = true, permission = "authorized" };
                     break;
                 }
-                // An approval question is waiting in the window (upstream 0a89cd51, dda5db38).
+                // The approval questions that wait in the window now. The user may
+                // be in another program: the window stays where it is, and a mark
+                // says that something waits (WaitingQuestions).
+                case "approvalWaiting":
+                    if (trayState.Ask(WaitingQuestions.Parse(request), TaskbarButton.InFront(this)) && Visible
+                        && !(request.TryGetProperty("still", out var still) && still.ValueKind == JsonValueKind.True))
+                        taskbarButton.LightOnce();
+                    UpdateTrayIcon();
+                    result = true;
+                    break;
+                // The same from a page of an older backend (upstream 0a89cd51, dda5db38).
                 case "focusWindow":
                     RestoreWindow();
                     if (!TopMost) { TopMost = true; TopMost = false; }

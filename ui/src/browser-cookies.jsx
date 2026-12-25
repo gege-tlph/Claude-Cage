@@ -7,6 +7,7 @@ import { Modal } from "./modal";
 import { PopupMenu } from "./popup-menu";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { placeUnder } from "./place-under.mjs";
+import { isInert } from "./inert.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { cookieEditable, cookieForm, cookieFormReady, cookieFromForm, newCookieForm, siteHostname } from "./browser-cookie-form.mjs";
 
@@ -32,7 +33,7 @@ export function BrowserCookiesPanel({ tab, anchorRef, onClose }) {
     // A menu and a dialog of its own take Escape first (popup-menu.jsx,
     // modal.jsx) and stop it there.
     const key = event => {
-      if (event.key !== "Escape" || event.defaultPrevented || layerRef.current) return;
+      if (event.key !== "Escape" || event.defaultPrevented || layerRef.current || isInert(panel.current)) return;
       event.preventDefault();
       event.stopPropagation();
       closeRef.current();
@@ -313,7 +314,7 @@ export function BrowserCookies({ tab, floating = false, anchorRef, onClose, onLa
       {tools}
       <button className="icon-button" aria-label={tr("关闭")} title={tr("关闭")} onClick={onClose}><X size={17} /></button>
     </header>}
-    {hostname && <div className="plugin-segmented cookie-scope" role="radiogroup" aria-label={tr("Cookie 网站范围")}>
+    {hostname && <div className="plugin-segmented picked-slide cookie-scope" role="radiogroup" aria-label={tr("Cookie 网站范围")}>
       {[["site", hostname], ["all", tr("所有网站")]].map(([id, label]) => <button key={id} type="button" role="radio"
         aria-checked={scope === id} disabled={busy} onClick={() => scope !== id && changeView(() => setScope(id))}>{label}</button>)}
     </div>}

@@ -92,10 +92,10 @@ button.primary:hover:not(:disabled) {
   color: var(--strong);
 }
 .appearance-mode button[aria-pressed="true"] {
-  background: var(--paper);
+  background: var(--picked-face, var(--paper));
   color: var(--strong);
   font-weight: 560;
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--picked-shadow, var(--shadow-xs));
 }
 .theme-card-grid {
   display: grid;
@@ -363,7 +363,7 @@ button.primary:hover:not(:disabled) {
   color: var(--strong);
 }
 .theme-editor-tabs button[aria-selected="true"] {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: var(--picked-face, color-mix(in srgb, var(--accent) 16%, transparent));
   color: var(--strong);
   font-weight: 550;
 }

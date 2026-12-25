@@ -1,0 +1,216 @@
+Subject: [PATCH] downloader: check a cached file against its digest while it is copied
+
+diff --git a/pkg/downloader/downloader.go b/pkg/downloader/downloader.go
+index 7adb81b97..3df2599ce 100644
+--- a/pkg/downloader/downloader.go
++++ b/pkg/downloader/downloader.go
+@@ -138,8 +138,9 @@ func WithImageFormats(supportedImageFormats []string) Opt {
+ //   - The file already exists in the local target path.
+ //
+ // When the `data` file exists in the cache dir with `<ALGO>.digest` file,
+-// the digest is verified by comparing the content of `<ALGO>.digest` with the expected
+-// digest string. So, the actual digest of the `data` file is not computed.
++// the content of `<ALGO>.digest` is compared with the expected digest string, and the
++// actual digest of the `data` file is computed while it is copied to the local target path.
++// It is not computed when nothing is copied, or the file is decompressed or converted.
+ func WithExpectedDigest(expectedDigest digest.Digest) Opt {
+ 	return func(o *options) error {
+ 		if expectedDigest != "" {
+@@ -260,6 +261,17 @@ func Download(ctx context.Context, local, remote string, opts ...Opt) (*Result,
+ 	err := lockutil.WithDirLock(shad, func() error {
+ 		var err error
+ 		res, err = getCached(ctx, localPath, remote, o)
++		if damaged, ok := errors.AsType[*damagedCacheError](err); ok {
++			// Damaged since it was recorded, by a power loss or a bad sector.
++			// One download replaces it.
++			logrus.Warnf("Downloading %#q again: %v", remote, damaged)
++			if damaged.mismatch {
++				if err := removeCached(shad, o.expectedDigest); err != nil {
++					return err
++				}
++			}
++			res, err = nil, nil
++		}
+ 		if err != nil {
+ 			return err
+ 		}
+@@ -287,6 +299,9 @@ func getCached(ctx context.Context, localPath, remote string, o options) (*Resul
+ 	if _, err := os.Stat(shadData); err != nil {
+ 		return nil, nil
+ 	}
++	if recorded, err := os.ReadFile(shadDigest); err == nil && len(bytes.Trim(recorded, "\x00\r\n\t ")) == 0 {
++		return nil, &damagedCacheError{mismatch: true, err: errors.New("the digest record of the cached file is empty")}
++	}
+ 	if _, err := os.Stat(shadDigest); err == nil {
+ 		if err := validateCachedDigest(shadDigest, o.expectedDigest); err != nil {
+ 			return nil, err
+@@ -378,12 +393,20 @@ func getCached(ctx context.Context, localPath, remote string, o options) (*Resul
+ 	ext := path.Ext(remote)
+ 	logrus.Debugf("file %#q is cached as %#q", localPath, shadData)
+ 	if _, err := os.Stat(shadDigest); err == nil {
+-		logrus.Debugf("Comparing digest %#q with the cached digest file %#q, not computing the actual digest of %#q",
+-			o.expectedDigest, shadDigest, shadData)
+ 		if err := validateCachedDigest(shadDigest, o.expectedDigest); err != nil {
+ 			return nil, err
+ 		}
+-		if err := copyLocal(ctx, localPath, shadData, ext, o.decompress, "", ""); err != nil {
++		converted := shadData != filepath.Join(shad, "data")
++		if localPath == "" || o.expectedDigest == "" || converted || o.decompress && decompressorFor(shadData, ext) != "" {
++			logrus.Debugf("Compared digest %#q with the cached digest file %#q, not computing the actual digest of %#q",
++				o.expectedDigest, shadDigest, shadData)
++			err = copyLocal(ctx, localPath, shadData, ext, o.decompress, "", "")
++		} else {
++			err = publishLocal(localPath, func(tmp string) error {
++				return copyVerified(ctx, tmp, shadData, o.expectedDigest)
++			})
++		}
++		if err != nil {
+ 			return nil, err
+ 		}
+ 	} else {
+@@ -401,6 +424,70 @@ func getCached(ctx context.Context, localPath, remote string, o options) (*Resul
+ 	return res, nil
+ }
+ 
++// damagedCacheError is a cache entry whose content cannot be used: it does not
++// match its digest, or it cannot be read.
++type damagedCacheError struct {
++	mismatch bool
++	err      error
++}
++
++func (e *damagedCacheError) Error() string { return e.err.Error() }
++func (e *damagedCacheError) Unwrap() error { return e.err }
++
++// removeCached removes the data of a cache entry and its digest record.
++func removeCached(shad string, expectedDigest digest.Digest) error {
++	shadDigest, err := cacheDigestPath(shad, expectedDigest)
++	if err != nil {
++		return err
++	}
++	for _, path := range []string{shadDigest, filepath.Join(shad, "data")} {
++		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
++			return fmt.Errorf("failed to remove the damaged cache entry: %w", err)
++		}
++	}
++	return nil
++}
++
++// copyVerified copies src to dst and computes its digest from the same read.
++func copyVerified(ctx context.Context, dst, src string, expectedDigest digest.Digest) error {
++	algo := expectedDigest.Algorithm()
++	if !algo.Available() {
++		return fmt.Errorf("expected digest algorithm %#q is not available", algo)
++	}
++	in, err := os.Open(src)
++	if err != nil {
++		return &damagedCacheError{err: err}
++	}
++	defer in.Close()
++	out, err := os.Create(dst)
++	if err != nil {
++		return err
++	}
++	defer out.Close()
++	digester := algo.Digester()
++	buf := make([]byte, 1<<20)
++	for {
++		if err := ctx.Err(); err != nil {
++			return err
++		}
++		n, readErr := in.Read(buf)
++		if _, err := out.Write(buf[:n]); err != nil {
++			return err
++		}
++		_, _ = digester.Hash().Write(buf[:n])
++		if readErr == io.EOF {
++			break
++		}
++		if readErr != nil {
++			return &damagedCacheError{err: readErr}
++		}
++	}
++	if actual := digester.Digest(); actual != expectedDigest {
++		return &damagedCacheError{mismatch: true, err: fmt.Errorf("expected digest %#q, got %#q", expectedDigest, actual)}
++	}
++	return out.Close()
++}
++
+ // fetch downloads remote to the cache and copy the cached file to local path.
+ func fetch(ctx context.Context, localPath, remote string, o options) (*Result, error) {
+ 	shad := cacheDirectoryPath(o.cacheDir, remote)
+diff --git a/pkg/downloader/downloader_test.go b/pkg/downloader/downloader_test.go
+index cc4fef93e..ef8a4852f 100644
+--- a/pkg/downloader/downloader_test.go
++++ b/pkg/downloader/downloader_test.go
+@@ -6,6 +6,7 @@ package downloader
+ import (
+ 	"bytes"
+ 	"compress/gzip"
++	"context"
+ 	"io"
+ 	"net/http"
+ 	"net/http/httptest"
+@@ -333,6 +334,62 @@ func TestRedownloadRemote(t *testing.T) {
+ 	})
+ }
+ 
++// A cached file can be damaged after its digest was recorded: it is checked
++// while it is copied, and downloaded once more.
++func TestDownloadReplacesDamagedCache(t *testing.T) {
++	content := bytes.Repeat([]byte("0123456789abcdef"), 1<<17)
++	expected := digest.SHA512.FromBytes(content)
++	requests := 0
++	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		requests++
++		http.ServeContent(w, r, "image.img", time.Time{}, bytes.NewReader(content))
++	}))
++	t.Cleanup(ts.Close)
++	remote := ts.URL + "/image.img"
++	cacheDir := filepath.Join(t.TempDir(), "cache")
++	shad := cacheDirectoryPath(cacheDir, remote)
++	download := func() (*Result, []byte) {
++		t.Helper()
++		local := filepath.Join(t.TempDir(), "local")
++		r, err := Download(t.Context(), local, remote, WithCacheDir(cacheDir), WithExpectedDigest(expected), WithDecompress(true))
++		assert.NilError(t, err)
++		b, err := os.ReadFile(local)
++		assert.NilError(t, err)
++		return r, b
++	}
++	check := func(status Status, wantRequests int) {
++		t.Helper()
++		r, b := download()
++		assert.Equal(t, r.Status, status)
++		assert.Assert(t, bytes.Equal(b, content), "the local file is not what the digest says")
++		assert.Equal(t, requests, wantRequests)
++	}
++	check(StatusDownloaded, 1)
++	check(StatusUsedCache, 1)
++
++	// The size stays: a power loss can leave zeros.
++	assert.NilError(t, os.WriteFile(filepath.Join(shad, "data"), make([]byte, len(content)), 0o600))
++	check(StatusDownloaded, 2)
++	check(StatusUsedCache, 2)
++
++	for i, record := range []string{"", strings.Repeat("\x00", len(expected))} {
++		assert.NilError(t, os.WriteFile(filepath.Join(shad, "sha512.digest"), []byte(record), 0o600))
++		check(StatusDownloaded, 3+i)
++	}
++	check(StatusUsedCache, 4)
++
++	// Without a connection the damaged file is not used either.
++	assert.NilError(t, os.WriteFile(filepath.Join(shad, "data"), content[:1000], 0o600))
++	ts.Close()
++	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
++	defer cancel()
++	local := filepath.Join(t.TempDir(), "local")
++	_, err := Download(ctx, local, remote, WithCacheDir(cacheDir), WithExpectedDigest(expected))
++	assert.Assert(t, err != nil)
++	_, err = os.Stat(local)
++	assert.Assert(t, os.IsNotExist(err))
++}
++
+ func TestDownloadLocal(t *testing.T) {
+ 	const emptyFileDigest = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+ 	const testDownloadLocalDigest = "sha256:0c1e0fba69e8919b306d030bf491e3e0c46cf0a8140ff5d7516ba3a83cbea5b3"

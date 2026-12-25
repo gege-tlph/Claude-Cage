@@ -4,8 +4,10 @@
 // says how many lines it has; deny, × and Esc never wait. A host's notice
 // that an "always allow" could not be kept shows above the status bar, and
 // the status bar says when host mode is allowed for good: at once after
-// "always allow" in the dialog or a grant taken back on the authorization
-// page, not at the next poll.
+// "always allow" in the dialog or a grant taken back in the plugin
+// settings, not at the next poll. A question takes the focus itself, on none
+// of its buttons: what is being typed as it comes answers nothing, and goes on
+// where it was afterwards.
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
@@ -70,6 +72,73 @@ try {
   assert.equal(await dialog().locator(".host-approval-lines").count(), 0, "a question that fits counts lines");
   await send("resolved", { id: "short", reason: "answered" });
   await dialog().waitFor({ state: "hidden" });
+
+  // One that is asked every time and says what it leads to: the sentence shows
+  // above the facts, and there is no "always allow".
+  const note = "导出的文件里有这个账号的登录信息，拿到文件和密码的人可以直接登录；开着的账号浏览器会重新打开，标签页和临时登录不保留。";
+  await send("request", { id: "noted", kind: "tool", target: "local", plugin: "environment-import", tool: "export_current", arguments: '{"source":"local"}',
+    permissions: ["files", "commands"], from_view: true, force_ask: true, note, timeout_sec: 120, expires_at: (await now()) + 110_000 });
+  await dialog().waitFor();
+  assert.equal(await dialog().locator(".host-approval-note").innerText(), note);
+  assert.ok(await page.evaluate(() => document.querySelector(".host-approval-note").getBoundingClientRect().bottom <= document.querySelector(".host-approval-facts").getBoundingClientRect().top), "the note is not above the facts");
+  assert.equal(await dialog().getByRole("button", { name: "始终允许" }).count(), 0, "always allow is offered");
+  await send("resolved", { id: "noted", reason: "answered" });
+  await dialog().waitFor({ state: "hidden" });
+
+  // It comes while something is typed. Spaces and Enter answer nothing, however
+  // long the typing goes on, and nothing of it is typed elsewhere.
+  const focus = () => page.evaluate(() => {
+    const e = document.activeElement;
+    return e.getAttribute("role") === "dialog" ? `dialog:${e.getAttribute("aria-label")}` : e.getAttribute("type") || e.innerText?.trim() || e.tagName;
+  });
+  await page.locator(".host-plugins-entry").click();
+  const typed = page.locator(".plugin-search input").first();
+  await typed.click();
+  await page.keyboard.type("clock");
+  const answered = answers.length;
+  await send("request", await command("typing", "npm test"));
+  await dialog().waitFor();
+  assert.equal(await focus(), "dialog:允许 Claude 在这台电脑上运行命令？", "the focus is not on the dialog");
+  assert.equal(await dialog().evaluate(node => getComputedStyle(node).outlineStyle), "none");
+  const until = Date.now() + 2500;
+  while (Date.now() < until) { await page.keyboard.type("a b "); await page.keyboard.press("Enter"); }
+  assert.equal(answers.length, answered, "typing answered the question");
+  assert.equal(await dialog().count(), 1);
+  assert.equal(await typed.inputValue(), "clock");
+  // Answered elsewhere: the typing goes on where it was.
+  await send("resolved", { id: "typing", reason: "answered" });
+  await dialog().waitFor({ state: "hidden" });
+  // The focus goes back just after the dialog is gone; no hand types that soon.
+  const typing = () => page.waitForFunction(() => document.activeElement?.matches(".plugin-search input"), null, { timeout: 500 })
+    .catch(() => assert.fail("the focus did not go back to the field"));
+  await typing();
+  await page.keyboard.type(" app");
+  assert.equal(await typed.inputValue(), "clock app");
+  // From the keyboard on purpose: Tab reaches the buttons, which work. The next
+  // question takes the place of the first one, and the focus goes back after it.
+  await send("request", await command("first", "npm test"));
+  await send("request", await command("next", "npm run build"));
+  await dialog().waitFor();
+  await page.waitForTimeout(650);
+  const reached = [];
+  for (let i = 0; i < 5; i++) { await page.keyboard.press("Tab"); reached.push(await page.evaluate(() => document.activeElement.innerText.trim() || document.activeElement.getAttribute("aria-label"))); }
+  assert.deepEqual(reached.map(text => text.replace(/[^]*\n/, "").replace(/ · .*/, "")), ["拒绝", "复制", "拒绝", "始终允许", "允许一次"]);
+  await page.keyboard.press("Enter");
+  await page.locator(".host-approval-code", { hasText: "npm run build" }).waitFor();
+  assert.deepEqual(answers.at(-1), { id: "first", scope: "once" });
+  assert.equal(await focus(), "dialog:允许 Claude 在这台电脑上运行命令？");
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(200);
+  assert.deepEqual(answers.at(-1), { id: "first", scope: "once" }, "a key meant for the first question answered the next");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
+  await page.keyboard.press("Space");
+  await dialog().waitFor({ state: "hidden" });
+  assert.deepEqual(answers.at(-1), { id: "next", scope: "deny" });
+  await typing();
+  await page.keyboard.type("s");
+  assert.equal(await typed.inputValue(), "clock apps");
+  await page.locator(".plugin-sidebar .sidebar-submenu-title button").click();
 
   // A long one: shown in full, the body scrolls, the answers that allow wait.
   await send("request", await command("long", long, { stdin: "y\n", options: '{\n  "background": true\n}' }));
@@ -145,12 +214,17 @@ try {
   await dialog().waitFor({ state: "hidden" });
   assert.deepEqual(answers.at(-1), { id: "forever", scope: "always" });
   await page.locator(".status-bar").getByRole("button", { name: "主机模式 · 始终允许" }).waitFor({ timeout: 3_000 });
-  // Taken back on the authorization page (read every 5 seconds while open):
+  // Taken back in the plugin settings (read every 5 seconds while open):
   // at once as well.
   await status.click();
-  await page.locator(".plugin-sidebar .plugin-market-entry", { hasText: "授权" }).click();
-  await page.locator(".plugin-grants-page").getByRole("button", { name: /^撤销 .* 的授权$/ }).first().click();
+  await page.locator(".plugin-sidebar .plugin-market-entry", { hasText: "插件设置" }).click();
+  // Not every operation is asked about while something is allowed for good.
+  await page.locator(".plugin-grants-card").getByText("主机模式", { exact: true }).first().waitFor();
+  const alwaysAsks = page.locator(".plugin-facts").getByText("每次操作都先征求同意", { exact: true });
+  assert.equal(await alwaysAsks.count(), 0, "the page says every operation is asked about, over the grants");
+  await page.locator(".plugin-grants-card").getByRole("button", { name: /^撤销 .* 的授权$/ }).first().click();
   await page.locator(".status-bar").getByRole("button", { name: "主机模式", exact: true }).waitFor({ timeout: 2_000 });
+  await alwaysAsks.waitFor({ timeout: 2_000 });
   assert.deepEqual(errors, []);
   console.log("host approval smoke passed");
 } finally {

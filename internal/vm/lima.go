@@ -549,6 +549,32 @@ func (l *Lima) Clone(ctx context.Context, from, to string) error {
 	return err
 }
 
+// Rename moves the folder in one step. Windows refuses that while a program,
+// such as a QEMU that has not exited, holds a file in it: nothing has moved
+// then, and the caller can still clone the VM.
+func (l *Lima) Rename(ctx context.Context, from, to string) error {
+	inst, err := l.inspect(ctx, from)
+	if err != nil {
+		return err
+	}
+	if inst.Status != limatype.StatusStopped || hostagentRunning(inst) {
+		return fmt.Errorf("VM %s is not stopped", from)
+	}
+	dir, err := dirnames.InstanceDir(to)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("VM %s already exists", to)
+	}
+	// Before the move: what a clone leaves out or empties is of no use to a
+	// stopped VM, and nothing can fail once the folder has its new name.
+	if err := tidyMoved(inst.Dir); err != nil {
+		return err
+	}
+	return durable.Replace(inst.Dir, dir)
+}
+
 // IdentityInfo describes the current persisted hardware/machine identity of a
 // Lima instance without starting it.
 type IdentityInfo struct {
@@ -841,6 +867,9 @@ func pendingHostAgent(inst *limatype.Instance) error {
 	return nil
 }
 
+// startWithPaths is Lima's part of one boot, a variable for tests.
+var startWithPaths = instance.StartWithPaths
+
 func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 	share, err := l.prepare()
 	if err != nil {
@@ -918,7 +947,10 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			ctx = instance.WithWatchHostAgentTimeout(ctx, FirstBootMaxWait)
 			ctx = instance.WithWatchHostAgentIdleTimeout(ctx, FirstBootIdleWait)
 		}
-		boot := func(inst *limatype.Instance) (time.Time, startEnd, error) {
+		base, resumed := ResumedBaseOf(ctx)
+		tries := &displayTries{dir: inst.Dir}
+		defer tries.drop()
+		boot := func(inst *limatype.Instance, display gpuChoice) (time.Time, startEnd, error) {
 			if err := reconcile.Reconcile(ctx, name); err != nil {
 				return time.Now(), startEnd{}, err
 			}
@@ -933,14 +965,29 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			var kernel atomic.Bool
 			console := serialOffset(inst.Dir)
 			go watchHostCPUBoot(startCtx, cancel, inst.Dir, started, console, &kernel)
-			go watchFirmware(startCtx, cancel, inst, started, console, holdQEMU)
-			err := instance.StartWithPaths(startCtx, inst, false, progress, "", guestAgent)
+			go watchFirmware(startCtx, cancel, inst, started, console, firmwareWait, holdQEMU)
+			if resumed {
+				wait := resumedKernelWait
+				if display.mode == "" {
+					wait = resumedLastKernelWait
+				}
+				go watchResumedBase(startCtx, cancel, inst, started, console, wait, holdQEMU)
+			}
+			sleep := gaugeSleep(startCtx)
+			stopWatch := tries.watch(startCtx, console, display)
+			err := startWithPaths(startCtx, inst, false, progress, "", guestAgent)
+			slept := sleep.read()
+			stopWatch()
 			if err != nil {
 				switch cause := context.Cause(startCtx); {
 				case errors.Is(cause, errNoFirmware):
 					err = errors.Join(errNoFirmware, err)
 				case errors.Is(cause, errHostCPUBoot):
 					err = errors.Join(errHostCPUBoot, err)
+				case errors.Is(cause, errBootEnded):
+					err = errors.Join(errBootEnded, err)
+				case errors.Is(cause, errNoKernel):
+					err = errors.Join(errNoKernel, err)
 				}
 			}
 			end := startEnd{kernel: kernel.Load()}
@@ -948,22 +995,46 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 				// The watch sees the kernel only while it watches the host's
 				// processor; the console shows it with either.
 				found := endOfStart(inst.Dir, console, started)
-				end = startEnd{kernel: end.kernel || found.kernel, qemuEnded: found.qemuEnded}
+				found.kernel = found.kernel || end.kernel
+				found.slept = slept >= hostSleptLong
+				found.guest = guestVerdict(err, inst.Dir, console, started, found)
+				end = found
+				if end.blobCrash {
+					takeBlobCrash(inst.Dir)
+				}
+				if base.FirmwareOnly != nil && firmwareOnly(err, end) {
+					base.FirmwareOnly()
+				}
+			}
+			switch {
+			case err == nil:
+				tries.reached(stageStarted, display)
+			case end.kernel:
+				tries.reached(stageKernel, display)
+			case !errors.Is(err, errNoFirmware):
+				tries.reached(consoleStage(readConsole(inst.Dir, console)), display)
 			}
 			return started, end, err
 		}
-		display, err := prepareGPUDisplay(inst.Dir, inst.Memory)
+		var skip []string
+		if base.Plain {
+			skip = gpuModes
+		}
+		display, err := prepareGPUDisplay(inst.Dir, inst.Memory, skip...)
 		if err != nil {
 			return err
 		}
-		started, end, err := boot(inst)
-		// The modes left out because the firmware did not run with them.
+		started, end, err := boot(inst, display)
+		// The modes given up because the firmware did not run with them.
 		var firmwareModes []string
-		failed := func(err error, inst *limatype.Instance, started time.Time) error {
+		failed := func(err error, inst *limatype.Instance, started time.Time, end startEnd) error {
 			if errors.Is(err, errNoFirmware) {
 				err = &noFirmwareError{modes: firmwareModes, err: err}
 			}
-			return vmStartError(err, inst, started)
+			if err = vmStartError(err, inst, started); err != nil && end.guest != nil && ctx.Err() == nil {
+				err = &guestError{verdict: end.guest, err: err}
+			}
+			return err
 		}
 		// Skip each failed mode, trying the remaining renderer, then
 		// software when enabled, then a start without a direct display.
@@ -979,38 +1050,34 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			if stopErr := l.stopFailedStart(ctx, name); stopErr != nil {
 				return vmStartError(errors.Join(err, stopErr), inst, started)
 			}
-			dir := inst.Dir
-			if recordErr := recordGPUFallback(dir, display); recordErr != nil {
-				return vmStartError(errors.Join(err, recordErr), inst, started)
+			// After the short wait of an unfinished base, the next try has the
+			// last word on its disk; the display is not blamed for that wait.
+			skip := gpuModes
+			if !firmwareOnly(err, end) {
+				tries.giveUp(display, err, end)
+				skip = tries.modes
 			}
 			if errors.Is(err, errNoFirmware) {
 				firmwareModes = append(firmwareModes, display.mode)
 			}
 			var prepareErr error
-			if display, prepareErr = prepareGPUDisplay(dir, inst.Memory); prepareErr != nil {
+			if display, prepareErr = prepareGPUDisplay(inst.Dir, inst.Memory, skip...); prepareErr != nil {
 				return vmStartError(errors.Join(err, prepareErr), inst, started)
 			}
 			if inst, err = l.inspect(ctx, name); err != nil {
 				return err
 			}
-			started, end, err = boot(inst)
+			started, end, err = boot(inst, display)
 		}
-		// The firmware did not run without a direct display either (or the
-		// start was ended before that was known): the modes left out for it
-		// did not stop it, and stay in use on this host.
-		if len(firmwareModes) > 0 && (errors.Is(err, errNoFirmware) || ctx.Err() != nil) {
-			if forgetErr := forgetGPUModes(inst.Dir, firmwareModes); forgetErr != nil {
-				diagnostics.Log("warn", "vm/start", "display modes left out for a firmware that did not run stay left out: "+diagnostics.Redact(forgetErr.Error()))
-			} else {
-				diagnostics.Log("warn", "vm/start", "the guest's firmware did not run without a direct display either; "+strings.Join(firmwareModes, ", ")+" stay in use on this host")
-			}
+		// Those that no display did better than were not the cause: a start
+		// with another processor says nothing about them.
+		tries.drop()
+		if err == nil || ctx.Err() != nil || errors.Is(err, errBootEnded) || !cpuchoice.HostCPUAttempted(inst.Dir, started) {
+			return failed(err, inst, started, end)
 		}
-		if err == nil || ctx.Err() != nil || !cpuchoice.HostCPUAttempted(inst.Dir, started) {
-			return failed(err, inst, started)
-		}
-		retry, keep := hostCPURetry(err, end.kernel, cacheDivideError(recentBootLog(filepath.Join(inst.Dir, filenames.SerialLog), started)))
+		retry, keep := hostCPURetry(err, end, cacheDivideError(recentBootLog(filepath.Join(inst.Dir, filenames.SerialLog), started)))
 		if !retry {
-			return failed(err, inst, started)
+			return failed(err, inst, started, end)
 		}
 		// Once more with the compatible model (hostCPURetry). When that
 		// fails too the processor was not the cause, and the next start
@@ -1019,6 +1086,9 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		if stopErr := l.stopFailedStart(ctx, name); stopErr != nil {
 			return vmStartError(errors.Join(err, stopErr), inst, started)
 		}
+		// With only the firmware seen, an unfinished base's next try has the
+		// last word on its disk, and goes without a direct display too.
+		plain := resumed && display.mode != "" && firmwareOnly(err, end)
 		dir := inst.Dir
 		if markErr := cpuchoice.UseCompatibleCPU(dir); markErr != nil {
 			return vmStartError(err, inst, started)
@@ -1027,11 +1097,20 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 			_ = cpuchoice.ForgetCompatibleCPU(dir)
 			return err
 		}
-		started, _, err = boot(inst)
+		if plain {
+			// With both changed, its success does not tell the processor from
+			// the display.
+			keep = false
+			if display, err = prepareGPUDisplay(dir, inst.Memory, gpuModes...); err != nil {
+				_ = cpuchoice.ForgetCompatibleCPU(dir)
+				return err
+			}
+		}
+		started, end, err = boot(inst, display)
 		if err != nil || !keep {
 			_ = cpuchoice.ForgetCompatibleCPU(dir)
 		}
-		return failed(err, inst, started)
+		return failed(err, inst, started, end)
 	})
 }
 

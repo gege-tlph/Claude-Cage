@@ -70,7 +70,7 @@ if [[ "$phase" == virglrenderer ]]; then
     virgl_build="$stage/virglrenderer-build"
     tools="$stage/virglrenderer-tools"
     mkdir -p "$virgl_source" "$tools"
-    tar -xjf "$archive" -C "$virgl_source" --strip-components=1
+    tar -xf "$archive" -C "$virgl_source" --strip-components=1
     for patch_file in "$patch_dir"/*.patch; do
         patch -d "$virgl_source" -p1 < "$patch_file"
     done

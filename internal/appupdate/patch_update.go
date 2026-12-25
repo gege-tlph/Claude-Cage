@@ -3,13 +3,17 @@ package appupdate
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/appupdate/patch"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
@@ -22,6 +26,9 @@ const (
 	// patchSkip names the release whose patch did not apply here: its next
 	// attempts go straight to the full installer.
 	patchSkip = "patch-skip.txt"
+	// patchRetry names the release whose patch once met a passing failure
+	// here (patch.LocalFailure): a second one gives it up as well.
+	patchRetry = "patch-retry.txt"
 )
 
 const installIdentity = "io.github.lee-xeo.claude-cage"
@@ -64,6 +71,9 @@ var installedFolder = func() (string, error) {
 	return folder, nil
 }
 
+// applyPatch is patch.Apply; tests give it failures of this computer.
+var applyPatch = patch.Apply
+
 // fetchPatch downloads the patch from this version and the release's update
 // installer, and builds the new program folder from the installed one. The
 // state it returns names the update installer as the archive and the folder
@@ -77,8 +87,13 @@ func fetchPatch(ctx context.Context, client *http.Client, configPath string, c c
 	if err != nil {
 		return state, &unusablePatchError{err}
 	}
-	skip := filepath.Join(filepath.Dir(configPath), "updates", patchSkip)
-	if data, err := os.ReadFile(skip); err == nil && strings.TrimSpace(string(data)) == c.Version {
+	updates := filepath.Join(filepath.Dir(configPath), "updates")
+	skip, retry := filepath.Join(updates, patchSkip), filepath.Join(updates, patchRetry)
+	names := func(path string) bool {
+		data, err := os.ReadFile(path)
+		return err == nil && strings.TrimSpace(string(data)) == c.Version
+	}
+	if names(skip) {
 		return state, &unusablePatchError{errors.New("the patch of this release did not apply here before")}
 	}
 	metadata, cancel := context.WithTimeout(ctx, metadataTimeout)
@@ -118,19 +133,60 @@ func fetchPatch(ctx context.Context, client *http.Client, configPath string, c c
 	}
 	state.Phase, state.Message = "verifying", "正在生成更新文件"
 	report(state)
-	if err := patch.Apply(ctx, archive, folder, stage, version.Version, c.Version, nil); err != nil {
+	if err := applyPatch(ctx, archive, folder, stage, version.Version, c.Version, nil); err != nil {
 		if ctx.Err() != nil {
 			return state, errors.New("更新下载已取消")
+		}
+		// A full disk has no room for the full installer either.
+		if usererror.DiskFull(err) || patch.LocalFailure(err) && !names(retry) {
+			if !usererror.DiskFull(err) {
+				_ = os.WriteFile(retry, []byte(c.Version), 0o600)
+			}
+			return state, stageFailure(err, archive, folder)
 		}
 		// Its digest was right: the same patch fails the same way again.
 		_ = os.Remove(archive)
 		_ = os.Remove(updater)
+		_ = os.Remove(retry)
 		_ = os.WriteFile(skip, []byte(c.Version), 0o600)
 		return state, &unusablePatchError{err}
 	}
+	_ = os.Remove(retry)
 	state.Phase, state.Message, state.ArchivePath, state.SHA256, state.StagePath = "downloaded", "下载摘要已校验，正在验证应用", updater, updaterDigest, stage
 	return state, nil
 }
+
+// stageFailure is a patch.LocalFailure as the update reports it. Both
+// downloads stay: the next attempt only builds the folder again.
+func stageFailure(err error, archive, folder string) error {
+	const action = "生成更新文件"
+	if usererror.DiskFull(err) {
+		reason := "原因是磁盘剩余空间不足（已下载的部分保留）"
+		if size, sizeErr := patch.StageSize(archive); sizeErr == nil {
+			reason = fmt.Sprintf("原因是磁盘剩余空间不足（需要 %d MiB，已下载的部分保留）", ceilMiB(size))
+		}
+		return usererror.Fail(action, reason, "清理磁盘空间后重试更新", err).WithLevel(usererror.LevelWarn)
+	}
+	var code syscall.Errno
+	errors.As(err, &code)
+	reason := fmt.Sprintf("原因是读写更新文件失败（错误码 %d，已下载的部分保留）", uintptr(code))
+	next := "检查安全软件的拦截记录和配置目录的权限后重试更新"
+	var path *fs.PathError
+	if errors.As(err, &path) {
+		if name, relErr := filepath.Rel(folder, path.Path); relErr == nil && filepath.IsLocal(name) {
+			reason = fmt.Sprintf("原因是读不了安装目录中的 %s（错误码 %d，已下载的部分保留）", name, uintptr(code))
+			next = "检查这个文件的权限和安全软件的拦截记录后重试更新"
+			// ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+			if code == 32 || code == 33 {
+				reason = fmt.Sprintf("原因是安装目录中的 %s 正被其他程序占用（已下载的部分保留）", name)
+				next = "关闭正在使用此文件的其他程序后重试更新"
+			}
+		}
+	}
+	return usererror.Fail(action, reason, next, err).WithLevel(usererror.LevelWarn)
+}
+
+func ceilMiB(n int64) int64 { return (n + 1<<20 - 1) >> 20 }
 
 // patchDigests are the SHA-256 of the patch and of the update installer,
 // read like the installer's (releaseDigest).

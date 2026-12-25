@@ -2,7 +2,9 @@ import React, { useContext, useState } from "react";
 import { AppWindow, ArrowDownToLine, Cpu, Download, ExternalLink, Globe2, ListChecks, Power, RefreshCw, RotateCcw, RotateCw, ShieldCheck, SlidersHorizontal, Wrench } from "lucide-react";
 import { ActionButton, usePhase } from "./action-button";
 import { StatusIcon } from "./status-icon";
+import { native, nativeAvailable } from "./api";
 import { exportDiagnostics } from "./diagnostics.jsx";
+import { REPOSITORY } from "./repository.mjs";
 import { isRemoteClient } from "./client-context.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { useTranslation } from "./interface-language.mjs";
@@ -69,12 +71,22 @@ const TOOLS = {
   "repair-app": { label: "修复应用", icon: <Wrench size={15} />, busy: "修复中", waits: true },
   "retry-update": { label: "重试更新", icon: <RefreshCw size={15} />, busy: "更新中", waits: true },
   releases: { label: "查看新版本", icon: <ExternalLink size={15} /> },
+  // Where the installers are, for a file of the App that is missing or
+  // damaged. The card opens it itself, on every page.
+  "release-page": { label: "打开发布页", icon: <ExternalLink size={15} /> },
   // Fills in both Quad9 addresses and checks again (dns-preset.jsx).
   "dns-quad9": { label: "改用 Quad9", icon: <RefreshCw size={15} />, busy: "检查中", waits: true },
 };
 
 // The tools that carry the user's flow on, for ordering after a detour.
 const CARRIES_ON = new Set(Object.keys(TOOLS).filter((name) => TOOLS[name].waits && name !== "diagnostics"));
+
+// openReleasePage opens it in the system browser from the App; a client in a
+// browser gets a tab.
+async function openReleasePage() {
+  if (nativeAvailable()) await native("appReference", { kind: "releases" });
+  else window.open(`${REPOSITORY}/releases`, "_blank", "noopener,noreferrer");
+}
 
 // openOperationLog asks the status bar to open the 操作日志 window.
 export function openOperationLog() {
@@ -101,12 +113,17 @@ function ToolButton({ name, primary, onTool, labels, held = false }) {
   if (!tool) return null;
   const label = name === "diagnostics" && isRemoteClient() ? tr("导出服务器诊断包") : tr(tool.label);
   if (!tool.waits) {
-    const click = () => (name === "log" ? openOperationLog() : name === "checklist" && openChecklist ? openChecklist() : onTool(name));
+    const click = () => {
+      if (name === "log") return openOperationLog();
+      if (name === "release-page") return void openReleasePage().catch((error) => console.error(error));
+      return name === "checklist" && openChecklist ? openChecklist() : onTool(name);
+    };
     return <button type="button" className={`failure-tool${primary ? " primary" : ""}`} onClick={click}>
       <span className="failure-tool-icon" aria-hidden="true">{tool.icon}</span>{label}
     </button>;
   }
-  return <ActionButton className={`failure-tool${primary ? " primary" : ""}`} phase={phase.phase} icon={tool.icon} busyLabel={tr(tool.busy)}
+  // once: the card can outlast what its tool did (an outage's recheck).
+  return <ActionButton once className={`failure-tool${primary ? " primary" : ""}`} phase={phase.phase} icon={tool.icon} busyLabel={tr(tool.busy)}
     disabled={held && name !== "diagnostics" && phase.phase === "idle"} onClick={run}>{label}</ActionButton>;
 }
 
@@ -129,6 +146,16 @@ function localizeFailure(text, tr) {
     ? tr("卡在{0}，{1}", localizeBackendMessage(stuck[1], tr), localizeBackendMessage(stuck[2], tr))
     : localizeBackendMessage(text, tr);
   return out.replace(/(\d+(?:\.\d+)?) (小时|分钟|分|秒)/g, (_, n, unit) => tr(`{0} ${unit}`, n));
+}
+
+// localizeAdvice is the suggestion's translation. One read from joined text
+// (failure-text.mjs) has lost its full stop, with which the catalog knows the
+// backend's general advice (usererror.Wrap).
+function localizeAdvice(text, tr) {
+  const plain = localizeFailure(text, tr);
+  if (plain !== text) return plain;
+  const whole = localizeFailure(text + "。", tr);
+  return whole === text + "。" ? text : whole.replace(/[。.]$/, "");
 }
 
 // namedReason puts the node in place of 「所选节点」 once translated.
@@ -191,7 +218,7 @@ export function FailureCard({ failure, onTool, hide = [], compact = false, label
     </p>
     {failure.note && <p className="failure-card-next">{afterLead(localizeFailure(failure.note, tr), lead)}</p>}
     {failure.next && <p className="failure-card-next">
-      <span>{tr(level === "info" ? "下一步" : "解决建议")}{tr("：")}</span>{localizeFailure(failure.next, tr)}
+      <span>{tr(level === "info" ? "下一步" : "解决建议")}{tr("：")}</span>{localizeAdvice(failure.next, tr)}
     </p>}
     {(tools.length > 0 || onClose) && <div className="failure-card-tools">
       {tools.length > 0 && <div className="failure-card-steps">

@@ -3,6 +3,7 @@ package cage
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,4 +134,20 @@ func renameStorage(from, to string) error {
 		return err
 	}
 	return windows.MoveFileEx(src, dst, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+}
+
+// storageVolumeID is the serial number of the volume path is on, which another
+// disk with the same drive letter does not have. It is "" when not known.
+func storageVolumeID(path string) string {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return ""
+	}
+	var root [32768]uint16
+	var serial uint32
+	if windows.GetVolumePathName(name, &root[0], uint32(len(root))) != nil ||
+		windows.GetVolumeInformation(&root[0], nil, 0, &serial, nil, nil, nil, 0) != nil {
+		return ""
+	}
+	return fmt.Sprintf("%08x", serial)
 }

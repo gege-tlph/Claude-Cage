@@ -130,6 +130,8 @@ func parseSetupProgress(line string) *SetupProgress {
 	switch line {
 	case "Resuming installation in the existing base VM...":
 		return &SetupProgress{Phase: "packages", Label: "正在继续安装"}
+	case "The unfinished base VM does not start: building it again...":
+		return &SetupProgress{Phase: "image", Label: "正在重新创建 Linux 基础环境"}
 	case "CAGE_IMAGE_READY":
 		return &SetupProgress{Phase: "image", Label: "正在启动 Linux 基础环境"}
 	case "CAGE_IMAGE_VERIFY":

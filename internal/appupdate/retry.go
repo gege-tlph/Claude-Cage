@@ -15,6 +15,8 @@ func (e *retryError) RetryAt() time.Time { return e.at }
 
 func (s *State) fail(err error) {
 	s.Phase, s.Message, s.Retryable, s.RetryAt = "failed", err.Error(), true, ""
+	var mismatch *mismatchError
+	s.Discarded = errors.As(err, &mismatch) && mismatch.whole
 	var delayed interface{ RetryAt() time.Time }
 	if errors.As(err, &delayed) {
 		s.RetryAt = delayed.RetryAt().UTC().Format(time.RFC3339)

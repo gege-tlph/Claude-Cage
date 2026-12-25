@@ -35,7 +35,9 @@ export async function createWorkbench({
   context.on("page", (created) => created.on("pageerror", (error) => errors.push(error.message)));
   const page = await context.newPage();
   const state = {
-    appearance: structuredClone(defaultAppearance),
+    // The colours and the crab of an ordinary day, also on a holiday
+    // (holiday-egg-smoke.mjs turns them on).
+    appearance: { ...structuredClone(defaultAppearance), holidayTheme: false },
     failAppearance: false,
     language: { language: "system", active: "zh-CN", system: "zh-CN" },
     chosenFolder: "/Users/shihao/Projects/design-lab",

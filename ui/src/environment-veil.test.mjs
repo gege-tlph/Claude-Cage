@@ -44,6 +44,15 @@ test("the browser waits for its tabs and its connection; the Desktop does not", 
   assert.equal(veil({ vm_running: true, ready: false }), "");
 });
 
+test("a start that failed without its browser veils the Desktop too", () => {
+  const lost = { vm_running: true, ready: false };
+  assert.equal(veil(lost, { failed: true }), "lost");
+  assert.equal(veil(lost, { browser: true, failed: true }), "lost");
+  assert.equal(veil({ ...lost, job: { kind: "proxy-update", running: true } }, { failed: true }), "", "not while a job runs");
+  assert.equal(veil({ vm_running: false }, { failed: true }), "stopped");
+  assert.equal(veil({ vm_running: true, ready: true, safety: open }, { failed: true }), "");
+});
+
 test("no veil without a status, while disconnected or with storage to recover", () => {
   assert.equal(veil(null), "");
   assert.equal(veil({ vm_running: false }, { disconnected: true }), "");
@@ -82,6 +91,9 @@ test("a stopped environment names how it ended by itself", () => {
   assert.equal(vmEndReason(null, tr), "");
   assert.equal(vmEndReason(undefined, tr), "");
   assert.equal(vmEndReason({ kind: "reboot", code: 0 }, tr), "环境内部重启");
+  assert.equal(vmEndReason({ kind: "reboot", code: 0, reboots: 4 }, tr), "环境内部重启（10 分钟内 4 次）");
+  // Ended with the session of Windows: nothing to explain.
+  assert.equal(vmEndReason({ kind: "host", code: 0x40010004 }, tr), "");
   assert.equal(vmEndReason({ kind: "poweroff", code: 0 }, tr), "环境内部关机");
   assert.equal(vmEndReason({ kind: "panic", code: 0 }, tr), "环境内核崩溃");
   assert.equal(vmEndReason({ kind: "crash", code: 0xC0000409 }, tr), "虚拟机进程崩溃（0xC0000409）");

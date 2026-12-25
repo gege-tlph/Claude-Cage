@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -222,4 +223,55 @@ func TestQuickResetStopsAtTheStepThatFailed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// keepImportNote leaves what the migration plugin and Cage lite note of a
+// package they put into this environment, and says whether it is still there.
+func keepImportNote(t *testing.T, s *Server) func() bool {
+	t.Helper()
+	note := filepath.Join(s.profile, "browser-imports", strings.Repeat("a", 64)+".json")
+	if err := writePrivate(note, map[string]any{"complete": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BeginLoginTransfer(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	return func() bool { return pathExists(note) && pathExists(filepath.Join(s.profile, loginTransferFile)) }
+}
+
+// The accounts stay when their sign-ins are cleared, and the plugin would say
+// of a package that it is imported already. Its notes go with the sign-ins, and
+// only with them.
+func TestDeviceResetForgetsImportedPackages(t *testing.T) {
+	for cleaned, kept := range map[string]bool{"claude_code": false, "claude_desktop": false, "browser_profile": true, "editor_state": true} {
+		f := newQuickResetFixture(t)
+		run := f.s.deviceReset.runGuestReset
+		f.s.deviceReset.runGuestReset = func(ctx context.Context, req map[string]any) ([]byte, error) {
+			data, err := run(ctx, req)
+			return []byte(strings.ReplaceAll(string(data), "claude_code", cleaned)), err
+		}
+		noted := keepImportNote(t, f.s)
+		if err := f.s.executeQuickDeviceReset([]string{cleaned}, false); err != nil {
+			t.Fatal(err)
+		}
+		if noted() != kept {
+			t.Errorf("%s cleared: the notes are there %v", cleaned, !kept)
+		}
+	}
+
+	// A batch and an old environment bring back what was there before.
+	s := testServer(t)
+	s.ready = true
+	id := strings.Repeat("a", 32)
+	s.deviceReset = deviceResetHooks{
+		runGuestReset: func(context.Context, map[string]any) ([]byte, error) {
+			return []byte(`{"status":"ok","batch_id":"` + id + `","replaced_batch_id":"","outcomes":[]}`), nil
+		},
+		startEnv: func(bool) error { return nil },
+	}
+	noted := keepImportNote(t, s)
+	if w := desktopRequestForTest(s, http.MethodPost, "/api/environment/device-reset/restore", []byte(`{"kind":"batch","id":"`+id+`"}`)); w.Code != http.StatusOK || noted() {
+		t.Errorf("a batch restored: %d, notes there %v", w.Code, noted())
+	}
+	waitDeviceResetJob(t, s)
 }

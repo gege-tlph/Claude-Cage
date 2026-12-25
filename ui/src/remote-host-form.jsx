@@ -20,6 +20,9 @@ export function HostForm({ initial, platform, onSaved, onClose }) {
   const [form, setForm] = useState(() =>
     initial ? structuredClone(initial) : emptyHost(),
   );
+  // Every edit makes a new object: once changed, a click beside the dialog
+  // does not close it.
+  const [opened] = useState(form);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const update = (field, value) =>
@@ -57,6 +60,7 @@ export function HostForm({ initial, platform, onSaved, onClose }) {
     <Modal
       title={form.id ? tr("编辑远程主机") : tr("添加远程主机")}
       onClose={busy ? undefined : onClose}
+      scrimCloses={form === opened}
     >
       <form className="remote-host-form" noValidate onSubmit={save}>
         {error && (

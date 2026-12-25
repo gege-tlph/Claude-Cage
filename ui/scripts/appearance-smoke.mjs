@@ -26,7 +26,7 @@ const showAppearance = async () => {
   await page.getByRole("heading", { name: "外观", exact: true }).waitFor();
 };
 // saved waits for the next appearance save to reach the fixture and the page
-// to stop showing 正在保存… or 未保存 (the page has no lasting "saved" text).
+// not to say 未保存 (it says nothing while saving, nor once saved).
 let savesSeen = 0;
 const saved = async () => {
   const saves = () => state.requests.filter((r) => r.path === "/appearance" && r.method === "POST").length;
@@ -35,7 +35,7 @@ const saved = async () => {
     await page.waitForTimeout(50);
   }
   savesSeen = saves();
-  await page.waitForFunction(() => !/正在保存|未保存/.test(document.querySelector(".appearance-save-state")?.textContent || ""));
+  await page.waitForFunction(() => !/未保存/.test(document.querySelector(".appearance-save-state")?.textContent || ""));
 };
 const shot = async (name) => {
   await page.locator(".settings-content").evaluate((el) => el.scrollTo(0, 0));

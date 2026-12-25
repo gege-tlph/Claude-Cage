@@ -165,6 +165,38 @@ func TestSeedImagePutsThePinnedImageInLimasCache(t *testing.T) {
 	}
 }
 
+// An image damaged in the cache after its digest was recorded is put back from
+// the data; an intact one is not written again.
+func TestSeedImageReplacesADamagedCachedImage(t *testing.T) {
+	dir, m := writeData(t, sample, "the image")
+	cache := t.TempDir()
+	key := sha256.Sum256([]byte(testURL))
+	data := filepath.Join(cache, "download", "by-url-sha256", hex.EncodeToString(key[:]), "data")
+	seed := func() os.FileInfo {
+		t.Helper()
+		if err := SeedImage(cache, dir, m, testURL, m.Image.Digest, nil); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(data); string(b) != "the image" {
+			t.Fatalf("cached image %q", b)
+		}
+		info, err := os.Stat(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	first := seed()
+	if !os.SameFile(first, seed()) {
+		t.Fatal("an intact image was written again")
+	}
+	// The same size, as a power loss leaves a file that was not flushed.
+	if err := os.WriteFile(data, make([]byte, len("the image")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	seed()
+}
+
 func TestSeedImageRefusesAChangedImage(t *testing.T) {
 	dir, m := writeData(t, sample, "the image")
 	if err := os.WriteFile(filepath.Join(dir, "image", "debian.qcow2"), []byte("the imagE"), 0o644); err != nil {
@@ -207,6 +239,15 @@ func TestGuestScriptsUseOneRoot(t *testing.T) {
 	for name, script := range map[string]string{"prepare": GuestPrepareScript, "finish": GuestFinishScript, "fetch": FetchFunction} {
 		if !strings.Contains(script, "root="+GuestRoot+"\n") && !strings.Contains(script, "root="+GuestRoot+" ") {
 			t.Errorf("%s script does not use %s", name, GuestRoot)
+		}
+	}
+}
+
+// LeaveScript undoes what BootScript and guest-prepare.sh set up for APT.
+func TestLeaveScriptRemovesTheOfflineSources(t *testing.T) {
+	for _, want := range []string{"sudo rm -f " + AptConfig + "\n", "sudo rm -rf " + GuestRoot + "\n", "'" + strings.ReplaceAll(GuestRoot, "/", "_") + "_*'"} {
+		if !strings.Contains(LeaveScript, want) {
+			t.Errorf("LeaveScript lacks %q", want)
 		}
 	}
 }

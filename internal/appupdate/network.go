@@ -17,7 +17,9 @@ import (
 // way Ferry is), then host proxy settings, and opens the whole route only
 // after both failed to connect. HTTP errors retain their original meaning,
 // including release absence and update-source rate limits, except those that
-// may only mean the 前置 (refusedRelay).
+// may only mean the 前置 (refusedRelay). A route whose archive transfer
+// stalls gives way to the next one, which continues from the stored bytes;
+// after the last one the first has its turn again.
 func updateClient(configPath string) *http.Client {
 	return updateHTTPClient(routeTransport(configPath))
 }
@@ -59,6 +61,9 @@ type updateTransport struct {
 	relayOnce   sync.Once
 	relay       *http.Client
 	relayFailed atomic.Bool
+	// These routes answered, and then an archive transfer over them stalled.
+	relayStalled, hostStalled atomic.Bool
+
 	openManaged func(context.Context) (*http.Client, error)
 	// market says the requests read the plugin market, not the update source.
 	market     bool
@@ -75,14 +80,14 @@ func (t *updateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := req.Context().Err(); err != nil {
 		return nil, err
 	}
-	if t.openRelay != nil && !t.relayFailed.Load() {
+	if t.openRelay != nil && !t.relayFailed.Load() && !t.relayStalled.Load() {
 		t.relayOnce.Do(func() {
 			if t.relay, _ = t.openRelay(req.Context()); t.relay == nil {
 				t.relayFailed.Store(true)
 			}
 		})
 		if !t.relayFailed.Load() {
-			resp, err := t.bounded(req, t.relay.Transport)
+			resp, err := t.bounded(req, t.relay.Transport, func() { t.relayStalled.Store(true) })
 			if err == nil && !refusedRelay(resp.StatusCode) {
 				return resp, nil
 			}
@@ -96,17 +101,35 @@ func (t *updateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			t.relayFailed.Store(true)
 		}
 	}
-	if resp, err := t.bounded(req, t.host); err == nil {
-		return resp, nil
+	if !t.hostStalled.Load() {
+		if resp, err := t.bounded(req, t.host, func() { t.hostStalled.Store(true) }); err == nil {
+			return resp, nil
+		}
 	}
 	if err := req.Context().Err(); err != nil {
 		return nil, err
 	}
 	t.once.Do(func() { t.managed, t.managedErr = t.openManaged(req.Context()) })
 	if t.managedErr != nil {
+		if t.startOver() {
+			return t.RoundTrip(req)
+		}
 		return nil, &networkUnavailableError{cause: t.managedErr, market: t.market}
 	}
-	return t.managed.Transport.RoundTrip(req)
+	resp, err := t.managed.Transport.RoundTrip(req)
+	if err != nil {
+		t.startOver()
+		return nil, err
+	}
+	resp.Body = &routeBody{ReadCloser: resp.Body, cancel: func() {}, stalled: func() { t.startOver() }}
+	return resp, nil
+}
+
+// startOver gives the routes left because of a stall another turn, and
+// reports whether there was one.
+func (t *updateTransport) startOver() bool {
+	relay, host := t.relayStalled.Swap(false), t.hostStalled.Swap(false)
+	return relay || host
 }
 
 // refusedRelay says the answer may only be about the 前置's address, which
@@ -118,14 +141,15 @@ func refusedRelay(status int) bool {
 
 // bounded sends req on route, bounding connection and response-header time
 // without limiting a healthy archive transfer. Cancelling the caller must
-// never start a second route.
-func (t *updateTransport) bounded(req *http.Request, route http.RoundTripper) (*http.Response, error) {
+// never start a second route. stalled marks the route when the transfer over
+// it then stops (download).
+func (t *updateTransport) bounded(req *http.Request, route http.RoundTripper, stalled func()) (*http.Response, error) {
 	ctx, cancel := context.WithCancel(req.Context())
 	timer := time.AfterFunc(t.hostTimeout, cancel)
 	resp, err := route.RoundTrip(req.Clone(ctx))
 	stopped := timer.Stop()
 	if err == nil && stopped && ctx.Err() == nil {
-		resp.Body = &routeBody{ReadCloser: resp.Body, cancel: cancel}
+		resp.Body = &routeBody{ReadCloser: resp.Body, cancel: cancel, stalled: stalled}
 		return resp, nil
 	}
 	cancel()
@@ -152,7 +176,8 @@ func (t *updateTransport) CloseIdleConnections() {
 
 type routeBody struct {
 	io.ReadCloser
-	cancel context.CancelFunc
+	cancel  context.CancelFunc
+	stalled func()
 }
 
 type networkUnavailableError struct {

@@ -26,6 +26,8 @@ export function NotificationSettings({ onUpdated }) {
   const tr = useTranslation();
   const [prefs, setPrefs] = useState(defaultNotificationPreferences);
   const [loading, setLoading] = useState(true);
+  // False until the saved choice was read: the defaults say nothing about it.
+  const [known, setKnown] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [systemStatus, setSystemStatus] = useState(null);
@@ -58,6 +60,7 @@ export function NotificationSettings({ onUpdated }) {
       if (controller.signal.aborted) return;
       if (savedResult.status === "fulfilled") {
         setPrefs(normalizeNotificationPreferences(savedResult.value));
+        setKnown(true);
       } else {
         setError(savedResult.reason?.message || tr("无法读取通知设置，请重试。"));
       }
@@ -84,6 +87,7 @@ export function NotificationSettings({ onUpdated }) {
     try {
       const saved = normalizeNotificationPreferences(await api("/client/notifications", next));
       setPrefs(saved);
+      setKnown(true);
       onUpdated?.(saved);
       window.dispatchEvent(new CustomEvent("cage-notification-preferences", { detail: saved }));
       const enablesAny = saved.turn_completion !== "off" || saved.approval !== "off";
@@ -176,8 +180,11 @@ export function NotificationSettings({ onUpdated }) {
     }
   };
 
-  const permission = systemStatus?.permission || "unknown";
   const allOff = prefs.turn_completion === "off" && prefs.approval === "off";
+  // Ready is said only while a notification can come. A permission still to be
+  // given, or taken away, is said either way.
+  const allowed = systemStatus?.permission === "authorized" || systemStatus?.permission === "provisional";
+  const permission = known && allOff && allowed ? "off" : systemStatus?.permission || "unknown";
   // Windows follows its own notification sound setting; show the switch only
   // where Cage can actually choose a sound.
   const soundSupported = systemStatus?.sound !== false;
@@ -194,10 +201,10 @@ export function NotificationSettings({ onUpdated }) {
         <h3>{tr("通知")}</h3>
       </div>
 
-      {systemStatus && (
+      {systemStatus && !loading && (
         <div className="notification-permission-card" data-state={permission}>
           <div className="notification-permission-copy">
-            {permission === "denied" || permission === "unsupported" || permission === "unavailable" ? (
+            {permission === "off" || permission === "denied" || permission === "unsupported" || permission === "unavailable" ? (
               <BellOff size={18} aria-hidden="true" />
             ) : permission === "authorized" || permission === "provisional" ? (
               <CheckCircle2 size={18} aria-hidden="true" />
@@ -206,7 +213,9 @@ export function NotificationSettings({ onUpdated }) {
             )}
             <div>
               <strong>
-                {permission === "authorized" || permission === "provisional"
+                {permission === "off"
+                  ? tr("已关闭")
+                  : permission === "authorized" || permission === "provisional"
                   ? tr("系统通知已就绪")
                   : permission === "not_determined"
                     ? tr("尚未开启系统通知权限")

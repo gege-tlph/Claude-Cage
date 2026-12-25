@@ -4,6 +4,7 @@
 // to produce exactly the symbol it was given. A physical keyboard on the
 // guest behaves otherwise, and so did the screen-scraping server used before,
 // so the three differences are settled here, before the events are sent.
+import { isWindows } from "./platform.mjs";
 
 // X11 defaults of the guest display.
 const REPEAT_DELAY = 660;
@@ -39,7 +40,11 @@ function shortcutKeysym(keysym, code, shift) {
 export const F11 = 0xffc8;
 
 // withheld: keysyms never sent, pressed or released.
-export function guestKeys(send, timers = globalThis, withheld = new Set()) {
+// hostRepeats: a held key repeats with the host's own repeats, not on a timer.
+// The timer runs until the release arrives, which can be late; the host stops
+// when the key is up. Windows repeats every key. macOS can offer accents for a
+// held letter instead, so the timer stays everywhere but on Windows.
+export function guestKeys(send, timers = globalThis, withheld = new Set(), hostRepeats = isWindows) {
   // Sent keysym of every key that is down, by physical key where one is known.
   const down = new Map();
   let repeating = null, timer = null;
@@ -73,15 +78,18 @@ export function guestKeys(send, timers = globalThis, withheld = new Set()) {
       send(pressed ?? keysym, code, false);
       return;
     }
-    // The host repeats a held key at its own pace, or not at all.
-    if (down.has(id)) return;
+    if (down.has(id)) {
+      if (hostRepeats && repeating === id) send(down.get(id), code, true);
+      return;
+    }
     const sent = keysym && held(CHORD) ? shortcutKeysym(keysym, code, held(SHIFT)) : keysym;
     down.set(id, sent);
     send(sent, code, true);
     if (!keysym || quiet(keysym)) return;
     // As on a keyboard, only the key pressed last repeats.
     quietNow();
-    repeat(id, sent, code, REPEAT_DELAY);
+    if (hostRepeats) repeating = id;
+    else repeat(id, sent, code, REPEAT_DELAY);
   };
   return {
     sendKey,

@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Private IBus bridge. Text is transient and is never logged or persisted."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,23 @@ socket_path = directory / 'input.sock'
 limit = 32768
 
 
+@contextlib.contextmanager
+def socket_address(path):
+    """Names path within the 107 bytes that a socket address holds.
+
+    A long account name or home directory goes beyond them. The directory is
+    then named by a descriptor of this process, and the socket stays in it.
+    """
+    if len(os.fsencode(path)) <= 107:
+        yield str(path)
+        return
+    parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        yield f'/proc/self/fd/{parent}/{path.name}'
+    finally:
+        os.close(parent)
+
+
 def request():
     data = sys.stdin.buffer.readline(limit + 1)
     if not data:
@@ -21,7 +39,8 @@ def request():
         raise ValueError('Invalid input request')
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(3)
-        client.connect(str(socket_path))
+        with socket_address(socket_path) as address:
+            client.connect(address)
         client.sendall(data)
         result = client.makefile('rb').readline(limit + 1)
     if len(result) > limit or not result.endswith(b'\n'):
@@ -357,7 +376,8 @@ class Server(socketserver.ThreadingUnixStreamServer):
 directory.mkdir(mode=0o700, parents=True, exist_ok=True)
 os.chmod(directory, 0o700)
 socket_path.unlink(missing_ok=True)
-server = Server(str(socket_path), Handler)
+with socket_address(socket_path) as address:
+    server = Server(address, Handler)
 os.chmod(socket_path, 0o600)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 

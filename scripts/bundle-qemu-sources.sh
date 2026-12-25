@@ -5,6 +5,9 @@ set -euo pipefail
 repository=$(cygpath -u "$1")
 runtime=$(cygpath -u "$2")
 archive=$(cygpath -u "$3")
+# The virglrenderer source tar the runtime was built from, already verified by
+# prepare-qemu-release.ps1; its digest is checked again below.
+virgl_source=$(cygpath -u "$4")
 node_command=${CAGE_NODE:-node}
 if [[ -n ${CAGE_NODE:-} ]]; then node_command=$(cygpath -u "$CAGE_NODE"); fi
 for tool in "$node_command" git curl tar sha256sum find sort xargs pacman-key pacman-conf mkdir mktemp cp mv rm grep; do
@@ -49,10 +52,9 @@ keymap_hash=$("$node_command" -p "JSON.parse(require('fs').readFileSync(process.
 curl --fail --location --retry 3 -o "$stage/source/keycodemapdb.tar.gz" "$keymap_url"
 printf '%s  %s\n' "$keymap_hash" "$stage/source/keycodemapdb.tar.gz" | sha256sum -c -
 virgl_file=$("$node_command" -p "JSON.parse(require('fs').readFileSync(process.argv[1])).virglrendererSource.file" "$repository/packaging/windows/dependencies.json")
-virgl_url=$("$node_command" -p "JSON.parse(require('fs').readFileSync(process.argv[1])).virglrendererSource.url" "$repository/packaging/windows/dependencies.json")
 virgl_hash=$("$node_command" -p "JSON.parse(require('fs').readFileSync(process.argv[1])).virglrendererSource.hash" "$repository/packaging/windows/dependencies.json")
 [[ $virgl_file =~ ^[a-zA-Z0-9+_.-]+$ ]] || { echo 'virglrenderer source identity is missing.' >&2; exit 1; }
-curl --fail --location --retry 3 -o "$stage/source/$virgl_file" "$virgl_url"
+cp "$virgl_source" "$stage/source/$virgl_file"
 printf '%s  %s\n' "$virgl_hash" "$stage/source/$virgl_file" | sha256sum -c -
 while read -r base version; do
     [[ $base =~ ^[a-zA-Z0-9+_.-]+$ && $version =~ ^[a-zA-Z0-9+_.:-]+$ ]] || exit 1

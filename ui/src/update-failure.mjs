@@ -12,9 +12,10 @@ export function updateFailure(message, phase) {
   // A newer or the same version already installed (UpdateInstaller
   // ALREADY_INSTALLED) takes effect on restart: retrying finds it again.
   const installed = failure.reason.endsWith("不需要这次更新");
-  // CageUpdateError.replaceByHand and a package for another processor
-  // (desktop/Updates.swift): a retry fails the same way.
-  const byHand = /^从发布页下载(?:安装包|适合这台 Mac)/.test(failure.next);
+  // The Mac App's advice (desktop/Updates.swift, UpdateInstaller.swift) to
+  // replace it by hand: a retry fails the same way. The Windows installer's
+  // advice starts alike and keeps its retry.
+  const byHand = /^从发布页下载(?:安装包，(?:替换当前应用|重新安装 Cage lite)|适合这台 Mac)/.test(failure.next);
   failure.tools = phase === "manual" ? ["releases"] : installed ? [] : byHand ? ["releases", "diagnostics"] : ["retry-update", "diagnostics"];
   return failure;
 }

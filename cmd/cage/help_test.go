@@ -26,6 +26,29 @@ func TestSubcommandHelpDoesNotRunTheCommand(t *testing.T) {
 	}
 }
 
+// Asked at every start of the desktop app with an update waiting.
+func TestPrepareUpdateCheckOnlyLooks(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "profile", "config.json")
+	t.Setenv("CLAUDE_CAGE_CONFIG", config)
+	previous, stdout := os.Args, os.Stdout
+	t.Cleanup(func() { os.Args, os.Stdout = previous, stdout })
+	output, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	os.Args, os.Stdout = []string{"cage", "prepare-update", "--json", "--check"}, output
+	if code := run(); code != 0 {
+		t.Fatalf("returned %d", code)
+	}
+	if data, _ := os.ReadFile(output.Name()); !strings.Contains(string(data), `"status":"stopped"`) {
+		t.Fatalf("answered %q", data)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(config), "control.json")); !os.IsNotExist(err) {
+		t.Fatalf("asking started a controller: %v", err)
+	}
+}
+
 func TestStartHelpDocumentsReset(t *testing.T) {
 	for _, command := range []string{"start", "login"} {
 		text, ok := subcommandHelp([]string{command, "--help"})

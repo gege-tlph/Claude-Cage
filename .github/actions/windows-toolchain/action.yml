@@ -89,9 +89,13 @@ runs:
           _output/linux-deps/mihomo-*.gz
         key: windows-deps-v3-${{ hashFiles('packaging/windows/dependencies.json', 'packaging/linux/dependencies.json', 'patches/qemu/**', 'patches/virglrenderer/**', 'scripts/build-qemu-windows.*') }}
         # A changed build input starts from the newest earlier v3 cache: every
-        # file in it is checked against its pinned digest before use, and only
-        # what is missing is downloaded, so one download host being down (an
-        # expired certificate on 12-03) does not stop a release.
+        # download in it is checked against its pinned digest before use, and
+        # only what is missing is downloaded, so one download host being down
+        # (an expired certificate on 12-03) does not stop a release. A QEMU
+        # runtime in it has no pinned digest: build-qemu-windows.ps1 uses the
+        # one whose fingerprint covers the current sources, patches, scripts,
+        # the SDL2 pin and msys2RuntimeRevision, checks it against its own
+        # manifest, and reports other MSYS2 libraries that have moved on.
         restore-keys: |
           windows-deps-v3-
           windows-deps-v2-

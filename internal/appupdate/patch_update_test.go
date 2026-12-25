@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -667,5 +668,137 @@ func TestVerifiedPatchIsUsedAgainAfterARestart(t *testing.T) {
 	}
 	if state, err = p.update(context.Background()); err != nil || state.StagePath != "" {
 		t.Fatalf("err=%v, %+v", err, state)
+	}
+}
+
+// The native App does not fetch an installer again by itself that was
+// downloaded whole and had another digest; a lost connection is no such case.
+func TestOnlyADiscardedInstallerIsReportedAsDiscarded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		prepare   func(p *patchRelease)
+		discarded bool
+	}{
+		"another digest": {func(p *patchRelease) {
+			p.content[p.Archive.Name] = bytes.Repeat([]byte("x"), int(p.Archive.Size))
+		}, true},
+		"another size":    {func(p *patchRelease) { p.content[p.Archive.Name] = p.content[p.Archive.Name][:50] }, false},
+		"connection lost": {func(p *patchRelease) { p.fail[p.Archive.Name] = p.drops(50) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPatchRelease(t)
+			p.Patch = catalog.Asset{}
+			tc.prepare(p)
+			state, err := p.update(context.Background())
+			if err == nil {
+				t.Fatal("passed")
+			}
+			state.fail(err)
+			if state.Discarded != tc.discarded {
+				t.Fatalf("discarded=%v after %v", state.Discarded, err)
+			}
+		})
+	}
+}
+
+// Something that passes, here a folder where a file belongs, is told and
+// keeps the patch; only when it happens again does the full installer follow.
+func TestPassingFailureKeepsThePatchOnce(t *testing.T) {
+	p := newPatchRelease(t)
+	program := filepath.Join(p.installed, "Cage.exe")
+	content, err := os.ReadFile(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := func() {
+		t.Helper()
+		if err := errors.Join(os.Remove(program), os.Mkdir(program, 0o700)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore := func() {
+		t.Helper()
+		if err := errors.Join(os.Remove(program), os.WriteFile(program, content, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fails := func() {
+		t.Helper()
+		_, err := p.update(context.Background())
+		if err == nil || !strings.HasPrefix(err.Error(), "生成更新文件失败，原因是") || !strings.Contains(err.Error(), "Cage.exe") || strings.Contains(err.Error(), p.installed) {
+			t.Fatalf("a passing failure ended as: %v", err)
+		}
+		if n := len(p.requests[p.Archive.Name]); n != 0 {
+			t.Fatalf("%d requests for the full installer", n)
+		}
+		if _, err := os.Stat(p.job(patchSkip)); !os.IsNotExist(err) {
+			t.Fatal("the patch was given up")
+		}
+	}
+	block()
+	fails()
+	restore()
+	clear(p.requests)
+	state, err := p.update(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.patched(t, state)
+	if len(p.requests) != 0 {
+		t.Fatalf("downloaded again: %q", p.requests)
+	}
+	// A success ends the count: the next failure is a first one again.
+	block()
+	fails()
+	state, err = p.update(context.Background())
+	p.full(t, state, err)
+	if skip, _ := os.ReadFile(p.job(patchSkip)); string(skip) != p.Version {
+		t.Fatalf("patch-skip.txt = %q after the second failure", skip)
+	}
+}
+
+// The full installer needs more room than the patch: a full disk never turns
+// to it, however often the update is tried and also after another failure of
+// this computer. The patch goes on from what it downloaded once there is room.
+func TestFullDiskKeepsThePatch(t *testing.T) {
+	p := newPatchRelease(t)
+	t.Cleanup(func() { applyPatch = patch.Apply })
+	for attempt, failure := range []struct {
+		code syscall.Errno
+		text string
+	}{{diskFull, "磁盘剩余空间不足"}, {syscall.EACCES, "读写更新文件失败"}, {diskFull, "磁盘剩余空间不足"}, {diskFull, "磁盘剩余空间不足"}} {
+		applyPatch = func(_ context.Context, _, _, stage, _, _ string, _ func(int, int)) error {
+			return &os.PathError{Op: "write", Path: filepath.Join(stage, "Cage.exe"), Err: failure.code}
+		}
+		_, err := p.update(context.Background())
+		if err == nil || !strings.HasPrefix(err.Error(), "生成更新文件失败，原因是"+failure.text) {
+			t.Fatalf("attempt %d: %v", attempt+1, err)
+		}
+	}
+	for _, name := range []string{p.Archive.Name, p.Patch.Name, p.Updater.Name} {
+		want := 1
+		if name == p.Archive.Name {
+			want = 0
+		}
+		if got := len(p.requests[name]); got != want {
+			t.Errorf("%s: %d requests, want %d", name, got, want)
+		}
+	}
+	applyPatch = patch.Apply
+	state, err := p.update(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.patched(t, state)
+}
+
+func TestFullDiskSaysHowMuchTheUpdateNeeds(t *testing.T) {
+	p := newPatchRelease(t)
+	if _, err := p.update(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	full := &os.PathError{Op: "write", Path: filepath.Join(p.job(patchJob), stageName, "Cage.exe"), Err: diskFull}
+	err := stageFailure(fmt.Errorf("patch data: %w", full), filepath.Join(p.job(patchJob), "Cage-patch.zip"), p.installed)
+	if want := "生成更新文件失败，原因是磁盘剩余空间不足（需要 1 MiB，已下载的部分保留）。解决建议：清理磁盘空间后重试更新。"; err.Error() != want {
+		t.Fatalf("%q, want %q", err, want)
 	}
 }
