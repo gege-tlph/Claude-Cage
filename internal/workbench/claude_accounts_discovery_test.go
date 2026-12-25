@@ -21,18 +21,20 @@ func TestClaudeDefaultDiscoveryJoinAndLiveIdentity(t *testing.T) {
 	at := time.Now().Unix()
 	a := claudeGuestSnapshot{LoggedIn: true, Email: "a@example.org", Organization: "personal", Quota: &claudeQuota{ObservedAt: at, FiveHour: &claudeWindow{UsedPercentage: 37, ResetsAt: at + 300}}}
 	b := claudeGuestSnapshot{LoggedIn: true, Email: "b@example.org", Organization: "work"}
-	current := a
-	var unavailable bool
-	var probes int
+	// A poll that a request starts goes on reading these after it returns.
+	var current atomic.Pointer[claudeGuestSnapshot]
+	current.Store(&a)
+	var unavailable atomic.Bool
+	var probes atomic.Int32
 	s.claudeAccounts.probe = func(_ context.Context, id string) (claudeGuestSnapshot, error) {
 		if id != "default" {
 			t.Errorf("unexpected probe %q", id)
 		}
-		probes++
-		if unavailable {
+		probes.Add(1)
+		if unavailable.Load() {
 			return claudeGuestSnapshot{}, errors.New("SSH unavailable")
 		}
-		return current, nil
+		return *current.Load(), nil
 	}
 	panel := func() claudePanel {
 		t.Helper()
@@ -54,21 +56,21 @@ func TestClaudeDefaultDiscoveryJoinAndLiveIdentity(t *testing.T) {
 		t.Fatal(v)
 	}
 	_ = panel()
-	if probes != 1 {
-		t.Fatal("panel did not cache initial probe", probes)
+	if n := probes.Load(); n != 1 {
+		t.Fatal("panel did not cache initial probe", n)
 	}
 	if _, err := os.Stat(filepath.Join(s.profile, "claude-accounts.json")); err != nil {
 		t.Fatal("discovered identity was not archived")
 	}
-	current = b
+	current.Store(&b)
 	join(a, 409)
-	current = a
+	current.Store(&a)
 	join(a, 200)
 	choice, err := s.selectClaudeAccount("", false, "/p")
 	if err != nil || choice.Subject != a.subject() || choice.GuestID != "default" || !validClaudeID(choice.ID) {
 		t.Fatal(choice, err)
 	}
-	current = b
+	current.Store(&b)
 	if _, err = s.selectClaudeAccount("", false, "/p"); err == nil {
 		t.Fatal("selected a default identity that was no longer present")
 	}
@@ -83,7 +85,7 @@ func TestClaudeDefaultDiscoveryJoinAndLiveIdentity(t *testing.T) {
 	if v := panel(); v.Detected != nil || len(v.Accounts) != 2 || v.Accounts[1].Quota != nil {
 		t.Fatalf("inherited A's quota or registered B twice: %+v", v)
 	}
-	unavailable = true
+	unavailable.Store(true)
 	if _, err = s.selectClaudeAccount("", false, "/p"); err == nil {
 		t.Fatal("stale default identity passed a failed live check")
 	}
