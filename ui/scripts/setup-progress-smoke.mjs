@@ -125,5 +125,42 @@ try {
   } finally {await browser.close();}
 }
 
+// The first use's install card ends with 完成, then 进入工作台 in the same
+// place: a click on 完成 does nothing, and only the next one goes in.
+{
+  const {browser,page,state,errors} = await createWorkbench({
+    initialization: {required:true,tracked:true}, waitForReady: false,
+    beforeNavigate: async page => {
+      await page.route("**/api/environment/storage",route=>route.fulfill({json:{directory:"/preview/cage-state",has_environment:false}}));
+      await page.route("**/api/host/debian-mirrors",route=>route.fulfill({json:{decided:true}}));
+    },
+  });
+  try {
+    await page.route("**/api/start",route=>{
+      state.status.job = {id:"setup-1",kind:"start",running:true,message:"正在安装…",setup_progress:{phase:"services",label:"正在配置浏览器与终端"}};
+      return route.fulfill({json:state.status.job});
+    });
+    await page.getByRole("button",{name:"下一步：配置代理"}).click();
+    await page.getByRole("button",{name:"下一步：安装",exact:true}).click();
+    const panel = page.getByRole("region",{name:"环境安装进度"});
+    await panel.getByRole("heading",{name:"正在配置浏览器与终端"}).waitFor();
+    const {setup_progress,...job} = state.status.job;
+    Object.assign(state.status,{ready:true,vm_running:true,network_open:true,job:{...job,running:false,message:"已完成"},
+      safety:{gate:{mode:"open",until:new Date(Date.now()+3600000).toISOString()}}});
+    const button = panel.locator(".setup-transfer-actions button");
+    await panel.getByRole("button",{name:"完成",exact:true}).waitFor();
+    const before = state.requests.filter(({method})=>method==="POST").length;
+    assert.equal(await button.getAttribute("aria-disabled"),"true","完成 looks like a button to press");
+    await button.evaluate(node=>{node.click();node.click();});
+    await panel.getByRole("button",{name:"进入工作台",exact:true}).waitFor();
+    assert.equal(state.requests.filter(({method})=>method==="POST").length,before,"a click on 完成 sent something");
+    await panel.getByRole("button",{name:"进入工作台",exact:true}).click();
+    await panel.waitFor({state:"detached"});
+    assert.equal(state.requests.filter(({path,body})=>path==="/environment/initialization"&&body?.action==="complete").length,1);
+    assert.deepEqual(errors,[]);
+    console.log("PASS: the first use's card: 完成 takes no click, 进入工作台 goes in once.");
+  } finally {await browser.close();}
+}
+
 // Windows 11 guests (VMConnect first-time setup) were removed upstream in #531
 // (only Debian environments remain); their section went with them.

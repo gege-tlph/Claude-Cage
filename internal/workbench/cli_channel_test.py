@@ -1252,6 +1252,12 @@ class ChannelTests(unittest.TestCase):
         config = self.home / ".claude"
         request = {"accounts": ["default"], "workspaces": {self.project: self.project}}
         cases = (
+            ("pasted-with-request", [
+                {"type": "user", "message": {"content": '<pasted_content id="1">long log</pasted_content>\n检查错误'}},
+            ], "检查错误"),
+            ("paste-only", [
+                {"type": "user", "message": {"content": '<pasted_content id="2">\n第一行\n第二行\n</pasted_content>'}},
+            ], "第一行 第二行"),
             ("model-only-tag", [
                 {"type": "user", "message": {"content": "<command-name>/model</command-name>"}},
                 {"type": "user", "message": {"content": "Review the demo project"}},
@@ -1298,6 +1304,8 @@ class ChannelTests(unittest.TestCase):
                         self.assertEqual(summary_title or "Claude Code", expected)
                         opened = channel.view(config, session)
                         self.assertEqual(opened["title"], expected)
+                        if name.startswith("paste"):
+                            self.assertEqual(opened["turns"][0]["prompt"], messages[0]["message"]["content"])
                         if name == "model-only-tag":
                             self.assertEqual([t["prompt"] for t in opened["turns"]],
                                              ["<command-name>/model</command-name>", "Review the demo project"])
@@ -1639,9 +1647,16 @@ class ChannelTests(unittest.TestCase):
         return watcher
 
     def read_event(self, watcher, timeout=5):
-        ready = select.select([watcher.stdout], [], [], timeout)[0]
-        self.assertTrue(ready, "watcher produced no event")
-        return json.loads(watcher.stdout.readline())
+        # Several events can come at once. Read from the pipe itself: a reader
+        # would keep the lines behind the first, where select does not see them.
+        unread = getattr(watcher, "unread", b"")
+        while b"\n" not in unread:
+            self.assertTrue(select.select([watcher.stdout], [], [], timeout)[0], "watcher produced no event")
+            data = os.read(watcher.stdout.fileno(), 65536)
+            self.assertTrue(data, "the watcher ended")
+            unread += data
+        line, watcher.unread = unread.split(b"\n", 1)
+        return json.loads(line)
 
     def test_watch_streams_fresh_events_for_active_connections(self):
         for inotify in (True, False):
@@ -1669,6 +1684,30 @@ class ChannelTests(unittest.TestCase):
                 event = self.read_event(watcher)
                 self.assertEqual((event["id"], event["event"]), (f"{late}:approval:a1", "approval_requested"))
                 self.assertFalse(select.select([watcher.stdout], [], [], 0.3)[0], "unexpected extra event")
+
+    def test_watch_names_the_terminal_of_a_tool_call(self):
+        connection = str(uuid.uuid4())
+        def call(tool, use):
+            payload = {"hook_event_name": "PreToolUse", "session_id": self.session, "cwd": self.project, "tool_name": tool, "tool_use_id": use}
+            with patch.object(channel.sys, "stdin", io.StringIO(json.dumps(payload))):
+                channel.hook(connection)
+
+        call("mcp__computer__run_command", "toolu_first")
+        watcher = self.watcher({"connections": [connection], "heartbeat": 30})
+        event = self.read_event(watcher, timeout=15)
+        self.assertEqual((event["event"], event["connection"], event["tool_use_id"]), ("tool_call", connection, "toolu_first"))
+        # Several at once, one of them not a tool on the user's computer: each
+        # call is reported once.
+        call("Read", "toolu_local")
+        for number in range(20):
+            call("mcp__computer__run_command", f"toolu_{number}")
+        self.assertEqual(len(channel.read_json(self.root / connection / "state.json")["mcp_calls"]), 16)
+        seen = []
+        while "toolu_19" not in seen:
+            seen.append(self.read_event(watcher)["tool_use_id"])
+        self.assertEqual(len(seen), len(set(seen)))
+        self.assertNotIn("toolu_first", seen)
+        self.assertNotIn("toolu_local", seen)
 
 if __name__ == "__main__":
     unittest.main()

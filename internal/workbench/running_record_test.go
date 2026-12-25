@@ -87,6 +87,39 @@ func TestVMStateRequiresReadableLiteralInstanceDirectory(t *testing.T) {
 	}
 }
 
+// The desktop app asks this at every start with an update waiting: the
+// controller and the environment go on as they were.
+func TestUpdateEnvironmentOnlyLooks(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "profile")
+	config := filepath.Join(profile, "config.json")
+	if result, err := UpdateEnvironment(config); err != nil || result.Status != "stopped" {
+		t.Fatalf("no environment: %+v, %v", result, err)
+	}
+	if _, err := os.Stat(profile); !os.IsNotExist(err) {
+		t.Fatal("asking created the profile")
+	}
+	instance := filepath.Join(profile, "state", "lima", "live")
+	if err := os.MkdirAll(instance, 0700); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(instance, "cage-running.json")
+	if err := writePrivate(record, map[string]int{"pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := UpdateEnvironment(config); err != nil || result.Status != "running" {
+		t.Fatalf("running environment: %+v, %v", result, err)
+	}
+	if entries, err := os.ReadDir(profile); err != nil || len(entries) != 1 {
+		t.Fatalf("asking left %v, %v", entries, err)
+	}
+	if err := writePrivate(record, map[string]int{"pid": 0}); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := UpdateEnvironment(config); err == nil {
+		t.Fatalf("an unreadable record was reported as %+v", result)
+	}
+}
+
 func TestUnreadableVMRecordNamesNoOwner(t *testing.T) {
 	s := testServer(t)
 	dir := filepath.Join(s.profile, "state", "lima", "interrupted")

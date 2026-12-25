@@ -77,7 +77,10 @@ func TestTailnetActionsGoToThePlugin(t *testing.T) {
 	if w := request(s, "POST", "/api/tailscale/disconnect", s.origin, "{}", true); w.Code != 502 {
 		t.Fatalf("a sign-in address from elsewhere was passed on: %d %s", w.Code, w.Body.String())
 	}
-	want := []string{`connect {"control_url":""}`, `add_key {"key":"invalid"}`, `open_service {"host":"100.88.2.4","port":8080}`, `logout {}`, `disconnect {}`}
+	if w := request(s, "POST", "/api/tailscale/acknowledge-rename", s.origin, "{}", true); w.Code != 200 {
+		t.Fatalf("acknowledge a rename: %d %s", w.Code, w.Body.String())
+	}
+	want := []string{`connect {"control_url":""}`, `add_key {"key":"invalid"}`, `open_service {"host":"100.88.2.4","port":8080}`, `logout {}`, `disconnect {}`, `acknowledge_rename {}`}
 	if strings.Join(called, "|") != strings.Join(want, "|") {
 		t.Fatalf("called %v", called)
 	}

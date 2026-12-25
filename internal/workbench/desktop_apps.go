@@ -49,6 +49,9 @@ var linuxAppCheck string
 //go:embed linux-apt-latest.sh
 var linuxAptLatest string
 
+//go:embed linux-app-names.sh
+var linuxAppNames string
+
 //go:embed linux-app-remove.sh
 var linuxAppRemove string
 
@@ -291,7 +294,7 @@ func desktopAppVariables(t desktopAppTarget) (string, error) {
 // desktopAppInstallScript renders the product's own parts for the guest
 // profile and leaves the plugin's values between them as they are.
 func desktopAppInstallScript(render func(string) string, prelude, variables string) string {
-	return render(prelude+cage.ToolInstallPrelude()+cage.DesktopAppSupportScript()) + variables + cage.AppProgramScript() + render(linuxAppResolve+linuxAppPlace+linuxAppInstall)
+	return render(prelude+cage.ToolInstallPrelude()+cage.DesktopAppSupportScript()) + variables + cage.AppProgramScript() + render(linuxAppResolve+linuxAppPlace+linuxAppNames+linuxAppInstall)
 }
 
 // desktopAppCheckScript: linux-app-check.sh after the plugin's values.
@@ -300,7 +303,7 @@ func desktopAppCheckScript(render func(string) string, variables string) string 
 }
 
 func desktopAppRemoveScript(t desktopAppTarget) string {
-	return "set -euo pipefail\napp_id=" + t.id + "\n" + cage.APTFunctions + linuxAppRemove
+	return "set -euo pipefail\napp_id=" + t.id + "\n" + cage.APTFunctions + linuxAppNames + linuxAppRemove
 }
 
 type desktopAppState struct {
@@ -441,7 +444,7 @@ func (s *Server) desktopAppOpenings(targets []desktopAppTarget) map[string]deskt
 func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
 	get := map[string]bool{"status": true, "vnc": true, "vnc-credentials": true, "clipboard": true, "input": true, "data": true, "update": true}
-	post := map[string]bool{"install": true, "update": true, "repair": true, "check": true, "remove": true, "clear": true, "export": true, "start": true, "stop": true, "resize": true}
+	post := map[string]bool{"install": true, "update": true, "repair": true, "check": true, "remove": true, "clear": true, "export": true, "start": true, "stop": true, "resize": true, "cancel": true}
 	if r.Method == http.MethodGet && !get[action] || r.Method == http.MethodPost && !post[action] {
 		http.NotFound(w, r)
 		return
@@ -474,6 +477,24 @@ func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "未选择要导出的数据", http.StatusBadRequest)
 			return
 		}
+	} else if action == "cancel" {
+		// 停止安装 on the application's page, by the rules of Claude Desktop's
+		// (claudeDesktopCancel): its install alone, never an update or a
+		// repair, which closed the application's window. The canceled context
+		// stops the guest's maintenance unit (runMaintenanceScriptWith).
+		var input struct {
+			ID string `json:"id"`
+		}
+		if !readJSON(w, r, &input) {
+			return
+		}
+		job, ok := s.jobs.cancelRunningKind("desktop-app-install", target.key(), input.ID, requestInitiator(r))
+		if !ok {
+			http.Error(w, "没有正在进行的应用安装", http.StatusConflict)
+			return
+		}
+		jsonReply(w, job)
+		return
 	} else if r.Method == http.MethodPost {
 		var input struct{}
 		if !readJSON(w, r, &input) {
@@ -960,7 +981,7 @@ func desktopAppInstallFailure(title, action string, cause error, output string) 
 		f = desktopAppScriptFailure(stage, cause, output)
 	}
 	if f == nil {
-		f = aptFailure(stage, cause, output)
+		f = desktopAPTFailure(stage, cause, output)
 	}
 	if f == nil {
 		f = downloadFailure(stage, cause, output)

@@ -1,0 +1,30 @@
+/* External networking paused by hand (paused-network.jsx): the home card's
+   row and the prompt under the address bar. */
+.home-paused {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line-subtle);
+  color: var(--muted);
+  font-size: 0.9286rem;
+}
+/* One line: the check's steps differ in length, and the row keeps its height. */
+.home-paused-text { min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.home-paused button.action-button { flex: none; min-height: 34px; padding: 0 14px; border-radius: 9px; font-size: 0.9286rem; }
+
+.paused-prompt .modal { width: min(27rem, calc(100vw - 16px)); }
+.paused-prompt .modal-body > p.paused-prompt-state { margin: 0 0 12px; color: var(--muted); overflow-wrap: anywhere; }
+.paused-prompt .modal-body > p.paused-prompt-state.is-error { color: var(--danger); }
+.paused-prompt .modal-body > p.paused-prompt-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.paused-prompt-url > svg { flex: none; color: var(--muted); }
+.paused-prompt-url > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.paused-prompt .failure-card { margin: 0 0 12px; }

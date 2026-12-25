@@ -1,7 +1,8 @@
 // Home page greeting and recent sessions. The greeting shows in
 // every calm or passing state once set up; see main.jsx (greeting).
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, EyeOff, ListX, Pencil, Pin, PinOff, TerminalSquare } from "lucide-react";
+import { useListMotion } from "./list-motion.mjs";
 import { PopupMenu } from "./popup-menu";
 import { api } from "./api";
 import { useTranslation } from "./interface-language.mjs";
@@ -144,10 +145,11 @@ function Typed({ text }) {
 // the home page is entered (the component mounts again); none in between,
 // and no button to change it. While the environment stops,
 // starts, connects or checks its exit, `status` takes the quip's place;
-// the same quip comes back after. mood, arrival: the crab's
-// (cage-logo.jsx: its mood, the arrival it waves for). On a holiday the
+// the same quip comes back after. quiet: something went wrong and a card
+// below says what: the line keeps its height, without the quip. mood,
+// arrival: the crab's (cage-logo.jsx: its mood, the arrival it waves for). On a holiday the
 // crab is out of its cage and the quip is a holiday one (holiday.mjs).
-export function HomeGreeting({ name, status, mood, arrival }) {
+export function HomeGreeting({ name, status, quiet = false, mood, arrival }) {
   const tr = useTranslation();
   const holiday = useHoliday();
   // Chosen again when the holiday theme is turned off or on over the page.
@@ -164,7 +166,7 @@ export function HomeGreeting({ name, status, mood, arrival }) {
       ? <HolidayLogo holiday={holiday} className="welcome-logo" label="Cage lite" mood={mood} arrival={arrival} />
       : <CageLogo className="welcome-logo" label="Cage lite" mood={mood} hello={arrival} />}
     <h1>{hello}</h1>
-    <p className={`home-greeting-sub${status ? " home-greeting-state" : ""}`}>{status || <Typed text={tr(line)} />}</p>
+    <p className={`home-greeting-sub${status ? " home-greeting-state" : ""}`}>{status || (quiet ? "\u00a0" : <Typed text={tr(line)} />)}</p>
   </div>;
 }
 
@@ -311,6 +313,8 @@ export function RecentSessions({ sessions, projectLabel, onOpen, opening, onRena
     return () => clearTimeout(timer);
   }, [fading]);
   const rows = recent.length ? recent : fading ? last : [];
+  const list = useRef(null);
+  useListMotion(list, rows.map(session => session.id));
   if (!rows.length) return null;
   const remove = session => update(current => {
     // Keep notes only for sessions that still exist.
@@ -326,7 +330,7 @@ export function RecentSessions({ sessions, projectLabel, onOpen, opening, onRena
       <h2>{tr("最近会话")}</h2>
       <button type="button" className="home-recent-clear" onClick={clear}>{tr("清空")}</button>
     </div>
-    <ul>
+    <ul ref={list}>
       {rows.map((session, index) => <li key={session.id} style={{ "--row": index }}>
         <button type="button" className="home-recent-open" disabled={Boolean(opening)} onClick={() => onOpen(session)}
           onContextMenu={event => { event.preventDefault(); setMenu({ session, anchor: event.currentTarget }); }}>

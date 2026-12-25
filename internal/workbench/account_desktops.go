@@ -59,7 +59,7 @@ func (s *Server) accountDesktopsSupported() bool {
 func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 	id, action := r.PathValue("id"), r.PathValue("action")
 	browser := action == "browser" || action == "browser-ip" || action == "browser-claude" || action == "browser-resume"
-	if !validClaudeID(id) || !(r.Method == "GET" && (action == "vnc" || action == "vnc-credentials" || action == "clipboard" || action == "input") || r.Method == "POST" && (action == "start" || action == "stop" || action == "resize" || browser)) {
+	if !validClaudeID(id) || !(r.Method == "GET" && (action == "vnc" || action == "vnc-credentials" || action == "clipboard" || action == "input" || action == "window") || r.Method == "POST" && (action == "start" || action == "stop" || action == "resize" || browser)) {
 		http.NotFound(w, r)
 		return
 	}
@@ -140,6 +140,9 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		jsonReply(w, reply)
 		return
+	case "window":
+		jsonReply(w, map[string]bool{"hidden": s.desktopWindowHidden(r.Context(), id)})
+		return
 	case "resize":
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
@@ -159,6 +162,11 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		launch = s.launchAccountDesktop
 	}
 	launch(w, r, "desktop-instance-"+action, func() error {
+		if action == "start" || action == "browser" {
+			if done, err := s.raiseAccountWindow(s.operationContext(), id, action); done {
+				return err
+			}
+		}
 		// Reload inside the job's operation lock. A draft can be removed or
 		// its dedicated-network selection can change between admission and execution.
 		s.claudeAccounts.mu.Lock()
@@ -233,6 +241,104 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// raiseAccountWindow brings what is asked for to the front of a display that
+// already runs it: Desktop (start) or the account's browser (browser). Both
+// fill the same display, so either one covers the other. A Desktop that hid
+// its window shows it again; id "default" is the default Desktop, alone on
+// its display. done is false where the window has to be opened, or the
+// environment did not answer: the caller goes on to open it.
+func (s *Server) raiseAccountWindow(parent context.Context, id, action string) (done bool, err error) {
+	run := s.accountWindowRun
+	if run == nil {
+		if s.desktopAction != nil {
+			return false, nil
+		}
+		run = s.guestQuick
+	}
+	window, source, name := "desktop", "account-desktop", s.nameDesktopFailure
+	switch {
+	case action == "browser":
+		window, source, name = "browser", "account-browser", s.nameBrowserFailure
+	case id == "default":
+		// Its page is the only one of its kind: a failure needs no name.
+		source, name = "claude-desktop", func(err error, _ string) error { return err }
+	}
+	// Above the waits in linux-desktop-visibility.py, 16 s together.
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	defer cancel()
+	output, err := run(ctx, accountWindowScript(id, window))
+	if err != nil {
+		if parent.Err() != nil {
+			return true, parent.Err()
+		}
+		diagnostics.Log("warn", source, "bring to front: "+err.Error())
+		return false, nil
+	}
+	said := strings.Fields(string(output))
+	if len(said) == 0 {
+		return false, nil
+	}
+	switch said[len(said)-1] {
+	case "front":
+		return true, nil
+	case "absent":
+		if window == "browser" {
+			return false, nil
+		}
+		return true, name(errAccountDesktopNoWindow, id)
+	case "behind":
+		if window == "browser" {
+			return true, name(errAccountBrowserBehind, id)
+		}
+		return true, name(errAccountDesktopBehind, id)
+	}
+	reason := lastErrorLine(strings.TrimSuffix(strings.TrimSpace(string(output)), "failed"))
+	diagnostics.Log("warn", source, "bring to front failed: "+reason)
+	step := openAccountDesktop
+	if window == "browser" {
+		step = openAccountBrowser
+	}
+	return true, name(usererror.Unrecognized(step, reason, "重新打开；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog), id)
+}
+
+// desktopWindowHidden tells whether the Desktop of a display ("default" for
+// the default one) runs without a window, as once its window was closed there
+// (Ctrl+W): it runs on, and its picture is empty. Starting it brings the
+// window back. It only looks, beside any job; an environment that does not
+// answer says nothing.
+func (s *Server) desktopWindowHidden(parent context.Context, id string) bool {
+	run := s.accountWindowRun
+	if run == nil {
+		run = s.guestQuick
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	output, err := run(ctx, accountWindowScript(id, "hidden"))
+	return err == nil && strings.TrimSpace(string(output)) == "hidden"
+}
+
+// accountWindowScript runs linux-desktop-visibility.py inside a display that
+// runs Desktop, as accountBrowserVisibilityScript does for one that runs the
+// browser only. It prints nothing where there is no window to bring forward:
+// the display does not run, runs the browser only, or has no window of the
+// browser open (desktop-auth-browser.py marks one). Its last word is what
+// became of the window. id is a validated ID, or "default".
+func accountWindowScript(id, window string) string {
+	if id == "default" {
+		return "systemctl is-active --quiet desktop-session.service && test -f /run/desktop-session/keyring-ready || exit 0\n" +
+			"/usr/bin/python3 -I - " + window + " 2>&1 <<'PY' || echo failed\n" + linuxDesktopVisibility + "\nPY\n"
+	}
+	run := "/run/desktop-" + id
+	script := "systemctl is-active --quiet desktop-" + id + ".service && test ! -f " + run + "/browser-only || exit 0\n"
+	if window == "browser" {
+		script += "test -f " + run + "/browser-window || exit 0\n"
+	}
+	return script + `pid=$(systemctl show --property=MainPID --value desktop-` + id + `.service)
+test "${pid:-0}" -gt 1 || exit 0
+sudo -n nsenter --target "$pid" --mount --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/python3 -I - ` + window + " " + run +
+		` "$HOME/.local/share/desktop-profiles/` + id + `" 2>&1 <<'PY' || echo failed` + "\n" + linuxDesktopVisibility + "\nPY\n"
+}
+
 // launchAccountBrowser is launchRequest for an account browser's page: a busy
 // workbench is a failure in three parts too, as any other that keeps the page
 // closed. The same page of the same browser already opening is no other
@@ -242,8 +348,8 @@ func (s *Server) launchAccountBrowser(w http.ResponseWriter, r *http.Request, ki
 	s.launchAccountWindow(w, r, kind, run, func(display string) error { return s.nameBrowserFailure(errAccountBrowserBusy, display) })
 }
 
-// launchAccountDesktop is launchAccountBrowser for the start of a numbered
-// Desktop.
+// launchAccountDesktop is launchAccountBrowser for the start of a Desktop, a
+// numbered one or the default one, whose request names no display.
 func (s *Server) launchAccountDesktop(w http.ResponseWriter, r *http.Request, kind string, run func() error) {
 	s.launchAccountWindow(w, r, kind, run, func(display string) error { return s.nameDesktopFailure(errAccountDesktopBusy, display) })
 }

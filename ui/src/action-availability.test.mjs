@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   BROWSER_JOBS, browserJob, canAddProject, canCloseTerminal, canDesktopAction, canManageTerminals, canEditSession, canNewTerminal, canOpenBrowserPage,
   canOpenDesktopPage, canShowDesktop, canOpenEditor, canOpenProject, canOpenSession, canReadSessions, canRecoverBrowser, canRefreshProjectFiles, canRenameDesktop,
-  canChangeSettings, canProbeExit, canRestartNow, canSaveName, canStart, canTestLatency, canStop, canSwitchSessionAccount, canUseBrowser, homeAction, projectMenuItems, startRoute,
+  canChangeSettings, canCheckNetwork, canProbeExit, canRestartNow, canSaveName, canStart, canTestLatency, canStop, canSwitchSessionAccount, canUseBrowser, homeAction, projectMenuItems, startRoute,
   tabActions,
 } from "./action-availability.mjs";
 
@@ -46,7 +46,7 @@ test("a browser request waits only for jobs that stop or restart the browser, an
 
 test("the browser jobs come from the backend's own stops and restarts", () => {
   for (const kind of ["start", "stop", "restart", "restore", "settings", "environment-update", "environment-tools", "safety",
-    "proxy", "proxy-update", "proxy-network", "resources", "storage", "storage-recovery", "guest-install", "rebuild", "account-delete"])
+    "proxy", "proxy-update", "proxy-network", "resources", "storage", "storage-recovery", "guest-install", "rebuild", "account-delete", "device-reset", "device-migration"])
     assert.equal(browserJob(job(kind)), true, kind);
   for (const kind of ["project", "network-recovery", "claude-desktop-install", "claude-desktop-update", "claude-desktop-start",
     "claude-desktop-stop", "desktop-instance-start", "desktop-instance-browser", "tailscale-install", ""])
@@ -107,6 +107,7 @@ test("恢复浏览器 only when the environment runs without its browser and no 
 
 test("立即重启 and 放弃修改 wait for any job", () => {
   row(canRestartNow,    "✓···✓·········✓✓··");
+  row(canCheckNetwork,  "✓···✓·········✓✓··");
 });
 
 test("the project menu opens always: 置顶 and 外观 stay, the rest by their rule (B2)", () => {

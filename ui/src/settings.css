@@ -29,10 +29,13 @@
 /* ── Sidebar ─────────────────────────────────────────────── */
 /* Icons, labels and the heading sit on the workbench sidebar's lines
    (12px sidebar padding + 10px row padding), so nothing shifts sideways
-   when settings opens. */
+   when settings opens. As wide as its longest name needs, up to a limit: an
+   English name is longer than its row at the narrow width. */
 .settings-page .settings-sidebar {
-  width: max(var(--sidebar-width), 248px);
-  padding: 20px 12px;
+  width: max-content;
+  min-width: max(var(--sidebar-width), 248px);
+  max-width: 300px;
+  padding: 20px 12px 0;
 }
 /* Leaving settings: an icon-only ← at the top left. */
 .settings-page .back-to-workspace {
@@ -55,11 +58,25 @@
   letter-spacing: -0.01em;
   color: var(--strong);
 }
+/* ← and the title stay; the list scrolls in a low window. It reaches the
+   sidebar's edges, so nothing cuts a row's focus ring, and fades out at the
+   bottom as the workbench's lists do; the last row stops above the fade. */
 .settings-page .settings-sidebar nav {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 4px 24px;
+  margin: -4px -12px 0;
+  /* The scrollbar's 6px (style.css) take the rest of the end's 12px. */
+  padding: 4px 6px 24px 12px;
+  mask-image: var(--sidebar-list-end);
 }
+.settings-page:dir(rtl) .settings-sidebar nav { padding-inline: 12px 6px; }
 .settings-page .settings-nav-group {
   display: flex;
   flex-direction: column;
@@ -72,6 +89,7 @@
 }
 .settings-page .settings-sidebar nav button {
   position: relative;
+  flex: none;
   min-height: 36px;
   padding: 7px 10px;
   gap: 10px;
@@ -80,7 +98,26 @@
   color: var(--ink);
   transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
+/* A name takes the room of its bold self, so choosing it moves nothing, and a
+   second line rather than leave its row. */
+.settings-page .settings-nav-label {
+  display: grid;
+  align-items: center;
+  min-width: 0;
+  text-align: start;
+  white-space: normal;
+}
+.settings-page .settings-nav-label > span,
+.settings-page .settings-nav-label::after {
+  grid-area: 1 / 1;
+}
+.settings-page .settings-nav-label::after {
+  content: attr(data-label) / "";
+  font-weight: 600;
+  visibility: hidden;
+}
 .settings-page .settings-sidebar nav button svg {
+  flex: none;
   color: var(--muted);
   transition: color var(--duration-fast) var(--ease-out);
 }
@@ -363,10 +400,10 @@
   color: var(--strong);
 }
 .settings-page .settings-content .settings-segmented button[aria-pressed="true"] {
-  background: var(--paper);
+  background: var(--picked-face, var(--paper));
   color: var(--strong);
   font-weight: 560;
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--picked-shadow, var(--shadow-xs));
 }
 /* Network exit verification card */
 .settings-page .settings-exit-card {
@@ -1106,7 +1143,8 @@
     --s-gutter: 40px;
   }
   .settings-page .settings-sidebar {
-    width: 224px;
+    min-width: 224px;
+    max-width: 248px;
   }
 }
 @media (max-width: 720px) {
@@ -1115,7 +1153,8 @@
     --s-xl: 1.5714rem;
   }
   .settings-page .settings-sidebar {
-    width: 192px;
+    min-width: 192px;
+    max-width: 224px;
   }
   .settings-page .settings-content {
     padding-top: 32px;
@@ -1147,7 +1186,12 @@
   }
   .settings-page .settings-sidebar {
     width: 148px;
-    padding: 14px 8px;
+    min-width: 0;
+    padding: 14px 8px 0;
+  }
+  .settings-page .settings-sidebar nav {
+    margin-inline: -8px;
+    padding-inline: 8px 2px;
   }
   .settings-page .settings-sidebar nav button {
     min-height: 36px;
@@ -1166,6 +1210,15 @@
 /* Actions that belong to a failure shown as a card above them. */
 .settings-failure-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .settings-failure-actions:empty { display: none; }
+/* Why the button of a card's row failed, under that row (settings.jsx
+   probeNote): the failure card without a frame of its own, as the card
+   around it has one. */
+.settings-beside { padding: 2px 18px 14px; }
+.settings-page .settings-content .settings-card > .fold + .settings-row { border-top: 1px solid var(--line-subtle); }
+.settings-beside .failure-card.compact { margin: 0; padding: 0; border: 0; background: none; animation: none; }
+.settings-beside-text { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 10px; color: var(--ink); font-size: 0.9643rem; line-height: 1.55; overflow-wrap: anywhere; }
+.settings-beside-text > .status-icon { margin-top: 2px; }
+.settings-beside .settings-failure-actions { margin-left: 28px; }
 /* 已改回：… after a failed save, before 恢复刚才的修改 (settings.jsx revert). */
 .settings-reverted { align-self: center; color: var(--muted); font-size: 0.8571rem; }
 .settings-reverted b { color: var(--strong); font-weight: 600; }
@@ -1181,12 +1234,24 @@
 .settings-page .env-block-head > h4 { margin: 0; }
 .info-button { width: 24px; height: 24px; color: var(--muted); }
 .popup-menu.info-popover { max-width: min(340px, calc(100vw - 16px)); }
+.info-popover-body:focus { outline: none; }
 .info-popover-body { display: grid; gap: 6px; padding: 6px 8px; font-size: .8929rem; line-height: 1.5; }
 .info-popover-body p { margin: 0; color: var(--ink); }
 .info-popover-body .info-popover-note { color: var(--muted); }
 .env-fold > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; color: var(--strong); padding: 6px 0; }
 .env-fold-count { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
 
+/* Not read yet (resources.jsx): the height the tiles and the form will take,
+   by how many of them fit on a line. The switch under them is on Windows;
+   narrow, an English hint takes a second line. */
+.resource-settings.is-unread { container-type: inline-size; --resource-more: 0rem; }
+.resource-settings.is-unread[data-preallocate] { --resource-more: 3.2rem; }
+.resource-unread { min-height: calc(var(--resource-height, 24.1rem) + var(--resource-more) + var(--resource-wrap, 0rem)); }
+@container (max-width: 750px) { .resource-unread:lang(en) { --resource-wrap: 1.5rem; } }
+@container (max-width: 664px) { .resource-unread { --resource-height: 25.9rem; } }
+@container (max-width: 629px) { .resource-unread { --resource-height: 30rem; } }
+@container (max-width: 557px) { .resource-unread { --resource-height: 39.2rem; } }
+@container (max-width: 469px) { .resource-unread { --resource-height: 42.5rem; } }
 /* 当前运行 as four tiles (resources.jsx). */
 .resource-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 6px 0 10px; }
 .resource-tile { display: grid; align-content: start; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); min-width: 0; }

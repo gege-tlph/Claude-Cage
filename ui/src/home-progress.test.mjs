@@ -16,7 +16,7 @@ test("a start that names the display steps shows them, n/m over a bar", () => {
 
 test("the row goes with the steps: once the script is through, and when the start ends", () => {
   // gpu-done takes the list away; the start goes on.
-  assert.equal(displayRow(job({ steps: undefined, message: "正在启动浏览器与共享文件…" })), null);
+  assert.equal(displayRow(job({ steps: undefined, message: "正在连接浏览器…" })), null);
   assert.equal(installingDisplay(job({ steps: [] })), false);
   // A start that failed keeps its steps, the running one failed: the failure
   // card says it.

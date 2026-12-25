@@ -27,8 +27,11 @@ cage_apt_get() {
       # Run under the lists lock. Leave lock files and nonempty indexes alone.
       options+=(-o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete')
     fi
-    if errors=$(sudo env LC_ALL=C DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" \
-        apt-get "${options[@]}" "$@" </dev/null 2>&1 >&3); then
+    # The configuration goes to apt-get alone, and in no variable: a package's
+    # own scripts run below it, and Google Chrome's has a variable named
+    # APT_CONFIG that it does not expect to be exported.
+    if errors=$(sudo env -u APT_CONFIG LC_ALL=C DEBIAN_FRONTEND=noninteractive \
+        apt-get -c "${CAGE_APT_CONFIG:-/dev/null}" "${options[@]}" "$@" </dev/null 2>&1 >&3); then
       status=0
     else
       status=$?

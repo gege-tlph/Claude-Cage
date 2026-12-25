@@ -85,14 +85,16 @@ LEGACY_RUNNING
 if ! systemctl is-active --quiet cage-claude-desktop.service; then
   if [ "$(readlink /etc/systemd/system/desktop-session.service 2>/dev/null)" = cage-claude-desktop.service ]; then
     sudo rm -f /etc/systemd/system/desktop-session.service
+    guest_units_changed=1
   fi
   if [ "$(readlink /run/desktop-session 2>/dev/null)" = /run/cage-desktop ]; then
     sudo rm -f /run/desktop-session
   fi
   if [ -e /etc/systemd/system/cage-claude-desktop.service ]; then
     sudo rm -f /etc/systemd/system/cage-claude-desktop.service
+    guest_units_changed=1
   fi
-  sudo systemctl daemon-reload
+  guest_units_load
 fi
 if legacy_running; then
   # Programs started before the update read the former variable names.

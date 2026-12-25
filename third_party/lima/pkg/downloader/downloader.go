@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -137,8 +138,9 @@ func WithImageFormats(supportedImageFormats []string) Opt {
 //   - The file already exists in the local target path.
 //
 // When the `data` file exists in the cache dir with `<ALGO>.digest` file,
-// the digest is verified by comparing the content of `<ALGO>.digest` with the expected
-// digest string. So, the actual digest of the `data` file is not computed.
+// the content of `<ALGO>.digest` is compared with the expected digest string, and the
+// actual digest of the `data` file is computed while it is copied to the local target path.
+// It is not computed when nothing is copied, or the file is decompressed or converted.
 func WithExpectedDigest(expectedDigest digest.Digest) Opt {
 	return func(o *options) error {
 		if expectedDigest != "" {
@@ -259,6 +261,17 @@ func Download(ctx context.Context, local, remote string, opts ...Opt) (*Result, 
 	err := lockutil.WithDirLock(shad, func() error {
 		var err error
 		res, err = getCached(ctx, localPath, remote, o)
+		if damaged, ok := errors.AsType[*damagedCacheError](err); ok {
+			// Damaged since it was recorded, by a power loss or a bad sector.
+			// One download replaces it.
+			logrus.Warnf("Downloading %#q again: %v", remote, damaged)
+			if damaged.mismatch {
+				if err := removeCached(shad, o.expectedDigest); err != nil {
+					return err
+				}
+			}
+			res, err = nil, nil
+		}
 		if err != nil {
 			return err
 		}
@@ -285,6 +298,9 @@ func getCached(ctx context.Context, localPath, remote string, o options) (*Resul
 	}
 	if _, err := os.Stat(shadData); err != nil {
 		return nil, nil
+	}
+	if recorded, err := os.ReadFile(shadDigest); err == nil && len(bytes.Trim(recorded, "\x00\r\n\t ")) == 0 {
+		return nil, &damagedCacheError{mismatch: true, err: errors.New("the digest record of the cached file is empty")}
 	}
 	if _, err := os.Stat(shadDigest); err == nil {
 		if err := validateCachedDigest(shadDigest, o.expectedDigest); err != nil {
@@ -377,12 +393,20 @@ func getCached(ctx context.Context, localPath, remote string, o options) (*Resul
 	ext := path.Ext(remote)
 	logrus.Debugf("file %#q is cached as %#q", localPath, shadData)
 	if _, err := os.Stat(shadDigest); err == nil {
-		logrus.Debugf("Comparing digest %#q with the cached digest file %#q, not computing the actual digest of %#q",
-			o.expectedDigest, shadDigest, shadData)
 		if err := validateCachedDigest(shadDigest, o.expectedDigest); err != nil {
 			return nil, err
 		}
-		if err := copyLocal(ctx, localPath, shadData, ext, o.decompress, "", ""); err != nil {
+		converted := shadData != filepath.Join(shad, "data")
+		if localPath == "" || o.expectedDigest == "" || converted || o.decompress && decompressorFor(shadData, ext) != "" {
+			logrus.Debugf("Compared digest %#q with the cached digest file %#q, not computing the actual digest of %#q",
+				o.expectedDigest, shadDigest, shadData)
+			err = copyLocal(ctx, localPath, shadData, ext, o.decompress, "", "")
+		} else {
+			err = publishLocal(localPath, func(tmp string) error {
+				return copyVerified(ctx, tmp, shadData, o.expectedDigest)
+			})
+		}
+		if err != nil {
 			return nil, err
 		}
 	} else {
@@ -398,6 +422,70 @@ func getCached(ctx context.Context, localPath, remote string, o options) (*Resul
 		ValidatedDigest: o.expectedDigest != "",
 	}
 	return res, nil
+}
+
+// damagedCacheError is a cache entry whose content cannot be used: it does not
+// match its digest, or it cannot be read.
+type damagedCacheError struct {
+	mismatch bool
+	err      error
+}
+
+func (e *damagedCacheError) Error() string { return e.err.Error() }
+func (e *damagedCacheError) Unwrap() error { return e.err }
+
+// removeCached removes the data of a cache entry and its digest record.
+func removeCached(shad string, expectedDigest digest.Digest) error {
+	shadDigest, err := cacheDigestPath(shad, expectedDigest)
+	if err != nil {
+		return err
+	}
+	for _, path := range []string{shadDigest, filepath.Join(shad, "data")} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("failed to remove the damaged cache entry: %w", err)
+		}
+	}
+	return nil
+}
+
+// copyVerified copies src to dst and computes its digest from the same read.
+func copyVerified(ctx context.Context, dst, src string, expectedDigest digest.Digest) error {
+	algo := expectedDigest.Algorithm()
+	if !algo.Available() {
+		return fmt.Errorf("expected digest algorithm %#q is not available", algo)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return &damagedCacheError{err: err}
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	digester := algo.Digester()
+	buf := make([]byte, 1<<20)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, readErr := in.Read(buf)
+		if _, err := out.Write(buf[:n]); err != nil {
+			return err
+		}
+		_, _ = digester.Hash().Write(buf[:n])
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return &damagedCacheError{err: readErr}
+		}
+	}
+	if actual := digester.Digest(); actual != expectedDigest {
+		return &damagedCacheError{mismatch: true, err: fmt.Errorf("expected digest %#q, got %#q", expectedDigest, actual)}
+	}
+	return out.Close()
 }
 
 // fetch downloads remote to the cache and copy the cached file to local path.
@@ -678,18 +766,53 @@ func copyLocal(ctx context.Context, dst, src, ext string, decompress bool, descr
 	if err != nil {
 		return err
 	}
-	if decompress {
-		command := decompressor(ext)
-		if command != "" {
-			return decompressLocal(ctx, command, dstPath, srcPath, ext, description)
+	return publishLocal(dstPath, func(tmp string) error {
+		if decompress {
+			if command := decompressorFor(srcPath, ext); command != "" {
+				return decompressLocal(ctx, command, tmp, srcPath, ext, description)
+			}
 		}
-		commandByMagic := decompressorByMagic(srcPath)
-		if commandByMagic != "" {
-			return decompressLocal(ctx, commandByMagic, dstPath, srcPath, ext, description)
-		}
+		// TODO: progress bar for copy
+		return fs.CopyFile(tmp, srcPath)
+	})
+}
+
+// publishLocal writes dst through a temporary file next to it, flushed to disk
+// before it takes the name. A copy that ends early, by an error, a killed
+// process or a power loss, never leaves a short file as dst: the callers take
+// an existing dst as complete.
+func publishLocal(dst string, write func(tmp string) error) error {
+	tmp := perProcessTempfile(dst)
+	defer os.Remove(tmp)
+	if err := write(tmp); err != nil {
+		return err
 	}
-	// TODO: progress bar for copy
-	return fs.CopyFile(dstPath, srcPath)
+	if err := syncFile(tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+func syncFile(path string) error {
+	// Windows flushes only a handle opened for writing. Elsewhere any does,
+	// also for a copy that kept a read-only mode.
+	flag := os.O_RDONLY
+	if runtime.GOOS == "windows" {
+		flag = os.O_RDWR
+	}
+	f, err := os.OpenFile(path, flag, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+func decompressorFor(file, ext string) string {
+	if command := decompressor(ext); command != "" {
+		return command
+	}
+	return decompressorByMagic(file)
 }
 
 func decompressor(ext string) string {

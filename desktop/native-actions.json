@@ -5,6 +5,7 @@
     "appReference",
     "appUpdate",
     "appearance",
+    "approvalWaiting",
     "browserDownloadAction",
     "chooseFolder",
     "chooseUploadFiles",
@@ -41,6 +42,10 @@
     "workbenchReady"
   ],
   "unsupported": {
+    "approvalWaiting": {
+      "macos": "the macOS shell brings its window forward for an approval question (focusWindow)",
+      "linux": "the Linux shell brings its window forward for an approval question (focusWindow)"
+    },
     "gpuHead": {
       "macos": "the guest's GPU outputs are shown directly only by the Windows shell",
       "linux": "the guest's GPU outputs are shown directly only by the Windows shell"

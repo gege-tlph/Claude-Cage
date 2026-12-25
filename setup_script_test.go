@@ -25,3 +25,12 @@ func runScript(t *testing.T, script string) {
 		t.Errorf("%v\n%s", err, out)
 	}
 }
+
+// tests/cloud-lifecycle.sh: SSH deployment's server script, run against
+// stubs. It deploys to Linux servers and uses their tools.
+func TestCloudLifecycle(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("runs on Linux")
+	}
+	runScript(t, "tests/cloud-lifecycle.sh")
+}

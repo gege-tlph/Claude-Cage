@@ -125,6 +125,9 @@ func (s *Server) guestControlWithStderr(ctx context.Context, script string) ([]b
 	return s.link().output(ctx, script, "", true)
 }
 func (s *Server) attach() error {
+	if s.attachGuest != nil {
+		return s.attachGuest()
+	}
 	if err := s.requireStorageReady(); err != nil {
 		return err
 	}
@@ -240,6 +243,7 @@ func (s *Server) attach() error {
 	s.ensureHostTools()
 	s.desktopViews.background(s.changeDesktopVisibility)
 	s.browserViews.background(s.changeBrowserVisibility)
+	s.planTemplateCompression(templateSpaceDelay)
 	return nil
 }
 
@@ -346,6 +350,9 @@ func (s *Server) runEnvironmentMonitorTick(skipped, healthFailures *int) {
 	s.restartAfterGuestReboot()
 }
 
+// runCageLimit bounds the commands that download nothing. Tests shorten it.
+var runCageLimit = 30 * time.Minute
+
 func (s *Server) runCage(args ...string) error {
 	return s.runCageContext(s.operationContext(), args...)
 }
@@ -359,11 +366,13 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 			return err
 		}
 	}
-	// Setup and startup can both install dependencies. Downloads own their
-	// inactivity timeouts; the operation context still permits an explicit stop.
-	if !boot && (len(args) != 1 || args[0] != "setup") {
+	// Setup and startup can both install dependencies, and a tools update
+	// downloads them anew. Downloads own their inactivity timeouts; the
+	// operation context still permits an explicit stop.
+	tools := len(args) == 1 && args[0] == "update-tools"
+	if !boot && !tools && (len(args) != 1 || args[0] != "setup") {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 30*time.Minute)
+		ctx, cancel = context.WithTimeout(ctx, runCageLimit)
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, s.exe, args...)
@@ -385,6 +394,7 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 	mirror := s.preferences.DebianMirror
 	tls12Compat := s.preferences.InstallTLS12Compat
 	gpuDisplay := s.preferences.GPUDisplay
+	displayScale := s.preferences.displayScale()
 	s.mu.Unlock()
 	// The setting alone decides, not a variable this process inherited.
 	kept := cmd.Env[:0]
@@ -404,6 +414,7 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 		cmd.Env = append(cmd.Env, cage.InstallTLS12Env+"=1")
 	}
 	if boot {
+		cmd.Env = append(cmd.Env, cage.DisplayScaleEnv+"="+displayScale)
 		if v := resolvedGuestTheme(s.profile); v != "" {
 			cmd.Env = append(cmd.Env, cage.GuestThemeEnv+"="+v)
 		}
@@ -412,9 +423,13 @@ func (s *Server) runCageContext(ctx context.Context, args ...string) error {
 	cmd.Stdout, cmd.Stderr = execution, execution
 	if err := cmd.Run(); err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
+			if tools {
+				// The command was killed and stopped nothing in the guest.
+				stopMaintenanceUnit(s.profile)
+			}
 			return context.Canceled
 		}
-		action := map[string]string{"setup": "准备 Linux 环境", "vm-start": "启动环境", "container-runtime": "启动环境", "down": "停止环境", "stop": "停止环境"}[args[0]]
+		action := map[string]string{"update-tools": "更新环境工具", "setup": "准备 Linux 环境", "vm-start": "启动环境", "container-runtime": "启动环境", "down": "停止环境", "stop": "停止环境"}[args[0]]
 		if action == "" {
 			action = "执行环境操作"
 		}
@@ -661,7 +676,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if err != nil {
 		return err
 	}
-	loc, probeErr := probeEnvironmentLocation(ctx, cfg, s.locationOptions(preferences, cfg.ExitPolicy))
+	loc, probeErr := probeEnvironmentLocation(ctx, cfg, s.locationOptions(preferences, cfg, syncTimezone && !s.vmRunning()))
 	if s.operationContext().Err() != nil {
 		return s.operationContext().Err()
 	}
@@ -724,7 +739,21 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 		job.setSetupProgress(&SetupProgress{Phase: "services", Label: "正在启动本机环境"})
 		defer job.setSetupProgress(nil)
 	}
-	s.setMessage("正在启动浏览器与共享文件…")
+	return s.bootEnvironment(rebuild)
+}
+
+// bootEnvironment boots the guest, unless it runs already, and connects its
+// browser. Each part names itself: a start that hangs shows which one it is.
+func (s *Server) bootEnvironment(rebuild bool) (err error) {
+	switch {
+	case !rebuild && s.vmRunning():
+		// Only its browser has to come back.
+		s.connectingBrowser()
+	case containerenv.Configured(s.profile):
+		s.setMessage("正在启动容器…")
+	default:
+		s.setMessage("正在启动虚拟机…")
+	}
 	s.markApplied()
 	s.displayRate.Store(0)
 	s.gpuDisplayOff.Store(false)
@@ -753,6 +782,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 			return err
 		}
 	}
+	s.connectingBrowser()
 	// The guest's outputs' service did not start at this boot (its parts
 	// could not be installed, or it failed): every display is VNC's.
 	s.gpuDisplayOff.Store(s.jobs.execution().gpuDisplayState() == "off")
@@ -771,6 +801,10 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	}
 	return browserNotReady(time.Since(waited))
 }
+
+// connectingBrowser names the last part of a start before the network check.
+func (s *Server) connectingBrowser() { s.setMessage("正在连接浏览器…") }
+
 func (s *Server) stopEnvironment() error {
 	return s.stopEnvironmentContext(s.operationContext())
 }
@@ -829,6 +863,7 @@ func (s *Server) stopEnvironmentContext(ctx context.Context) (returned error) {
 	s.mu.Unlock()
 	s.stopAgentAwake(true)
 	s.terminals.closeAll()
+	s.accountMoves.stop()
 	s.mobileCLI.stopAll()
 	s.desktopAppOps.cancelAll()
 	s.closeProjectShares()
@@ -963,7 +998,7 @@ func (s *Server) probeCandidateLocation(ctx context.Context, old, candidate cage
 			return Location{}, nil, err
 		}
 	}
-	loc, err := probeEnvironmentLocation(ctx, probeCfg, s.locationOptions(prefs, candidate.ExitPolicy))
+	loc, err := probeEnvironmentLocation(ctx, probeCfg, s.locationOptions(prefs, candidate, true))
 	return loc, observed, err
 }
 
@@ -987,6 +1022,10 @@ func (s *Server) applyWithOptions(v savedProfile, validate, saveStaticDraft bool
 // force when the save was asked for; nil stands for the ones in force when
 // it begins. Fields equal to base's are left to their latest value.
 func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStaticDraft bool) error {
+	// Before the environment stops for settings that cannot be saved.
+	if err := s.preferencesHeld(); err != nil {
+		return err
+	}
 	old, err := loadConfig(s.configPath)
 	if err != nil {
 		return err
@@ -997,10 +1036,6 @@ func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStat
 	v.Config.GuestProfile = old.GuestProfile
 	s.mu.Lock()
 	oldPrefs := s.preferences
-	resumeVersion := s.safety.pauseVersion
-	if execution := s.jobs.execution(); execution.id != "" {
-		resumeVersion = execution.pauseVersion
-	}
 	wasReady := vmAlive(s.profile, s.environmentDir())
 	s.mu.Unlock()
 	if base == nil {
@@ -1060,10 +1095,9 @@ func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStat
 			}
 		}
 	}
+	// A pause stays: the environment restarts below, and its network remains
+	// closed until the user resumes it.
 	if changed {
-		if err := s.resumeNetworkIntentAt(resumeVersion); err != nil {
-			return err
-		}
 		if s.operationContext().Err() != nil {
 			return s.operationContext().Err()
 		}
@@ -1137,6 +1171,8 @@ func (s *Server) applyFrom(v savedProfile, base *Preferences, validate, saveStat
 	}
 	s.mu.Lock()
 	token, ready := s.credentials.Token, s.ready
+	// Saved again after the defaults came back: nothing more to ask for.
+	s.preferencesBad = ""
 	s.mu.Unlock()
 	s.jobs.execution().settingsSaved()
 	relaySwitched := s.bindRelaySwitched(oldPrefs, v.Preferences)
@@ -1261,6 +1297,8 @@ func (s *Server) runNetworkMonitorTick(ctx context.Context, skipped *int) {
 		s.ferryWatchExit()
 		timing.stage("ferry_watch")
 	}
+	// Takes no operation lock either, so an install does not hold it back.
+	s.moveAccountLinks()
 }
 
 // installRunsAlone: the job that runs is the Claude Desktop install, the one

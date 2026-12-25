@@ -82,6 +82,21 @@ func observeCommandGroup(shell *os.Process) func() bool {
 	return func() bool { return syscall.Kill(-shell.Pid, 0) == nil }
 }
 
+// ownGroup makes cmd's process lead a group of its own, for containProcess.
+func ownGroup(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Setpgid = true
+}
+
+// containProcess returns what ends the programs cmd's started process, which
+// leads its own group, has started since.
+func containProcess(cmd *exec.Cmd) func() {
+	pid := cmd.Process.Pid
+	return func() { _ = syscall.Kill(-pid, syscall.SIGKILL) }
+}
+
 func killTree(cmd *exec.Cmd) {
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)

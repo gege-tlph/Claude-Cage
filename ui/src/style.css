@@ -17,6 +17,7 @@
   text-rendering: optimizeLegibility;
   font-size: var(--ui-font-size, 14px);
   --workbench-header-height: 40px;
+  --sidebar-list-end: linear-gradient(to top, transparent, #000 24px);
   /* Quiet desktop chrome; the active work surface carries the visual emphasis. */
   --chrome: #f7f7f7;
   --chrome-dark: #f0f0f0;
@@ -153,6 +154,13 @@ code, pre, kbd, samp {
 }
 .safety-summary.warning > svg {
   color: var(--warning);
+}
+.safety-summary.outage {
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--line));
+  background: color-mix(in srgb, var(--danger) 5%, var(--chrome));
+}
+.safety-summary.outage > svg {
+  color: var(--danger);
 }
 .safety-summary .safety-next > span {
   color: var(--muted);
@@ -784,19 +792,20 @@ button.large {
 .app-update-button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .app-update-button[aria-disabled="true"] { cursor: progress; }
 /* The hover belongs to the button: its hint carries the percent. */
-.app-update-button > svg { width: 11px; height: 11px; }
-.app-update-button > .app-update-ring { width: 15px; height: 15px; transform: rotate(-90deg); pointer-events: none; }
+.app-update-button > svg { width: 12px; height: 12px; }
+.app-update-button > .app-update-ring { width: 16px; height: 16px; transform: rotate(-90deg); pointer-events: none; }
 .app-update-ring circle { fill: none; stroke-width: 2.4; }
 .app-update-ring-track { stroke: color-mix(in srgb, var(--paper) 22%, var(--strong)); }
 .app-update-ring-value { stroke: var(--paper); stroke-linecap: round; transition: stroke-dashoffset 0.18s linear; }
 .app-update-ring.indeterminate { animation: app-update-turn 1s linear infinite; }
-/* In the account row: a size under its avatar. */
-.sidebar-footer-actions .app-update-button { flex-basis: 16px; width: 16px; height: 16px; min-height: 16px; margin-inline: 3px 11px; }
-.sidebar-footer-actions .app-update-button > svg { width: 10px; height: 10px; }
-.sidebar-footer-actions .app-update-button > .app-update-ring { width: 13px; height: 13px; }
+/* In the account row: larger than the avatar, centred in the column of the
+   rows' own buttons. */
+.sidebar-footer-actions .app-update-button { flex-basis: 24px; width: 24px; height: 24px; min-height: 24px; margin-inline: 3px 7px; }
+.sidebar-footer-actions .app-update-button > svg { width: 16px; height: 16px; }
+.sidebar-footer-actions .app-update-button > .app-update-ring { width: 20px; height: 20px; }
 /* In the status bar (sidebar collapsed): the same disc,
    above the bar's plain-button rules that would take its colour away. */
-.status-bar button.app-update-button { flex-basis: 18px; width: 18px; height: 18px; min-height: 18px; margin-inline: 4px; border-radius: 50%; background: var(--strong); color: var(--paper); }
+.status-bar button.app-update-button { flex-basis: 20px; width: 20px; height: 20px; min-height: 20px; margin-inline: 4px; border-radius: 50%; background: var(--strong); color: var(--paper); }
 .status-bar button.app-update-button:hover:not(:disabled) { background: var(--strong); color: var(--paper); }
 .status-bar button.app-update-button.failed,
 .status-bar button.app-update-button.failed:hover:not(:disabled) { background: var(--warning); color: #fff; }
@@ -805,6 +814,7 @@ button.large {
   max-width: min(380px, calc(100vw - 36px)); padding: 12px 16px;
   border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); color: var(--ink);
   box-shadow: var(--shadow-md); font-size: 13px; line-height: 1.6;
+  --popover-from: 4px;
   animation: popover-in 150ms var(--ease-out);
 }
 @keyframes app-update-turn { to { transform: rotate(270deg); } }
@@ -977,6 +987,8 @@ button.large {
   position: absolute;
   right: 20px;
   bottom: 18px;
+  max-width: calc(100% - 40px);
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -987,7 +999,15 @@ button.large {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
+.terminal-note [role="alert"] {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
 .terminal-note button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   background: transparent;
   border: 0;
   color: var(--link);
@@ -1112,8 +1132,6 @@ button.large {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The workbench's lost connection, over every page and its floating panels. */
-.environment-veil.workbench-veil { z-index: 30; }
 .connection-banner {
   background: color-mix(in srgb, var(--danger) 8%, var(--paper));
   border-bottom: 1px solid color-mix(in srgb, var(--danger) 24%, var(--line));
@@ -1193,6 +1211,8 @@ button.large {
 .modal.wide {
   width: min(760px, 100%);
 }
+/* The focus on the dialog itself (modal.jsx focusSelf) needs no ring. */
+.modal:focus { outline: none; }
 .modal-head {
   height: 58px;
   display: flex;
@@ -1702,10 +1722,12 @@ button.large {
     transform: translateY(0) scale(1);
   }
 }
+/* It comes from its button: down from one above it, up from one below it
+   (--popover-from: 4px). */
 @keyframes popover-in {
   from {
     opacity: 0;
-    transform: translateY(-4px) scale(0.985);
+    transform: translateY(var(--popover-from, -4px)) scale(0.985);
   }
   to {
     opacity: 1;
@@ -1955,7 +1977,7 @@ svg {
   align-items: center;
   gap: 9px;
   padding: 5px 8px;
-  margin-inline-start: -6px;
+  margin-inline: 2px auto;
   min-height: 34px;
   border: 0;
   border-radius: 8px;
@@ -2075,7 +2097,7 @@ svg {
   padding-inline-end: 12px;
   padding-bottom: 24px;
   /* No line above the account row: the list fades out before it. */
-  mask-image: linear-gradient(to top, transparent, #000 24px);
+  mask-image: var(--sidebar-list-end);
 }
 .sidebar-section-heading {
   display: flex;
@@ -2425,7 +2447,7 @@ svg {
 }
 .project-children.expanded {
   grid-template-rows: 1fr;
-  visibility: visible;
+  visibility: inherit;
 }
 .project-children > div {
   min-height: 0;
@@ -2703,6 +2725,10 @@ svg {
   background: var(--warning);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
 }
+.status-dot.outage {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent);
+}
 .status-dot.checking {
   background: var(--warning);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
@@ -2881,7 +2907,6 @@ svg {
   transition: margin-top 420ms cubic-bezier(0.4, 0, 0.2, 1);
   text-align: center;
   padding-bottom: 40px;
-  animation: surface-enter 220ms var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) { .welcome-content { transition: none; } }
 .welcome-logo {
@@ -3270,7 +3295,6 @@ svg {
   z-index: 20;
   display: flex;
   background: var(--paper);
-  animation: surface-enter 160ms ease-out;
 }
 .settings-sidebar {
   width: var(--sidebar-width);
@@ -3559,6 +3583,16 @@ svg {
 .environment-shield.warning {
   color: var(--warning);
 }
+.environment-shield.outage {
+  color: var(--danger);
+}
+/* With the system's own colours the shapes tell the shields apart, and a
+   filled dot the outage from the hollow ones. */
+@media (forced-colors: active) {
+  .environment-shield, .environment-shield.healthy, .environment-shield.warning, .environment-shield.outage { color: CanvasText; }
+  .status-dot { box-sizing: border-box; border: 1px solid CanvasText; }
+  .status-dot.outage { background: CanvasText; }
+}
 .environment-summary {
   display: flex;
   align-items: center;
@@ -3787,8 +3821,10 @@ svg {
 .favorites-error button { margin-top: 8px; }
 .favorite-remove { margin-right: auto; }
 .favorite-editor .modal-scrim { z-index: 40; }
-/* Quitting is asked above every other dialog. */
-.quit-layer .modal-scrim { z-index: 45; }
+/* Quitting is asked above every other dialog, the approval question and the
+   lock (account.css, 100) included. The workbench's own question, asked before
+   the lock came, stays under it (main.jsx). */
+.quit-layer:not([inert]) .modal-scrim { z-index: 120; }
 .history-panel { width: min(420px, calc(100vw - 32px)); }
 .history-clear-bar {
   display: flex;
@@ -3831,23 +3867,11 @@ svg {
   opacity: 1;
 }
 
-.brand-logo,
-.sidebar-expand-logo {
+.brand-logo {
   width: 22px;
   height: 22px;
   object-fit: contain;
   border-radius: 4px;
-}
-.sidebar-expand-icon {
-  display: none;
-}
-.sidebar-expand:hover .sidebar-expand-logo,
-.sidebar-expand:focus-visible .sidebar-expand-logo {
-  display: none;
-}
-.sidebar-expand:hover .sidebar-expand-icon,
-.sidebar-expand:focus-visible .sidebar-expand-icon {
-  display: block;
 }
 
 .audio-controls { position: relative; display: flex; align-items: center; flex-shrink: 0; }

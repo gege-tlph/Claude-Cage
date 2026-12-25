@@ -27,6 +27,9 @@ ROOT = '/org/freedesktop/portal/desktop'
 SETTINGS_PORTAL = 'org.freedesktop.portal.Settings'
 APPEARANCE_NS = 'org.freedesktop.appearance'
 COLOR_SCHEMES = {'': 0, 'dark': 1, 'light': 2}
+# Names a selection that hands files to the focused application and is not a
+# copy of the user's. shared-clipboard.py leaves a selection naming it unread.
+DELIVERY = b'application/x-host-delivery'
 
 
 def initial_color_scheme():
@@ -684,6 +687,7 @@ def clipboard(paths, expected_context=None):
         names = [b'text/uri-list', b'x-special/gnome-copied-files']
         uris = [Path(path).as_uri() for path in paths]
         payloads = [('\r\n'.join(uris) + '\r\n').encode(), ('copy\n' + '\n'.join(uris)).encode()]
+    names, payloads = [*names, DELIVERY], [*payloads, b'']
     buffers = [C.create_string_buffer(data) for data in payloads]
     acknowledged = False
     @stop_type
@@ -695,9 +699,13 @@ def clipboard(paths, expected_context=None):
         nonlocal acknowledged
         set_data(selection, atom(names[info]), 8, buffers[info], len(payloads[info]))
         flush()
-        if not acknowledged:
+        if not acknowledged and names[info] != DELIVERY:
             print('ok', flush=True)
             acknowledged = True
+            if expected_context is None:
+                # The application reads its other formats at once. After that
+                # the display gets back what it held before.
+                timeout(3000, stop, None)
     @clear_type
     def clear(_clipboard, _data):
         timeout(10000, stop, None)

@@ -367,7 +367,14 @@ func validDesktopLabel(label string) bool {
 }
 
 func (list *claudeAccountList) change(input claudeAccountInput) error {
-	label := strings.TrimSpace(input.Label)
+	// Any space as the ordinary one: the migration plugin lists no account
+	// when the name of one has another (transferLabelCause).
+	label := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Zs, r) {
+			return ' '
+		}
+		return r
+	}, input.Label))
 	if input.Action != "update" {
 		return errors.New("未知 Claude 账号操作")
 	}

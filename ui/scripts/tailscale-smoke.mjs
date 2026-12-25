@@ -6,11 +6,11 @@ const engine = process.env.CAGE_TEST_BROWSER || "chromium";
 const output = new URL(`../../docs/test-reports/2026-11-09-tailscale-redesign/${engine}/`, import.meta.url);
 await mkdir(output, { recursive: true });
 const controlURLs = [];
-let copied = "", fail = false, delayed = false, failKey = false, failService = false, failBrowser = true;
+let copied = "", copyRefused = false, fail = false, delayed = false, failKey = false, failService = false, failBrowser = true;
 const stopped = { installed: true, version: "1.104.5", enabled: false, backend: "Stopped", ips: [], peers: [], keys: [], forwards: [], user: "cage", ssh_port: 22 };
 // Not installed (tailnet.go): the state's name without the reading line.
 let tail = { installed: false, enabled: false, backend: "NotInstalled", ips: [], peers: [], keys: [] };
-const { browser, page, state, errors } = await createWorkbench({ beforeNavigate: (_page, fixture) => { fixture.status.ready = fixture.status.vm_running = true; }, nativeRequest: body => { if (body.action === "clipboardWrite") { copied = body.text; return true; } } });
+const { browser, page, state, errors } = await createWorkbench({ beforeNavigate: (_page, fixture) => { fixture.status.ready = fixture.status.vm_running = true; }, nativeRequest: body => { if (body.action === "clipboardWrite") { if (copyRefused) throw new Error("剪贴板正被另一个程序占用"); copied = body.text; return true; } } });
 const checks = [];
 const open = page.getByRole("button", { name: "打开 Tailscale", exact: true });
 const panel = page.getByRole("main", { name: "Tailscale", exact: true });
@@ -42,10 +42,10 @@ try {
   assert.ok(position.y > browserPosition.y, "Tailscale's row below the browser's");
   await open.focus(); await page.keyboard.press("Enter"); await panel.getByText("尚未安装", { exact: true }).waitFor();
   await panel.getByRole("button", { name: "安装 Tailscale", exact: true }).waitFor();
-  assert.equal(await panel.getByText("正在读取当前环境的 Tailscale 状态。", { exact: true }).count(), 0, "尚未安装 says it is reading");
+  assert.equal(await panel.getByText(/正在读取/).count(), 0, "尚未安装 says it is reading");
   await refresh();
   await page.waitForTimeout(300);
-  assert.equal(await panel.getByText("正在读取当前环境的 Tailscale 状态。", { exact: true }).count(), 0, "尚未安装 says it is reading after 刷新");
+  assert.equal(await panel.getByText(/正在读取/).count(), 0, "尚未安装 says it is reading after 刷新");
   assert.equal(await panel.locator(".tailscale-overview > p").count(), 0);
   await page.screenshot({ animations: "disabled", path: fileURLToPath(new URL("not-installed.png", output)) });
   tail = stopped;
@@ -91,6 +91,28 @@ try {
   await panel.getByRole("button", { name: "复制 my-computer 的地址", exact: true }).click(); assert.equal(copied, "100.88.2.4");
   checks.push("network/account/self identity; online-first device list; name and IP search with empty feedback; address copy");
   const peer = panel.locator(".tailscale-peer").first();
+  // A copy is said on its button only: the icon is a check for a moment, a
+  // screen reader hears 已复制, nothing is written at the page's end.
+  const copyPeer = peer.getByRole("button", { name: "复制 my-computer 的地址", exact: true });
+  await panel.locator(".lucide-check").waitFor({ state: "detached" });
+  await copyPeer.click();
+  await copyPeer.locator(".lucide-check").waitFor();
+  assert.equal(await panel.locator(".lucide-check").count(), 1, "another button says it as well");
+  assert.equal(await panel.locator(".tailscale-notice").count(), 0);
+  assert.equal(await panel.getByRole("status").filter({ hasText: "已复制" }).count(), 1);
+  await copyPeer.locator(".lucide-copy").waitFor({ timeout: 2500 });
+  assert.equal(await panel.getByRole("status").filter({ hasText: "已复制" }).count(), 0);
+  // One that did not work says why in the row, until the next copy.
+  copyRefused = true;
+  await copyPeer.click();
+  await peer.getByRole("alert").getByText("复制失败，原因是剪贴板正被另一个程序占用", { exact: true }).waitFor();
+  await page.waitForTimeout(1500);
+  assert.equal(await peer.getByRole("alert").count(), 1, "the reason went by itself");
+  copyRefused = false;
+  await copyPeer.click();
+  await copyPeer.locator(".lucide-check").waitFor();
+  assert.equal(await panel.getByRole("alert").count(), 0);
+  checks.push("a copy shows on its button only; a refused one says why in its row");
   await peer.getByRole("button", { name: "使用设备", exact: true }).focus(); await page.keyboard.press("Enter");
   await peer.getByLabel("SSH 连接", { exact: true }).fill("local-user");
   await peer.getByRole("button", { name: "复制 SSH 命令", exact: true }).click(); assert.equal(copied, "ssh -l 'local-user' 100.88.2.4");

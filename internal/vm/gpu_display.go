@@ -26,7 +26,8 @@ import (
 // 2D device instead, to every start on Windows without the GPU display: the
 // guest draws in software and the window shows its pictures without the VNC
 // path. A guest without the display stack keeps its VNC displays.
-// gpuRetry decides which startup failures skip a mode on this host.
+// gpuRetry decides which startup failures have the start try the next mode,
+// displayTries which modes later starts skip on this host.
 const (
 	// GPUDisplayEnv set to 1 turns the GPU display on (the workbench sets
 	// it for a start when the setting is on).
@@ -98,7 +99,10 @@ type gpuChoice struct {
 }
 
 func (c gpuChoice) name() string {
-	if c.mode == gpuModeSoftware {
+	switch c.mode {
+	case "":
+		return "no direct display"
+	case gpuModeSoftware:
 		return "the software display"
 	}
 	return "the GPU display (" + c.mode + ")"
@@ -106,14 +110,14 @@ func (c gpuChoice) name() string {
 
 // prepareGPUDisplay sets or clears the display request of the next start of
 // the instance in dir, whose guest has guestMemory bytes, and returns what it
-// chose.
-func prepareGPUDisplay(dir string, guestMemory int64) (gpuChoice, error) {
+// chose. Modes in skip, those this start already gave up, are left out.
+func prepareGPUDisplay(dir string, guestMemory int64, skip ...string) (gpuChoice, error) {
 	countBlobCrash(dir)
-	request, choice, reason := gpuDisplayFor(dir)
+	request, choice, reason := gpuDisplayFor(dir, skip...)
 	if choice.mode == gpuModeZinkBlob {
 		if shortage := blobMemoryShortage(guestMemory); shortage != "" {
 			diagnostics.Log("info", "vm/gpu", "start without "+choice.name()+": "+shortage)
-			request, choice, reason = gpuDisplayFor(dir, gpuModeZinkBlob)
+			request, choice, reason = gpuDisplayFor(dir, append(slices.Clone(skip), gpuModeZinkBlob)...)
 		}
 	}
 	if reason != "" {
@@ -158,6 +162,20 @@ func countBlobCrash(dir string) {
 	}
 	if err != nil {
 		diagnostics.Log("warn", "vm/gpu", "the crash could not be kept: "+err.Error())
+	}
+}
+
+// takeBlobCrash takes the crash of a failed start off the record: whether it
+// keeps gpuModeZinkBlob off this host is judged with the rest of that start
+// (displayTries), not by the next one (countBlobCrash).
+func takeBlobCrash(dir string) {
+	crash, ok := gpuchoice.LastCrash(dir)
+	if !ok {
+		return
+	}
+	diagnostics.Log("warn", "vm/gpu", fmt.Sprintf("QEMU crashed with code 0x%08x in a start with %s", crash.Code, gpuChoice{mode: gpuModeZinkBlob}.name()))
+	if err := gpuchoice.ForgetCrash(dir); err != nil {
+		diagnostics.Log("warn", "vm/gpu", "the crash stays on record: "+diagnostics.Redact(err.Error()))
 	}
 }
 
@@ -260,12 +278,17 @@ func selectGPUDisplay(dir string, gpu HostGPU, unavailable, fingerprint string, 
 		}
 		return request, gpuChoice{fingerprint: fingerprint, mode: mode}, ""
 	}
-	if reason == "off" {
-		reason = ""
-	} else {
-		reason += "; "
+	var reasons []string
+	if reason != "off" {
+		reasons = append(reasons, reason)
 	}
-	return gpuchoice.Request{}, gpuChoice{}, reason + "failed on this host (" + fingerprint + "): " + strings.Join(failed, ", ")
+	if len(failed) > 0 {
+		reasons = append(reasons, "failed on this host ("+fingerprint+"): "+strings.Join(failed, ", "))
+	}
+	if len(skip) > 0 {
+		reasons = append(reasons, "left out of this start: "+strings.Join(skip, ", "))
+	}
+	return gpuchoice.Request{}, gpuChoice{}, strings.Join(reasons, "; ")
 }
 
 // gpuRenderers: the renderers an automatic start tries, in order. An
@@ -343,28 +366,6 @@ func recordGPUFallback(dir string, choice gpuChoice) error {
 	return os.Rename(path+".tmp", path)
 }
 
-// forgetGPUModes takes modes off the record of the instance in dir; the
-// record goes when no mode is left (an empty one reads as Direct3D 12's).
-func forgetGPUModes(dir string, modes []string) error {
-	fallback, ok := readGPUFallback(dir)
-	if !ok {
-		return nil
-	}
-	left := slices.DeleteFunc(slices.Clone(fallback.Failed), func(mode string) bool { return slices.Contains(modes, mode) })
-	if len(left) == 0 {
-		return forgetGPUFallback(dir)
-	}
-	data, err := json.Marshal(gpuFallback{Fingerprint: fallback.Fingerprint, Failed: left})
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(dir, gpuFallbackFile)
-	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(path+".tmp", path)
-}
-
 func forgetGPUFallback(dir string) error {
 	if err := os.Remove(filepath.Join(dir, gpuFallbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -373,17 +374,21 @@ func forgetGPUFallback(dir string) error {
 }
 
 // gpuRetry: whether a failed start that had a direct display is made again
-// without it. A start whose firmware never ran (watchFirmware) does: a
+// without it; whether the mode is kept off this host is known later
+// (displayTries). A start whose firmware never ran (watchFirmware) is: a
 // display whose driver holds QEMU in its set-up stops it before the guest
-// runs. When a start without a direct display stops there too, the modes
-// left out for it are cleared again (forgetGPUModes). The processor watch's
-// verdict, given once the firmware ran, never counts against the display. A start that
-// ended before its kernel does: QEMU that cannot set up OpenGL or SDL exits
-// at once. After the kernel, only QEMU ending by
-// itself does, for no cause of its own that its error output names (WHPX,
-// guest memory): a renderer that fails at the guest's first drawing, or a
-// GPU that resets, ends QEMU then. A start that failed otherwise after its
-// kernel (SSH, provisioning, a wait that ran out) was not the display's.
+// runs. The processor watch's verdict, given once the firmware ran, never
+// counts against the display, nor does a boot that the guest's console says is
+// over (errBootEnded). Nor does a cause that the start names itself
+// (startCause: WHPX, guest memory), before its kernel or after it: no other
+// display changes that. A QEMU that crashed with blob memory is the exception,
+// whatever it named: WHPX ends it so when it cannot map the window of that
+// memory, which no other display has. Otherwise a start that ended before its
+// kernel is made again: QEMU that cannot set up OpenGL or SDL exits at once.
+// After the kernel, only one whose QEMU ended by itself is: a renderer that
+// fails at the guest's first drawing, or a GPU that resets, ends QEMU then. A
+// start that failed otherwise after its kernel (SSH, provisioning, a wait that
+// ran out) was not the display's.
 func gpuRetry(err error, used bool, end startEnd) bool {
 	if err == nil || !used {
 		return false
@@ -391,8 +396,11 @@ func gpuRetry(err error, used bool, end startEnd) bool {
 	if errors.Is(err, errNoFirmware) {
 		return true
 	}
-	if errors.Is(err, errHostCPUBoot) {
+	if errors.Is(err, errHostCPUBoot) || errors.Is(err, errBootEnded) {
 		return false
+	}
+	if end.named {
+		return end.blobCrash
 	}
 	return !end.kernel || end.qemuEnded
 }

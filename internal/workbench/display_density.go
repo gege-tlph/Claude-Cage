@@ -29,7 +29,7 @@ func (s *Server) displayDensity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changed := false
-	next, err := s.updatePreferences(func(p *Preferences) (bool, error) {
+	next, err := s.settlePreferences(func(p *Preferences) (bool, error) {
 		changed = *input.DevicePixelRatio >= highDensityRatio && !p.DisplayDensityChecked
 		if changed {
 			p.DisplayDensityChecked = true

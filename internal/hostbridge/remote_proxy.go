@@ -196,7 +196,7 @@ func (p *ProxyPlugin) Register(server *mcp.Server) {
 			result, err := p.call(ctx, toolName, args)
 			if err != nil {
 				failed := &mcp.CallToolResult{}
-				failed.SetError(err)
+				failed.SetError(cutShort(ctx, err))
 				return failed, nil
 			}
 			if result == nil {

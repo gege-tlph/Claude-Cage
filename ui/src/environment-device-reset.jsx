@@ -98,7 +98,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
     wasJobRunning.current = running;
   }, [status.job?.running, load]);
 
-  const currentMaintenance = ["device-reset", "device-reset-restore"].includes(status.job?.kind) ? status.job : null;
+  const currentMaintenance = ["device-reset", "device-reset-restore", "device-migration"].includes(status.job?.kind) ? status.job : null;
   const maintenance = useMaintenanceJob(clientStorageKey("cage-maintenance-job"), currentMaintenance);
   const finishedID = maintenance.job && !maintenance.job.running ? maintenance.job.id : "";
   useEffect(() => {
@@ -123,6 +123,8 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
   const lastResult = info?.last_result;
   const skippedItems = lastResult?.skipped_items || [];
   const resetIncomplete = lastResult?.incomplete || skippedItems.length > 0;
+  // The identity came with a migration package (覆盖设备信息).
+  const imported = lastResult?.mode === "import";
   const [summaryClosed, setSummaryClosed] = useState(readSummaryClosed);
   // An irreversible reset whose old archive is still listed did not finish
   // its cleanup; the archive row says so instead of a summary.
@@ -557,7 +559,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
           )}
           {resetIncomplete && !status.job?.running && (
             <div role="status" className="cache-result" aria-label={tr("最近一次换机摘要")}>
-              <strong>{tr("快速换机未完成")}</strong>
+              <strong>{imported ? tr("覆盖设备信息未完成") : tr("快速换机未完成")}</strong>
               <span>{localizeBackendMessage(lastResult.stage || "清理所选资料", tr)}</span>
               {skippedItems.length > 0 && (
                 <div>
@@ -577,7 +579,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                 <strong>
                   {info.last_result.mode === "rebuild"
                     ? tr("已完成彻底换新机")
-                    : tr("快速换机完成")}
+                    : imported ? tr("覆盖设备信息完成") : tr("快速换机完成")}
                   {" · "}
                   {new Date(info.last_result.completed_at * 1000).toLocaleString(activeInterfaceLanguage())}
                 </strong>
@@ -605,14 +607,14 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                   </div>
                 )}
               </div>
-              <div className="device-reset-proxy-tip">
+              {!imported && <div className="device-reset-proxy-tip">
                 <span>{tr("建议同时切换代理出口节点，避免新旧环境共用同一出口 IP。")}</span>
                 {onOpenProxy && (
                   <button type="button" onClick={onOpenProxy}>
                     {tr("前往切换代理节点")}
                   </button>
                 )}
-              </div>
+              </div>}
             </div>
           )}
 

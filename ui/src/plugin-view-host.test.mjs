@@ -116,3 +116,17 @@ test("malformed messages, notifications, unknown methods and floods are answered
   releases.at(-1)({ tools: [] });
   assert.deepEqual((await again).result, { tools: [] });
 });
+
+test("only a page whose network the workbench sets up hears of it, and it takes no node", async () => {
+  const plain = host();
+  assert.equal("capabilities" in (await plain.handle(request(1, "ui/initialize", { protocolVersion: 1 }))).result, false);
+  assert.equal((await plain.handle(request(2, "ui/configureNetwork", {}))).error.code, ERRORS.methodNotFound);
+  let asked = 0;
+  const page = host({ configureNetwork: async () => ({ configured: asked++ === 0, notice: "for the window" }) });
+  assert.deepEqual((await page.handle(request(1, "ui/initialize", { protocolVersion: 1 }))).result.capabilities, { configureNetwork: true });
+  assert.deepEqual((await page.handle(request(2, "ui/configureNetwork", {}))).result, { configured: true });
+  assert.deepEqual((await page.handle(request(3, "ui/configureNetwork"))).result, { configured: false });
+  for (const params of [{ exitNodeID: "node" }, [], "node", null])
+    assert.equal((await page.handle(request(4, "ui/configureNetwork", params))).error.code, ERRORS.invalidParams);
+  assert.equal(asked, 2);
+});

@@ -10,7 +10,7 @@ import "./app-manage-menu.css";
 // update, checking); checked: 检查更新 was pressed here and found none. Each
 // action but 检查更新 closes the popup first; 数据管理 opens its own popup
 // under the same button. A missing handler leaves its item out.
-export function AppManageMenu({ anchor, title, update = null, checking = false, checked = false, disabled = false,
+export function AppManageMenu({ anchor, title, update = null, checking = false, checked = false, disabled = false, noData = false,
   onClose, onRepair, onUpdate, onCheck, onData, onRemove }) {
   const tr = useTranslation();
   const then = (action) => () => { onClose(); action(anchor); };
@@ -26,7 +26,7 @@ export function AppManageMenu({ anchor, title, update = null, checking = false, 
           <CircleArrowUp size={15} aria-hidden="true" /><span>{tr("更新")}</span>
           <small className="popup-menu-hint">{update.latest}</small>
         </button>
-      ) : (
+      ) : onCheck && (
         <button type="button" role="menuitem" className="popup-menu-item" disabled={disabled} aria-disabled={waiting || undefined}
           onClick={() => { if (!waiting) onCheck(); }}>
           {waiting ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}
@@ -34,8 +34,9 @@ export function AppManageMenu({ anchor, title, update = null, checking = false, 
           {!waiting && checked && update?.version && <small className="popup-menu-hint">{tr("已是最新 · {0}", update.version)}</small>}
         </button>
       )}
-      {onData && <button type="button" role="menuitem" className="popup-menu-item" disabled={disabled} onClick={then(onData)}>
+      {onData && <button type="button" role="menuitem" className="popup-menu-item" disabled={disabled || noData} onClick={then(onData)}>
         <DatabaseZap size={15} aria-hidden="true" /><span>{tr("数据管理")}</span>
+        {noData && <small className="popup-menu-hint">{tr("暂无数据")}</small>}
       </button>}
       {onRemove && <>
         <div className="popup-menu-separator" role="separator" />

@@ -1,0 +1,74 @@
+/* Motion shared by the whole interface: the highlight of a tab row or a
+   segmented control, folds, and rows that change places (list-motion.js).
+   Imported once, in main.jsx. */
+
+/* .picked-slide: a row of choices whose chosen button's face slides to the
+   next one. The row draws the face as one ::before anchored to the chosen
+   button; the button's own rule reads --picked-face and --picked-shadow, so
+   without anchor positioning it keeps drawing its own. A row whose face is not
+   the paper one names it in --slide-*. */
+@supports (anchor-scope: all) {
+  .picked-slide {
+    --picked-face: transparent;
+    --picked-shadow: none;
+    position: relative;
+    isolation: isolate;
+    anchor-scope: --picked;
+  }
+  .picked-slide > :is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"], .selected) { anchor-name: --picked; }
+  .picked-slide:has(> :is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"], .selected))::before {
+    content: "";
+    position: absolute;
+    z-index: var(--slide-layer, -1);
+    position-anchor: --picked;
+    top: var(--slide-top, anchor(top));
+    left: calc(anchor(left) + var(--slide-inset, 0px));
+    width: calc(anchor-size(width) - 2 * var(--slide-inset, 0px));
+    height: var(--slide-height, anchor-size(height));
+    border-radius: var(--slide-radius, 7px);
+    background: var(--slide-face, var(--paper));
+    box-shadow: var(--slide-shadow, var(--shadow-xs));
+    pointer-events: none;
+    transition: left 200ms var(--ease-out), top 200ms var(--ease-out), width 200ms var(--ease-out);
+  }
+}
+.account-menu-segments { --slide-radius: 5px; --slide-shadow: 0 1px 2px rgb(0 0 0 / 0.18); }
+:root[data-theme="dark"] .account-menu-segments { --slide-face: color-mix(in srgb, var(--strong) 16%, transparent); --slide-shadow: none; }
+.account-delete-scope { --slide-radius: 8px; --slide-shadow: 0 1px 2px rgb(0 0 0 / 0.14), 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent); }
+.operation-log-views { --slide-radius: 5px; --slide-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.plugin-segmented { --slide-radius: 6px; --slide-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.settings-segmented { --slide-radius: 6px; }
+.proxy-hop-kind { --slide-radius: 5px; }
+.proxy-tabs { --slide-face: var(--selected); --slide-shadow: none; }
+.theme-editor-tabs { --slide-face: color-mix(in srgb, var(--accent) 16%, transparent); --slide-shadow: none; }
+.token-segments { --slide-face: color-mix(in srgb, var(--chrome) 90%, var(--paper)); --slide-shadow: none; }
+/* An underline on the row's bottom line. */
+.plugin-tabs { --slide-top: calc(100% - 1px); --slide-inset: 10px; --slide-height: 2px; --slide-radius: 2px; --slide-face: var(--strong); --slide-shadow: none; --slide-layer: 1; }
+
+/* <details> opens and closes by its height. data-instant opens one at once,
+   for code that scrolls to it in the same step. */
+details::details-content {
+  interpolate-size: allow-keywords;
+  height: 0;
+  opacity: 0;
+  overflow: clip;
+  overflow-clip-margin: 6px; /* focus rings at the edge */
+  transition: height 200ms var(--ease-out), opacity 150ms ease-out, content-visibility 200ms allow-discrete;
+}
+details[open]::details-content { height: auto; opacity: 1; }
+details > * { interpolate-size: numeric-only; } /* it is inherited */
+details[data-instant]::details-content { transition: none; }
+
+/* Fold (fold.jsx): the same for content that React mounts and unmounts. */
+.fold { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; min-width: 0; }
+.fold > .fold-body { min-width: 0; min-height: 0; }
+/* Cut at the frame, not at the row in it: the row's height is a share of the
+   frame's, which shrinks as well, and would leave an empty band between. */
+.fold[data-moving] { overflow: clip; overflow-clip-margin: 6px; transition: grid-template-rows 200ms var(--ease-out), opacity 150ms ease-out; }
+.fold[data-moving="close"] { grid-template-rows: 0fr; opacity: 0; }
+@starting-style { .fold[data-moving="open"] { grid-template-rows: 0fr; opacity: 0; } }
+
+:root[data-reduced-motion="true"] details::details-content { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .picked-slide.picked-slide::before, details::details-content, .fold[data-moving] { transition: none; }
+}

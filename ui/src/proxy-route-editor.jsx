@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useRef } from "react";
 import { ArrowDown, ArrowRight, ArrowUp, Plus, Route, X } from "lucide-react";
 import { useTranslation } from "./interface-language.mjs";
+import { useListMotion } from "./list-motion.mjs";
 import { addRelay, move, remove } from "./proxy-route.mjs";
 import { groupProblem, groupRange, isGroup, newGroup, sourceNodes, strategyName } from "./relay-group.mjs";
 import { RelayGroupPanel } from "./relay-group-panel";
@@ -20,8 +21,10 @@ export function ProxyRouteEditor({ route, active, nameOf, onChange, disabled, ad
   const last = route.length - 1;
   const replace = (index, hop) => route.map((current, i) => (i === index ? hop : current));
   const nodes = sourceNodes(sources);
+  const hops = useRef(null);
+  useListMotion(hops, route.map((id) => (isGroup(id) ? "auto" : id)), { extra: { active, route } });
   return <div className="proxy-route-editor">
-    <ol className="proxy-route-hops" aria-label={tr("链式代理")}>
+    <ol ref={hops} className="proxy-route-hops" aria-label={tr("链式代理")}>
       {route.map((id, index) => {
         const exit = index === last;
         const group = isGroup(id);
@@ -45,7 +48,7 @@ export function ProxyRouteEditor({ route, active, nameOf, onChange, disabled, ad
           </span>
           {showKind && <div className="proxy-hop-mode proxy-group-line">
             <span className="proxy-group-label">{tr("方式")}</span>
-            <span className="proxy-hop-kind" role="group" aria-label={tr("{0}方式", role)}>
+            <span className="proxy-hop-kind picked-slide" role="group" aria-label={tr("{0}方式", role)}>
               <button type="button" aria-pressed={!group} disabled={disabled}
                 onClick={() => group && onChange({ route: replace(index, ""), active: index })}>{tr("固定")}</button>
               <button type="button" aria-pressed={group} disabled={disabled}

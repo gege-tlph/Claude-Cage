@@ -6,6 +6,9 @@ import { webcrypto } from "node:crypto";
 import { translate } from "./message-catalog.mjs";
 import { shortcutKey } from "./platform.mjs";
 import { caretPollDelay, caretPollFast, caretFreshFor } from "./caret-poll.mjs";
+import { pasteNotice } from "./paste-notice.mjs";
+import { copiedByHand, handOnScreen } from "./guest-hand.mjs";
+import { sendComposition } from "./composition-begin.mjs";
 const source = readFileSync(
   new URL("./remote-input.js", import.meta.url),
   "utf8",
@@ -23,7 +26,8 @@ function fixture(native = false, browserComposition = false, options = {}) {
     compositions = [],
     copyContexts = [],
     writes = [],
-    statuses = [];
+    statuses = [],
+    told = [];
   let reads = 0,
     mode = "mac",
     currentTabId = "tab-1",
@@ -86,6 +90,8 @@ function fixture(native = false, browserComposition = false, options = {}) {
     caretFreshFor,
     translate,
     shortcutKey,
+    pasteNotice,
+    handOnScreen,
     Promise,
     Map,
     Set,
@@ -143,18 +149,18 @@ function fixture(native = false, browserComposition = false, options = {}) {
       syncClipboard: options.syncClipboard,
       preparePaste: options.preparePaste,
       copyText: options.copyText,
-      onStatus: (t) => statuses.push(t),
+      onStatus: (t, tone) => { statuses.push(t); told.push([t, tone]); },
       onFallback: options.onFallback || (() => {}),
       isActive: options.isActive || (() => true),
       setCopyContext: async (context, valid) => { if (valid()) copyContexts.push(context); },
       insertText: options.insertText || (async (text) => {
         texts.push(text);
       }),
-      insertComposition: browserComposition ? async (id, value) => {
+      insertComposition: options.insertComposition || (browserComposition ? async (id, value) => {
         if (id !== currentTabId) throw new Error("Input target changed");
         compositions.push({ id, ...value });
         return options.compositionResult?.();
-      } : null,
+      } : null),
       tabId: () => currentTabId,
       caretRect: options.caretRect || (browserComposition ? async () => ({
         available: true, context: "a".repeat(32), rect: [240, 120, 0, 24],
@@ -206,6 +212,7 @@ function fixture(native = false, browserComposition = false, options = {}) {
     copyContexts,
     writes,
     statuses,
+    told,
     previews,
     armCopy: () => {
       const event = new Event("pointerdown");
@@ -1005,6 +1012,44 @@ test("the input stays where a composition began while its text moves the guest c
   } finally { f.controller.dispose(); }
 });
 
+test("a phrase typed right after the guest moved to another field is entered there once", async () => {
+  const clock = fakeClock();
+  let context = "a".repeat(32), session = "", queue = Promise.resolve();
+  const committed = [], modes = [];
+  const request = async (value) => {
+    modes.push(value.mode);
+    if (value.mode === "begin") {
+      if (value.context !== context) throw new Error("Input target changed");
+      session = value.session;
+    } else if (value.mode !== "status" && value.session !== session) throw new Error("Input session expired");
+    if (value.mode === "commit") committed.push(value.text);
+    return { available: true, context };
+  };
+  const f = fixture(false, false, {
+    ...clock,
+    insertComposition: (_id, value) => queue = queue.then(() => sendComposition(request, value)),
+    caretRect: async () => ({ available: true, context, rect: [240, 120, 0, 24] }),
+  });
+  try {
+    f.win.chrome = { webview: {} };
+    f.setMode("native");
+    f.rfb.focus();
+    await clock.advance(0);
+    // Tab moved the focus; the next reading of the caret is still to come.
+    context = "b".repeat(32);
+    inputEvent(f, "compositionstart");
+    f.target.value = "nihao";
+    inputEvent(f, "input", { data: "nihao", inputType: "insertCompositionText", isComposing: true });
+    inputEvent(f, "compositionend", { data: "你好" });
+    await queue.catch(() => {});
+    await clock.advance(50);
+    assert.deepEqual(committed, ["你好"]);
+    assert.deepEqual(f.texts, []);
+    assert.deepEqual(f.statuses, []);
+    assert.deepEqual(modes, ["begin", "status", "begin", "update", "commit"]);
+  } finally { f.controller.dispose(); }
+});
+
 test("queued composition stays bound to its original browser tab", async () => {
   const f = fixture(false, true);
   await new Promise((resolve) => setTimeout(resolve, 5));
@@ -1549,6 +1594,73 @@ test("copy results from before a focus or tab round-trip cannot write after retu
     assert.equal(f.writes.length, 0);
     await f.controller.receiveCopy({ ...oldCopy, text: "new copy", context: latest });
     assert.deepEqual(f.writes, ["new copy"]);
+  } finally { f.controller.dispose(); }
+});
+
+test("a copy by its keys is only heard, and one by a page's own button is told", async () => {
+  const f = fixture(false, false, { onFallback: () => assert.fail("no fallback") });
+  try {
+    f.key("keydown", "c", "KeyC", { metaKey: true });
+    const context = f.copyContexts.at(-1);
+    // Both ways a copy comes back: the page's event, and the display's.
+    await f.controller.receiveCopy({ id: "tab-1", text: "by keys", context });
+    await f.controller.receiveCopy({ id: "tab-1", text: "by keys", context });
+    assert.deepEqual(f.told, [["已复制到本机", "quiet"], ["已复制到本机", "quiet"]]);
+    f.told.length = 0;
+    await f.controller.receiveCopy({ id: "tab-1", text: "by button", context: f.armCopy() });
+    assert.deepEqual(f.told, [["已复制到本机", "success"]]);
+    assert.deepEqual(f.writes, ["by keys", "by keys", "by button"]);
+    f.told.length = 0;
+    await f.controller.receiveCopy({ id: "tab-1", error: true, context: f.armCopy() });
+    assert.equal(f.told[0][1], "error");
+  } finally { f.controller.dispose(); }
+});
+
+test("the copy keys, the edit menu and a released button count as the user's hand", () => {
+  const f = fixture();
+  const ago = () => handOnScreen(performance.now() - 60_000);
+  try {
+    for (const [name, act, counts] of [
+      ["a letter", () => f.key("keydown", "a", "KeyA"), false],
+      ["the paste keys", () => f.key("keydown", "v", "KeyV", { metaKey: true }), false],
+      ["a press", () => f.container.dispatchEvent(Object.assign(new Event("mousedown"), { button: 0 })), false],
+      ["its release", () => f.container.dispatchEvent(Object.assign(new Event("mouseup"), { button: 0 })), true],
+      ["the copy keys", () => f.key("keydown", "c", "KeyC", { metaKey: true }), true],
+      ["the cut keys", () => f.key("keydown", "x", "KeyX", { ctrlKey: true }), true],
+      ["复制 in the menu", () => f.controller.edit("copy"), true],
+      ["剪切 in the menu", () => f.controller.edit("cut"), true],
+    ]) {
+      ago();
+      act();
+      assert.equal(copiedByHand(), counts, name);
+    }
+  } finally { ago(); f.controller.dispose(); }
+});
+
+test("pasted text is only heard, an attachment is told, and a failure at once", async () => {
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const f = fixture();
+  try {
+    f.controller.paste("text");
+    assert.deepEqual(f.told, [], "it says that it pastes");
+    await settle();
+    assert.deepEqual(f.told, [["已粘贴", "quiet"]]);
+    f.told.length = 0;
+    await f.controller.readAndPaste();
+    await settle();
+    assert.deepEqual(f.told, [["已传递到当前输入位置", "quiet"]]);
+    f.told.length = 0;
+    const paste = new Event("paste", { cancelable: true });
+    paste.clipboardData = { files: [{ type: "image/png" }], types: ["Files"] };
+    f.doc.dispatchEvent(paste);
+    await settle();
+    await settle();
+    assert.deepEqual(f.told, [["已传递到当前输入位置", "success"]]);
+    f.told.length = 0;
+    f.rfb.pasteText = () => Promise.reject(new Error("no transport"));
+    f.controller.paste("text");
+    await settle();
+    assert.deepEqual(f.told, [["粘贴连接未就绪，请重新连接画面后重试", "error"]]);
   } finally { f.controller.dispose(); }
 });
 

@@ -3,19 +3,42 @@ import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "./interface-language.mjs";
 import { closeMenus } from "./menu-placement.mjs";
+import { usableDialogs } from "./inert.mjs";
+import { typingIn, typingOwed } from "./typing-focus.js";
 
 // Whether a dialog is open: another one must not replace or cover it.
 export const modalOpen = () => Boolean(document.querySelector('[aria-modal="true"]'));
 
 // The dialogs whose turn for the focus came, not one that is just opening,
-// and the one on top: the last of them in the document. The question before
-// quitting is always that one.
+// and the one on top (inert.mjs). The question before quitting is always that
+// one.
 const shown = new Set();
-const topModal = () => [...document.querySelectorAll('[aria-modal="true"]')].filter((node) => shown.has(node)).at(-1);
+const topModal = () => usableDialogs('[aria-modal="true"]').filter((node) => shown.has(node)).at(-1);
+
+// afterDialogs runs run once no dialog is open: at once, or when the last one
+// has closed and given back the focus. For what takes the keyboard on its own,
+// as the environment's screen when it shows: keys typed in a dialog must not
+// go to the page behind it. Returns what calls it off.
+const waiting = new Set();
+export function afterDialogs(run) {
+  if (!modalOpen()) {
+    run();
+    return () => {};
+  }
+  waiting.add(run);
+  return () => waiting.delete(run);
+}
+function dialogsClosed() {
+  if (modalOpen()) return;
+  const runs = [...waiting];
+  waiting.clear();
+  for (const run of runs) run();
+}
 
 function focusModal(node) {
   const target =
     (node.contains(document.activeElement) ? document.activeElement : null) ||
+    (node.hasAttribute("tabindex") ? node : null) ||
     node.querySelector("[autofocus]:not([disabled])") ||
     node.querySelector(
       ':scope > :not(.modal-head) :is(input,textarea,select,button,[tabindex]):not([disabled]):not([tabindex="-1"])',
@@ -32,12 +55,23 @@ function focusModal(node) {
 // scrimClassName styles the page around it, as the theme editor's clear one.
 // movable: its head drags it about, kept inside the window (the theme editor);
 // a double-click on the head puts it back.
-export function Modal({ title, icon, aside, children, onClose, wide = false, footer, anchor, scrimCloses = true, closeLabel = "关闭面板", scrimClassName = "", movable = false }) {
+// focusSelf: the focus goes to the dialog, not to one of its buttons. One that
+// pops up on its own must not take a space or Enter being typed as an answer;
+// screen readers say its name.
+export function Modal({ title, icon, aside, children, onClose, wide = false, footer, anchor, scrimCloses = true, closeLabel = "关闭面板", scrimClassName = "", movable = false, focusSelf = false }) {
   const tr = useTranslation();
   const panel = useRef(),
     closeRef = useRef(onClose),
     offset = useRef({ x: 0, y: 0 });
   closeRef.current = onClose;
+  // The terminal that was typed in. Read before a field with autoFocus is
+  // there, which takes the keyboard as it comes.
+  const typed = useRef();
+  if (typed.current === undefined) typed.current = typingIn();
+  // A double click on what opened the dialog opens it once: its second click
+  // neither closes it nor presses a button that came under the pointer.
+  const opened = useRef(0);
+  const secondClick = (event) => event.detail > 1 && performance.now() - opened.current < 600;
   // Moves by the CSS translate property, apart from the opening animation's
   // transform.
   const place = (x, y) => {
@@ -91,6 +125,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
       const below = rect.bottom + 6;
       const top = below + box.height <= window.innerHeight - 8
         ? below : Math.max(8, rect.top - box.height - 6);
+      node.style.setProperty("--popover-from", top < rect.top ? "4px" : "-4px");
       node.style.left = `${left}px`;
       node.style.top = `${top}px`;
     };
@@ -108,20 +143,17 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
     };
   }, [anchor]);
   useEffect(() => {
+    opened.current = performance.now();
     const current = panel.current;
     // Before reading the focus: an open menu gives it back to its button.
     closeMenus("dialog", current);
-    const previous = anchor || document.activeElement;
+    const previous = typed.current || typingOwed() || anchor || document.activeElement;
     shown.add(current);
     // One that opens under another leaves the focus there: Enter must not
     // answer a dialog nobody sees.
     if (topModal() === current) focusModal(current);
     const key = (e) => {
-      if (
-        [...document.querySelectorAll('[role="dialog"]')].at(-1) !==
-        panel.current
-      )
-        return;
+      if (usableDialogs().at(-1) !== panel.current) return;
       if (e.key === "Escape") {
         // An open list, or a field that undoes its own step on Escape
         // (data-modal-escape="field"), keeps the dialog open.
@@ -151,11 +183,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
       }
     };
     const closeEvent = () => {
-      if (
-        [...document.querySelectorAll('[role="dialog"]')].at(-1) ===
-        panel.current
-      )
-        closeRef.current?.();
+      if (usableDialogs().at(-1) === panel.current) closeRef.current?.();
     };
     document.addEventListener("cage-close-modal", closeEvent);
     document.addEventListener("keydown", key, true);
@@ -163,19 +191,25 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
       document.removeEventListener("keydown", key, true);
       document.removeEventListener("cage-close-modal", closeEvent);
       shown.delete(current);
+      // The lock came over the page and has the focus for its password.
+      if (document.activeElement?.closest?.(".account-veil")) return;
       const next = topModal();
       // One that closes under another leaves the focus there too.
       if (next?.contains(document.activeElement)) return;
       previous?.focus?.();
       // One that opened under this one has its turn now.
       if (next && !next.contains(document.activeElement)) focusModal(next);
+      dialogsClosed();
     };
   }, []);
   return (
     <div
       className={`modal-scrim${anchor ? " anchored-modal-scrim" : ""}${scrimClassName ? " " + scrimClassName : ""}`}
       onMouseDown={(e) => {
-        if (scrimCloses && e.target === e.currentTarget) onClose?.();
+        if (scrimCloses && e.target === e.currentTarget && !secondClick(e)) onClose?.();
+      }}
+      onClickCapture={(e) => {
+        if (secondClick(e)) { e.preventDefault(); e.stopPropagation(); }
       }}
     >
       <section
@@ -184,6 +218,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
         role="dialog"
         aria-modal="true"
         aria-label={tr(title)}
+        tabIndex={focusSelf ? -1 : undefined}
       >
         <header
           className="modal-head"

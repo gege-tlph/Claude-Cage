@@ -4,6 +4,12 @@ using System.Security.Cryptography.X509Certificates;
 
 namespace Cage.Windows;
 
+// This computer does not trust the release certificate that signed the running
+// App: it refuses the signature of every update as well.
+internal sealed class PublisherNotTrustedException(string message) : IOException(message);
+
+internal sealed class SignatureDamagedException(string message) : IOException(message);
+
 internal static class Authenticode
 {
     // Pinned Cage lite release publisher identity: the self-signed code signing
@@ -44,18 +50,46 @@ internal static class Authenticode
             data.StateAction = 2; _ = WinVerifyTrust(new IntPtr(-1), ref action, ref data);
             if (result != 0)
             {
-                var code = $"0x{unchecked((uint)result):X8}";
                 if (currentApp)
-                    throw new IOException($"当前程序的签名无法验证（{code}）");
-                throw new IOException($"Windows 验证不了安装包的签名（{code}）");
+                    throw OwnSignatureFailure(path, unchecked((uint)result), OfficialPublisherKey);
+                throw new IOException($"Windows 验证不了安装包的签名（0x{unchecked((uint)result):X8}）");
             }
-#pragma warning disable SYSLIB0057
-            using var signed = X509Certificate.CreateFromSignedFile(path);
-            using var certificate = new X509Certificate2(signed);
-#pragma warning restore SYSLIB0057
-            return (Convert.ToHexString(SHA256.HashData(certificate.PublicKey.ExportSubjectPublicKeyInfo())), UpdatePolicy.PublisherOrganization(certificate.SubjectName));
+            return Signer(path);
         }
         finally { Marshal.DestroyStructure<TrustFile>(memory); Marshal.FreeHGlobal(memory); }
+    }
+
+    // The certificate in the file's signature. It says nothing about the
+    // signature's validity, which only WinVerifyTrust does.
+    private static (string Key, string Organization) Signer(string path)
+    {
+#pragma warning disable SYSLIB0057
+        using var signed = X509Certificate.CreateFromSignedFile(path);
+        using var certificate = new X509Certificate2(signed);
+#pragma warning restore SYSLIB0057
+        return (Convert.ToHexString(SHA256.HashData(certificate.PublicKey.ExportSubjectPublicKeyInfo())), UpdatePolicy.PublisherOrganization(certificate.SubjectName));
+    }
+
+    // Why the running App's own signature did not verify. Every result still
+    // refuses it; the kinds only decide what the update offers instead. An
+    // App without a signature stays the plain IOException.
+    internal static IOException OwnSignatureFailure(string path, uint result, string release)
+    {
+        var message = $"当前程序的签名无法验证（0x{result:X8}）";
+        switch (result)
+        {
+            // CERT_E_UNTRUSTEDROOT, CERT_E_CHAINING, TRUST_E_SUBJECT_NOT_TRUSTED
+            // and TRUST_E_EXPLICIT_DISTRUST: Windows does not trust the
+            // certificate. The release's own key makes this a release build,
+            // never the name in the certificate.
+            case 0x800B0109 or 0x800B010A or 0x800B0004 or 0x800B0111:
+                try { if (string.Equals(Signer(path).Key, release, StringComparison.Ordinal)) return new PublisherNotTrustedException(message); }
+                catch (Exception error) when (error is IOException or CryptographicException or UnauthorizedAccessException) { }
+                break;
+            // TRUST_E_BAD_DIGEST: the file changed after it was signed.
+            case 0x80096010: return new SignatureDamagedException(message);
+        }
+        return new IOException(message);
     }
 
     // A file matches when it carries the expected certificate key, or when the

@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -107,7 +109,7 @@ func (s *Server) openProject(w http.ResponseWriter, r *http.Request) {
 		s.clientWorkspace = workspace
 		s.mu.Unlock()
 	} else if activateLocal {
-		if _, err = s.updatePreferences(func(p *Preferences) (bool, error) {
+		if _, err = s.settlePreferences(func(p *Preferences) (bool, error) {
 			p.Workspace = workspace
 			return true, nil
 		}); err != nil {
@@ -141,6 +143,8 @@ type projectShare struct {
 	once      sync.Once
 	detach    func()
 	stderr    *fileControlStderr
+	// The host moved or deleted the folder. Read once done is closed.
+	folderGone bool
 }
 
 func (p *projectShare) stop() {
@@ -186,11 +190,13 @@ func startProjectTransport(cmd *exec.Cmd, path string, owner *reversesshfs.Owner
 	}
 	go func() {
 		defer close(share.done)
+		var err error
 		if owner != nil {
-			_ = reversesshfs.ServeConfinedAs(share.transport, path, *owner, false, nil)
+			err = reversesshfs.ServeConfinedAs(share.transport, path, *owner, false, nil)
 		} else {
-			_ = reversesshfs.ServeConfined(share.transport, path, false, nil)
+			err = reversesshfs.ServeConfined(share.transport, path, false, nil)
 		}
+		share.folderGone = errors.Is(err, reversesshfs.ErrDirectoryGone)
 		share.stop()
 		_ = cmd.Wait()
 	}()
@@ -238,7 +244,9 @@ func (s *Server) ensureProjectShare(path string) (returned error) {
 	mount := containerenv.NewShareMount(s.profile, guestPath(path))
 	// Stale FUSE mounts can remain after a control-service restart. Only reconnect
 	// this explicitly authorized path, without changing other projects' mounts.
-	prepared, err := s.guest(ctx, mount.Prepare())
+	// This and the checks below share one connection. Only the folder's file
+	// stream needs its own: with many projects the environment refuses more.
+	prepared, err := s.guestQuick(ctx, mount.Prepare())
 	if err != nil {
 		return errors.New("无法在 Cage lite 中准备项目目录")
 	}
@@ -268,8 +276,14 @@ func (s *Server) ensureProjectShare(path string) (returned error) {
 	if err != nil {
 		return err
 	}
+	connected := "mountpoint -q " + shellescape.Quote(guestPath(path)) + " && test \"$(cat " + shellescape.Quote(guestPath(probe.Name())) + ")\" = " + shellescape.Quote(challenge)
+	if runtime.GOOS == "windows" {
+		// Only here does the share end when the host moves the folder. The
+		// project is connected even if the directory cannot be sealed.
+		connected += " && { " + mount.Seal() + "; true; }"
+	}
 	for {
-		if _, err = s.guest(ctx, "mountpoint -q "+shellescape.Quote(guestPath(path))+" && test \"$(cat "+shellescape.Quote(guestPath(probe.Name()))+")\" = "+shellescape.Quote(challenge)); err == nil {
+		if _, err = s.guestQuick(ctx, connected); err == nil {
 			break
 		}
 		select {
@@ -375,6 +389,32 @@ func projectShareFailure(path string, err error) projectShareError {
 		value.Recovery = failure.Recovery
 	}
 	return value
+}
+
+// errProjectFolderGone is shown for a project whose share ended because its
+// folder is no longer where it was.
+var errProjectFolderGone = errors.New("项目文件夹已断开，原因是它已改名、移动或删除。解决建议：放回原来的位置后重新连接，或打开新的位置。")
+
+// projectErrorsLocked are the projects that are not connected: those whose
+// connection failed, and those whose folder went away while it was shared. A
+// share that Cage closes is no longer in projectShares.
+func (s *Server) projectErrorsLocked() []projectShareError {
+	failures := slices.Clone(s.projectErrors)
+	var gone []string
+	for path, share := range s.projectShares {
+		select {
+		case <-share.done:
+			if share.folderGone && !slices.ContainsFunc(failures, func(f projectShareError) bool { return f.Path == path }) {
+				gone = append(gone, path)
+			}
+		default:
+		}
+	}
+	slices.Sort(gone)
+	for _, path := range gone {
+		failures = append(failures, projectShareFailure(path, errProjectFolderGone))
+	}
+	return failures
 }
 
 func (s *Server) setProjectError(path string, err error) {
@@ -488,7 +528,7 @@ func (s *Server) restoreProjectShares() {
 		}
 	}
 	if current == "" && firstRestored != "" {
-		_, _ = s.updatePreferences(func(p *Preferences) (bool, error) {
+		_, _ = s.settlePreferences(func(p *Preferences) (bool, error) {
 			if p.Workspace != "" {
 				return false, nil
 			}

@@ -13,7 +13,6 @@ import {
   Pencil,
   LoaderCircle,
   Square,
-  CircleHelp,
   ArrowRight,
   X,
   Route,
@@ -23,11 +22,12 @@ import { api } from "./api";
 import { ActionButton, useAction, usePhase } from "./action-button";
 import { SafetyMessage } from "./safety-message";
 import { Modal } from "./modal";
+import { InfoButton } from "./info-button";
 import { PopupMenu } from "./popup-menu";
 import { isLocalListener } from "./proxy-server.mjs";
 import { groupNodesByRegion, regionLabel } from "./proxy-region.mjs";
 import { measureNodes, noWorkingNode } from "./node-delays.mjs";
-import { exitRegion, nearestFirst, pickRelay } from "./relay-pick.mjs";
+import { changesRegion, exitRegion, nearestFirst, pickRelay } from "./relay-pick.mjs";
 import { ProxyYAMLInput } from "./proxy-yaml-input";
 import { LocalConfigImport, ProxyMigrationGuide } from "./local-config-import";
 import { FerryImport } from "./ferry-import.jsx";
@@ -42,8 +42,13 @@ import { usePrivacyMask } from "./privacy-mask.mjs";
 import { editableSourceNodes, isSourceFormDirty, nodeEditChanges, nodeEditOf } from "./proxy-source-form.mjs";
 import { FailureCard } from "./failure-card";
 import { failureOf } from "./failure-text.mjs";
-import { confirmRouteRemoved, autoInterface, enableClientHelloSplit, openSettingsSection, repairAfterRouteDropped, restartEnvironment, restoreFerry } from "./failure-flows.mjs";
+import { confirmRouteRemoved, autoInterface, enableClientHelloSplit, openSettingsSection, patient, repairAfterRouteDropped, restartEnvironment, restoreFerry, waitForJob } from "./failure-flows.mjs";
+import { stepFailure } from "./settings-apply.mjs";
 import { StatusIcon } from "./status-icon";
+import { PageWait } from "./page-wait.jsx";
+import { useWait } from "./page-wait.mjs";
+import { Fold } from "./fold";
+import { useHeightMotion, useListMotion } from "./list-motion.mjs";
 import { ProxyRouteEditor } from "./proxy-route-editor";
 import { groupRange, groupValid, hopsFromProxy, isGroup, routeBody, routeKey, toggleNode } from "./relay-group.mjs";
 import { RouteText } from "./route-text";
@@ -95,20 +100,32 @@ const emptyManual = {
   passphrase: "",
   hostKey: "",
 };
+
+// The route the backend has, as the editor's hops.
+const savedRouteOf = (proxy) => hopsFromProxy(proxy) || (proxy?.route?.length
+  ? proxy.route
+  : proxy?.selected
+    ? [proxy.selected]
+    : [""]);
+
 // In settings (onPending), the page commits through the settings submit bar
 // and draws the current exit with renderExit(nodeName) above the tabs; in
 // first run it keeps its own 应用代理 row.
 // availability: the workbench's state (action-availability.mjs), for the
 // latency tests (canTestLatency, as the status bar asks it).
+// applying: the route settings is applying (settings-apply.mjs), null without
+// one: a page opened meanwhile shows it as the one chosen.
 // The label of a failed delay test, from the server's fixed code.
 export const delayFailureLabel = (failure) =>
   ({ unloaded: "未加载", upstream: "连接失败", timeout: "连接超时" })[failure] || "不可用";
 
-export function ProxySettings({ status, availability = { job: status?.job, running: Boolean(status?.vm_running) }, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened }) {
+export function ProxySettings({ status, availability = { job: status?.job, running: Boolean(status?.vm_running) }, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, applying = null, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const masked = usePrivacyMask();
   const [proxy, setProxy] = useState(null),
+    // Why the proxy settings could not be read, until they are.
+    [readError, setReadError] = useState(null),
     [tab, setTab] = useState("nodes"),
     [search, setSearch] = useState(""),
     [source, setSource] = useState(""),
@@ -124,13 +141,18 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     [notice, setNotice] = useState(""),
     [delays, setDelays] = useState({}),
     [fastest, setFastest] = useState(""),
+    // The node whose own 测速 was pressed last, and what a screen reader hears
+    // of it.
+    [tested, setTested] = useState(""),
+    [testSaid, setTestSaid] = useState(""),
     [nodeEdit, setNodeEdit] = useState(nodeEditOf(null)),
     [connections, setConnections] = useState({ connections: [] }),
     [logs, setLogs] = useState([]),
     [port, setPort] = useState("17896"),
     [rates, setRates] = useState({ up: 0, down: 0 });
+  const wait = useWait(!proxy && !readError);
   const [manual, setManual] = useState(emptyManual);
-  const [routeDraft, setRouteDraft] = useState(null);
+  const [routeDraft, setRouteDraft] = useState(applying);
   // The hop of a chain being chosen (proxy-route.mjs), -1 for none.
   const [activeHop, setActiveHop] = useState(-1);
   // pickCue counts the times a slot became the one being chosen: each time,
@@ -164,11 +186,12 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     ], { duration: 1200, easing: "ease-out" });
   }, [pickCue]);
   const [relayPort, setRelayPort] = useState("");
-  const [helpOpen, setHelpOpen] = useState(false);
   const [readingFile, setReadingFile] = useState(false);
   const routePhase = usePhase(), importPhase = usePhase();
   const alive = useRef(true),
     regionBarRef = useRef(null),
+    sourceList = useRef(null),
+    routeBox = useRef(null),
     mutating = useRef(false),
     delayReasons = useRef({}),
     // The fallback target that answered when the usual one timed out (#1125).
@@ -176,6 +199,8 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     loading = useRef(false),
     latest = useRef(null),
     appliedFailure = useRef(null),
+    // Why the last mutate returned false.
+    refusal = useRef(null),
     failedRefreshJob = useRef(""),
     measuring = useRef(false),
     portDirty = useRef(false);
@@ -184,6 +209,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     const value = await api("/proxy");
     if (alive.current) {
       setProxy(value);
+      setReadError(null);
       if (!portDirty.current) setPort(String(value.port));
       if (failure && appliedFailure.current === failure && value.network_open) {
         setError((current) => current === failure.message ? "" : current);
@@ -206,7 +232,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       try {
         await reload();
       } catch (e) {
-        if (alive.current) setError(e.message);
+        if (alive.current) setReadError(e);
       } finally {
         loading.current = false;
       }
@@ -276,22 +302,23 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     setPending(action);
     try {
       const job = await api(`/proxy/${action}`, input);
-      let current;
-      do {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        current = (await api("/status")).job;
-        if (current.id !== job.id)
-          throw new Error(tr("操作已被其他任务替代，请查看当前状态"));
-      } while (current.running);
-      portDirty.current = false;
-      const updated = await reload();
-      await onApplied();
+      const current = await waitForJob(patient(api), job.id, 500);
+      if (!current || current.canceled)
+        throw Object.assign(new Error(tr("操作已被其他任务替代，请查看当前状态")), { canceled: Boolean(current) });
+      // A port typed in 诊断 and not applied stays typed there.
+      if (input.port === Number(port)) portDirty.current = false;
+      // The job has ended as it did: what is read after it changes nothing of
+      // that. A backend out of reach is waited for, as during the job; a read
+      // it refuses says so on the page.
+      const read = (ask) => patient(ask)().catch((e) => { if (alive.current) setError(e.message); return null; });
+      const updated = await read(reload);
+      await read(onApplied);
       if (current.error) {
         if (current.settings_saved) {
           appliedFailure.current = { message: current.error };
         }
         failedRefreshJob.current = current.recovery === "proxy-route-removed" ? current.id : "";
-        throw Object.assign(new Error(current.error), { failure: current.failure });
+        throw Object.assign(new Error(current.error), { failure: current.failure, jobEnded: true });
       }
       if (alive.current) {
         setForm(null);
@@ -299,14 +326,14 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         if (action === "route" || action === "select") setRouteDraft(null);
         const importedSource =
           action === "import"
-            ? updated.sources.at(-1)
+            ? updated?.sources.at(-1)
             : action === "refresh"
-              ? updated.sources.find((source) => source.id === input.id)
+              ? updated?.sources.find((source) => source.id === input.id)
               : null;
         // Imports report their counts; other actions show their result in
         // the summary and lists, so no "done" line lingers below (S4). A
         // confirmed update says the network is off only once it is.
-        const dropped = input.confirm_refresh && !updated.selected && !updated.network_open;
+        const dropped = input.confirm_refresh && updated && !updated.selected && !updated.network_open;
         setNotice(
           importedSource && !input.confirm_refresh
             ? { source: importedSource, refreshed: action === "refresh" }
@@ -320,6 +347,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       }
       return true;
     } catch (e) {
+      refusal.current = e;
       if (alive.current) { setError(e.message); setFailure(failureOf(e)); }
       return false;
     } finally {
@@ -366,69 +394,97 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     return true;
   };
   const refreshSource = (input) => updateSource("refresh", input);
-  const applyRoute = async (nodeIDs) => {
+  // The port goes with a route only while none is applied: 诊断's own button
+  // changes it afterwards, and a port typed there and left is not applied by
+  // choosing a node.
+  const routePort = () => (selected && !needsMigration ? proxy.port : Number(port));
+  // Applying a route restarts the running environment when that gives it
+  // another proxy address (restart_to_apply; an older backend does not say),
+  // and when its time zone follows an exit in another country.
+  const routeRestarts = () => Boolean(status.vm_running) &&
+    (followsZone() || routePort() !== proxy.port || (proxy.restart_to_apply ?? (!proxy.active && !needsMigration)));
+  // applyRoute applies the route to its end, the restart its time zone waits
+  // for included, also after the page has gone. confirmed: settings has asked
+  // about the restart. How it ended, as settings-apply.mjs reads it.
+  const applyRoute = async (nodeIDs, { confirmed = false } = {}) => {
+    const follows = Boolean(status.vm_running) && followsZone();
     if (
-      (!proxy.active && !needsMigration || Number(port) !== proxy.port) &&
-      status.vm_running &&
+      !confirmed &&
+      routeRestarts() &&
       !(await onConfirm({
         title: "启用内置代理并重启环境？",
-        body: "首次启用或修改代理端口需要重启，当前终端会结束。后续只切换节点会保留终端进程，但网络连接会重新建立。",
+        body: "停止环境时终端里正在运行的命令和 Claude Code 会话、浏览器、编辑器、Claude Desktop 将结束运行，请确认你的工作已保存。",
         confirm: "启用并重启",
       }))
     )
-      return;
+      return { canceled: true };
     routePhase.start();
-    const ok = await mutate("route", { ...routeBody(nodeIDs), port: Number(port) });
+    const ok = await mutate("route", { ...routeBody(nodeIDs), port: routePort() });
     routePhase.finish(ok);
-    if (ok) setActiveHop(-1);
-    if (ok && followsZone() && status.vm_running) {
-      try { await restartEnvironment(api); } catch (e) { if (alive.current) setError(e.message); return false; }
+    if (!ok) return { step: "route", error: refusal.current, shown: alive.current };
+    setActiveHop(-1);
+    if (follows) {
+      try { await restartEnvironment(patient(api)); }
+      catch (e) {
+        // Stopped meanwhile by the user: the next start reads the new zone.
+        if (e.canceled) return { canceled: true };
+        if (alive.current) { setError(e.message); setFailure(stepFailure("restart", e)); }
+        return { step: "restart", error: e, shown: alive.current };
+      }
     }
-    return ok;
+    return { ok: true };
   };
-  const measure = async (ids) => {
+  // What a test found of one node, on its row; the label is returned.
+  const showDelay = (result) => {
+    const id = result.node_id, works = result.delay > 0;
+    // The server separates unloaded nodes, timeouts and upstream failures;
+    // its reason is kept.
+    if (works) {
+      delete delayReasons.current[id];
+      delayTargets.current[id] = result.target;
+    } else delayReasons.current[id] = result.error;
+    const label = works ? `${result.delay} ms` : delayFailureLabel(result.failure);
+    if (alive.current) setDelays((old) => ({ ...old, [id]: label }));
+    return label;
+  };
+  // own: a node's own 测速. Its row shows it, and the page's end nothing.
+  const measure = async (ids, own = false) => {
     if (measuring.current) return;
     measuring.current = true;
-    setPending("delay");
+    setPending(own ? "delay-row" : "delay");
+    setTested(own ? ids[0] : "");
+    setTestSaid(own ? tr("正在测速…") : "");
     setError("");
+    setFailure(null);
+    const say = (label) => { if (own) setTestSaid(`${allNodes.find((n) => n.id === ids[0])?.name || ""} ${tr(label)}`); };
     try {
-      // A small worker pool bounds probes without changing the selected group.
-      let index = 0;
-      const timings = {};
       if (ids.length > 1) setFastest("");
-      await Promise.all(
-        Array.from({ length: Math.min(4, ids.length) }, async () => {
-          while (index < ids.length && alive.current) {
-            const id = ids[index++];
-            try {
-              const result = await api("/proxy/delay", { node_id: id });
-              delete delayReasons.current[id];
-              delayTargets.current[id] = result.target;
-              if (result.delay > 0) timings[id] = result.delay;
-              if (alive.current)
-                setDelays((old) => ({ ...old, [id]: `${result.delay} ms` }));
-            } catch (e) {
-              // The server separates unloaded nodes, timeouts and upstream
-              // failures; keep its reason instead of a fixed guess.
-              delayReasons.current[id] = e.message;
-              if (alive.current)
-                setDelays((old) => ({ ...old, [id]: delayFailureLabel(e.delayFailure) }));
-            }
-          }
-        }),
-      );
+      // Every node, however long it takes; the selected group stays.
+      const { best, failure: stopped } = await measureNodes(api, ids, {
+        settle: 0, limit: 0, alive: () => alive.current,
+        onResult: (result) => { const label = showDelay(result); if (alive.current) say(label); },
+      });
       // Offer the fastest node as a draft only; applying it stays explicit and
       // runs the usual exit and network checks.
-      if (ids.length > 1 && alive.current) {
-        const best = Object.entries(timings).sort((a, b) => a[1] - b[1])[0];
-        setFastest(best ? best[0] : "");
-      }
+      if (ids.length > 1 && alive.current) setFastest(best);
+      if (stopped) throw stopped;
+    } catch (e) {
+      // The core, this computer's network or the backend: not about a node.
+      // One's own test says it on its row all the same, where it was pressed.
+      if (!alive.current) return false;
+      if (own) {
+        delayReasons.current[ids[0]] = e.message;
+        setDelays((old) => ({ ...old, [ids[0]]: "测速失败" }));
+        say("测速失败");
+      } else { setError(e.message); setFailure(failureOf(e)); }
+      return false;
     } finally {
       measuring.current = false;
       if (alive.current) setPending("");
     }
   };
-  const speedTest = useAction(measure);
+  const speedTest = useAction((ids) => measure(ids));
+  const rowWait = useWait(pending === "delay-row");
   // The relay in front of the exit: the fastest working node of the other
   // sources in the exit's region (else anywhere), as a draft to apply.
   const repickRelay = async () => {
@@ -437,6 +493,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     const exitNode = allNodes.find((n) => n.id === exitId);
     if (!exitNode) return;
     const candidates = allNodes.filter((n) => !n.blocked_reason && n.id !== exitId && n.sourceID !== exitNode.sourceID);
+    setFailure(null);
     if (!candidates.length) { setError(tr("前置订阅没有可用节点")); return; }
     measuring.current = true;
     setPending("delay");
@@ -447,13 +504,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       const ids = nearestFirst([region], candidates).map((n) => n.id).slice(0, 300);
       const { results } = await measureNodes(api, ids, {
         alive: () => alive.current,
-        onResult: (result) => {
-          if (result.delay > 0) {
-            delete delayReasons.current[result.node_id];
-            delayTargets.current[result.node_id] = result.target;
-          } else delayReasons.current[result.node_id] = result.error;
-          if (alive.current) setDelays((old) => ({ ...old, [result.node_id]: result.delay > 0 ? `${result.delay} ms` : delayFailureLabel(result.failure) }));
-        },
+        onResult: showDelay,
       });
       const pick = pickRelay({ region, candidates, results });
       if (!pick) { setError(noWorkingNode(results.length, ids.length)); return; }
@@ -462,7 +513,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         if (!pick.sameRegion) setNotice(pick.region ? tr("无同地区前置 · 就近：{0}", regionLabel(pick.region)) : tr("无同地区前置"));
       }
     } catch (e) {
-      if (alive.current) setError(e.message);
+      if (alive.current) { setError(e.message); setFailure(failureOf(e)); }
     } finally {
       measuring.current = false;
       if (alive.current) setPending("");
@@ -527,11 +578,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   const saveNode = () => {
     if (nodeChange.changed && nodeChange.valid) mutate("edit-node", nodeChange.input);
   };
-  const savedRoute = hopsFromProxy(proxy) || (proxy?.route?.length
-    ? proxy.route
-    : proxy?.selected
-      ? [proxy.selected]
-      : [""]);
+  const savedRoute = savedRouteOf(proxy);
   const route = routeDraft ?? savedRoute;
   const routeChanged = routeKey(route) !== routeKey(savedRoute);
   const manualSSH = manual.type === "ssh";
@@ -548,6 +595,9 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     onDirty?.(routeChanged || sourceDirty);
     return () => onDirty?.(false);
   }, [onDirty, routeChanged, sourceDirty]);
+  useHeightMotion(regionBarRef, regionsExpanded);
+  useHeightMotion(routeBox, route.length > 1);
+  useListMotion(sourceList, (proxy?.sources || []).map((s) => s.id));
   useEffect(() => {
     const el = regionBarRef.current;
     if (!el) { setRegionsOverflow(false); return; }
@@ -557,18 +607,31 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     const observer = new ResizeObserver(measureOverflow);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [tab, proxy, search, source]);
+  }, [tab, proxy, wait, search, source]);
   // A new exit in another country with 跟随出口时区: the zone follows after a
   // restart, so the button reads 应用并重启 and the bar says so.
+  const exitCountry = status.location?.country_code;
   const followsZone = () => {
     if (!autoTimezone || !proxy) return false;
     const nodes = proxy.sources.flatMap((s) => s.nodes);
-    const before = nodes.find((n) => n.id === savedRoute.at(-1)), after = nodes.find((n) => n.id === route.at(-1));
-    return Boolean(after && exitRegion(after) && exitRegion(after) !== exitRegion(before));
+    return changesRegion(nodes.find((n) => n.id === savedRoute.at(-1)), nodes.find((n) => n.id === route.at(-1)), exitCountry);
   };
-  // The settings submit bar commits the node or chain (settings.jsx).
+  // The settings submit bar commits the node or chain (settings.jsx), and asks
+  // about a restart with whatever else it applies.
   const applyRef = useRef(null);
-  applyRef.current = () => applyRoute(route);
+  applyRef.current = () => applyRoute(route, { confirmed: true });
+  // Opened while its route was applied from a page closed since, this one
+  // reads what came of it: the route now saved is no draft, a refused one
+  // stays chosen.
+  const wasApplying = useRef(Boolean(applying));
+  useEffect(() => {
+    if (applying) { wasApplying.current = true; return; }
+    if (!wasApplying.current) return;
+    wasApplying.current = false;
+    reload().then((value) => {
+      if (alive.current) setRouteDraft((draft) => draft && routeKey(draft) === routeKey(savedRouteOf(value)) ? null : draft);
+    }, () => { /* The next read shows it. */ });
+  }, [applying]);
   useEffect(() => {
     if (!onPending) return;
     if (!proxy || !routeChanged) { onPending(null); return; }
@@ -579,9 +642,8 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       + (follows ? " · " + tr("时区跟随新出口") : "");
     const listed = proxy.sources.flatMap((s) => s.nodes.map((n) => ({ ...n, sourceID: s.id })));
     const ready = route.every((id, index) => isGroup(id) ? index < route.length - 1 && groupValid(id, route, listed) : nodes.some((n) => n.id === id && !n.blocked_reason)) && new Set(route).size === route.length;
-    const enabling = status.vm_running && (!proxy.active || Number(port) !== proxy.port);
-    onPending({ summary, ready, restart: Boolean(status.vm_running && follows) || enabling, apply: () => applyRef.current(), undo: () => editRoute({ route: savedRoute, active: -1 }) });
-  }, [onPending, proxy, routeChanged, routeKey(route), autoTimezone, status.vm_running, port]);
+    onPending({ summary, ready, route, restart: routeRestarts(), apply: () => applyRef.current(), undo: () => editRoute({ route: savedRoute, active: -1 }) });
+  }, [onPending, proxy, routeChanged, routeKey(route), autoTimezone, status.vm_running, exitCountry, port]);
   useEffect(() => () => onPending?.(null), [onPending]);
   // The tab to open: 节点 with nodes, else 外部导入 (local) or 订阅. In the
   // first-run wizard after a 从 Ferry 配置 that stopped part way (its relay
@@ -612,8 +674,11 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       setFerryResume(true);
     }, () => {});
   }, [proxy]);
-  if (!proxy)
-    return <div className="proxy-loading" role={error ? "alert" : "status"}>{error || tr("正在读取代理配置…")}</div>;
+  if (!proxy || wait)
+    return <div className="proxy-loading" data-waiting={wait ? "" : undefined}>
+      <PageWait wait={wait} error={readError} path="/proxy" failed="读取代理配置失败，原因是{0}"
+        onRetry={() => reload().then(() => true, (e) => { if (alive.current) setReadError(e); return false; })} />
+    </div>;
   const allNodes = proxy.sources.flatMap((s) =>
     s.nodes.map((n) => ({ ...n, source: s.name, sourceID: s.id })),
   );
@@ -665,6 +730,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   const renderNodeRow = (n) => {
     const state = nodeState(n);
     const inPool = poolHop ? poolHop.relay.node_ids.includes(n.id) : false;
+    const testing = pending === "delay-row" && tested === n.id;
     const fixedHop = Boolean(poolHop) && route.includes(n.id);
     return (
       <div
@@ -700,10 +766,12 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         <button
           aria-label={tr("测速 {0}", (n.name))}
           title={tr("检测此节点到 www.gstatic.com 的 HTTP 往返延迟，通常不含建连开销，不代表网页首开耗时")}
-          disabled={measureHeld || Boolean(n.blocked_reason)}
-          onClick={() => measure([n.id])}
+          disabled={!testing && (measureHeld || Boolean(n.blocked_reason))}
+          aria-disabled={testing || undefined}
+          aria-busy={testing || undefined}
+          onClick={() => measure([n.id], true)}
         >
-          <Activity size={14} />
+          {rowWait === "shown" && tested === n.id ? <StatusIcon state="busy" size={14} /> : <Activity size={14} />}
         </button>
       </div>
     );
@@ -765,9 +833,12 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       </button>
     </div>
   );
-  const failureBlock = (className) => error && (failure
+  // A later read that fails keeps what is shown, and says why until one
+  // succeeds; a backend out of reach the workbench says itself.
+  const unread = readError && !readError.unreachable ? readError.message : "";
+  const failureBlock = (className) => (error || unread) && (error && failure
     ? <FailureCard compact failure={failure} hide={["settings:network"]} onTool={proxyTool} />
-    : <div role="alert" className={className}><SafetyMessage message={error} /></div>);
+    : <div role="alert" className={className}><SafetyMessage message={error || unread} /></div>);
   const importActions = form && <>
     <button type="button" disabled={busy} onClick={() => { setForm(null); setManual(emptyManual); }}>
       {tr("取消")}
@@ -801,56 +872,6 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   return (
     <div className="proxy-manager">
       {renderExit && !needsMigration && renderExit(exitLabel)}
-      {helpOpen && (
-        <section
-          id="proxy-help"
-          className="proxy-help"
-          aria-labelledby="proxy-help-title"
-        >
-          <h4 id="proxy-help-title">{tr("代理使用说明")}</h4>
-          <p className="proxy-help-intro">
-            {tr("自带代理核心，无需另外安装 Clash。请先准备你已有的代理订阅或节点信息，Cage lite 不提供代理节点。")}
-          </p>
-          <ol className="proxy-help-steps">
-            <li>
-              <strong>{tr("导入你的代理")}</strong>
-              <p>{tr("打开「订阅」→「添加订阅」，填写订阅名称，再选择一种方式：")}</p>
-              <ul>
-                <li>
-                  <strong>{tr("订阅链接：")}</strong>{tr("从代理服务商处复制 Clash/Mihomo 格式的 HTTPS 订阅地址，粘贴后点击「导入并验证」。订阅默认经电脑本机网络直接下载。")}
-                </li>
-                <li>
-                  <strong>{tr("节点配置")}</strong> · {tr("粘贴 v2rayN 导出的节点分享链接（每行一个），或导入 Clash/Mihomo YAML、WireGuard/AmneziaWG .conf。")}
-                </li>
-                <li>
-                  <strong>{tr("手动节点：")}</strong>{tr("支持 HTTP CONNECT、SOCKS5 和 SSH。填写节点名称、服务器地址、端口及认证信息；SSH 可选择密码或私钥认证，再点击「导入并验证」。")}
-                </li>
-              </ul>
-            </li>
-            <li>
-              <strong>{tr("选择节点并启用")}</strong>
-              <p>
-                {tr("导入完成后切到「节点」，选择最终出口，再点击「应用代理」。住宅代理无法从国内连接时，选择「链式代理」，在它前面添加可连接的中转节点；节点可以来自不同订阅。首次启用时若环境正在运行，需要重启；后续切换只重建网络连接。")}
-              </p>
-            </li>
-            <li>
-              <strong>{tr("确认可以联网")}</strong>
-              <p>
-                {initializing ? tr("点击“开始安装”，等待环境安装和网络检查完成。以初始化界面的检查结果为准；") : tr("回到工作台启动环境，等待网络检查通过。以工作台的联网状态为准；")}{tr("「测速」只检测节点延迟。Cage lite 内的浏览器、终端和开发工具会共用所选节点，无需分别配置代理。")}
-              </p>
-            </li>
-          </ol>
-          <div className="proxy-help-notes">
-            <strong>{tr("导入失败或无法联网？")}</strong>
-            <p>
-              {tr("确认复制的是订阅地址，而非服务商登录页或管理页。可导入 Clash/Mihomo YAML、WireGuard/AmneziaWG .conf、分享链接列表或其 Base64 编码；暂不支持只引用远程节点列表的配置。无法识别的节点会列在跳过原因中。")}
-            </p>
-            <p>
-              {tr("订阅下载失败时，可检查主机是否能访问订阅地址，或改用本地 YAML。节点不可用时，换一个节点并查看「诊断」；更换节点后仍需通过出口 IP 和地区检查。")}
-            </p>
-          </div>
-        </section>
-      )}
       {(!renderExit || needsMigration) && <div className="proxy-summary">
         <Server size={22} />
         <div>
@@ -892,7 +913,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         </div>
       )}
       <div className="proxy-tab-row">
-        <div role="tablist" aria-label={tr("代理管理")} className="proxy-tabs">
+        <div role="tablist" aria-label={tr("代理管理")} className="proxy-tabs picked-slide">
           {[
             ["import", "外部导入"],
             ["sources", "订阅"],
@@ -910,17 +931,55 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          className="icon-button proxy-help-toggle"
-          aria-label={tr("代理使用说明")}
-          title={helpOpen ? tr("收起代理使用说明") : tr("查看代理使用说明")}
-          aria-expanded={helpOpen}
-          aria-controls="proxy-help"
-          onClick={() => setHelpOpen((open) => !open)}
-        >
-          <CircleHelp size={17} aria-hidden="true" />
-        </button>
+        <InfoButton label={tr("代理使用说明")} className="proxy-help-toggle" popupClassName="proxy-help-popover" align="end" size={17}>
+          <div className="proxy-help">
+            <h4>{tr("代理使用说明")}</h4>
+            <p className="proxy-help-intro">
+              {tr("自带代理核心，无需另外安装 Clash。请先准备你已有的代理订阅或节点信息，Cage lite 不提供代理节点。")}
+            </p>
+            <ol className="proxy-help-steps">
+              <li>
+                <strong>{tr("导入你的代理")}</strong>
+                <p>{tr("打开「订阅」→「添加订阅」，填写订阅名称，再选择一种方式：")}</p>
+                <ul>
+                  <li>
+                    <strong>{tr("订阅链接：")}</strong>{tr("从代理服务商处复制 Clash/Mihomo 格式的 HTTPS 订阅地址，粘贴后点击「导入并验证」。订阅默认经电脑本机网络直接下载。")}
+                  </li>
+                  <li>
+                    <strong>{tr("节点配置")}</strong> · {tr("粘贴 v2rayN 导出的节点分享链接（每行一个），或导入 Clash/Mihomo YAML、WireGuard/AmneziaWG .conf。")}
+                  </li>
+                  <li>
+                    <strong>{tr("手动节点：")}</strong>{tr("支持 HTTP CONNECT、SOCKS5 和 SSH。填写节点名称、服务器地址、端口及认证信息；SSH 可选择密码或私钥认证，再点击「导入并验证」。")}
+                  </li>
+                </ul>
+              </li>
+              <li>
+                <strong>{tr("选择节点并启用")}</strong>
+                <p>
+                  {initializing ? tr("导入完成后切到「节点」，选择最终出口，再点击「应用代理」。") : tr("导入完成后切到「节点」，选择最终出口，再用页面底部的按钮应用。")}
+                </p>
+                <p>
+                  {tr("住宅代理无法从国内连接时，选择「链式代理」，在它前面添加可连接的中转节点；节点可以来自不同订阅。首次启用时若环境正在运行，需要重启；后续切换只重建网络连接。")}
+                </p>
+              </li>
+              <li>
+                <strong>{tr("确认可以联网")}</strong>
+                <p>
+                  {initializing ? tr("点击“开始安装”，等待环境安装和网络检查完成。以初始化界面的检查结果为准；") : tr("回到工作台启动环境，等待网络检查通过。以工作台的联网状态为准；")}{tr("「测速」只检测节点延迟。Cage lite 内的浏览器、终端和开发工具会共用所选节点，无需分别配置代理。")}
+                </p>
+              </li>
+            </ol>
+            <div className="proxy-help-notes">
+              <strong>{tr("导入失败或无法联网？")}</strong>
+              <p>
+                {tr("确认复制的是订阅地址，而非服务商登录页或管理页。可导入 Clash/Mihomo YAML、WireGuard/AmneziaWG .conf、分享链接列表或其 Base64 编码；暂不支持只引用远程节点列表的配置。无法识别的节点会列在跳过原因中。")}
+              </p>
+              <p>
+                {tr("订阅下载失败时，可检查主机是否能访问订阅地址，或改用本地 YAML。节点不可用时，换一个节点并查看「诊断」；更换节点后仍需通过出口 IP 和地区检查。")}
+              </p>
+            </div>
+          </div>
+        </InfoButton>
       </div>
       {tab === "import" && (
         <div className="proxy-import-tab">
@@ -938,7 +997,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
             >
               <div className="proxy-route-heading">
                 <div
-                  className="proxy-route-mode"
+                  className="proxy-route-mode picked-slide"
                   role="group"
                   aria-label={tr("连接方式")}
                 >
@@ -972,33 +1031,35 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                   </button>
                 )}
               </div>
-              {route.length === 1 && (
-                <div className="proxy-route-editor">
-                  <ol className="proxy-route-hops" aria-label={tr("单节点")}>
-                    <li className={`proxy-route-hop is-exit${activeHop === 0 ? " is-active" : ""}`}>
-                      <button type="button" className="proxy-hop-pick" disabled={busy} aria-pressed={activeHop === 0}
-                        onClick={() => editRoute({ route, active: 0 })}>
-                        <span className="proxy-hop-role">{tr("出口")}</span>
-                        <span className={`proxy-hop-name${route[0] ? "" : " empty"}`}>
-                          {route[0] ? routeName(route[0]) : activeHop === 0 ? tr("在下面选择节点") : tr("待选择")}
-                        </span>
-                      </button>
-                    </li>
-                  </ol>
-                </div>
-              )}
-              {route.length > 1 && (
-                <ProxyRouteEditor
-                  route={route}
-                  active={activeHop}
-                  nameOf={routeName}
-                  disabled={busy}
-                  addable={route.length < usableNodes.length}
-                  sources={proxy.sources}
-                  current={groupCurrent}
-                  onChange={editRoute}
-                />
-              )}
+              <div ref={routeBox}>
+                {route.length === 1 && (
+                  <div className="proxy-route-editor">
+                    <ol className="proxy-route-hops" aria-label={tr("单节点")}>
+                      <li className={`proxy-route-hop is-exit${activeHop === 0 ? " is-active" : ""}`}>
+                        <button type="button" className="proxy-hop-pick" disabled={busy} aria-pressed={activeHop === 0}
+                          onClick={() => editRoute({ route, active: 0 })}>
+                          <span className="proxy-hop-role">{tr("出口")}</span>
+                          <span className={`proxy-hop-name${route[0] ? "" : " empty"}`}>
+                            {route[0] ? routeName(route[0]) : activeHop === 0 ? tr("在下面选择节点") : tr("待选择")}
+                          </span>
+                        </button>
+                      </li>
+                    </ol>
+                  </div>
+                )}
+                {route.length > 1 && (
+                  <ProxyRouteEditor
+                    route={route}
+                    active={activeHop}
+                    nameOf={routeName}
+                    disabled={busy}
+                    addable={route.length < usableNodes.length}
+                    sources={proxy.sources}
+                    current={groupCurrent}
+                    onChange={editRoute}
+                  />
+                )}
+              </div>
               {!onPending && <div className="proxy-route-actions">
                 <span aria-live="polite">
                   {routeChanged
@@ -1054,7 +1115,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               </button>
             </div>
           )}
-          {notice && noticeLine}
+          <Fold open={Boolean(notice)}>{noticeLine}</Fold>
           <div className="proxy-toolbar">
             <div className="proxy-search">
               <Search size={15} aria-hidden="true" />
@@ -1091,7 +1152,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
             {fastest && fastest !== route.at(-1) && allNodes.some((n) => n.id === fastest) && (
               <button
                 disabled={busy}
-                title={tr("把测速最快的节点设为待应用的出口；点击「应用代理」后才会切换并重新检查网络")}
+                title={tr("把测速最快的节点设为待应用的出口")}
                 onClick={() => setRouteDraft([fastest])}
               >
                 {tr("选用最快：{0}", routeName(fastest))}
@@ -1155,6 +1216,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
             </div>
           ) : (
             <div className="proxy-node-list">
+              <span className="sr-only" role="status">{testSaid}</span>
               {showGroupedList ? (
                 regionGroups.map((group) => {
                   const collapsed = Boolean(collapsedRegions[group.code]);
@@ -1176,7 +1238,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                         <span className="proxy-region-count">{group.nodes.length}</span>
                         <ChevronDown size={14} className={`proxy-region-chevron ${collapsed ? "collapsed" : ""}`} />
                       </button>
-                      {!collapsed && group.nodes.map(renderNodeRow)}
+                      <Fold open={!collapsed}>{group.nodes.map(renderNodeRow)}</Fold>
                     </div>
                   );
                 })
@@ -1207,8 +1269,8 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               {tr("添加订阅")}
             </button>
           </div>
-          {notice && noticeLine}
-          {proxy.sources.map((s) => (
+          <Fold open={Boolean(notice)}>{noticeLine}</Fold>
+          <div ref={sourceList}>{proxy.sources.map((s) => (
             <div className="proxy-source" key={s.id}>
               <div>
                 <strong>{s.name}</strong>
@@ -1291,7 +1353,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
                 </button>
               </div>
             </div>
-          ))}
+          ))}</div>
           {/* Only the Cage window on this computer changes a local relay
               (proxy_local_relay.go: a trusted view, else 403): a remote client
               sees the allowed ports and no 撤销 or 允许, as it sees no local
@@ -1352,7 +1414,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               footer={importActions}>
             <div className="proxy-import modal-body">
               {!form.id && (
-                <div className="proxy-tabs">
+                <div className="proxy-tabs picked-slide">
                   {[
                     ["url", "订阅链接"],
                     ["file", "节点配置"],
@@ -1729,7 +1791,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
           </div>
         </>
       )}
-      {pending && (
+      <Fold open={Boolean(pending) && pending !== "delay-row"}>{pending && (
         <p className="proxy-progress" role="status">
           <LoaderCircle size={14} className="spin" />
           {pending === "delay"
@@ -1738,9 +1800,9 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
               ? localizeBackendMessage(status.job.message, tr)
               : tr("正在处理…")}
         </p>
-      )}
+      )}</Fold>
       {!form && !(tab === "nodes" && allNodes.length > 0) && failureBlock("error-message")}
-      {notice && tab !== "nodes" && tab !== "sources" && noticeLine}
+      {tab !== "nodes" && tab !== "sources" && <Fold open={Boolean(notice)}>{noticeLine}</Fold>}
     </div>
   );
 }

@@ -30,7 +30,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime/debug"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,6 +67,7 @@ type Server struct {
 	versions               *versionsReading
 	desktopLoginWatch      desktopWatchState
 	desktopAction          func(context.Context, string, claudeAccount, string) error
+	accountWindowRun       func(context.Context, string) ([]byte, error)         // runs accountWindowScript, in tests
 	desktopAppRunner       func(context.Context, desktopAppTarget, string) error // a plugin desktop application's job, in tests
 	desktopAppOpRunner     func(context.Context, desktopAppTarget, string) error // its opening or closing, in tests
 	desktopAppOps          desktopAppOpManager
@@ -105,7 +105,12 @@ type Server struct {
 	systemProofs systemProofs
 	// accountWipeGuest replaces the environment's part of a keyless reset
 	// or a deletion in tests.
-	accountWipeGuest                                 func(context.Context) error
+	accountWipeGuest func(context.Context) error
+	// attachGuest replaces attach in tests.
+	attachGuest func() error
+	// accountWiping: a reset or a deletion is clearing sign-ins now and
+	// closes the network itself if some are left (monitorSafety).
+	accountWiping                                    atomic.Bool
 	identity                                         ControllerIdentity
 	guestManifest                                    *cage.GuestManifest
 	guestUpdateRequired                              bool
@@ -119,6 +124,7 @@ type Server struct {
 	claudeAccounts                                   claudeAccountManager
 	tokenUsage                                       tokenUsageService
 	accountNetworks                                  accountNetworks
+	accountMoves                                     accountMoves
 	favoriteStore                                    favoriteStore
 	diagnosticMu                                     sync.Mutex
 	diagnosticReports                                eventBudget
@@ -135,6 +141,8 @@ type Server struct {
 	mu                                               sync.Mutex
 	preferences                                      Preferences
 	preferencesSave                                  sync.Mutex       // one change of workbench.json at a time (updatePreferences)
+	preferencesUnread                                error            // why workbench.json was not read at the start; s.mu (preferences_load.go)
+	preferencesBad                                   string           // where the start set a damaged workbench.json aside
 	applied                                          *appliedSettings // restart-time settings in use (restart_pending.go)
 	jobs                                             jobManager
 	desktopOnboardingUntil                           time.Time
@@ -144,6 +152,7 @@ type Server struct {
 	exitProbeError                                   string
 	locationError                                    string
 	networkIntentError                               string
+	networkPausedAt                                  time.Time // of the user's own pause; zero without one
 	credentials                                      guestCredentials
 	desktopFileOwners                                map[string]string
 	terminals                                        terminalManager
@@ -177,6 +186,8 @@ type Server struct {
 	uiApprovals       uiApprovalBroker
 	remoteApprovals   remoteApprovalHub
 	clientBridge      serverClientPluginBridge
+	// transfer is the migration plugin, which runs apart from hostTools.
+	transfer transferPlugin
 	// pluginSettingsMu serializes reading and writing plugin-settings.json.
 	pluginSettingsMu sync.Mutex
 	defaultPlugins   defaultPlugins
@@ -229,6 +240,7 @@ type Server struct {
 	closeOnce              sync.Once
 	closeErr               error
 	deviceReset            deviceResetHooks
+	templateSpace          templateSpace
 	abandonedVMState       func(context.Context, string) (bool, error)
 	controlPublished       bool
 
@@ -351,20 +363,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		s.resumeAccountWipe()
 		defer s.account.lock()
 		defer func() { returned = errors.Join(returned, s.closeService()) }()
-		if b, e := os.ReadFile(filepath.Join(profile, "workbench.json")); e == nil {
-			// Existing profiles without this field used manual language settings.
-			s.preferences.AutoLanguage = false
-			// 优先流畅 is on for new installs only; a saved profile keeps its value.
-			s.preferences.BalancedDisplay = false
-			// A profile saved before GPUDisplayRestored has it turned on once;
-			// one that cannot be read is left as it is on disk.
-			s.preferences.GPUDisplayRestored = false
-			if json.Unmarshal(b, &s.preferences) == nil {
-				s.restoreGPUDisplay()
-			} else {
-				s.preferences.GPUDisplayRestored = true
-			}
-		}
+		s.loadPreferences()
 		s.preferences.settleDisplay()
 		managedproxy.SetOutboundInterface(s.preferences.OutboundInterface)
 		if !s.storageRecoveryStatus().Required {
@@ -377,6 +376,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 			// is listed again before anything can move it.
 			s.recoverDeviceResetArchives()
 		}
+		s.resumeAccountDataRemoval()
 		// Invalid intent keeps the gate paused and its error visible in status.
 		s.restoreNetworkIntent()
 		if s.preferences.Keyboard == "" {
@@ -568,6 +568,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/host-tools", s.getHostTools)
 	mux.HandleFunc("POST /api/host-tools", s.setHostTools)
 	mux.HandleFunc("POST /api/host-tools/call", s.callHostTool)
+	mux.HandleFunc("GET /api/host-tools/transfer-status", s.transferStatus)
+	mux.HandleFunc("POST /api/host-tools/transfer-network", s.transferNetwork)
 	mux.HandleFunc("GET /api/host-tools/market", s.getHostMarket)
 	mux.HandleFunc("GET /api/host-tools/market/stats", s.getHostMarketStats)
 	mux.HandleFunc("GET /api/host-tools/drafts", s.getHostPluginDrafts)
@@ -699,6 +701,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/display/refresh", s.displayRefresh)
 	mux.HandleFunc("POST /api/display/gpu", s.gpuDisplaySwitch)
 	mux.HandleFunc("POST /api/claude-desktop/cancel", s.claudeDesktopCancel)
+	mux.HandleFunc("GET /api/claude-desktop/window", s.claudeDesktopWindow)
 	mux.HandleFunc("GET /api/claude-desktop/data", s.claudeDesktopData)
 	mux.HandleFunc("GET /api/claude-desktop/update", s.claudeDesktopUpdate)
 	mux.HandleFunc("POST /api/claude-desktop/{action}", s.claudeDesktopAction)
@@ -793,6 +796,11 @@ func (s *Server) handler() http.Handler {
 			mux.ServeHTTP(w, r)
 			return
 		}
+		if r.URL.Path == "/api/host-tools/call" {
+			defer s.agentNativeQueue.pageCall()()
+		} else if !staysOpen(r) {
+			defer s.agentNativeQueue.slowCall()()
+		}
 		if r.URL.Path == "/api/host-cli" {
 			if s.desktopEntry || s.clientOnly || !equalSecret(r.Header.Get(hostCLIHeader), hostCLIProof(s.token)) {
 				http.Error(w, "Local CLI authentication required", http.StatusForbidden)
@@ -882,7 +890,12 @@ func (s *Server) handler() http.Handler {
 			s.invalidateConversationDiscovery()
 			defer s.invalidateConversationDiscovery()
 		}
-		mux.ServeHTTP(w, r)
+		transfer, answered := s.transferRequest(w, r)
+		if transfer == nil {
+			return
+		}
+		mux.ServeHTTP(transfer, r)
+		answered()
 	})
 }
 func readJSON(w http.ResponseWriter, r *http.Request, v any, limits ...int64) bool {
@@ -1016,8 +1029,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	// and the reply a slow window may take long to read, hold up no other
 	// request.
 	s.mu.Lock()
-	projectError := ""
-	if len(s.projectErrors) > 0 {
+	projectError, projectErrors := "", s.projectErrorsLocked()
+	if len(projectErrors) > 0 {
 		projectError = "部分项目文件夹尚未连接，环境和浏览器可继续使用。"
 	}
 	if m := s.clientMounts[s.clientWorkspace]; s.clientWorkspace != "" && (m == nil || !m.live()) {
@@ -1030,7 +1043,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"projects":                   projects, "project_groups": groups, "ready": s.ready, "vm_running": running, "vm_orphaned": orphaned,
 		"vm_end": end, "workspace": s.workspaceLocked(), "environment_directory": directory,
 		"environment_identity_directory": identity,
-		"local_vm_storage":               localStorage, "project_error": projectError, "project_errors": slices.Clone(s.projectErrors),
+		"local_vm_storage":               localStorage, "project_error": projectError, "project_errors": projectErrors,
 		"storage_recovery": s.storageRecoveryStatusLocked(),
 		"storage_missing":  s.deletedStorageMissing, "storage_directory": s.deletedStorageDirectory, "storage_error": s.deletedStorageError,
 		"keyboard": s.preferences.Keyboard, "auto_timezone": s.preferences.AutoTimezone, "job": s.jobs.snapshot(),
@@ -1048,6 +1061,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if outage := s.interruptionStatusLocked(time.Now()); outage != nil {
 		view["network_interruption"] = outage
 	}
+	if s.networkPaused && !s.networkPausedAt.IsZero() {
+		view["network_paused_at"] = s.networkPausedAt
+	}
 	if untrackedBuild != nil {
 		view["untracked_base_build"] = untrackedBuild
 	}
@@ -1055,6 +1071,14 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		view["host_cli_browser"] = s.hostCLIBrowser
 	}
 	s.mu.Unlock()
+	if notice := s.preferencesNotice(); notice != nil {
+		view["settings_notice"] = notice
+	}
+	if s.fromTransfer(r) {
+		// The plugin asks before it takes a package with a whole browser
+		// profile: login_transfer.py can put one into this environment.
+		view["portable_browser_state"] = 1
+	}
 	view["abandoned_guests"] = s.abandonedGuestList()
 	view["abandoned_environment"] = s.abandonedEnvironmentSystem()
 	if system, err := s.installedLinuxSystem(); err != nil {
@@ -1399,6 +1423,9 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 				return errors.New("基础虚拟机尚未准备好，请先运行 cage setup")
 			}
 			if err := s.stopEnvironment(); err != nil {
+				return err
+			}
+			if err := s.awaitTemplate(s.operationContext()); err != nil {
 				return err
 			}
 			return s.startEnvironmentDisk(true, true)

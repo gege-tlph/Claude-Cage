@@ -355,6 +355,7 @@ func (s *Server) agentRoutes(mux routeRegistrar) {
 			http.Error(w, "Original job no longer available", http.StatusGone)
 			return
 		}
+		s.transferJobAsked(r, job)
 		jsonReply(w, job)
 	})
 	mux.HandleFunc("POST /api/agent/settings", s.agentSettings)

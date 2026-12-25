@@ -32,6 +32,19 @@ const (
 	DialStageHandshake = "handshake"
 )
 
+// The answers of an HTTP or SOCKS5 node that opens no tunnel. Some proxies
+// answer that way for a single website, and the log is shared with the
+// environment's own requests: such a record can say why a request was cut off
+// in its handshake, but nothing about one that timed out.
+const (
+	DialCauseProxyAuth   = "proxy-auth"   // the user name or password
+	DialCauseProxyLimit  = "proxy-limit"  // HTTP 429
+	DialCauseProxyDenied = "proxy-denied" // HTTP 403
+)
+
+// ProxyAnswered: Cause is one of the DialCauseProxy words.
+func (f DialFailure) ProxyAnswered() bool { return strings.HasPrefix(f.Cause, "proxy-") }
+
 // The hop of the applied route a failure belongs to.
 const (
 	RouteHopSingle = "single"
@@ -114,6 +127,9 @@ var dialFailureRules = []struct {
 }{
 	// HTTP CONNECT and wrapped outbounds report redirects differently.
 	{regexp.MustCompile(`(?i)^(?:can not connect remote err code|unexpected status): 302\b`), DialStageHandshake, "http-302"},
+	{regexp.MustCompile(`(?i)^(?:HTTP need auth|SOCKS need auth|rejected username/password)\b`), DialStageHandshake, DialCauseProxyAuth},
+	{regexp.MustCompile(`(?i)^can not connect remote err code: 429\b`), DialStageHandshake, DialCauseProxyLimit},
+	{regexp.MustCompile(`(?i)^can not connect remote err code: 403\b`), DialStageHandshake, DialCauseProxyDenied},
 	// A returned host key can contain ECH or EOF as part of its Base64.
 	{regexp.MustCompile(`(?i)\b(?:host key mismatch|host key verification failed|no common algorithm for host key)\b`), DialStageHandshake, "host-key"},
 	{realityFailureLine, DialStageHandshake, "reality"},
@@ -196,7 +212,7 @@ func classifyDial(line string, directPeer func(protocol, proxy string) string) (
 				endpoints = []string{peer}
 			}
 		}
-		if len(endpoints) > 0 {
+		if len(endpoints) > 0 && !failure.ProxyAnswered() {
 			failure.DomainServer = domainEndpoint(endpoints[len(endpoints)-1])
 		}
 		if rule.stage == DialStageResolve && peerLookup.MatchString(cause) {
@@ -239,7 +255,11 @@ func CoreLogStream(store *diagnostics.Store, profile, level string) *diagnostics
 	directPeer := func(protocol, proxy string) string { return directNodePeer(runtimePath, protocol, proxy) }
 	return diagnostics.NewStreamWithConsumer(store, "proxy", level, nil, func(line string) bool {
 		if failure, endpoints, ok := classifyDial(line, directPeer); ok {
-			failure.Hop = endpointsHop(endpoints, runtimePath, groupNow)
+			if failure.ProxyAnswered() {
+				failure.Hop = answeringHop(line, runtimePath)
+			} else {
+				failure.Hop = endpointsHop(endpoints, runtimePath, groupNow)
+			}
 			_ = store.Record("warn", "proxy", failure.marker())
 		}
 		return false
@@ -302,16 +322,53 @@ func endpointsHop(endpoints []string, runtimePath string, groupNow func(group st
 			return ""
 		}
 	}
-	switch {
-	case found != 1:
+	if found != 1 {
 		return ""
-	case len(hops) == 1:
+	}
+	return hopRole(failed, len(hops))
+}
+
+// hopRole names the hop at index of a route of count hops, from the entry.
+func hopRole(index, count int) string {
+	switch {
+	case index < 0 || index >= count:
+		return ""
+	case count == 1:
 		return RouteHopSingle
-	case failed == len(hops)-1:
+	case index == count-1:
 		return RouteHopExit
 	default:
 		return RouteHopRelay
 	}
+}
+
+// answeringHop is the hop whose HTTP or SOCKS5 answer the line carries. The
+// core leaves that node's own address out: without a wrapper it is the last
+// hop of the route, and the wrapper of a hop dialed through the node names the
+// one after it.
+func answeringHop(line, runtimePath string) string {
+	match := dialFailureLine.FindStringSubmatch(line)
+	if match == nil {
+		return ""
+	}
+	hops := appliedRouteHops(runtimePath)
+	endpoints, _ := dialWrappers(match[3])
+	if len(endpoints) == 0 {
+		if match[2] != Group {
+			return "" // another node's own route
+		}
+		return hopRole(len(hops)-1, len(hops))
+	}
+	next, found := -1, 0
+	for i, hop := range hops {
+		if hop.has(endpoints[len(endpoints)-1]) {
+			next, found = i, found+1
+		}
+	}
+	if found != 1 {
+		return ""
+	}
+	return hopRole(next-1, len(hops))
 }
 
 // recentGroupNow asks the running core which member a relay group uses now,

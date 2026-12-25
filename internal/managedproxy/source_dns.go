@@ -20,27 +20,22 @@ type sourceNodeDNSError struct{ error }
 
 func (sourceNodeDNSError) Is(target error) bool { return target == ErrSourceNodeDNS }
 
-// Adopt only safe remote HTTPS DoH entries from the subscription's node
-// resolver list (up to 4 unique entries). Unsupported, local, non-HTTPS,
-// credentialed, or fragmented Clash/Mihomo resolvers (such as plain IPs,
-// system, dhcp://, udp://, tcp://, tls://, quic://, h3://, http://, or DoH
-// URLs carrying #skip-cert-verify=true, #h3=true, etc.) are ignored
-// rather than blocking node import or subscription refresh, so Cage falls back
-// to its own verified node DNS when none can be safely adopted.
-func subscriptionNodeDNS(data []byte) ([]string, error) {
+// subscriptionNodeDNS adopts only safe remote HTTPS DoH entries from the
+// subscription's node resolver list (up to 4 unique entries) and its node
+// domain rules. Unsupported, local, non-HTTPS, credentialed, or fragmented
+// Clash/Mihomo resolvers (such as plain IPs, system, dhcp://, udp://, tcp://,
+// tls://, quic://, h3://, http://, or DoH URLs carrying
+// #skip-cert-verify=true, #h3=true, etc.) are ignored rather than blocking
+// node import or subscription refresh, so Cage falls back to its own verified
+// node DNS when none can be safely adopted.
+func subscriptionNodeDNS(data []byte) NodeDNS {
 	var input struct {
 		DNS yaml.Node `yaml:"dns"`
 	}
-	if UnmarshalClashConfig(data, &input) != nil || input.DNS.Kind != yaml.MappingNode {
-		return nil, nil // Share-link lists have no DNS configuration.
+	if UnmarshalClashConfig(data, &input) != nil {
+		return NodeDNS{}
 	}
-	var dns struct {
-		Servers []string `yaml:"proxy-server-nameserver"`
-	}
-	if input.DNS.Decode(&dns) != nil {
-		return nil, nil
-	}
-	return FilterNodeDNS(dns.Servers), nil
+	return ReadNodeDNS(&input.DNS)
 }
 
 // FilterNodeDNS returns up to 4 unique, safe remote HTTPS DoH resolver URLs
@@ -50,8 +45,12 @@ func subscriptionNodeDNS(data []byte) ([]string, error) {
 // suffix is stripped and the URL kept: the core already dials node resolvers
 // directly over the bound physical interface, which is what DIRECT selects.
 func FilterNodeDNS(servers []string) []string {
-	var out []string
 	local := newLocalServers()
+	return filterNodeDNS(servers, &local)
+}
+
+func filterNodeDNS(servers []string, local *localServers) []string {
+	var out []string
 	for _, raw := range servers {
 		raw = strings.TrimSpace(raw)
 		if base, fragment, ok := strings.Cut(raw, "#"); ok && fragment == "DIRECT" {
@@ -82,7 +81,7 @@ func privateDNSHost(host string) bool {
 	return addr.IsPrivate() || addr.IsLinkLocalUnicast() || netip.MustParsePrefix("100.64.0.0/10").Contains(addr)
 }
 
-func isSafeSourceDNS(raw string, local localServers) bool {
+func isSafeSourceDNS(raw string, local *localServers) bool {
 	if raw == "" || len(raw) > 2048 {
 		return false
 	}
@@ -149,8 +148,8 @@ func resolverHost(server string) (host string, numeric bool) {
 }
 
 // relayDomains are the node domains of Ferry's relay subscription, which
-// MainlandDNSURLs resolve (2026-12-01). The subscription's own list is not
-// used for them. A name that is no exact domain gets no rule.
+// MainlandDNSURLs resolve (2026-12-01). The subscription's own list and rules
+// are not used for them. A name that is no exact domain gets no rule.
 func (s Store) relayDomains(blocked map[string]string) map[string]bool {
 	domains := map[string]bool{}
 	for _, src := range s.Sources {
@@ -178,6 +177,8 @@ func (s Store) relayDomains(blocked map[string]string) map[string]bool {
 // The same resolvers in another order are the same ownership.
 // The relay subscription's domains are the exception: they go to
 // MainlandDNSURLs wherever else they appear, and are never a conflict.
+// After them come the rules of the subscriptions (sourceNodePolicies), then
+// their lists.
 func (s Store) sourceDNSPolicies(blocked map[string]string) (map[string][]string, error) {
 	policies := map[string][]string{}
 	owners := map[string][]string{}
@@ -185,12 +186,7 @@ func (s Store) sourceDNSPolicies(blocked map[string]string) (map[string][]string
 	for host := range relay {
 		policies[host] = MainlandDNSURLs()
 	}
-	sameServers := func(a, b []string) bool {
-		a, b = slices.Clone(a), slices.Clone(b)
-		slices.Sort(a)
-		slices.Sort(b)
-		return slices.Equal(a, b)
-	}
+	rules := s.sourceNodePolicies(blocked, relay)
 	for _, src := range s.Sources {
 		var servers []string
 		if !src.IsRelaySubscription() {
@@ -214,7 +210,11 @@ func (s Store) sourceDNSPolicies(blocked map[string]string) (map[string][]string
 				if numeric || relay[host] {
 					continue
 				}
-				if previous, ok := owners[host]; ok && !sameServers(previous, servers) {
+				if ruled := rules[host]; ruled != nil {
+					policies[host] = ruled
+					continue
+				}
+				if previous, ok := owners[host]; ok && !sameResolvers(previous, servers) {
 					return nil, errors.New("多个来源对同一节点域名指定了不同 DNS，无法隔离解析；请统一这些来源的节点 DNS 或移除冲突来源，原配置已保留")
 				}
 				owners[host] = servers

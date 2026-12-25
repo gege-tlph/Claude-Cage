@@ -13,7 +13,9 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("代理出口无法通过检查，正在启动离线环境"), "启动环境"},
 	{messagePrefix("正在测试加密 DNS"), "测试 DNS"},
 	{messagePrefix("首次准备 Linux 环境与开发工具"), "准备环境"},
-	{messagePrefix("正在启动浏览器与共享文件"), "启动浏览器"},
+	{messagePrefix("正在启动虚拟机"), "启动环境"},
+	{messagePrefix("正在启动容器"), "启动环境"},
+	{messagePrefix("正在连接浏览器"), "启动浏览器"},
 	{messagePrefix("正在重启环境以加载 VM 外网络门槛"), "重启环境"},
 	{messagePrefix("正在重启环境以启用显示组件"), "重启环境"},
 	{messagePrefix("正在停止环境"), "停止环境"},
@@ -52,11 +54,16 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("环境存储已重建"), "重建存储"},
 	{messagePrefix("正在重建环境存储"), "重建存储"},
 	{messagePrefix("正在检查环境存储"), "检查存储"},
+	{messagePrefix("正在等待基础模板压缩完成"), "等待模板压缩"},
 	// Device reset.
 	{messagePrefix("正在读取当前环境身份"), "生成身份"},
 	{messagePrefix("正在环境内停止客户端"), "清理数据"},
 	{messagePrefix("正在停止环境以应用新硬件身份"), "停止环境"},
 	{messagePrefix("正在以全新身份重新启动环境"), "启动环境"},
+	{messagePrefix("正在检查当前环境"), "检查环境"},
+	{messagePrefix("正在更新环境内的系统标识"), "更新系统标识"},
+	{messagePrefix("正在以包内的设备信息重新启动环境"), "启动环境"},
+	{messagePrefix("正在核对设备信息"), "核对设备信息"},
 	{messagePrefix("正在准备新机配置"), "准备新机"},
 	{messagePrefix("新机构建未完成"), "回滚环境"},
 	{messagePrefix("新容器重建未完成"), "回滚环境"},
@@ -84,6 +91,7 @@ var jobStages = []struct{ prefix, stage string }{
 	// After a reset without the recovery key or a deleted account.
 	{messagePrefix("正在清除环境内的登录"), "清除登录"},
 	{messagePrefix("正在删除环境"), "删除环境"},
+	{messagePrefix("正在删除旧环境"), "删除旧环境"},
 	{messagePrefix("正在准备 "), "准备镜像"},
 	// A plugin desktop application, named after the verb (desktop_apps.go).
 	// Last, so that every message above keeps its own stage.
@@ -110,6 +118,22 @@ func jobStage(kind, message string) string {
 		}
 	}
 	return jobName(kind)
+}
+
+// stuckStep is the step an unrecognized failure of job was stuck at: its
+// stage, or what the step starts where the stage is only the job's own name
+// (「启动环境失败，卡在启动虚拟机」). "" when the job named no step.
+func stuckStep(job Job) string {
+	message := strings.TrimPrefix(job.Message, "设置已保存，")
+	switch {
+	case strings.HasPrefix(message, "正在启动虚拟机"):
+		return "启动虚拟机"
+	case strings.HasPrefix(message, "正在启动容器"):
+		return "启动容器"
+	case job.Stage == jobName(job.Kind):
+		return ""
+	}
+	return job.Stage
 }
 
 // finishedStage is what the status bar shows once a job has ended: nothing

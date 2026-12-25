@@ -378,7 +378,10 @@ func (r *clientPluginSyncRunner) runOnce(ctx context.Context) (locked bool, busy
 			skipped = append(skipped, clientPluginSyncItem{Name: name, Version: manifest.Version, Reason: "远程主机无图形桌面，可改用本机反向共享"})
 			continue
 		}
-		if unavailable := manifest.Unavailable(remoteManifest.pluginEngine(), true); unavailable != "" {
+		// The engine is the remote's, which may be an earlier application:
+		// it alone decides, without the plugins this one runs by name
+		// (Manifest.Unavailable).
+		if engine := remoteManifest.pluginEngine(); !manifest.EngineSatisfied(engine) || manifest.Unavailable(engine, true) != "" {
 			skipped = append(skipped, clientPluginSyncItem{Name: name, Version: manifest.Version, Reason: "远程 Cage lite 版本暂不兼容此插件"})
 			continue
 		}

@@ -104,7 +104,7 @@ try {
   // status bar, off the pictures (upstream 8bf7dae9).
   await page.getByRole("button", { name: t.collapse, exact: true }).click();
   assert.equal(await page.getByRole("button", { name: t.expand, exact: true }).count(), 1);
-  assert.equal(await page.locator(".status-bar").getByRole("button", { name: t.expand, exact: true }).count(), 1);
+  assert.equal(await page.locator(".sidebar-corner").getByRole("button", { name: t.expand, exact: true }).count(), 1);
   await page.getByRole("button", { name: t.expand, exact: true }).click();
 
   // 退出分屏 on the instance's title bar (down while the pointer rests at the

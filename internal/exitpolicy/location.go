@@ -30,6 +30,9 @@ type LookupOptions struct {
 	// providers (ipinfo.io with its fallback off) changes nothing, so the
 	// opt-in still decides who receives the address.
 	First func(address string) string
+	// Timezone, when set, decides Location.Timezone for an environment that
+	// follows its exit. The rest of the location stays the provider's answer.
+	Timezone *AutoTimezone
 }
 
 // IPInfoFallbackHost is the third party contacted when the opt-in fallback is on.
@@ -68,16 +71,21 @@ const (
 	LocationUnavailable = "location_unavailable"
 )
 
+type locationProvider struct {
+	name             string
+	url              string
+	requireSuccess   bool
+	countryFieldCode bool
+	countryOnly      bool
+}
+
+func (p locationProvider) query(ctx context.Context, client *http.Client, address net.IP) (Location, error) {
+	return queryLocation(ctx, client, p.url, p.requireSuccess, p.countryFieldCode, address)
+}
+
 // LookupWithOptions is Lookup with the user's opt-in fallbacks.
 func LookupWithOptions(ctx context.Context, client *http.Client, address net.IP, options LookupOptions) (Location, error) {
-	type provider struct {
-		name             string
-		url              string
-		requireSuccess   bool
-		countryFieldCode bool
-		countryOnly      bool
-	}
-	providers := []provider{
+	providers := []locationProvider{
 		{"ipwho.is", "https://ipwho.is/" + address.String() + "?fields=success,ip,country,country_code,region,region_code,city,timezone.id", true, false, false},
 		{"IP.SB", "https://api.ip.sb/geoip/" + address.String(), false, false, false},
 		{"ipwhois.app", "https://ipwhois.app/json/" + address.String(), true, false, false},
@@ -85,11 +93,11 @@ func LookupWithOptions(ctx context.Context, client *http.Client, address net.IP,
 		{"ipapi.co", "https://ipapi.co/" + address.String() + "/json/", false, false, false},
 	}
 	if options.IPInfoFallback {
-		providers = append(providers, provider{IPInfoFallbackHost, "https://" + IPInfoFallbackHost + "/" + address.String() + "/json", false, true, true})
+		providers = append(providers, locationProvider{IPInfoFallbackHost, "https://" + IPInfoFallbackHost + "/" + address.String() + "/json", false, true, true})
 	}
 	if options.First != nil {
 		first := options.First(address.String())
-		if i := slices.IndexFunc(providers, func(p provider) bool { return p.name == first }); i > 0 {
+		if i := slices.IndexFunc(providers, func(p locationProvider) bool { return p.name == first }); i > 0 {
 			moved := providers[i]
 			copy(providers[1:i+1], providers[:i])
 			providers[0] = moved
@@ -97,11 +105,11 @@ func LookupWithOptions(ctx context.Context, client *http.Client, address net.IP,
 	}
 	failures := make([]string, 0, len(providers))
 	var code string
-	for _, provider := range providers {
+	for i, provider := range providers {
 		if err := ctx.Err(); err != nil {
 			return Location{}, err
 		}
-		loc, err := queryLocation(ctx, client, provider.url, provider.requireSuccess, provider.countryFieldCode, address)
+		loc, err := provider.query(ctx, client, address)
 		if err == nil {
 			if provider.countryOnly {
 				// Region and city spellings differ between providers; a
@@ -109,6 +117,9 @@ func LookupWithOptions(ctx context.Context, client *http.Client, address net.IP,
 				loc.Region, loc.RegionCode, loc.City = "", "", ""
 			}
 			loc.Source = provider.name
+			if options.Timezone != nil {
+				loc.Timezone = options.Timezone.choose(ctx, client, address, loc, providers[i+1:])
+			}
 			return loc, nil
 		}
 		// Do not blame a single cause when providers failed in different ways.
@@ -189,6 +200,8 @@ func queryLocation(ctx context.Context, client *http.Client, endpoint string, re
 		Region      string          `json:"region"`
 		RegionCode  string          `json:"region_code"`
 		City        string          `json:"city"`
+		Latitude    json.RawMessage `json:"latitude"`
+		Longitude   json.RawMessage `json:"longitude"`
 		Timezone    json.RawMessage `json:"timezone"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 128<<10)).Decode(&v) != nil ||
@@ -228,5 +241,5 @@ func queryLocation(ctx context.Context, client *http.Client, endpoint string, re
 	if countryName == "" {
 		countryName = v.Country
 	}
-	return Location{IP: address.String(), Country: countryName, CountryCode: country, Region: v.Region, RegionCode: v.RegionCode, City: v.City, Timezone: timezone, CheckedAt: time.Now()}, nil
+	return Location{IP: address.String(), Country: countryName, CountryCode: country, Region: v.Region, RegionCode: v.RegionCode, City: v.City, Timezone: timezone, CountryOnly: countryOnly(country, v.Region, v.City, v.Latitude, v.Longitude), CheckedAt: time.Now()}, nil
 }

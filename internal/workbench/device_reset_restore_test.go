@@ -51,3 +51,33 @@ func TestBatchRestoreStartsTheEnvironmentServicesAgain(t *testing.T) {
 		t.Fatalf("job after the restore = %+v, want a start", job)
 	}
 }
+
+// The start after a batch restore leaves a pause of the network as it was.
+func TestBatchRestoreKeepsTheNetworkPause(t *testing.T) {
+	for _, paused := range []bool{true, false} {
+		s := testServer(t)
+		var during atomic.Bool
+		s.deviceReset = deviceResetHooks{startEnv: func(bool) error {
+			s.mu.Lock()
+			during.Store(s.networkPaused)
+			s.mu.Unlock()
+			return nil
+		}}
+		s.mu.Lock()
+		err := s.saveNetworkIntentLocked(paused)
+		s.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.restartAfterRestore()
+		if job := waitDeviceResetJob(t, s); job.Kind != "start" || job.Error != "" {
+			t.Fatalf("job = %+v", job)
+		}
+		s.mu.Lock()
+		after := s.networkPaused
+		s.mu.Unlock()
+		if during.Load() != paused || after != paused {
+			t.Fatalf("paused %v before the restore, %v during the start, %v after it", paused, during.Load(), after)
+		}
+	}
+}

@@ -2,8 +2,9 @@
 
 const states = { error: "fail", success: "done", busy: "busy", info: "info" };
 
-// noticeState is the notice's icon: "fail", "busy", "done" or "info". Without
-// a tone the text decides; most come from the backend or the desktop apps.
+// noticeState is the notice's icon: "fail", "busy", "done" or "info". What is
+// said here has its tone; without one the text decides, as for a few that come
+// from the desktop apps.
 export function noticeState(text, tone = "") {
   if (states[tone]) return states[tone];
   if (/^正在/.test(text)) return "busy";
@@ -20,5 +21,24 @@ export function noticeParts(text) {
 }
 
 // How long a notice stays, in ms: a failure takes longer to read and may need
-// something done, a success only confirms what was just done.
-export const noticeTime = (state) => ({ fail: 10_000, done: 2500 })[state] ?? 4500;
+// something done, as does one that offers a step back; a success only confirms
+// what was just done.
+export const noticeTime = (state, action = null) => action ? 10_000 : ({ fail: 10_000, done: 2500 })[state] ?? 4500;
+
+// How long it takes to fade out.
+export const LEAVE_MS = 130;
+
+// nextNotices is what shows ({ card, kept }) after something more was said.
+// "quiet" shows no card: its result is on screen, and it is only heard. A
+// failure gives way to another failure only, until it is over. What offers a
+// step back is kept, the last one, when it comes during a failure or something
+// else takes its place: its button is on its card only, which shows once the
+// other is over.
+export function nextNotices({ card, kept }, next) {
+  if (next.state === "quiet") return { card, kept };
+  if (card?.state === "fail" && !card.leaving && next.state !== "fail") return { card, kept: next.action ? next : kept };
+  return { card: next, kept: next.action ? null : card?.action && !card.leaving ? card : kept };
+}
+
+// noticesAfter is what shows once the card has gone.
+export const noticesAfter = ({ kept }) => ({ card: kept, kept: null });

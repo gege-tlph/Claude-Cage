@@ -99,5 +99,5 @@ test("Ctrl+Enter opens like Enter and ends the edit", () => {
   assert.match(source, /const completed = completeDotCom\(typed \|\| address\);\s*if \(completed\) \{\s*event\.preventDefault\(\);\s*opened\(\);/);
   assert.match(source, /const opened = \(\) => \{[^}]*setTyped\(""\);[^}]*setEdited\(false\);[^}]*setRestoreWaiting\(false\);/);
   assert.match(source, /const commitItem = \(item\) => \{\s*opened\(\);/);
-  assert.match(source, /const handleSubmit = [\s\S]*?opened\(\);\s*onNavigate\(address\);/);
+  assert.match(source, /const handleSubmit = [\s\S]*?opened\(\);\s*onNavigate\(address, barRef\.current\);/);
 });

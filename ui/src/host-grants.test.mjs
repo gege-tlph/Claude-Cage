@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { grantList, grantRevoke, grantScope, hostModeActive, hostModeAlways, pluginGrants } from "./host-grants.mjs";
+import { alwaysAsks, grantList, grantRevoke, grantScope, hostModeActive, hostModeAlways, pluginGrants } from "./host-grants.mjs";
 
 const grants = [
   { key: "plugin:commands", kind: "host-mode", name: "commands", permissions: ["commands", "files"] },
@@ -26,9 +26,23 @@ test("host mode is allowed for good only by a grant in force", () => {
   assert.equal(hostModeAlways({ enabled: true, plugins: [commands], grants: [{ key: "plugin:clock", kind: "plugin", name: "clock" }] }), false);
   assert.equal(hostModeAlways({ enabled: true, plugins: [commands], grants: [{ key: "project:/p", kind: "project", name: "/p", state: "legacy" }] }), false);
   assert.equal(hostModeAlways({ enabled: true, plugins: [commands], grants: [] }), false);
-  // A host from before the authorization page: its plugin says so.
+  // A host from before the list of grants: its plugin says so.
   assert.equal(hostModeAlways({ enabled: true, plugins: [{ ...commands, always: true }] }), true);
   assert.equal(hostModeAlways({ enabled: true, plugins: [commands] }), false);
+});
+
+test("every operation is asked about only while nothing is allowed for good", () => {
+  assert.equal(alwaysAsks({ plugins: [], grants: [] }), true);
+  for (const grant of grants) assert.equal(alwaysAsks({ plugins: [], grants: [grant] }), false, grant.key);
+  assert.equal(alwaysAsks({ plugins: [{ name: "clock", always: true }] }), false, "a host from before the list of grants");
+  assert.equal(alwaysAsks({ plugins: [{ name: "clock" }] }), true);
+  assert.equal(alwaysAsks(null), false, "the plugins are not read yet");
+  // While a remote host is selected, this computer has a list of its own.
+  const view = { plugins: [], grants: [] };
+  assert.equal(alwaysAsks(view, { remote: true, client: { grants: [], error: "" } }), true);
+  assert.equal(alwaysAsks(view, { remote: true, client: { grants: [grants[3]], error: "" } }), false);
+  assert.equal(alwaysAsks(view, { remote: true, client: { grants: [], error: "HTTP 500" } }), false);
+  assert.equal(alwaysAsks(view, { remote: true }), false);
 });
 
 test("the grants come from the host, or from an older host's plugin list", () => {
@@ -52,7 +66,7 @@ test("a grant is taken back by its key, or the way an older host knows", () => {
   assert.deepEqual(grantRevoke({ kind: "plugin", name: "notes" }), { plugin: "notes", always: false });
 });
 
-test("a plugin page shows the same grants as the authorization page", () => {
+test("a plugin page shows the same grants as the plugin settings", () => {
   const hostMode = pluginGrants(grants, { name: "commands", built_in: true });
   assert.deepEqual(hostMode.own.map(grant => grant.key), ["plugin:commands", "project:/p/app"]);
   assert.equal(hostMode.inForce, true);

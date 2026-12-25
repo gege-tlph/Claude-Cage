@@ -23,13 +23,17 @@ import {
   X,
 } from "lucide-react";
 import { batchCloseRows, dropAfter, tabName } from "./workspace-state.mjs";
+import { sessionKey } from "./session-order.mjs";
+import { useListMotion } from "./list-motion.mjs";
 import { AgentIcon } from "./agent-icon";
 import { FailureTools } from "./failure-card";
 import { onCloseMenus } from "./menu-placement.mjs";
 import { PopupMenu } from "./popup-menu";
 import { composingKey } from "./ime-key.mjs";
+import { isInert } from "./inert.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { tabActions } from "./action-availability.mjs";
+import { SidebarMark, markText } from "./sidebar-mark";
 import { reducedMotion } from "./status-phase.mjs";
 
 const batchIcons = {
@@ -95,6 +99,7 @@ export function WorkspaceTabs({
   onSessionOpenTool,
   onSessionAccount,
   afterTabs,
+  attention = {},
 }) {
   const tr = useTranslation();
   const allowed = tab => tabActions(availability, tab);
@@ -109,6 +114,12 @@ export function WorkspaceTabs({
   const trigger = useRef();
   const list = useRef();
   const strip = useRef();
+  // In a tab strip the rows that come or go move by their own rules, and a
+  // horizontal drag has already taken them where they go.
+  useListMotion(list, tabs.map((tab) => sessionKey(tab)), {
+    rows: (node) => [...node.querySelectorAll(":scope > [data-tab-id]")],
+    height: !horizontal && !vertical, reorderOnly: horizontal || vertical, still: horizontal && drag ? "drag" : "",
+  });
   // Tabs share the strip with what follows them (新建网页), which stays
   // right after the last tab: their room is the strip less those buttons.
   useEffect(() => {
@@ -287,6 +298,9 @@ export function WorkspaceTabs({
   const showMenu = (tab, event) => {
     event.preventDefault();
     if (!horizontal && !vertical) {
+      // The keyboard's menu key goes to the row's actions; the mouse has them
+      // in sight, and a focus it did not move would press one with Space.
+      if (event.button === 2) return;
       event.currentTarget.focus();
       event.currentTarget.parentElement.querySelector(".terminal-row-actions button:not(:disabled)")?.focus();
       return;
@@ -310,7 +324,7 @@ export function WorkspaceTabs({
   useEffect(() => {
     if (!menu) return;
     const dismiss = (event) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !isInert(trigger.current)) {
         event.stopPropagation();
         setMenu(null);
         trigger.current?.focus();
@@ -435,6 +449,14 @@ export function WorkspaceTabs({
                 : undefined
             }
             onPointerDown={(event) => startDrag(event, tab)}
+            // The middle button closes a page's tab, as × does; pressed, it
+            // would start the browser's own scrolling.
+            onMouseDown={(event) => { if (event.button === 1 && (horizontal || vertical)) event.preventDefault(); }}
+            onAuxClick={(event) => {
+              if (event.button !== 1 || !(horizontal || vertical) || event.detail > 1 || !actions.close) return;
+              event.preventDefault();
+              onClose(tab);
+            }}
             onPointerMove={moveDrag}
             onPointerUp={(event) => finishDrag(true, event)}
             onPointerCancel={event => finishDrag(false, event)}
@@ -452,7 +474,7 @@ export function WorkspaceTabs({
               className={tab.historySession ? "sidebar-session" : undefined}
               aria-busy={opening || undefined}
               aria-describedby={openError ? errorID : undefined}
-              aria-description={tab.sessionPaused ? tr("已暂停") : tab.sessionUnverified ? tr("无法确认") : runningElsewhere ? runningNotice : undefined}
+              aria-description={tab.sessionPaused ? tr("已暂停") : tab.sessionUnverified ? tr("无法确认") : runningElsewhere ? runningNotice : markText(!horizontal && !vertical && attention[tab.id], tr)}
               aria-label={tab.claudeLabel ? `${title} · ${tab.claudeLabel}` : title}
               aria-selected={tab.historySession ? undefined : tab.id === active}
               aria-keyshortcuts={[
@@ -526,6 +548,7 @@ export function WorkspaceTabs({
               {!tab.sessionPaused && tab.sessionUnverified && <small className="session-paused-label">{tr("无法确认")}</small>}
               {!tab.sessionPaused && !horizontal && !vertical && (opening || tab.sessionActive && !runningElsewhere) &&
                 <LoaderCircle size={13} className="spin session-activity" role="img" aria-label={opening ? tr("正在打开会话") : tr("会话正在运行")} />}
+              {!horizontal && !vertical && <SidebarMark kind={attention[tab.id]} />}
             </button>
             {!horizontal && !vertical && runningElsewhere &&
               <span className="session-owner" role="img" aria-label={runningNotice} tabIndex={0}>
@@ -581,6 +604,7 @@ export function WorkspaceTabs({
             className="icon-button"
             aria-label={tr("搜索标签页")}
             title={tr("搜索标签页")}
+            aria-haspopup="dialog"
             aria-expanded={Boolean(allAnchor)}
             onClick={(event) => {
               setAllAnchor(allAnchor ? null : event.currentTarget);

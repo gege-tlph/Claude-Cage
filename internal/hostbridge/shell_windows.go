@@ -391,6 +391,38 @@ func observeCommandGroup(shell *os.Process) func() bool {
 	}
 }
 
+// ownGroup: a job holds the programs on Windows, see containProcess.
+func ownGroup(*exec.Cmd) {}
+
+// containProcess puts cmd's started process, and with it the programs it
+// starts from now on, in a job, and returns what ends them all. They end also
+// when the job's only handle closes, as when this process is gone.
+func containProcess(cmd *exec.Cmd) func() {
+	fallback := func() {}
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return fallback
+	}
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
+	assigned := false
+	if err == nil {
+		err = cmd.Process.WithHandle(func(handle uintptr) {
+			assigned = windows.AssignProcessToJobObject(job, windows.Handle(handle)) == nil
+		})
+	}
+	if err != nil || !assigned {
+		_ = windows.CloseHandle(job)
+		return fallback
+	}
+	return func() {
+		_ = windows.TerminateJobObject(job, 1)
+		_ = windows.CloseHandle(job)
+	}
+}
+
 func killTree(cmd *exec.Cmd) {
 	if cmd.Process == nil {
 		return

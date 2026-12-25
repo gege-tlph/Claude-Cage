@@ -4,6 +4,7 @@ import { Globe2, LoaderCircle } from "lucide-react";
 import { canonicalExitPolicy } from "./safety-state.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { usePrivacyMask } from "./privacy-mask.mjs";
+import { Fold } from "./fold";
 
 const countries =
   "US GB CA DE FR NL SE FI IE CH AU NZ JP SG KR HK MO TW IN BR".split(" ");
@@ -164,7 +165,7 @@ export function ExitPolicyFields({
           {tr("用检测结果填写")}
         </button>
       </div>
-      {observation && (
+      <Fold open={Boolean(observation)}>{observation && (
         <div className="exit-observation">
           <strong>
             {observation.country} · {observation.region} · {observation.city}
@@ -175,7 +176,7 @@ export function ExitPolicyFields({
             {new Date(observation.checked_at).toLocaleTimeString(activeInterfaceLanguage())}
           </small>
         </div>
-      )}
+      )}</Fold>
     </>
   );
 }

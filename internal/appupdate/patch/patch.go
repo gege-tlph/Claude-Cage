@@ -33,6 +33,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -304,9 +305,51 @@ func compress(w io.Writer, content, base []byte) (int64, error) {
 // version, or a folder whose files differ from its own list.
 var ErrNotApplicable = errors.New("patch does not apply to this installation")
 
+// LocalFailure reports whether Apply failed because this computer did not let
+// it read or write a file just now, such as one another program holds or a
+// full disk. It may succeed later; after any other error it never does here.
+func LocalFailure(err error) bool {
+	var code syscall.Errno
+	return !errors.Is(err, ErrNotApplicable) && errors.As(err, &code)
+}
+
+// installedError is a failure to take a file from the installed folder. A file
+// that is missing or has other content is not what the patch starts from; one
+// that could not be read, or copied, may be fine.
+func installedError(err error) error {
+	if LocalFailure(err) && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return fmt.Errorf("%w: %v", ErrNotApplicable, err)
+}
+
+// StageSize is how much Apply writes for the patch at archive.
+func StageSize(archive string) (int64, error) {
+	z, err := zip.OpenReader(archive)
+	if err != nil {
+		return 0, err
+	}
+	defer z.Close()
+	var size int64
+	for _, f := range z.File {
+		if f.Name != indexName {
+			continue
+		}
+		index, err := readIndex(f)
+		if err != nil {
+			return 0, err
+		}
+		for _, e := range index.Files {
+			size += e.Size
+		}
+	}
+	return size, nil
+}
+
 // Apply builds the new folder in stageDir (which must not exist) from the
 // patch at archive and the installed folder installDir of release from.
 // Every file is checked against patch.json; on any error stageDir is removed.
+// LocalFailure tells the errors apart.
 func Apply(ctx context.Context, archive, installDir, stageDir, from, to string, progress func(done, total int)) (returned error) {
 	z, err := zip.OpenReader(archive)
 	if err != nil {
@@ -326,7 +369,7 @@ func Apply(ctx context.Context, archive, installDir, stageDir, from, to string, 
 	}
 	installed, err := ReadManifest(installDir)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrNotApplicable, err)
+		return installedError(err)
 	}
 	byHash := map[string]File{}
 	for _, f := range installed.Files {
@@ -442,7 +485,7 @@ func (c *checkedWriter) finish() error {
 func copyChecked(source, target string, want File) error {
 	in, err := os.Open(source)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrNotApplicable, err)
+		return installedError(err)
 	}
 	defer in.Close()
 	w, err := newChecked(target, want)
@@ -451,10 +494,10 @@ func copyChecked(source, target string, want File) error {
 	}
 	if _, err := io.Copy(w, in); err != nil {
 		w.out.Close()
-		return fmt.Errorf("%w: %v", ErrNotApplicable, err)
+		return installedError(err)
 	}
 	if err := w.finish(); err != nil {
-		return fmt.Errorf("%w: %v", ErrNotApplicable, err)
+		return installedError(err)
 	}
 	return nil
 }
@@ -470,7 +513,7 @@ func decodeChecked(member *zip.File, installDir, target string, e Entry) error {
 		}
 		var err error
 		if base, err = os.ReadFile(filepath.Join(installDir, filepath.FromSlash(e.Base))); err != nil {
-			return fmt.Errorf("%w: %v", ErrNotApplicable, err)
+			return installedError(err)
 		}
 		if sum := sha256.Sum256(base); len(base) > maxWindow || hex.EncodeToString(sum[:]) != e.BaseSHA256 {
 			return fmt.Errorf("%w: %q is not the one this patch starts from", ErrNotApplicable, e.Base)

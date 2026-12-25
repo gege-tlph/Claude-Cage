@@ -168,11 +168,11 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 		return fail("原因是找不到 QEMU", "按操作日志中的命令安装 QEMU 后重试启动", usererror.ToolLog, usererror.ToolStart)
 	// The QEMU bundled with the Windows installer.
 	case hostGOOS == "windows" && containsAny(lower, `qemu-img": executable file not found`, `qemu-img\": executable file not found`, `qemu-system-x86_64": executable file not found`, `qemu-system-x86_64\": executable file not found`, "lima needs 'qemu-"):
-		return fail("原因是找不到随附的 QEMU", "重新安装 Cage lite", usererror.ToolDiagnostics)
+		return fail("原因是找不到随附的 QEMU", "从发布页下载安装包，退出 Cage lite 后安装到原位置（配置、项目和环境磁盘会保留）", usererror.ToolReleasePage, usererror.ToolDiagnostics)
 	// Lima refuses the UEFI firmware shipped beside QEMU when it cannot read
 	// it (third_party/lima qemu.go, patch 0065).
 	case strings.Contains(lower, firmwareUnreadable):
-		return fail("原因是随包的 UEFI 固件文件损坏或无法读取", "重新安装 Cage lite", usererror.ToolDiagnostics)
+		return fail("原因是随包的 UEFI 固件文件损坏或无法读取", "从发布页下载安装包，退出 Cage lite 后安装到原位置（配置、项目和环境磁盘会保留）", usererror.ToolReleasePage, usererror.ToolDiagnostics)
 	case containsAny(lower, "base vm not found", "base vm setup did not complete"):
 		return fail("原因是环境安装未完成（基础模板缺失）", "继续安装", usererror.ToolContinueInstall)
 	case containsAny(lower, "no space left on device", "not enough space on the disk"):

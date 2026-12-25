@@ -204,15 +204,16 @@ func TestBusyApplicationImageIsReported(t *testing.T) {
 	}
 
 	images := probedImages(t, macroBody(t, text, "ProbeApplicationStopped"))
-	if len(images) != 4 || images[3] != `resources\runtime\qemu\qemu-system-x86_64.exe` {
+	// The bundled Python is in use while the migration plugin runs.
+	if len(images) != 5 || images[3] != `resources\runtime\qemu\qemu-system-x86_64.exe` || images[4] != `resources\runtime\python\python.exe` {
 		t.Fatalf("unexpected probed images %q", images)
 	}
 	for _, image := range images {
 		if strings.ContainsAny(image, "\":/$\r\n\t") || strings.HasPrefix(image, `\`) || strings.Contains(image, "..") {
 			t.Fatalf("%q is not a plain relative application path", image)
 		}
-		if !strings.Contains(text, `!insertmacro CheckStopped "`+image+`"`) {
-			t.Fatalf("%q is rechecked but not checked at checking_destination", image)
+		if strings.Count(text, `!insertmacro CheckStopped "`+image+`"`) != 2 {
+			t.Fatalf("%q is rechecked but not checked at checking_destination and by the uninstaller", image)
 		}
 	}
 	updater, err := os.ReadFile("../../desktop/windows/UpdateInstaller.cs")
@@ -475,5 +476,81 @@ func TestProbeTellsBusyFromNotWritable(t *testing.T) {
 		if seen[name] != 2 {
 			t.Fatalf("%s needs exactly a Chinese and an English string, found %d", name, seen[name])
 		}
+	}
+}
+
+// orderOf fails unless every text occurs in body, each after the one before.
+func orderOf(t *testing.T, body, what string, texts ...string) {
+	t.Helper()
+	at := 0
+	for _, text := range texts {
+		next := strings.Index(body[at:], text)
+		if next < 0 {
+			t.Fatalf("%s: %q is missing or out of order", what, text)
+		}
+		at += next + len(text)
+	}
+}
+
+// An installation that was interrupted while it exchanged the program files
+// used to stop every later installation, update and uninstallation at its
+// record. Both programs repair it first and stop only when that fails, with
+// the cause in the message; the record is never something the user handles.
+func TestInterruptedInstallationIsRepairedFirst(t *testing.T) {
+	source, err := os.ReadFile("Cage.nsi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	install := sectionBody(t, text, `Section "Cage" Main`)
+	orderOf(t, install, "installing", "-Operation heal ", "-Operation recover-rollback ",
+		"!insertmacro CageTransactionPending $2", `StrCpy $SettleDirection "-Salvage"`, "Call SettleInstallation", "${If} $SettleExit != 0", `Abort "$(CageSetupDetail5)"`,
+		"-Operation discard-stage ", "Call CheckDestination", "!insertmacro CreateCageStage", `FileWriteUTF16LE $1 "$StageDir"`,
+		`File /r "${APP_DIR}\*"`, "-Operation prepare ", `Delete "$StageNote"`, "-Operation detach ")
+	orderOf(t, install, "an update's record", `${If} $ExistingInstall == "1"`, `StrCpy $2 "-Deferred"`, "-KeepInPlace CageData $2 ")
+	for step, abort := range map[string]string{"-Operation detach ": "CageSetupBusyFiles", "-Operation move ": "CageSetupDetail9", "-Operation attach ": "CageSetupRestore"} {
+		orderOf(t, install, "going back after"+step, step, "Call FinishCancelledUpgrade", `Abort "$(`+abort+`)"`)
+	}
+	finish := functionBody(t, text, "FinishCancelledUpgrade")
+	orderOf(t, finish, "going back", `StrCpy $SettleDirection "-Direction back"`, "Call SettleInstallation", "${If} $SettleExit != 0", `${OrIf} $SettleOutcome == "damaged"`, `/complete:$SettleExit"`, `Abort "$(CageSetupDetail2)"`)
+
+	uninstall := sectionBody(t, text, `Section "Uninstall"`)
+	orderOf(t, uninstall, "uninstalling", "!insertmacro CageTransactionPending $2", `StrCpy $SettleDirection "-Salvage"`, "Call un.SettleInstallation", "${If} $SettleExit != 0",
+		`Abort "$(CageSetupDetail14)"`, "!insertmacro CheckUninstallTarget", "-Operation uninstall ", `${If} ${FileExists} "$INSTDIR.cage-stage.txt"`, "-Operation discard-stage ", `RMDir "$INSTDIR"`)
+	if strings.Contains(uninstall, `Delete "$INSTDIR.cage-stage.txt"`) {
+		t.Fatal("the uninstaller deletes the note of an unpacked folder without the folder")
+	}
+	orderOf(t, functionBody(t, text, "un.onInit"), "starting the uninstaller", "!insertmacro CageTransactionPending $2", "${If} $2 != 1", "!insertmacro CheckUninstallTarget")
+
+	languages, err := os.ReadFile("CageInstallerLanguages.nsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(languages), "\n") {
+		for _, word := range []string{"$TransactionRecord", ".cage-installation.json", "回执", "事务", "transaction"} {
+			if strings.HasPrefix(line, "LangString ") && strings.Contains(line, word) {
+				t.Fatalf("an installer message sends the user to the transaction record: %s", line)
+			}
+		}
+	}
+}
+
+// Installing into another folder left the old one's PATH entry in front, and
+// the old folder's uninstaller deleted the new installation's shortcuts and
+// its entry in Windows' list of apps.
+func TestMovedInstallationKeepsItsRegistration(t *testing.T) {
+	source, err := os.ReadFile("Cage.nsi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	orderOf(t, sectionBody(t, text, `Section "Cage" Main`), "installing into another folder",
+		`ReadRegStr $PreviousLocation HKCU "${UNINSTALL_KEY}" "InstallLocation"`, `WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"`,
+		`!insertmacro SameInstallFolder "$PreviousLocation" "$INSTDIR" $0`, `user-path remove "$PreviousLocation\resources"`, `user-path add "$INSTDIR\resources"`)
+	orderOf(t, sectionBody(t, text, `Section "Uninstall"`), "uninstalling an older copy", "-Operation uninstall ",
+		`ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"`, `!insertmacro SameInstallFolder "$0" "$INSTDIR" $1`, `${If} $0 == ""`, "${OrIf} $1 == 1",
+		`Delete "$DESKTOP\Cage.lnk"`, `DeleteRegKey HKCU "${UNINSTALL_KEY}"`, "${EndIf}", `RMDir "$INSTDIR"`)
+	if strings.Count(text, "DeleteRegKey") != 1 {
+		t.Fatal("the registration is deleted in another place too")
 	}
 }

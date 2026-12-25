@@ -49,6 +49,7 @@ var (
 	errAccountBrowserPage    = usererror.Fail(openAccountBrowser, "原因是账号浏览器没有响应", "关闭账号浏览器后重新打开", nil, usererror.ToolDiagnostics, usererror.ToolLog)
 	errAccountBrowserMissing = usererror.Fail(openAccountBrowser, "原因是此账号还没有账号浏览器", "在账号卡片点「账号浏览器」", nil)
 	errAccountBrowserStart   = usererror.Fail(openAccountBrowser, "原因是浏览器窗口没有启动", "重新打开；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
+	errAccountBrowserBehind  = usererror.Fail(openAccountBrowser, "原因是窗口 3 秒内没有切到前面", "重新打开；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
 	errAccountBrowserRoute   = usererror.Fail(openAccountBrowser, "原因是此账号的线路网络还没有准备好", "重新打开；仍失败时导出诊断包", nil, usererror.ToolDiagnostics, usererror.ToolLog)
 	errAccountBrowserLogin   = usererror.Fail(openAccountBrowser, "原因是此账号的授权还在进行", "完成或取消授权后再打开", nil)
 	errAccountBrowserDesktop = usererror.Fail(openAccountBrowser, "原因是此账号的 Desktop 正在运行", "关闭此账号的 Desktop 后再打开", nil)
@@ -75,11 +76,26 @@ type accountBrowserInput struct {
 	ProxyNodeID  string  `json:"proxy_node_id"`
 	ProxyViaID   *string `json:"proxy_via_id,omitempty"`
 	ConfirmApply bool    `json:"confirm_apply,omitempty"`
+	// Label names a new account. Only the migration plugin sends one.
+	Label string `json:"-"`
 }
 
 func (s *Server) newAccountBrowser(w http.ResponseWriter, r *http.Request) {
 	var input accountBrowserInput
-	if !readJSON(w, r, &input) {
+	if s.fromTransfer(r) {
+		var named struct {
+			accountBrowserInput
+			Label string `json:"label"`
+		}
+		if !readJSON(w, r, &named) {
+			return
+		}
+		input = named.accountBrowserInput
+		if input.Label = strings.TrimSpace(named.Label); input.AccountID != "" || !validClaudeLabel(input.Label) {
+			httpFailure(w, usererror.Fail("添加账号", "原因是账号名称不是 1 至 64 个字符，或含有控制字符", "换一个账号名称", nil), http.StatusBadRequest)
+			return
+		}
+	} else if !readJSON(w, r, &input) {
 		return
 	}
 	if !s.consentFromWindow(r) {
@@ -190,7 +206,7 @@ func (s *Server) configureAccountBrowser(list *claudeAccountList, input accountB
 		if input.ProxyViaID != nil {
 			via = *input.ProxyViaID
 		}
-		list.Accounts = append(list.Accounts, claudeAccount{ID: accountID, Source: "managed", Status: "signed_out", ProxyNodeID: input.ProxyNodeID, ProxyViaID: via})
+		list.Accounts = append(list.Accounts, claudeAccount{ID: accountID, Label: input.Label, Source: "managed", Status: "signed_out", ProxyNodeID: input.ProxyNodeID, ProxyViaID: via})
 	}
 	a := list.find(accountID)
 	if a == nil {
@@ -341,6 +357,60 @@ func (s *Server) accountBrowserForLink(id string, desktop bool) (claudeAccount, 
 		return empty, err
 	}
 	return *list.find(a.ID), nil
+}
+
+// defaultDesktopBrowser is the browser the default Desktop's own pages open in
+// (accountBrowserForLink), by its display, and what its mark names: the account
+// that Desktop runs for, "environment" while it runs for none, as guest-open.sh
+// names it, then the Desktop that waits for its first sign-in, if any: once
+// opened, that one may have asked for the email (claude-open). The display is
+// empty when there is no such browser yet, or it is another account's.
+func (list *claudeAccountList) defaultDesktopBrowser() (display, names string) {
+	if !list.hasDefaultDesktop() {
+		return "", ""
+	}
+	a := list.defaultDesktopAccount()
+	switch {
+	case a == nil:
+		display, names = list.TerminalBrowser, "environment"
+	case a.terminalLogin():
+		// An earlier default login can still have its card; the browser is
+		// then the present one's.
+		if list.terminalAccount().ID != a.ID {
+			return "", ""
+		}
+		display, names = list.TerminalBrowser, a.ID
+	case a.BrowserProfile:
+		display, names = a.BrowserInstanceID, a.ID
+	case !a.ownNetwork() && list.soleCodeAccount(a.ID):
+		display, names = list.TerminalBrowser, a.ID
+	default:
+		return "", ""
+	}
+	if list.PendingDesktop != "" {
+		names += " " + list.PendingDesktop
+	}
+	return display, names
+}
+
+func (s *Server) defaultDesktopBrowser() (display, names string) {
+	s.claudeAccounts.mu.Lock()
+	defer s.claudeAccounts.mu.Unlock()
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		return "", ""
+	}
+	return list.defaultDesktopBrowser()
+}
+
+// dropDesktopMarks is the start of a guest script: it takes the mark of the
+// default Desktop's browser (accountBrowserCommand) away from every display
+// but the one given, and from that one when it names anything else.
+func dropDesktopMarks(display, names string) string {
+	return `for mark in /run/desktop-*/default-desktop; do
+  [ "$mark" = /run/desktop-` + display + `/default-desktop ] && [ "$(cat "$mark" 2>/dev/null)" = "` + names + `" ] || rm -f -- "$mark"
+done
+`
 }
 
 // accountLinkLockWait bounds the wait of a page already taken for the
@@ -662,9 +732,7 @@ func (s *Server) resumeAccountBrowserLogin(ctx context.Context, a claudeAccount)
 
 // Send the URL on stdin so SSH command arguments and sudo logs do not carry
 // official authorization links. The guest opens it in the account display,
-// whose unit runs in the account's network. desktop marks the display: a
-// sign-in the default Desktop started there goes back to it, not to the Desktop
-// of this display (claude-open in linux-account-desktop.sh).
+// whose unit runs in the account's network (accountBrowserCommand).
 func (s *Server) sendAccountBrowser(parent context.Context, a claudeAccount, address string, desktop bool) error {
 	if !a.BrowserProfile || !validClaudeID(a.BrowserInstanceID) {
 		return errAccountBrowserMissing
@@ -674,14 +742,29 @@ func (s *Server) sendAccountBrowser(parent context.Context, a claudeAccount, add
 	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
-	command := "exec " + accountBrowserOpener + " --account-id " + a.BrowserInstanceID + " --stdin"
-	if desktop {
-		command = "touch /run/desktop-" + a.BrowserInstanceID + "/desktop-return && " + command
-	}
-	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
+	display, names := s.defaultDesktopBrowser()
+	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", inGuestBash(accountBrowserCommand(a.BrowserInstanceID, desktop, display, names)))
 	cmd.Stdin = strings.NewReader(address)
 	if err := cmd.Run(); err != nil {
 		return errAccountBrowserPage
 	}
 	return nil
+}
+
+// accountBrowserCommand opens the address on standard input in the browser of
+// the display id. desktop marks that display: a sign-in the default Desktop
+// started there goes back to it, not to the Desktop of this display
+// (claude-open in linux-account-desktop.sh). A sign-in by email starts without
+// a page, so the default Desktop's browser always has a mark of its own
+// (browser and names: defaultDesktopBrowser).
+func accountBrowserCommand(id string, desktop bool, browser, names string) string {
+	run := "/run/desktop-" + id
+	command := "exec " + accountBrowserOpener + " --account-id " + id + " --stdin"
+	if desktop {
+		command = "touch " + run + "/desktop-return && " + command
+	}
+	if id == browser {
+		command = "echo " + names + " > " + run + "/default-desktop\n" + command
+	}
+	return dropDesktopMarks(browser, names) + command
 }

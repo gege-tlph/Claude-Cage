@@ -371,6 +371,86 @@ func TestDesktopServicesAPTWaitsForLockAndReports(t *testing.T) {
 	}
 }
 
+// A vendor's package can use APT_CONFIG as a variable of its own and ask
+// apt-config where APT keeps its sources, as Google Chrome's does: inherited
+// from the installation it would reach apt-config as the name of a
+// configuration file. APT itself still reads the operation's configuration,
+// after the system's and before the call's own options.
+func TestGuestAPTKeepsItsConfigurationFromPackageScripts(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	if out, err := exec.Command(bash, "-c", "((BASH_VERSINFO[0] >= 4))").CombinedOutput(); err != nil {
+		t.Skipf("the environment's bash is not available: %v %s", err, out)
+	}
+	dir := filepath.ToSlash(t.TempDir())
+	for name, body := range map[string]string{
+		"sudo": `exec "$@"`,
+		"apt-get": `printf '%s\n' "$*" >> "$FIXTURE/requests"
+APT_CONFIG=$(command -v apt-config)
+"$APT_CONFIG" shell APT_SOURCESDIR Dir::Etc::sourceparts/d`,
+		"apt-config": `if [ -n "${APT_CONFIG:-}" ]; then echo "apt-config read $APT_CONFIG" >&2; exit 1; fi
+echo "$2='/etc/apt/sources.list.d/'"`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ name, assign, want string }{
+		{"maintenance operation", "CAGE_APT_CONFIG=/run/operation/apt.conf\n", "-c /run/operation/apt.conf -o DPkg::Lock::Timeout=0 install -y vendor-app\n"},
+		{"no operation", "", "-c /dev/null -o DPkg::Lock::Timeout=0 install -y vendor-app\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := "set -euo pipefail\nbin=$FIXTURE\nif command -v cygpath >/dev/null; then bin=$(cygpath -u \"$bin\"); fi\nexport PATH=$bin:$PATH\n" +
+				APTFunctions + "\n" + tc.assign + "cage_apt_get install -y vendor-app\n"
+			cmd := exec.Command(bash, "-c", script)
+			cmd.Env = append(os.Environ(), "FIXTURE="+dir, "APT_CONFIG=/etc/callers.conf")
+			out, err := cmd.CombinedOutput()
+			if err != nil || !strings.Contains(string(out), "APT_SOURCESDIR='/etc/apt/sources.list.d/'") {
+				t.Fatalf("the package's script does not find APT's sources: %v\n%s", err, out)
+			}
+			requests, _ := os.ReadFile(filepath.Join(dir, "requests"))
+			if !strings.HasSuffix(string(requests), tc.want) {
+				t.Fatalf("APT was called with\n%swant\n%s", requests, tc.want)
+			}
+		})
+	}
+}
+
+// Finishing an interrupted installation runs the packages' own scripts, and
+// Google Chrome's has a variable named APT_CONFIG that must not be exported
+// (TestGuestAPTKeepsItsConfigurationFromPackageScripts): dpkg gets none,
+// while APT's own steps keep the operation's configuration.
+func TestAPTBootstrapKeepsItsConfigurationFromPackageScripts(t *testing.T) {
+	bash := guestBash(t)
+	dir := filepath.ToSlash(t.TempDir())
+	for name, body := range map[string]string{
+		"bin/sudo":       `exec "$@"`,
+		"bin/dpkg-query": "echo 3.0.4",
+		"bin/dpkg":       `if [ "$1" = --configure ]; then echo "configured with APT_CONFIG=${APT_CONFIG:-}"; fi`,
+		"updates/0001":   "",
+		"os-release":     "ID=debian\nVERSION_ID=13",
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(name, "bin/") {
+			body = "#!/bin/sh\n" + body
+		}
+		if err := os.WriteFile(path, []byte(body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := strings.NewReplacer(". /etc/os-release", `. "$FIXTURE/os-release"`, "/var/lib/dpkg/updates", "$FIXTURE/updates").Replace(APTBootstrapScript)
+	cmd := exec.Command(bash, "-c", "bin=$FIXTURE/bin\nif command -v cygpath >/dev/null; then bin=$(cygpath -u \"$bin\"); fi\nexport PATH=$bin:$PATH\nCAGE_APT_CONFIG=/run/operation/apt.conf\n"+script)
+	cmd.Env = append(os.Environ(), "FIXTURE="+dir)
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "configured with APT_CONFIG=\n") {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
 // One budget per script, spent only by waiting: a call long after the script
 // started still waits, a call after the budget is spent does not, and only a
 // held dpkg or lists lock is retried. A call that gives up on a lock says how

@@ -18,6 +18,28 @@
 
 set -eux
 
+# With VZ the host connects over VSOCK, where systemd accepts the connections
+# and starts an sshd for each. It takes 50 within 30 seconds and lets the
+# others wait, and refuses more than 64 at a time, which the host sees as
+# "exit status 255". Every shared project folder keeps one open. Both limits
+# are raised for this boot, unless an administrator changed them. A guest that
+# is reached over TCP does not have the unit.
+unit=/run/systemd/generator/sshd-vsock.socket
+dir=/run/systemd/system/sshd-vsock.socket.d
+if [ -f "$unit" ] && [ ! -e "$dir/00-connection-limits.conf" ] && command -v systemctl >/dev/null 2>&1 &&
+	status=$(systemctl show sshd-vsock.socket -p FragmentPath,PollLimitBurst,MaxConnections) &&
+	echo "$status" | grep -Fxq "FragmentPath=$unit"; then
+	limits=$(
+		if echo "$status" | grep -Fxq PollLimitBurst=50; then echo PollLimitBurst=256; fi
+		if echo "$status" | grep -Fxq MaxConnections=64; then echo MaxConnections=128; fi
+	)
+	if [ -n "$limits" ]; then
+		mkdir -p "$dir"
+		printf '[Socket]\n%s\n' "$limits" >"$dir/00-connection-limits.conf"
+		systemctl daemon-reload
+	fi
+fi
+
 [ -d /etc/ssh/sshd_config.d ] || exit 0
 
 conf=/etc/ssh/sshd_config.d/10-max-startups.conf

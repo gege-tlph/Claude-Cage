@@ -155,7 +155,7 @@ func probeReality(hop string, cause error) *usererror.Failure {
 // core logged no failed dial: a check that goes only through the proxy (the
 // Debian mirror measurement) tells the node apart from its targets this way.
 func ProxyDialFailureSince(since time.Time) *usererror.Failure {
-	failure, logged, _ := coreDialFailure(since, false)
+	failure, logged, _ := coreDialFailure(since, false, true)
 	if !logged || failure.Stage == "" {
 		return nil
 	}
@@ -266,8 +266,16 @@ func probeDialFailure(failure managedproxy.DialFailure) *usererror.Failure {
 		reason, next = fmt.Sprintf("原因是%s的证书没有通过验证", node), "核对节点的 servername 和证书设置后重新导入"
 	case "not-tls":
 		reason, next = fmt.Sprintf("原因是%s的端口没有按 TLS 应答", node), "核对节点的端口、协议和 tls 设置后重新导入"
-	case "rejected":
+	case "rejected", managedproxy.DialCauseProxyAuth:
 		reason, next = fmt.Sprintf("原因是%s拒绝了认证（密码、UUID 或用户名不对）", node), "更新订阅，或核对节点的密码后重新导入"
+	case managedproxy.DialCauseProxyLimit:
+		reason, next = fmt.Sprintf("原因是%s限制了连接请求（HTTP 429）", node), "稍后重试，或向服务商核对连接数上限"
+	case managedproxy.DialCauseProxyDenied:
+		reason, next = fmt.Sprintf("原因是%s拒绝了连接请求（HTTP 403）", node), "向服务商核对 IP 白名单（填本机的公网 IP）和套餐，或换一个节点"
+		if failure.Hop == managedproxy.RouteHopExit {
+			// The exit sees the front node's address, not this computer's.
+			next = "向服务商核对 IP 白名单（填前置节点的出口 IP）和套餐，或换一个节点"
+		}
 	case "timeout":
 		reason, next = fmt.Sprintf("原因是已向%s发出握手，但没有等到应答", node), "UDP 节点确认端口放行 UDP，或换一个节点"
 	case "session-closed":

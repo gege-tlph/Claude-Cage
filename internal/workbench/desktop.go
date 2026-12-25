@@ -345,6 +345,20 @@ func desktopLaunch(profile string, gateway bool, options DesktopOptions, start f
 	return DesktopResult{}, errors.New("工作台未能启动，请查看私有配置中的 control.log 后重试。")
 }
 
+// UpdateEnvironment says whether the environment runs ("running" or
+// "stopped") and changes nothing: the desktop app asks before it prepares an
+// update that a running environment would refuse (PrepareUpdate).
+func UpdateEnvironment(configPath string) (DesktopResult, error) {
+	running, err := controllerVMState(filepath.Dir(configPath))
+	if err != nil {
+		return DesktopResult{}, err
+	}
+	if running {
+		return DesktopResult{Status: "running"}, nil
+	}
+	return DesktopResult{Status: "stopped"}, nil
+}
+
 // PrepareUpdate is shared by the explicit migration button and the installer.
 // It returns only after the old service has released its profile lock.
 func PrepareUpdate(configPath string, stop bool) (DesktopResult, error) {

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,6 +125,14 @@ func TestForgotResetClearsEverySignInAndKeepsTheRest(t *testing.T) {
 	if err := os.WriteFile(keep, []byte(`{"projects":[]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// What the migration plugin notes of a package it imported.
+	imports := filepath.Join(s.profile, "browser-imports", strings.Repeat("a", 64)+".json")
+	if err := writePrivate(imports, map[string]any{"complete": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BeginLoginTransfer(s.profile); err != nil {
+		t.Fatal(err)
+	}
 	trusted := trustedCredentialIDs(s.account.record)
 	if len(trusted) != 1 {
 		t.Fatal("记住我 not enabled", trusted)
@@ -149,7 +158,7 @@ func TestForgotResetClearsEverySignInAndKeepsTheRest(t *testing.T) {
 	if s.systemProofs.consume(proof) {
 		t.Fatal("system proof accepted twice")
 	}
-	for _, name := range []string{"password-vault.json", pluginSecretsFile} {
+	for _, name := range []string{"password-vault.json", pluginSecretsFile, "browser-imports", loginTransferFile} {
 		if _, err := os.Stat(filepath.Join(s.profile, name)); !os.IsNotExist(err) {
 			t.Fatal(name, "kept", err)
 		}
@@ -559,6 +568,25 @@ func TestAccountWipePythonScript(t *testing.T) {
 	}
 	if out, err := exec.Command(py, "-m", "unittest", "account_wipe_test.py").CombinedOutput(); err != nil {
 		t.Fatalf("account_wipe_test.py failed: %v\n%s", err, out)
+	}
+}
+
+// Whatever a reviewed application keeps its data and sign-in in, caches
+// aside, the clearing of all sign-ins looks at.
+func TestAccountWipeCoversTheReviewedApplications(t *testing.T) {
+	for plugin, review := range reviewedDesktopApps {
+		for _, path := range slices.Concat(review.data, review.records) {
+			if strings.HasPrefix(path, ".cache/") {
+				continue
+			}
+			covered := false
+			for place := path; place != "."; place = filepath.ToSlash(filepath.Dir(place)) {
+				covered = covered || strings.Contains(accountWipeScript, `("work", "`+place+`", `)
+			}
+			if !covered {
+				t.Errorf("%s: account_wipe.py does not look at ~/%s", plugin, path)
+			}
+		}
 	}
 }
 

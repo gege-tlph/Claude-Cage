@@ -14,7 +14,6 @@ import {
   MoreHorizontal,
   Network,
   Palette,
-  PanelLeftClose,
   Pencil,
   PencilLine,
   Pin,
@@ -32,11 +31,18 @@ import claudeLogo from "./claude-logo.svg";
 import { dropAfter, isClientProjectPath, moveItem, orderedProjects as sortProjects, projectAppearance, projectName } from "./workspace-state.mjs";
 import { ProjectAppearanceDialog, ProjectIcon } from "./project-appearance";
 import { WorkspaceTabs } from "./workspace-tabs";
+import { SidebarMark } from "./sidebar-mark";
+import { SidebarToggle } from "./sidebar-toggle";
+import { NewTerminalIcon, PressIcon } from "./press-icon.jsx";
+import { strongestAttention } from "./session-attention.mjs";
 import { SESSION_PREVIEW_LIMIT, endedTerminalTargets, previewSessionRows, projectSessionRows, runningTerminalTargets, sessionKey, unassignedTerminalTabs } from "./session-order.mjs";
 import { MenuGroup, PopupMenu, SwitchItem } from "./popup-menu";
 import { AccountMenu } from "./account";
 import { networkDot, networkHealthy } from "./safety-state.mjs";
+import { useListMotion } from "./list-motion.mjs";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
+import { isInert } from "./inert.mjs";
+import { typingIn, useTypingBack } from "./typing-focus.js";
 import { useSSHNavigation } from "./remote-hosts";
 import { useTranslation } from "./interface-language.mjs";
 import { ProductName } from "./product-name.jsx";
@@ -92,6 +98,7 @@ function ProjectActionMenu({
   const node = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  useTypingBack(true, node, menu.anchor);
   const [position, setPosition] = useState(() => ({
     left: menu.point?.x ?? 8,
     top: menu.point?.y ?? 8,
@@ -121,7 +128,7 @@ function ProjectActionMenu({
         ? box.bottom + 4
         : Math.max(8, box.top - height - 4);
     }
-    setPosition({ left, top, ready: true });
+    setPosition({ left, top, ready: true, above: !menu.point && top < anchor.getBoundingClientRect().top });
     const dismiss = (restoreFocus = false) => {
       if (restoreFocus && anchor.isConnected) anchor.focus();
       closeRef.current();
@@ -130,7 +137,7 @@ function ProjectActionMenu({
       if (!element.contains(event.target) && !anchor.contains(event.target)) dismiss();
     };
     const keydown = (event) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || isInert(element)) return;
       if (event.key === "Escape" || event.key === "Tab") {
         if (event.key === "Escape") event.preventDefault();
         event.stopPropagation();
@@ -188,6 +195,7 @@ function ProjectActionMenu({
         left: position.left,
         top: position.top,
         visibility: position.ready ? "visible" : "hidden",
+        "--popover-from": position.above ? "4px" : undefined,
       }}
     >
       <button
@@ -252,6 +260,16 @@ function ProjectActionMenu({
   );
 }
 
+// 收起侧栏, or 展开侧栏 while the sidebar floats. Floating, it comes over the
+// page's own tab or corner with the pointer still there: a click in the empty
+// corner around the button shows the sidebar as one on the button does.
+function TopToggle({ toggle }) {
+  return <>
+    {toggle.state !== "docked" && <span className="sidebar-top-corner" data-sidebar-peek="" onClick={toggle.onClick} />}
+    <SidebarToggle className="icon-button sidebar-toggle" {...toggle} />
+  </>;
+}
+
 export function WorkspaceSidebar({
   workspace,
   projects,
@@ -313,6 +331,7 @@ export function WorkspaceSidebar({
   onClaudeAccounts,
   claudeAccountsOpen,
   onClaudeWeb,
+  claudeWebOpening = false,
   onClaudeDesktop,
   defaultDesktopRunning,
   defaultDesktopOpening = "",
@@ -323,9 +342,10 @@ export function WorkspaceSidebar({
   onEditor,
   onSettings,
   onAccountStatus,
-  onCollapse,
+  toggle,
   updateAction,
   screenTerminals = [],
+  attention = {},
 }) {
   const tr = useTranslation();
   const ssh = useSSHNavigation();
@@ -341,6 +361,7 @@ export function WorkspaceSidebar({
   const [projectDrag, setProjectDrag] = useState(null);
   const pinnedSet = new Set(pinnedProjects);
   const orderedProjects = sortProjects(projects, projectOrder, pinnedProjects);
+  useListMotion(scroll, orderedProjects, { rows: (node) => [...node.querySelectorAll(":scope > [data-sidebar-project]")], height: false });
   const moveProject = (from, to, after) => {
     if (pinnedSet.has(from) !== pinnedSet.has(to)) return;
     const order = moveItem(orderedProjects, from, to, after);
@@ -372,8 +393,8 @@ export function WorkspaceSidebar({
   const closeAppearance = () => {
     const path = appearanceFor;
     setAppearanceFor("");
-    // Return focus to the row's "..." button; compare datasets instead of building a selector from the path.
-    requestAnimationFrame(() => [...document.querySelectorAll("[data-sidebar-project]")]
+    // Return focus to the row's "..." button, unless the terminal has it back; compare datasets instead of building a selector from the path.
+    requestAnimationFrame(() => typingIn() || [...document.querySelectorAll("[data-sidebar-project]")]
       .find(node => node.dataset.sidebarProject === path)?.querySelector(".project-more-button")?.focus());
   };
   useEffect(() => {
@@ -396,9 +417,13 @@ export function WorkspaceSidebar({
   const healthy = networkHealthy(network, ready);
   // Terminals whose project was removed still count toward the host limit and must stay closable.
   const otherTerminals = projectSessionRows(unassignedTerminalTabs(tabs, projects, projectGroups), [], saved, undefined, sessionBaseline.current);
+  const submenu = Boolean(plugins?.open || ssh?.expanded);
   const mainSidebar = (
-    <aside className="workspace-sidebar" aria-label={tr("项目与终端")} inert={plugins?.open || ssh?.expanded}>
+    <aside className="workspace-sidebar" aria-label={tr("项目与终端")} inert={submenu}>
+      {/* The same row floating over the page (sidebar-peek.mjs): its button
+          then covers the page's own 展开侧栏, in the same place. */}
       <div className="sidebar-top">
+        <TopToggle toggle={toggle} />
         <button
           type="button"
           className={`sidebar-brand ${home ? "selected" : ""}`}
@@ -409,14 +434,6 @@ export function WorkspaceSidebar({
         >
           <CageLogo className="brand-logo" />
           <ProductName />
-        </button>
-        <button
-          className="icon-button"
-          onClick={onCollapse}
-          aria-label={tr("收起侧栏")}
-          title={tr("收起侧栏")}
-        >
-          <PanelLeftClose size={17} />
         </button>
       </div>
       <nav className="sidebar-navigation" aria-label={tr("主导航")}>
@@ -437,9 +454,10 @@ export function WorkspaceSidebar({
             onClick={onClaudeWeb}
             disabled={!canUseBrowser(availability)}
             aria-label="claude.ai"
+            aria-busy={claudeWebOpening || undefined}
             title={tr("打开 claude.ai")}
           >
-            <img src={claudeLogo} width="18" height="18" alt="" />
+            <PressIcon busy={claudeWebOpening} size={18}><img src={claudeLogo} width="18" height="18" alt="" /></PressIcon>
           </button>
         </div>
         {accountDesktops && <AccountBrowserRows
@@ -581,6 +599,9 @@ export function WorkspaceSidebar({
           const current = home && folders.includes(workspace);
           // A collapsed project still marks the terminal on screen.
           const holdsScreen = !expanded && tabs.some(tab => screenTerminals.includes(tab.id) && folders.includes(tab.workspace));
+          // So does one whose sessions wait for the user, for the rows it
+          // does not show.
+          const hiddenMark = strongestAttention(attention, rows.filter(row => !expanded || !visibleRows.includes(row)).map(row => row.id));
           const setExpanded = open => {
             setCollapsed((previous) => ({ ...previous, [path]: !open }));
             if (!open) setAllSessionsShown((previous) => ({ ...previous, [path]: false }));
@@ -670,6 +691,7 @@ export function WorkspaceSidebar({
                   <ProjectIcon icon={appearance.icon} expanded={expanded} />
                   <span>{project}</span>
                   {holdsScreen && <i className="project-screen-dot" aria-hidden="true" />}
+                  <SidebarMark kind={hiddenMark} />
                   {pinned && <Pin size={11} className="project-pin" aria-label={tr("已置顶")} />}
                 </button>
                 <button
@@ -688,7 +710,7 @@ export function WorkspaceSidebar({
                     onNewTerminal(path, event.currentTarget);
                   }}
                 >
-                  <SquareTerminal size={15} />
+                  <NewTerminalIcon location={path} size={15}><SquareTerminal size={15} /></NewTerminalIcon>
                 </button>
                 <button
                   type="button"
@@ -716,6 +738,7 @@ export function WorkspaceSidebar({
                     <WorkspaceTabs
                       tabs={visibleRows}
                       saved={rowMetadata}
+                      attention={attention}
                       openingSession={openingSession}
                       sessionOpenError={sessionOpenError}
                       onSessionOpenTool={onSessionOpenTool}
@@ -775,6 +798,7 @@ export function WorkspaceSidebar({
               saved={saved}
               active={home || desktopOpen ? "" : active}
               label={tr("其他终端")}
+              attention={attention}
               availability={availability}
               onSelect={onSelect}
               onClose={onClose}
@@ -830,6 +854,9 @@ export function WorkspaceSidebar({
         />,
         document.body,
       )}
+      {/* The floating sidebar's button stays where it is over 插件 and SSH's
+          list, whose 返回 is beside it there. */}
+      {toggle.state !== "docked" && <div className="sidebar-submenu-corner" data-open={submenu} inert={!submenu}><TopToggle toggle={toggle} /></div>}
       {plugins && <HostPluginsSidebar visible={plugins.open} model={plugins.model} page={plugins.page} onPage={plugins.onPage}
         onBack={plugins.onBack} onConfirm={plugins.onConfirm} />}
       {ssh && <div ref={ssh.setSlot} className="sidebar-submenu-slot" />}

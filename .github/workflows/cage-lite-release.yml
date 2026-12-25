@@ -43,7 +43,7 @@ jobs:
           REUSE_RUN: ${{ inputs.reuse_run }}
         run: |
           node scripts/check-version.mjs
-          node --test scripts/windows-publisher-trust.test.mjs
+          node --test scripts/windows-publisher-trust.test.mjs scripts/delete-draft-releases.test.mjs
           version=$(tr -d '[:space:]' < VERSION)
           test -s "docs/releases/v$version.md" || { echo "::error::docs/releases/v$version.md is missing"; exit 1; }
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" >/dev/null 2>&1; then
@@ -258,6 +258,9 @@ jobs:
         run: |
           tag="v$VERSION"
           files="$RUNNER_TEMP/release-files"
+          # An interrupted upload or check leaves its draft behind. The commands
+          # below name the release by tag and could pick that one.
+          node scripts/delete-draft-releases.mjs "$GITHUB_REPOSITORY" "$tag"
           # This run's main commit; the check job confirmed its sources are the ones built.
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$TARGET_SHA" --draft \
             --title "Cage lite $VERSION" --notes-file "docs/releases/$tag.md" "$files"/*

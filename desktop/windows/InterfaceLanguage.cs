@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Cage.Windows;
@@ -19,6 +20,23 @@ internal static class InterfaceLanguage
         {
             // An incomplete installation can still display the recovery UI.
         }
+    }
+
+    // The same choice without the backend, which an interrupted installation
+    // may not have (internal/uilocale: Load, Match and native.json).
+    public static void UseBuiltIn()
+    {
+        var language = "system";
+        try
+        {
+            using var preference = JsonDocument.Parse(File.ReadAllText(Path.Combine(Backend.Root, "interface-language.json")));
+            language = preference.RootElement.Text("language");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { }
+        if (language is not ("zh-CN" or "en")) language = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "zh-CN" : "en";
+        using var catalog = typeof(InterfaceLanguage).Assembly.GetManifestResourceStream("Cage.NativeMessages.json");
+        var languages = catalog == null ? null : JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(catalog);
+        messages = languages?.GetValueOrDefault(language) ?? new();
     }
 
     public static string Text(string source) => messages.GetValueOrDefault(source, source);

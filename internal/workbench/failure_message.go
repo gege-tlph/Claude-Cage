@@ -33,6 +33,7 @@ var earlyFailureRules = []failureRule{
 	{[]string{strings.ToLower(host.HypervisorLaunchOff)}, "Windows 虚拟机监控程序没有随系统启动（hypervisorlaunchtype 为 Off）", "请由管理员在终端运行 bcdedit /set hypervisorlaunchtype auto，重启电脑后再继续。修改后在重启前仍不会生效；Cage lite 不会修改启动设置。"},
 	{[]string{strings.ToLower(host.HypervisorLaunchUnchecked)}, "Windows 虚拟机监控程序没有运行，未能确认本次启动的 hypervisorlaunchtype", "请在管理员终端运行只读命令 bcdedit /enum 查看当前启动项的 hypervisorlaunchtype；为 Off 时改为 Auto 并重启电脑。同时确认固件已开启 CPU 虚拟化、已启用 Windows Hypervisor Platform。"},
 	{[]string{strings.ToLower(host.HypervisorPlatformMissing), strings.ToLower(host.HypervisorNotReady)}, "Windows 虚拟化尚未就绪", "请在“启用或关闭 Windows 功能”中启用 Windows Hypervisor Platform（Windows 虚拟机监控程序平台），确认固件已开启 CPU 虚拟化，重启电脑后再继续。"},
+	{[]string{maintenanceStalledReason}, maintenanceStalledReason, maintenanceStalledNext},
 	{[]string{"is still running, or lima cannot say"}, "无法确认环境已停止：环境进程状态异常（例如虚拟机管理进程已退出而虚拟机仍在运行）", "Cage lite 已保留环境。请重试停止；仍失败时在设置中导出诊断包，不要删除环境目录。"},
 }
 
@@ -47,12 +48,12 @@ var hostFailureRules = map[string][]failureRule{
 		{[]string{strings.ToLower(host.QEMUMissing) + "'qemu-"}, "找不到运行虚拟机所需的 QEMU", "请按操作日志中给出的命令，用系统的软件包管理器安装 QEMU 后重试。"},
 	},
 	"windows": {
-		{[]string{`qemu-img": executable file not found`, `qemu-img\": executable file not found`, `qemu-system-x86_64": executable file not found`, `qemu-system-x86_64\": executable file not found`, strings.ToLower(host.QEMUMissing) + "'qemu-"}, "找不到运行虚拟机所需的 QEMU 组件（如 qemu-img）", "请重新运行 Cage lite 安装程序以恢复随附的 QEMU；从 WSL 或脚本启动 Cage lite 时，确认环境变量 PATHEXT 包含 .EXE。"},
+		{[]string{`qemu-img": executable file not found`, `qemu-img\": executable file not found`, `qemu-system-x86_64": executable file not found`, `qemu-system-x86_64\": executable file not found`, strings.ToLower(host.QEMUMissing) + "'qemu-"}, "找不到运行虚拟机所需的 QEMU 组件（如 qemu-img）", "请从发布页下载安装包，安装到原位置；从 WSL 或脚本启动 Cage lite 时，确认环境变量 PATHEXT 包含 .EXE。"},
 	},
 }
 
 var failureRules = []failureRule{
-	{[]string{firmwareUnreadable}, "随包的 UEFI 固件文件损坏或无法读取", "请重新安装 Cage lite。"},
+	{[]string{firmwareUnreadable}, "随包的 UEFI 固件文件损坏或无法读取", "请从发布页下载安装包，安装到原位置。"},
 	{[]string{"base vm not found"}, "基础模板缺失，无法创建或重置环境", "请先完成环境安装；已有环境的磁盘应保留，不要删除或重置个人数据。"},
 	{[]string{"base vm setup did not complete"}, "基础模板尚未安装完成", "请继续环境安装后重试；已有环境的磁盘应保留，不要删除或重置个人数据。"},
 	{[]string{"curl: (7)", "connection refused"}, "目标服务没有接受连接", "请确认环境及所选代理已启动；文件传递时请重新打开接收文件的应用，再重试。"},

@@ -86,9 +86,36 @@ func ArchivePlugin(dir, name string) ([]byte, string, error) {
 	if manifest.Name != name {
 		return nil, "", fmt.Errorf("manifest name %q does not match %q", manifest.Name, name)
 	}
+	var tarBuf bytes.Buffer
+	tw := tar.NewWriter(&tarBuf)
+	digest, err := packFolder(dir, name, tw)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := tw.Close(); err != nil {
+		return nil, "", err
+	}
+
+	var gzBuf bytes.Buffer
+	gw := gzip.NewWriter(&gzBuf)
+	if _, err := gw.Write(tarBuf.Bytes()); err != nil {
+		return nil, "", err
+	}
+	if err := gw.Close(); err != nil {
+		return nil, "", err
+	}
+	if int64(gzBuf.Len()) > marketArchiveLimit {
+		return nil, "", errors.New("the compressed plugin archive is too large")
+	}
+	return gzBuf.Bytes(), digest, nil
+}
+
+// packFolder writes the plugin in dir to tw, rooted at "<name>/", and returns
+// the SHA-256 hex digest of its content. A nil tw only computes the digest.
+func packFolder(dir, name string, tw *tar.Writer) (string, error) {
 	info, err := os.Lstat(dir)
 	if err != nil || info.Mode().Type() != os.ModeDir {
-		return nil, "", errors.New("plugin directory is not a plain folder")
+		return "", errors.New("plugin directory is not a plain folder")
 	}
 	type entry struct {
 		rel   string
@@ -139,36 +166,42 @@ func ArchivePlugin(dir, name string) ([]byte, string, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].rel < entries[j].rel })
 
-	var tarBuf bytes.Buffer
-	tw := tar.NewWriter(&tarBuf)
 	contentHash := sha256.New()
-	if err := tw.WriteHeader(&tar.Header{Name: name + "/", Typeflag: tar.TypeDir, Mode: 0o755}); err != nil {
-		return nil, "", err
+	header := func(h *tar.Header) error {
+		if tw == nil {
+			return nil
+		}
+		return tw.WriteHeader(h)
+	}
+	if err := header(&tar.Header{Name: name + "/", Typeflag: tar.TypeDir, Mode: 0o755}); err != nil {
+		return "", err
 	}
 	for _, item := range entries {
 		if item.isDir {
-			if err := tw.WriteHeader(&tar.Header{Name: name + "/" + item.rel + "/", Typeflag: tar.TypeDir, Mode: item.mode}); err != nil {
-				return nil, "", err
+			if err := header(&tar.Header{Name: name + "/" + item.rel + "/", Typeflag: tar.TypeDir, Mode: item.mode}); err != nil {
+				return "", err
 			}
 			_, _ = contentHash.Write([]byte("D\x00" + item.rel + "\x00\n"))
 			continue
 		}
 		data, err := os.ReadFile(item.full)
 		if err != nil {
-			return nil, "", err
+			return "", err
 		}
 		if int64(len(data)) != item.size {
-			return nil, "", fmt.Errorf("%s changed while packing", item.rel)
+			return "", fmt.Errorf("%s changed while packing", item.rel)
 		}
-		if err := tw.WriteHeader(&tar.Header{Name: name + "/" + item.rel, Typeflag: tar.TypeReg, Mode: item.mode, Size: int64(len(data))}); err != nil {
-			return nil, "", err
+		if err := header(&tar.Header{Name: name + "/" + item.rel, Typeflag: tar.TypeReg, Mode: item.mode, Size: int64(len(data))}); err != nil {
+			return "", err
 		}
-		if _, err := tw.Write(data); err != nil {
-			return nil, "", err
+		if tw != nil {
+			if _, err := tw.Write(data); err != nil {
+				return "", err
+			}
 		}
 		// Hash paths and file bytes independent of host executable bits so
 		// Windows, macOS and Linux compute identical digests for the same plugin.
@@ -176,23 +209,7 @@ func ArchivePlugin(dir, name string) ([]byte, string, error) {
 		_, _ = contentHash.Write(data)
 		_, _ = contentHash.Write([]byte{'\n'})
 	}
-	if err := tw.Close(); err != nil {
-		return nil, "", err
-	}
-	digest := contentHash.Sum(nil)
-
-	var gzBuf bytes.Buffer
-	gw := gzip.NewWriter(&gzBuf)
-	if _, err := gw.Write(tarBuf.Bytes()); err != nil {
-		return nil, "", err
-	}
-	if err := gw.Close(); err != nil {
-		return nil, "", err
-	}
-	if int64(gzBuf.Len()) > marketArchiveLimit {
-		return nil, "", errors.New("the compressed plugin archive is too large")
-	}
-	return gzBuf.Bytes(), hex.EncodeToString(digest), nil
+	return hex.EncodeToString(contentHash.Sum(nil)), nil
 }
 
 // PluginDigest returns the deterministic SHA-256 hex digest of a plugin folder.

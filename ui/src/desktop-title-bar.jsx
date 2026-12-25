@@ -5,7 +5,8 @@ import { readDesktopToolbarPinned, saveDesktopToolbarPinned } from "./account-de
 
 // Each Desktop pane's title bar (方案 1), as the full-screen bars
 // of VMware and Remote Desktop behave. Pinned, it stays down over the top of
-// the screen and never goes up; it takes no row of its own. Unpinned, it
+// the screen and never goes up; it takes no row of its own, but one above the
+// screen (a failure card, a step under way) stands clear of it. Unpinned, it
 // is out of sight: when the pointer rests at the pane's top edge
 // it slides down over the top of the screen, centred, without resizing it,
 // and goes back up a moment after the pointer leaves it. An unpinned pane
@@ -18,6 +19,10 @@ export const REVEAL_DELAY = 300;
 export const HIDE_DELAY = 700;
 // The top edge: this many CSS pixels of the pane.
 const EDGE = 6;
+// The bar is about to come down or go up. It fades as it slides, and over a
+// guest's own picture what is behind it then is the one last taken
+// (gpu-head.mjs): a new one is taken before.
+const aboutToMove = () => window.dispatchEvent(new Event("cage-layer-soon"));
 
 // useDesktopToolbar holds one pane's pinning, per instance and per viewer.
 export function useDesktopToolbar(storageKey) {
@@ -95,6 +100,8 @@ function FloatingTitleBar({ name, split, className, shownFirst, pinned = false, 
       showing = false;
       setShown(false);
     };
+    const come = () => { aboutToMove(); later(show, REVEAL_DELAY); };
+    const leave = () => { aboutToMove(); later(hide, HIDE_DELAY); };
     const atEdge = (event) => {
       const box = pane.getBoundingClientRect();
       return event.clientY - box.top <= EDGE && event.clientX >= box.left && event.clientX <= box.right;
@@ -105,24 +112,24 @@ function FloatingTitleBar({ name, split, className, shownFirst, pinned = false, 
         // Back at the top edge before the bar went up: it stays, as if the
         // pointer had come to bring it down.
         if (!event.buttons && atEdge(event)) clear();
-        else if (!timer) later(hide, HIDE_DELAY);
+        else if (!timer) leave();
         return;
       }
       // A drag along the top (a held button) never brings the bar down.
       if (!event.buttons && atEdge(event)) {
-        if (!timer) later(show, REVEAL_DELAY);
+        if (!timer) come();
       } else clear();
     };
     const leavePane = () => {
-      if (showing) later(hide, HIDE_DELAY);
+      if (showing) leave();
       else clear();
     };
     const enterBar = () => { over = true; clear(); };
-    const leaveBar = () => { over = false; later(hide, HIDE_DELAY); };
-    const enterTab = () => { if (!showing) later(show, REVEAL_DELAY); };
+    const leaveBar = () => { over = false; leave(); };
+    const enterTab = () => { if (!showing) come(); };
     const leaveTab = (event) => { if (!showing && !own.contains(event.relatedTarget)) clear(); };
     const focusIn = (event) => { if (event.target.matches?.(":focus-visible")) show(); };
-    const focusOut = (event) => { if (!own.contains(event.relatedTarget)) later(hide, HIDE_DELAY); };
+    const focusOut = (event) => { if (!own.contains(event.relatedTarget)) leave(); };
     const tab = own.querySelector(".desktop-title-tag");
     pane.addEventListener("pointermove", move, true);
     pane.addEventListener("pointerleave", leavePane);
@@ -145,7 +152,7 @@ function FloatingTitleBar({ name, split, className, shownFirst, pinned = false, 
       own.removeEventListener("focusout", focusOut);
     };
   }, []);
-  return <div ref={layer} className="desktop-title-float" data-shown={shown ? "" : undefined}>
+  return <div ref={layer} className="desktop-title-float" data-shown={shown ? "" : undefined} data-pinned={pinned ? "" : undefined}>
     <header ref={bar} className={className}>{children}</header>
     {split
       ? <span className="desktop-title-tag" aria-hidden="true">{name}</span>

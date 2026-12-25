@@ -31,6 +31,7 @@ type desktopAppReview struct {
 	// (settings, caches, its own browser) and its conversations and sign-in,
 	// relative to the home; 清除数据 removes them (desktopAppDataPaths).
 	// Records may be shared with the vendor's command-line tool.
+	// Their sign-ins are cleared with the account's (account_wipe.py PLACES).
 	data, records []string
 }
 
@@ -52,6 +53,29 @@ var reviewedDesktopApps = map[string]desktopAppReview{
 			"6ce44e87fbb3741a53af6d4b2b8a6844ea2f293bd694fd0a5eac7771a684864b", // 0.1.0 linux-x64
 		},
 		httpsHosts: []string{"api.adspower.com", "version-v2.adspower.net"},
+	},
+	// Neither browser is kept in full screen, where a browser hides its tabs
+	// and address bar.
+	"chrome-app": {
+		appID: "chrome",
+		digests: []string{
+			"09c69732bb0191c4662666b74108a3c1b3160f515dbdaf1539523516263edafd", // 0.1.0
+		},
+		httpsHosts: []string{"dl.google.com"},
+		data:       []string{".cache/google-chrome"},
+		// The profile: settings, bookmarks, history and every sign-in.
+		records: []string{".config/google-chrome"},
+	},
+	"firefox-app": {
+		appID: "firefox",
+		digests: []string{
+			"adf83265de95ae7b0d0f23ed98c10de3fe6d75ca9b16abe686a8edd56428bddc", // 0.1.0
+		},
+		httpsHosts: []string{"packages.mozilla.org"},
+		data:       []string{".cache/mozilla/firefox"},
+		// The profile; in the second folder where the home has not got the
+		// first.
+		records: []string{".mozilla/firefox", ".config/mozilla/firefox"},
 	},
 	"codex-app": {
 		appID: "codex",

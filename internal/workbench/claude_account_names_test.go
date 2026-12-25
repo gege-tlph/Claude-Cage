@@ -245,3 +245,18 @@ func TestClaudeCLINameSurvivesCodeAndDesktopReauthentication(t *testing.T) {
 		}
 	}
 }
+
+// A wide space, as a Chinese keyboard types it, or one that does not break is
+// saved as the ordinary one: the migration plugin takes no other in a name.
+func TestAccountLabelIsSavedWithOrdinarySpaces(t *testing.T) {
+	id := strings.Repeat("a", 24)
+	list := claudeAccountList{Accounts: []claudeAccount{{ID: id, Label: "x"}}}
+	for typed, want := range map[string]string{"公司\u3000主号": "公司 主号", "dev\u00a01": "dev 1", "\u3000主号\u00a0": "主号", "公司 主号": "公司 主号"} {
+		if err := list.change(claudeAccountInput{Action: "update", ID: id, Label: typed}); err != nil || list.Accounts[0].Label != want {
+			t.Errorf("%q is saved as %q, want %q: %v", typed, list.Accounts[0].Label, want, err)
+		}
+	}
+	if err := list.change(claudeAccountInput{Action: "update", ID: id, Label: "\u3000"}); err == nil {
+		t.Error("a name of spaces alone is saved")
+	}
+}

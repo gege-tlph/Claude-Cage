@@ -1,0 +1,303 @@
+Subject: [PATCH] hostagent events: poll the logs, and read the last event of an exited hostagent
+
+diff --git a/pkg/hostagent/events/watcher.go b/pkg/hostagent/events/watcher.go
+index 695a408a1..cc20e97fd 100644
+--- a/pkg/hostagent/events/watcher.go
++++ b/pkg/hostagent/events/watcher.go
+@@ -15,14 +15,25 @@ import (
+ 	"github.com/lima-vm/lima/v2/pkg/logrusutil"
+ )
+ 
++// followConfig follows a log of the hostagent. It polls the file: with file
++// notifications, tail's end can wait for good. Its one goroutine for all
++// files then removes a watch and waits for fsnotify's reader, which waits for
++// that same goroutine to take a change that came meanwhile, such as the
++// hostagent closing its logs as it exits. A line is taken once it is whole:
++// polling can read one that is still being written.
++func followConfig() tail.Config {
++	return tail.Config{
++		Follow:        true,
++		ReOpen:        true,
++		MustExist:     false,
++		Poll:          true,
++		CompleteLines: true,
++		Logger:        logrus.StandardLogger(),
++	}
++}
++
+ func Watch(ctx context.Context, haStdoutPath, haStderrPath string, begin time.Time, propagateStderr bool, onEvent func(Event) bool) error {
+-	haStdoutTail, err := tail.TailFile(haStdoutPath,
+-		tail.Config{
+-			Follow:    true,
+-			ReOpen:    true,
+-			MustExist: false,
+-			Logger:    logrus.StandardLogger(),
+-		})
++	haStdoutTail, err := tail.TailFile(haStdoutPath, followConfig())
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -31,13 +42,7 @@ func Watch(ctx context.Context, haStdoutPath, haStderrPath string, begin time.Ti
+ 		// Do NOT call haStdoutTail.Cleanup(), it prevents the process from ever tailing the file again
+ 	}()
+ 
+-	haStderrTail, err := tail.TailFile(haStderrPath,
+-		tail.Config{
+-			Follow:    true,
+-			ReOpen:    true,
+-			MustExist: false,
+-			Logger:    logrus.StandardLogger(),
+-		})
++	haStderrTail, err := tail.TailFile(haStderrPath, followConfig())
+ 	if err != nil {
+ 		return err
+ 	}
+diff --git a/pkg/hostagent/events/watcher_test.go b/pkg/hostagent/events/watcher_test.go
+new file mode 100644
+index 000000000..d53006d20
+--- /dev/null
++++ b/pkg/hostagent/events/watcher_test.go
+@@ -0,0 +1,125 @@
++// SPDX-FileCopyrightText: Copyright The Lima Authors
++// SPDX-License-Identifier: Apache-2.0
++
++package events
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++func hostAgentLogs(t *testing.T) (stdout, stderr *os.File) {
++	t.Helper()
++	dir := t.TempDir()
++	for name, file := range map[string]**os.File{"ha.stdout.log": &stdout, "ha.stderr.log": &stderr} {
++		f, err := os.Create(filepath.Join(dir, name))
++		if err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(func() { f.Close() })
++		*file = f
++	}
++	return stdout, stderr
++}
++
++func eventLine(running bool) string {
++	return fmt.Sprintf("{\"time\":%q,\"status\":{\"running\":%t}}\n", time.Now().Format(time.RFC3339Nano), running)
++}
++
++// A start or a stop that ends while the hostagent still writes its logs, as
++// one that fails does, is not held by the end of the watch.
++func TestWatchEndsWhileTheLogsAreWritten(t *testing.T) {
++	stdout, stderr := hostAgentLogs(t)
++	stop, written := make(chan struct{}), make(chan struct{})
++	// Closed after each write, as at the hostagent's end: Windows then tells
++	// of the change at once.
++	add := func(path, text string) {
++		if f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0); err == nil {
++			_, _ = f.WriteString(text)
++			f.Close()
++		}
++	}
++	go func() {
++		defer close(written)
++		for {
++			select {
++			case <-stop:
++				return
++			default:
++				add(stdout.Name(), eventLine(false))
++				add(stderr.Name(), "{\"level\":\"info\",\"msg\":\"x\"}\n")
++			}
++		}
++	}()
++	defer func() { close(stop); <-written }()
++	for i := range 200 {
++		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(1+i%7)*time.Millisecond)
++		done := make(chan error, 1)
++		go func() {
++			done <- Watch(ctx, stdout.Name(), stderr.Name(), time.Now().Add(time.Hour), false, func(Event) bool { return false })
++		}()
++		select {
++		case err := <-done:
++			if err != nil {
++				t.Fatalf("watch %d: %v", i, err)
++			}
++		case <-time.After(10 * time.Second):
++			t.Fatalf("watch %d did not end", i)
++		}
++		cancel()
++	}
++}
++
++// An event read while the hostagent is still writing it is one event, not an
++// error; one written later in the same file, or after the file was replaced,
++// arrives as well.
++func TestWatchReadsWholeEvents(t *testing.T) {
++	stdout, stderr := hostAgentLogs(t)
++	seen := make(chan bool, 10)
++	done := make(chan error, 1)
++	go func() {
++		done <- Watch(t.Context(), stdout.Name(), stderr.Name(), time.Time{}, false, func(ev Event) bool {
++			seen <- ev.Status.Running
++			return ev.Status.Running
++		})
++	}()
++	next := func(want bool) {
++		t.Helper()
++		select {
++		case got := <-seen:
++			if got != want {
++				t.Fatalf("running = %t, want %t", got, want)
++			}
++		case err := <-done:
++			t.Fatalf("the watch ended: %v", err)
++		case <-time.After(10 * time.Second):
++			t.Fatal("the event did not arrive")
++		}
++	}
++	write := func(text string) {
++		t.Helper()
++		if _, err := stdout.WriteString(text); err != nil {
++			t.Fatal(err)
++		}
++	}
++	write(eventLine(false))
++	next(false)
++	line := eventLine(true)
++	write(line[:len(line)/2])
++	time.Sleep(600 * time.Millisecond)
++	write(line[len(line)/2:])
++	next(true)
++	select {
++	case err := <-done:
++		if err != nil && !errors.Is(err, context.Canceled) {
++			t.Fatal(err)
++		}
++	case <-time.After(10 * time.Second):
++		t.Fatal("the watch did not end after the last event")
++	}
++}
+diff --git a/pkg/instance/start.go b/pkg/instance/start.go
+index fafc9aa74..a2333dc69 100644
+--- a/pkg/instance/start.go
++++ b/pkg/instance/start.go
+@@ -365,13 +365,34 @@ func StartWithPaths(ctx context.Context, inst *limatype.Instance, launchHostAgen
+ 		watchErrCh <- watchHostAgentEvents(ctx, inst, haStdoutPath, haStderrPath, begin, showProgress)
+ 	}()
+ 
++	return waitHostAgentEvents(watchErrCh, exited, cancel, lastEventWait)
++}
++
++// lastEventWait bounds the time the watch gets to read the events of a
++// hostagent that has exited; it polls the log several times within it.
++const lastEventWait = time.Second
++
++// waitHostAgentEvents returns how the watch of the hostagent's events ended,
++// or how the hostagent did. Its last event says why it exited, which its exit
++// status does not, so the watch may still read that one first. cancel ends
++// the watch.
++func waitHostAgentEvents(watchErrCh, exited <-chan error, cancel context.CancelFunc, wait time.Duration) error {
+ 	select {
+ 	case err := <-watchErrCh:
+ 		return err
+-	case err := <-exited:
+-		cancel()
+-		<-watchErrCh
+-		return err
++	case exitErr := <-exited:
++		timer := time.NewTimer(wait)
++		defer timer.Stop()
++		select {
++		case err := <-watchErrCh:
++			if err != nil {
++				return err
++			}
++		case <-timer.C:
++			cancel()
++			<-watchErrCh
++		}
++		return exitErr
+ 	}
+ }
+ 
+diff --git a/pkg/instance/start_exit_test.go b/pkg/instance/start_exit_test.go
+new file mode 100644
+index 000000000..7fadd56d6
+--- /dev/null
++++ b/pkg/instance/start_exit_test.go
+@@ -0,0 +1,69 @@
++// SPDX-FileCopyrightText: Copyright The Lima Authors
++// SPDX-License-Identifier: Apache-2.0
++
++package instance
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"gotest.tools/v3/assert"
++
++	hostagentevents "github.com/lima-vm/lima/v2/pkg/hostagent/events"
++	"github.com/lima-vm/lima/v2/pkg/limatype"
++)
++
++// A hostagent that writes why it exits and is gone at once: the start
++// reports that reason, not only that the process ended.
++func TestStartReportsTheReasonOfAnExitedHostAgent(t *testing.T) {
++	dir := t.TempDir()
++	stdout, stderr := filepath.Join(dir, "ha.stdout.log"), filepath.Join(dir, "ha.stderr.log")
++	assert.NilError(t, os.WriteFile(stdout, nil, 0o600))
++	assert.NilError(t, os.WriteFile(stderr, nil, 0o600))
++	ctx, cancel := context.WithCancel(t.Context())
++	defer cancel()
++	begin := time.Now()
++	watched, exited := make(chan error, 1), make(chan error, 1)
++	go func() {
++		watched <- watchHostAgentEvents(ctx, &limatype.Instance{Name: "test", Dir: dir}, stdout, stderr, begin, false)
++	}()
++	// The watch waits at the end of the empty log.
++	time.Sleep(100 * time.Millisecond)
++	line, err := json.Marshal(hostagentevents.Event{Time: time.Now(), Status: hostagentevents.Status{Exiting: true, Errors: []string{"no such disk"}}})
++	assert.NilError(t, err)
++	assert.NilError(t, os.WriteFile(stdout, append(line, '\n'), 0o600))
++	exited <- errors.New("hostagent process exited")
++	assert.ErrorContains(t, waitHostAgentEvents(watched, exited, cancel, 5*time.Second), "no such disk")
++}
++
++func TestStartWithAnExitedHostAgent(t *testing.T) {
++	exit := errors.New("hostagent process exited")
++	// Without a last event the exit is the reason, after a bounded wait that
++	// ends the watch.
++	ctx, cancel := context.WithCancel(t.Context())
++	defer cancel()
++	watched, exited := make(chan error, 1), make(chan error, 1)
++	exited <- exit
++	go func() {
++		<-ctx.Done()
++		watched <- errors.New("did not receive an event")
++	}()
++	err := waitHostAgentEvents(watched, exited, cancel, 20*time.Millisecond)
++	assert.Assert(t, errors.Is(err, exit), "%v", err)
++}
++
++// A hostagent whose last event says that the VM runs has exited all the same.
++func TestStartWithAHostAgentThatRanAndExited(t *testing.T) {
++	exit := errors.New("hostagent process exited")
++	watched, exited := make(chan error, 1), make(chan error)
++	done := make(chan error, 1)
++	go func() { done <- waitHostAgentEvents(watched, exited, func() {}, time.Minute) }()
++	exited <- exit // taken: the wait for the last event has begun
++	watched <- nil
++	assert.Assert(t, errors.Is(<-done, exit))
++}

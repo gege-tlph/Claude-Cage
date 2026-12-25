@@ -13,6 +13,7 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/lima-vm/lima/v2/pkg/driver/qemu/cpuchoice"
+	"github.com/lima-vm/lima/v2/pkg/driver/qemu/gpuchoice"
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 )
@@ -31,7 +32,9 @@ var errHostCPUBoot = errors.New("the guest did not boot with the host processor"
 // reset, no kernel in time) blames the processor and keeps the model. A
 // start that ended before its kernel for another reason (QEMU exited, a
 // port was taken) is made again once with it, not kept: the next start
-// tries the host's processor again. A start that failed after its kernel
+// tries the host's processor again. One that ended for want of memory is not
+// made again: the processor model changes nothing about it. A start that
+// failed after its kernel
 // was not the processor's doing, unless that kernel oopsed in its
 // processor-cache lookup (cacheDivideError, #1102) and the boot then made
 // no progress until the wait ran out: that lookup divides by what the
@@ -39,13 +42,13 @@ var errHostCPUBoot = errors.New("the guest did not boot with the host processor"
 // when that boots, the model is kept. The watch does not end a start at
 // such an oops: a kernel can boot on after one, and the compatible model is
 // the one #1102 saw it with.
-func hostCPURetry(err error, kernel, cacheDivide bool) (retry, keep bool) {
+func hostCPURetry(err error, end startEnd, cacheDivide bool) (retry, keep bool) {
 	// A firmware that did not run without a direct display either
 	// (watchFirmware) is the processor's as well.
 	if errors.Is(err, errHostCPUBoot) || errors.Is(err, errNoFirmware) || cacheDivide && errors.Is(err, instance.ErrBootProgressTimeout) {
 		return true, true
 	}
-	return !kernel, false
+	return !end.kernel && !end.memory, false
 }
 
 const (
@@ -144,26 +147,47 @@ func watchHostCPUBoot(ctx context.Context, cancel context.CancelCauseFunc, insta
 // whatever processor the guest had. kernel: the console shows this start's
 // kernel. qemuEnded: QEMU ended by itself during the start (the hostagent
 // logged its driver's end, which a stop asked for does not), and its error
-// output names no cause of its own.
+// output names no cause of its own. named: the start names a cause of its own
+// (startCause); memory: that cause is the guest's memory. blobCrash: QEMU
+// crashed in this start with blob memory (gpuchoice.RecordCrash). display: the
+// guest had a direct display. slept: the host slept through much of the start.
+// guest: what it says about the guest's own system (guestVerdict).
 type startEnd struct {
-	kernel, qemuEnded bool
+	kernel, qemuEnded, named, memory, blobCrash bool
+	display, slept                              bool
+	guest                                       error
 }
 
 func endOfStart(instanceDir string, start serialStart, since time.Time) startEnd {
 	kernel, _ := hostCPUBootFailure(readConsole(instanceDir, start))
 	agent := recentBootLog(filepath.Join(instanceDir, filenames.HostAgentStderrLog), since)
-	return startEnd{kernel: kernel, qemuEnded: bytes.Contains(agent, []byte(cage.HostAgentDriverEnd)) && !qemuNamedCause(agent)}
+	named, memory := startCause(agent)
+	crash, crashed := gpuchoice.LastCrash(instanceDir)
+	return startEnd{
+		kernel:    kernel,
+		qemuEnded: bytes.Contains(agent, []byte(cage.HostAgentDriverEnd)) && !named,
+		named:     named,
+		memory:    memory,
+		blobCrash: crashed && !crash.Time.Before(since),
+		display:   gpuchoice.Used(instanceDir, since),
+	}
 }
 
-// qemuNamedCause: QEMU's error output in the hostagent log names a cause of
-// its own for ending (cage.QEMUNamesCause).
-func qemuNamedCause(agent []byte) bool {
+// startCause: the hostagent log names the start's own cause for failing:
+// QEMU's error output does (cage.QEMUNamesCause), or the hostagent could not
+// keep the guest's memory resident (cage.MemoryReserveRecord). memory: it is
+// the guest's memory, which QEMU takes before it makes any display device and
+// which is as large with each of them.
+func startCause(agent []byte) (named, memory bool) {
 	for _, line := range strings.Split(string(agent), "\n") {
-		if cage.QEMUNamesCause(line) {
-			return true
+		switch {
+		case strings.Contains(line, cage.MemoryReservePrefix), cage.QEMUNamesCause(line) && strings.Contains(line, cage.QEMUGuestMemoryFailure):
+			return true, true
+		case cage.QEMUNamesCause(line):
+			named = true
 		}
 	}
-	return false
+	return named, false
 }
 
 // readConsole: the serial console written since start (all of it when the

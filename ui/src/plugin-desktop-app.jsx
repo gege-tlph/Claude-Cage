@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { DatabaseZap, Download, RefreshCw, Settings2 } from "lucide-react";
+import { Download, RefreshCw, Settings2 } from "lucide-react";
 import { api, nativeAvailable } from "./api";
 import { DesktopNameLabel, DesktopPane } from "./account-desktops";
 import { BrowserDownloads } from "./browser-downloads";
@@ -24,6 +24,7 @@ import { closeFailures, closedFailure, useClosedFailures } from "./closed-failur
 import { iconAccent } from "./icon-accent.mjs";
 import { AppDataMenu } from "./app-data-menu";
 import { AppManageMenu, UpdateBadge } from "./app-manage-menu";
+import { useStopInstall } from "./stop-install";
 import "./claude-desktop.css";
 
 // PluginDesktopApp is a vendor's application that a plugin installs in the
@@ -121,7 +122,11 @@ export function PluginDesktopApp({
   // An install or update shows its bar, the step under the title.
   const installBar = appInstallProgress(shownJob, key);
   const reading = !state && !statusError && Boolean(status.vm_running);
-  const waitTitle = wait ? tr(wait, title) : reading ? title : "";
+  const stopInstall = useStopInstall({
+    job, installing: Boolean(ownJob && job.running && job.kind === "desktop-app-install"),
+    cancel: (id) => { closeFailure(); return api(path + "/cancel", { id }); }, onFail: (e, action) => fail(e, action),
+  });
+  const waitTitle = stopInstall.stopping ? tr("正在停止安装") : wait ? tr(wait, title) : reading ? title : "";
   const environmentUp = Boolean(status.vm_running && status.ready);
   const running = Boolean(state?.running && environmentUp);
   const notStarted = Boolean(state?.installed && !state.running && environmentUp && !waitTitle);
@@ -150,11 +155,13 @@ export function PluginDesktopApp({
     }
   };
   // 关闭 on the card: the page shows the state there is, 未启动 with 打开 for
-  // an application that does not run.
+  // an application that does not run. A job that still runs has no failure
+  // yet: the one it may end with shows. endedJob is one that has ended
+  // although the status does not say so yet.
   const closeFailure = () => {
     setError("");
     setFailure(null);
-    closeFailures(key, { job: status.job?.id || "", op: state?.op || "", run: state?.failed ? runID(state) : closed.run });
+    closeFailures(key, { job: status.job?.running && status.job.id !== endedJob ? closed.job : status.job?.id || "", op: state?.op || "", run: state?.failed ? runID(state) : closed.run });
   };
   const fail = (error, action) => {
     setError(error.message);
@@ -362,9 +369,11 @@ export function PluginDesktopApp({
       style={accent ? { "--veil-accent": accent } : undefined}>
       {!nativeAvailable() && <BrowserUploads requests={ownUploads} onStatus={onStatus} />}
       {manageMenu && <AppManageMenu anchor={manageMenu} title={title} update={updateInfo} checking={checkingNow} checked={checkedNow}
-        disabled={!canRun} onClose={() => setManageMenu(null)} onCheck={checkUpdate}
-        onRepair={(anchor) => run("repair", anchor)} onUpdate={(anchor) => run("update", anchor)}
-        onData={(anchor) => setDataMenu(anchor)} onRemove={(anchor) => run("remove", anchor)} />}
+        disabled={!canRun} onClose={() => setManageMenu(null)}
+        {...(state?.installed ? {
+          onCheck: checkUpdate, onRepair: (anchor) => run("repair", anchor), onUpdate: (anchor) => run("update", anchor), onRemove: (anchor) => run("remove", anchor),
+        } : { update: null, noData: Boolean(dataSizes) && !appHasData(dataSizes) })}
+        onData={(anchor) => setDataMenu(anchor)} />}
       {dataMenu && <AppDataMenu anchor={dataMenu} plugin={plugin} app={app} title={title} running={Boolean(state?.running)}
         onClose={() => { setDataMenu(null); setPollRevision((n) => n + 1); }} onConfirm={onConfirm} onNotify={onStatus} />}
       {directoryRequest && <ProjectDialog
@@ -389,8 +398,9 @@ export function PluginDesktopApp({
         {(waitTitle || place === "veil" || notStarted) && <DesktopNotStarted name={title} icon={icon}
           wait={waitTitle ? {
             title: waitTitle,
-            detail: installBar ? tr(installBar.label) : wait ? veilDetail(waitTitle, localizeBackendMessage(waitMessage || "", tr)) : "",
+            detail: stopInstall.stopping ? "" : installBar ? tr(installBar.label) : wait ? veilDetail(waitTitle, localizeBackendMessage(waitMessage || "", tr)) : "",
             progress: installBar,
+            control: stopInstall.button,
           } : null}
           card={place === "veil" ? failureCard : null}
           disabled={!canSession} onOpen={() => run("start")} control={appActions} note={updateBadge} />}
@@ -425,7 +435,7 @@ export function PluginDesktopApp({
           </div>
         ) : !state?.installed && !waitTitle && place !== "veil" && (
           // Not installed, or its status unread: the same veil as 未启动.
-          <Veil title={state ? tr("{0} 未安装", title) : title} icon={icon}
+          <Veil className="desktop-not-started" title={state ? tr("{0} 未安装", title) : title} icon={icon}
             detail={!state && statusError ? localizeBackendMessage(statusError, tr) : ""}
             trouble={Boolean(!state && statusError)}
             action={state ? (
@@ -437,11 +447,8 @@ export function PluginDesktopApp({
                 <RefreshCw size={16} aria-hidden="true" />{tr("重新读取状态")}
               </button>
             )}
-            // Removed, its data may stay: 数据管理 under 下载并安装.
-            control={state && appHasData(dataSizes) && <button type="button" className="quiet-button" disabled={!canRun}
-              aria-expanded={Boolean(dataMenu)} onClick={(event) => { const anchor = event.currentTarget; setDataMenu((current) => current ? null : anchor); }}>
-              <DatabaseZap size={15} aria-hidden="true" />{tr("数据管理")}
-            </button>} />
+            // Removed, its data may stay: 管理 is there as on 未启动.
+            control={state && appActions} />
         )}
       </div>
     </section>

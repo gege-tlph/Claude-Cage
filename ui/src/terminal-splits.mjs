@@ -36,6 +36,24 @@ export function removeTerminalPanes(groups, paneIds) {
   return keepGroups(groups, id => !paneIds.has(id));
 }
 
+// Put each terminal's successor (terminal-succession.mjs) in its pane: the
+// same place, the same divider. One that has a pane already stays there.
+export function replaceTerminals(groups, successors) {
+  const placed = new Set(groups.flatMap(treePanes));
+  const replace = tree => {
+    if (typeof tree === "string") {
+      const next = successors.get(tree);
+      if (!next || placed.has(next)) return tree;
+      placed.add(next);
+      return next;
+    }
+    const first = replace(tree.first), second = replace(tree.second);
+    return first === tree.first && second === tree.second ? tree : { ...tree, first, second };
+  };
+  const next = groups.map(replace);
+  return next.every((tree, index) => tree === groups[index]) ? groups : next;
+}
+
 export function splitTerminal(groups, target, pane, side, id) {
   if (target === pane) return groups;
   const remaining = keepGroups(groups, current => current !== pane);

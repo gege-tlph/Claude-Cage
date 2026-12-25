@@ -30,6 +30,13 @@ for path in record.get("vendor_files", []): print(path)' "$record_dir/app.json")
         [[ $path != *..* ]] && sudo rm -f -- "$path" ;;
     esac
   done
+  if [[ $package == google-chrome-stable ]]; then restore_chromium_names; fi
+fi
+# A browser can have become the one this home opens web addresses with; they
+# go to the workbench's browser again, as each opening of an application sets
+# (guestOpenScript in internal/cage).
+if [[ -e /usr/local/share/applications/workbench-web.desktop ]]; then
+  xdg-mime default workbench-web.desktop x-scheme-handler/http x-scheme-handler/https || :
 fi
 sudo rm -f "/etc/apt/sources.list.d/desktop-app-$app_id.list" "/usr/share/keyrings/desktop-app-$app_id.gpg" "/usr/local/share/applications/desktop-app-$app_id.desktop"
 # The browser no longer hands these links anywhere.

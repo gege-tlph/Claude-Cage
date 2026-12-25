@@ -15,14 +15,25 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/logrusutil"
 )
 
+// followConfig follows a log of the hostagent. It polls the file: with file
+// notifications, tail's end can wait for good. Its one goroutine for all
+// files then removes a watch and waits for fsnotify's reader, which waits for
+// that same goroutine to take a change that came meanwhile, such as the
+// hostagent closing its logs as it exits. A line is taken once it is whole:
+// polling can read one that is still being written.
+func followConfig() tail.Config {
+	return tail.Config{
+		Follow:        true,
+		ReOpen:        true,
+		MustExist:     false,
+		Poll:          true,
+		CompleteLines: true,
+		Logger:        logrus.StandardLogger(),
+	}
+}
+
 func Watch(ctx context.Context, haStdoutPath, haStderrPath string, begin time.Time, propagateStderr bool, onEvent func(Event) bool) error {
-	haStdoutTail, err := tail.TailFile(haStdoutPath,
-		tail.Config{
-			Follow:    true,
-			ReOpen:    true,
-			MustExist: false,
-			Logger:    logrus.StandardLogger(),
-		})
+	haStdoutTail, err := tail.TailFile(haStdoutPath, followConfig())
 	if err != nil {
 		return err
 	}
@@ -31,13 +42,7 @@ func Watch(ctx context.Context, haStdoutPath, haStderrPath string, begin time.Ti
 		// Do NOT call haStdoutTail.Cleanup(), it prevents the process from ever tailing the file again
 	}()
 
-	haStderrTail, err := tail.TailFile(haStderrPath,
-		tail.Config{
-			Follow:    true,
-			ReOpen:    true,
-			MustExist: false,
-			Logger:    logrus.StandardLogger(),
-		})
+	haStderrTail, err := tail.TailFile(haStderrPath, followConfig())
 	if err != nil {
 		return err
 	}

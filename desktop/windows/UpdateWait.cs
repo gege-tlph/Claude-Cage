@@ -21,27 +21,44 @@ internal static class UpdateWait
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sid + "\0" + Path.GetFullPath(Backend.Root).TrimEnd(Path.DirectorySeparatorChar).ToUpperInvariant())))[..24];
     }
 
-    // The helper runs from a copy in the private updates folder: its path,
-    // null when none runs.
+    // Where a copy of this program runs while the installation is exchanged:
+    // the private updates folder, or a temporary one of this profile when a
+    // repair cannot put or start its copy there.
+    public static string[] HelperFolders => [AppUpdater.Root, Path.Combine(Path.GetTempPath(), "Cage-recovery-" + InstanceKey())];
+
+    // Copies that ended; one that runs is locked by Windows and stays.
+    public static void RemoveTemporaryHelpers()
+    {
+        var folder = HelperFolders[1];
+        AppUpdater.RemoveFinishedHelpers(folder);
+        try { if (Directory.Exists(folder)) Directory.Delete(folder); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    // The path of a helper that runs, null when there is none.
     public static string? RunningHelper()
     {
-        try
-        {
-            if (!Directory.Exists(AppUpdater.Root) || !Directory.EnumerateFiles(AppUpdater.Root, "helper-*.exe").Any()) return null;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        var prefix = Path.GetFullPath(AppUpdater.Root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var folders = HelperFolders;
+        if (!folders.Any(HasHelper)) return null;
         foreach (var process in Process.GetProcesses())
             using (process)
             {
                 if (!process.ProcessName.StartsWith("helper-", StringComparison.OrdinalIgnoreCase)) continue;
                 try
                 {
-                    if (process.MainModule?.FileName is { } path && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return path;
+                    // By its unique name: the temporary folder has two
+                    // spellings when the user's name is long.
+                    if (process.MainModule?.FileName is { } path && folders.Any(folder => File.Exists(Path.Combine(folder, Path.GetFileName(path))))) return path;
                 }
                 catch (Exception error) when (error is Win32Exception or InvalidOperationException or NotSupportedException) { }
             }
         return null;
+    }
+
+    private static bool HasHelper(string folder)
+    {
+        try { return Directory.Exists(folder) && Directory.EnumerateFiles(folder, "helper-*.exe").Any(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return true; }
     }
 
     // A helper before 0.2.3: no window of its own to bring forward.

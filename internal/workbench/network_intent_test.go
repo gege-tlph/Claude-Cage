@@ -1,7 +1,11 @@
 package workbench
 
 import (
+	"context"
+	"encoding/json"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -172,5 +176,155 @@ func TestQueuedSettingsApplyCannotClearLaterPersistentPause(t *testing.T) {
 	actual, err := loadConfig(s.configPath)
 	if err != nil || actual.Timezone != "Asia/Tokyo" {
 		t.Fatal("settings did not complete", err)
+	}
+}
+
+// Saving settings restarts a running environment, but only the user's own
+// request to go online ends a pause.
+func TestSavingSettingsKeepsAPause(t *testing.T) {
+	timezone := func(v *savedProfile) { v.Config.Timezone = "Asia/Tokyo" }
+	draft := func(v *savedProfile) {
+		v.Config.ExitPolicy = cage.ExitPolicy{Mode: "static", IP: "8.8.8.8"}
+	}
+	for _, tc := range []struct {
+		name            string
+		edit            func(*savedProfile)
+		stopped, online bool
+		validate, draft bool
+	}{
+		{name: "running environment", edit: timezone},
+		{name: "stopped environment", edit: timezone, stopped: true},
+		{name: "static address to verify later", edit: draft, validate: true, draft: true},
+		{name: "network not paused", edit: timezone, online: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, gate := startReadyServer(t)
+			fakeStopCage(t, s, false)
+			binding, running := proxyBindingMatches, proxyCoreRunning
+			t.Cleanup(func() { proxyBindingMatches, proxyCoreRunning = binding, running })
+			proxyBindingMatches = func(context.Context, string, string, managedproxy.NodeScope) bool { return true }
+			proxyCoreRunning = func(context.Context, string, managedproxy.Store) bool { return true }
+			if tc.stopped {
+				if err := os.Remove(filepath.Join(s.instanceDir(), "cage-running.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !tc.online {
+				if err := s.pauseNetworkNow("paused by the user"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			version := s.safety.pauseVersion
+			cfg, err := loadConfig(s.configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The core runs with the DNS of the settings: a start leaves it.
+			p, err := managedproxy.Load(s.profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.GuestDNS, p.BootstrapDNS = cfg.DNSEndpoints(), cfg.BootstrapEndpoints()
+			if err = p.Save(s.profile); err != nil {
+				t.Fatal(err)
+			}
+			next := savedProfile{Config: cfg, Preferences: s.preferences}
+			tc.edit(&next)
+			if _, err := s.submitJob("settings", func() error { return s.applyWithOptions(next, tc.validate, tc.draft) }); err != nil {
+				t.Fatal(err)
+			}
+			job := awaitJobIdle(t, &s.jobs)
+			saved, err := loadConfig(s.configPath)
+			if err != nil || saved.Timezone != next.Config.Timezone || saved.ExitPolicy.Mode != next.Config.ExitPolicy.Mode || saved.ExitPolicy.IP != next.Config.ExitPolicy.IP || !job.SettingsSaved {
+				t.Fatalf("settings not saved: %v, %+v", err, job)
+			}
+			if gate.Status().Mode != cage.GateClosed {
+				t.Fatal("network opened")
+			}
+			if tc.online {
+				// The restart ends in the full check, as before.
+				if s.networkPaused || !strings.Contains(job.Message, "联网检查未通过") {
+					t.Fatalf("no check after the restart: %+v", job)
+				}
+				return
+			}
+			if tc.draft {
+				if job.Message != "已保存待验证的静态 IP" {
+					t.Fatalf("draft: %+v", job)
+				}
+			} else if job.Error != "" || job.Message != "设置已应用" {
+				t.Fatalf("save reported a failure: %+v", job)
+			}
+			if !s.networkPaused || s.safety.pauseVersion != version {
+				t.Fatal("saving settings ended the pause")
+			}
+			reloaded := reloadedIntentServer(t, s)
+			if err := reloaded.restoreNetworkIntent(); err != nil || !reloaded.networkPaused {
+				t.Fatalf("a resume was recorded: %v", err)
+			}
+		})
+	}
+}
+
+// The status says since when the user keeps the network paused, also after
+// Cage started again. A pause that comes with stopping the environment has no
+// such time, and does not take that of a pause before it.
+func TestStatusTellsSinceWhenTheUserPausedTheNetwork(t *testing.T) {
+	s, _ := grantedToolUpdateServer(t)
+	s.setJobForTest(Job{})
+	since := func(s *Server) time.Time {
+		t.Helper()
+		response := httptest.NewRecorder()
+		s.status(response, httptest.NewRequest("GET", "/api/status", nil))
+		var status struct {
+			At time.Time `json:"network_paused_at"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil {
+			t.Fatal(err)
+		}
+		return status.At
+	}
+	if at := since(s); !at.IsZero() {
+		t.Fatalf("an open network is paused since %v", at)
+	}
+	if err := s.pauseNetworkNow("正在停止环境"); err != nil {
+		t.Fatal(err)
+	}
+	if at := since(s); !s.networkPaused || !at.IsZero() {
+		t.Fatalf("a stop's pause: paused = %v since %v", s.networkPaused, at)
+	}
+
+	before := time.Now().Truncate(time.Second)
+	response := httptest.NewRecorder()
+	s.pauseNetwork(response, httptest.NewRequest("POST", "/api/safety/close", nil))
+	paused := since(s)
+	if response.Code != http.StatusOK || paused.Before(before) || paused.After(time.Now()) {
+		t.Fatalf("the user's pause: %d, since %v", response.Code, paused)
+	}
+	if err := s.pauseNetworkNow("正在停止环境"); err != nil {
+		t.Fatal(err)
+	}
+	if at := since(s); !at.Equal(paused) {
+		t.Fatalf("after a stop: since %v, want %v", at, paused)
+	}
+	reloaded := reloadedIntentServer(t, s)
+	if err := reloaded.restoreNetworkIntent(); err != nil {
+		t.Fatal(err)
+	}
+	if !reloaded.networkPaused || !reloaded.networkPausedAt.Equal(paused) {
+		t.Fatalf("after Cage started again: paused = %v since %v, want %v", reloaded.networkPaused, reloaded.networkPausedAt, paused)
+	}
+
+	s.mu.Lock()
+	err := s.saveNetworkIntentLocked(false)
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pauseNetworkNow("正在停止环境"); err != nil {
+		t.Fatal(err)
+	}
+	if at := since(s); !at.IsZero() {
+		t.Fatalf("a stop's pause after the user resumed: since %v", at)
 	}
 }

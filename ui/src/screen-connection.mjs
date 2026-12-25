@@ -35,6 +35,17 @@ export const ATTEMPT_TIMEOUT = 10_000;
 export const FRAME_WAIT = 1_000;
 // How long a cover takes to fade out over the new picture.
 export const FADE_MS = 150;
+// A GPU output's connection outlives the window, minimized or in the tray, by
+// this much (watchAway).
+export const KEPT_AFTER_WINDOW = 300_000;
+
+// Tells onAway whether the window has been gone for KEPT_AFTER_WINDOW: no as
+// soon as it is back. Returns how to stop waiting.
+export function watchAway(windowVisible, onAway, timers = globalThis) {
+  if (windowVisible) { onAway(false); return undefined; }
+  const timer = timers.setTimeout(() => onAway(true), KEPT_AFTER_WINDOW);
+  return () => timers.clearTimeout(timer);
+}
 
 const keys = ["phase", "veil", "pending", "frozen", "label", "leaving", "reopen", "retrying", "connected", "shown"];
 

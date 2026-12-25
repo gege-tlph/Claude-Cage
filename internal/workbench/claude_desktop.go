@@ -108,6 +108,16 @@ func (s *Server) claudeDesktopStatus(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, state)
 }
 
+// claudeDesktopWindow: whether the running Desktop has no window to show
+// (desktopWindowHidden).
+func (s *Server) claudeDesktopWindow(w http.ResponseWriter, r *http.Request) {
+	if !s.vmRunning() {
+		http.Error(w, "请先启动环境", 409)
+		return
+	}
+	jsonReply(w, map[string]bool{"hidden": s.desktopWindowHidden(r.Context(), "default")})
+}
+
 // claudeDesktopAction runs one of the Claude Desktop page's actions: 打开 and
 // 关闭, and 管理's 修复 (an update's steps that reinstall the installed
 // release, repairClaudeDesktop), 检查更新, 更新, 数据管理 (导出 and 清除 of
@@ -149,7 +159,11 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, reply)
 		return
 	}
-	s.launchRequest(w, r, "claude-desktop-"+action, func() error {
+	launch := s.launchRequest
+	if action == "start" {
+		launch = s.launchAccountDesktop
+	}
+	launch(w, r, "claude-desktop-"+action, func() error {
 		s.desktopStatus.invalidate()
 		defer s.desktopStatus.invalidate()
 		switch action {
@@ -177,10 +191,12 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 }
 
 // installClaudeDesktop downloads and installs Claude Desktop. It can be
-// stopped alone (claudeDesktopCancel): the canceled
-// context stops the guest's maintenance unit (runMaintenanceScript), and a
-// package transaction cut off there is finished by the next maintenance run
-// (apt-bootstrap.sh). Its job holds the operation lock shared
+// stopped alone (claudeDesktopCancel): the canceled context stops the guest's
+// maintenance unit (runMaintenanceScript), whose script takes an unfinished
+// first installation off again (claude-desktop-install.sh). apt-bootstrap.sh
+// of the next run finishes only packages that were unpacked and not yet
+// configured; one cut off in its unpack is removed or completed after it
+// (cage_remove_cut_installations). Its job holds the operation lock shared
 // (sharedJobKind), so short operations run beside it; they cannot reach its
 // execution, and it uses its own: its context, message, progress and log
 // (e), never s.operationContext, s.setMessage or s.jobs.execution(). Nothing
@@ -204,7 +220,7 @@ func (s *Server) installClaudeDesktop() error {
 	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
 		err = s.claudeDesktopHooks.maintenance(ctx, script)
 	} else {
-		err = RunMaintenanceScript(ctx, s.configPath, script, e, e)
+		err = runMaintenanceScript(ctx, s.configPath, script, e, e)
 	}
 	if err != nil {
 		return desktopInstallFailure(false, err, s.jobs.snapshot().Log)
@@ -225,7 +241,7 @@ func (s *Server) claudeDesktopCancel(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
-	job, ok := s.jobs.cancelRunningKind("claude-desktop-install", input.ID, requestInitiator(r))
+	job, ok := s.jobs.cancelRunningKind("claude-desktop-install", "", input.ID, requestInitiator(r))
 	if !ok {
 		http.Error(w, "没有正在进行的 Claude Desktop 安装", http.StatusConflict)
 		return
@@ -397,7 +413,7 @@ func (s *Server) replaceClaudeDesktop(action string) error {
 	if s.claudeDesktopHooks != nil && s.claudeDesktopHooks.maintenance != nil {
 		err = s.claudeDesktopHooks.maintenance(ctx, script)
 	} else {
-		err = RunMaintenanceScript(ctx, s.configPath, script, s.jobs.execution(), s.jobs.execution())
+		err = runMaintenanceScript(ctx, s.configPath, script, s.jobs.execution(), s.jobs.execution())
 	}
 	if err != nil {
 		return desktopChangeFailure(action, err, s.jobs.snapshot().Log)
@@ -476,11 +492,16 @@ func (s *Server) restoreUpdatedDesktops(ctx context.Context, path string, pendin
 	return errors.Join(append(failures, err)...)
 }
 
+// startClaudeDesktop opens the default Desktop. One that runs already only
+// shows its window again.
 func (s *Server) startClaudeDesktop() error {
 	defer func() { s.desktopViews.reset(); s.desktopViews.background(s.changeDesktopVisibility) }()
 	s.desktopStatus.invalidate()
 	defer s.desktopStatus.invalidate()
 	s.setMessage("正在打开 Claude Desktop…")
+	if done, err := s.raiseAccountWindow(s.operationContext(), "default", "start"); done {
+		return err
+	}
 	key, err := s.account.desktopKey()
 	if err != nil {
 		return err

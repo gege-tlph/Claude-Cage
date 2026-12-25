@@ -19,6 +19,8 @@ internal sealed class AppUpdater : IDisposable
     // Lets the helper's update window take the foreground (UpdateProgress);
     // given by the App, so this file builds without the window code.
     private readonly Action? handOff;
+    // Replaced by tests, whose installers are not signed.
+    internal Action<string, string, string, string> VerifyArchive { get; init; } = UpdateInstaller.VerifyArchive;
     private readonly Dictionary<string, object?> state = new() { ["phase"] = "idle", ["currentVersion"] = Version, ["message"] = "" };
     private CancellationTokenSource? cancellation;
     private InstallPlan? prepared;
@@ -49,7 +51,9 @@ internal sealed class AppUpdater : IDisposable
             }
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
-        RemoveFinishedHelpers();
+        RemoveFinishedHelpers(Root);
+        // A whole program folder each: not on the window's thread.
+        _ = Task.Run(() => RemoveOldBackups(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar), DateTime.UtcNow));
     }
 
     private static void KeepResult(string result)
@@ -70,15 +74,35 @@ internal sealed class AppUpdater : IDisposable
     // The helper that installed an update runs from a copy of the previous App
     // and cannot delete itself. Later starts remove finished copies; one that
     // still runs is locked by Windows and stays until the next start.
-    private static void RemoveFinishedHelpers()
+    internal static void RemoveFinishedHelpers(string folder)
+    {
+        try
+        {
+            if (!Directory.Exists(folder)) return;
+            foreach (var helper in Directory.EnumerateFiles(folder, "helper-*.exe"))
+                try { File.Delete(helper); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    // The previous App an update backed up stays behind when the update was cut
+    // off, or could not restore it and said where it is. Kept for a week, and
+    // for as long as an installation may still need it.
+    internal static void RemoveOldBackups(string target, DateTime now)
     {
         try
         {
             if (!Directory.Exists(Root)) return;
-            foreach (var helper in Directory.EnumerateFiles(Root, "helper-*.exe"))
-                try { File.Delete(helper); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            UpdatePolicy.PlainPath(Root);
+            // RemoveFinishedHelpers leaves only a helper that still runs.
+            if (Directory.EnumerateFiles(Root, "helper-*.exe").Any() || UpdateRecovery.Pending(target) || UpdateInstaller.InstallationInProgress()) return;
+            foreach (var backup in Directory.GetDirectories(Root, "previous-*"))
+            {
+                if (!Guid.TryParseExact(Path.GetFileName(backup)["previous-".Length..], "D", out _) || (File.GetAttributes(backup) & FileAttributes.ReparsePoint) != 0) continue;
+                if (now - Directory.GetCreationTimeUtc(backup) > TimeSpan.FromDays(7)) UpdateRecovery.CleanupDirectory(backup);
+            }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { }
     }
 
     // Starting the controller now would race the stop and installation.
@@ -162,6 +186,22 @@ internal sealed class AppUpdater : IDisposable
     public bool ConfirmationSettling =>
         PendingConfirmation() != null || DateTime.UtcNow - confirmedAt < TimeSpan.FromSeconds(2);
 
+    // Whether closing the window only hides it to the tray, as it does with
+    // the workbench shown. A pending update being completed keeps running
+    // there: closing would end the backend in the middle of it. So does the
+    // first start of a new version, which its update waits for.
+    public bool ClosesToTray(bool quitting, bool completingUpdate, bool starting, bool pageShown, bool forced) =>
+        !quitting && !forced && (completingUpdate || starting && ConfirmationSettling || pageShown);
+
+    // A quit asked for meanwhile waits here instead, unless the new version
+    // did not start (failed): quitting then lets the helper restore the
+    // previous one at once.
+    public async Task ConfirmationSettled(Func<bool> failed, TimeSpan timeout, CancellationToken token)
+    {
+        var waited = Stopwatch.StartNew();
+        while (ConfirmationSettling && !failed() && waited.Elapsed < timeout) await Task.Delay(100, token);
+    }
+
     public void MarkReady()
     {
         if (!Guid.TryParse(Environment.GetEnvironmentVariable("CAGE_UPDATE_CONFIRMATION"), out var token)) return;
@@ -172,11 +212,49 @@ internal sealed class AppUpdater : IDisposable
         Environment.SetEnvironmentVariable("CAGE_UPDATE_CONFIRMATION", null);
     }
 
-    // A release whose patch failed here updates with the full installer from
-    // then on (internal/appupdate: patch-skip.txt).
+    // A release whose patched folder or update installer did not check out
+    // here updates with the full installer from then on (internal/appupdate: patch-skip.txt).
     internal static void SkipPatch(string version)
     {
-        try { File.WriteAllText(Path.Combine(Root, "patch-skip.txt"), version); }
+        Record(Path.Combine(Root, "patch-skip.txt"), version);
+    }
+
+    // The version this App installed by itself once, at whatever step that
+    // ended, or whose installation failed however it was started. Later starts
+    // leave it downloaded for a click; only a newer one installs by itself.
+    private static string AutoInstallPath => Path.Combine(Root, "auto-install.txt");
+    internal static bool AutoInstallStopped(string version) => Recorded(AutoInstallPath, version);
+
+    // False when it could not be written down: nothing then keeps the next
+    // start from the same attempt.
+    internal static bool StopAutoInstall(string version) => Record(AutoInstallPath, version);
+
+    // The version whose full installer was downloaded and did not check out:
+    // the page downloads it again only on a click (app-updates.jsx).
+    private static string RefusedPath => Path.Combine(Root, "download-refused.txt");
+
+    private static bool Record(string path, string version)
+    {
+        try { File.WriteAllText(path, version); return true; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    // Whether path names version, or a later one.
+    private static bool Recorded(string path, string version)
+    {
+        try
+        {
+            var file = new FileInfo(path);
+            if (!file.Exists || file.Length > 256) return false;
+            var recorded = File.ReadAllText(path).Trim();
+            return UpdatePolicy.IsVersion(recorded) && !UpdatePolicy.IsNewer(version, recorded);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static void Forget(string path)
+    {
+        try { File.Delete(path); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
@@ -199,9 +277,22 @@ internal sealed class AppUpdater : IDisposable
             // unsigned source builds installed via the Cage installer may
             // upgrade in-place to the pinned official signed release; all other
             // unsigned builds fall back to manual download without auto-replacing.
+            // So does a release build whose certificate this computer does not
+            // trust: Windows would refuse every downloaded installer too.
             string? publisher = null;
             var unsignedSource = false;
+            var manual = "无法自动更新，原因是当前程序未签名或签名无法验证。下一步：从发布页下载安装包，退出 Cage lite 后安装到原位置（配置、项目和环境磁盘会保留）。";
             try { publisher = await Task.Run(readPublisher, token); }
+            catch (PublisherNotTrustedException error)
+            {
+                report?.Invoke("Windows publisher check failed: " + error.Message, true);
+                manual = "无法自动更新，原因是这台电脑没有信任 Cage lite 的发布者证书。下一步：从发布页下载安装包，退出 Cage lite 后安装到原位置，安装时勾选“信任 Cage lite 发布者证书”（配置、项目和环境磁盘会保留）。";
+            }
+            catch (SignatureDamagedException error)
+            {
+                report?.Invoke("Windows publisher check failed: " + error.Message, true);
+                manual = "无法自动更新，原因是当前程序的签名已损坏，程序文件在签名后被改动过。下一步：从发布页下载安装包，退出 Cage lite 后安装到原位置（配置、项目和环境磁盘会保留）。";
+            }
             catch (Exception error) when (error is IOException or CryptographicException or UnauthorizedAccessException)
             {
                 report?.Invoke("Windows publisher check failed: " + error.Message, true);
@@ -212,6 +303,9 @@ internal sealed class AppUpdater : IDisposable
                 }
             }
             token.ThrowIfCancellationRequested();
+            // The download builds the patched folder anew, or replaces the
+            // whole download: a plan naming it holds only once that is done.
+            if (!checkOnly && publisher != null) ForgetStartPlan();
             process.StartInfo = Backend.StartInfo(Backend.Executable, "app-update", checkOnly || publisher == null ? "check" : "download");
             if (!process.Start()) throw new IOException("无法启动更新检查");
             started = true;
@@ -235,14 +329,18 @@ internal sealed class AppUpdater : IDisposable
                         _ => property.Value.Clone(),
                     };
                 if (publisher == null && state.GetValueOrDefault("phase") as string == "available")
-                    Change("manual", "无法自动更新，原因是当前程序未签名或签名无法验证。下一步：从发布页下载安装包，退出 Cage lite 后安装到原位置（配置、项目和环境磁盘会保留）。");
+                    Change("manual", manual);
                 else
                 {
+                    if (state.GetValueOrDefault("phase") as string == "available")
+                        state["downloadRefused"] = Recorded(RefusedPath, last.Text("latestVersion"));
                     state["officialUpgrade"] = state.GetValueOrDefault("phase") as string != "current" && unsignedSource;
                     changed(new(state));
                 }
             }
             await process.WaitForExitAsync(token); await errors;
+            if (last.ValueKind == JsonValueKind.Object && last.TryGetProperty("discarded", out var discarded) && discarded.ValueKind == JsonValueKind.True)
+                Record(RefusedPath, last.Text("latestVersion"));
             if (process.ExitCode != 0) throw new IOException(last.ValueKind == JsonValueKind.Object && last.Text("message") is { Length: > 0 } error ? error : "更新请求未完成");
             if (checkOnly || publisher == null || last.Text("phase") != "downloaded") return;
             archive = UpdatePolicy.DownloadPath(last.Text("archivePath"), Root);
@@ -257,15 +355,18 @@ internal sealed class AppUpdater : IDisposable
             try
             {
                 if (staged.Length > 0) stage = UpdatePolicy.StagePath(staged, archive);
-                await Task.Run(() => UpdateInstaller.VerifyArchive(archive, digest, version, publisher), token);
+                await Task.Run(() => VerifyArchive(archive, digest, version, publisher), token);
             }
-            catch (Exception error) when (staged.Length > 0 && error is not OperationCanceledException)
+            catch (Exception error) when (error is not OperationCanceledException)
             {
-                // The download below goes: the same patch would be downloaded
-                // again only to fail here again.
-                SkipPatch(version);
+                // The download below goes: the same patch, or the same full
+                // installer at every start, would be downloaded again only to
+                // fail here again.
+                if (staged.Length > 0) SkipPatch(version);
+                else Record(RefusedPath, version);
                 throw;
             }
+            if (stage == null) Forget(RefusedPath);
             token.ThrowIfCancellationRequested();
             prepared = new InstallPlan(archive, digest, version, publisher,
                 AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar), Environment.ProcessId,
@@ -276,19 +377,26 @@ internal sealed class AppUpdater : IDisposable
         catch (Exception error) { failure = error.Message; }
         finally
         {
-            if (started)
+            // Whatever the cleanup meets, the failure is reported and the next
+            // update able to start.
+            try
             {
-                // A downloader that is exiting can refuse the kill; the failure
-                // below must still be reported and the next update able to start.
-                try { if (!process.HasExited) process.Kill(); }
-                catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-                // Windows can expose an exit code before the process handle signals and releases its files.
-                try { if (!process.WaitForExit(0)) await Task.Run(process.WaitForExit); }
-                catch (InvalidOperationException) { }
+                if (started)
+                {
+                    // A downloader that is exiting can refuse the kill.
+                    try { if (!process.HasExited) process.Kill(); }
+                    catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                    // Windows can expose an exit code before the process handle signals and releases its files.
+                    try { if (!process.WaitForExit(0)) await Task.Run(process.WaitForExit); }
+                    catch (InvalidOperationException) { }
+                }
+                if (archive != null) UpdateRecovery.CleanupDirectory(Path.GetDirectoryName(archive)!);
             }
-            if (archive != null) { try { Directory.Delete(Path.GetDirectoryName(archive)!, true); } catch (IOException) { } }
-            if (failure != null) Change("failed", failure, true, retryAt);
-            cancellation.Dispose(); cancellation = null;
+            finally
+            {
+                if (failure != null) Change("failed", failure, true, retryAt);
+                cancellation.Dispose(); cancellation = null;
+            }
         }
         if (prepared != null) { KeepForStart(prepared); state["officialUpgrade"] = prepared.UnsignedSource; Change("ready", "更新已下载，请保存工作并手动停止环境后安装", true); }
     }
@@ -299,8 +407,9 @@ internal sealed class AppUpdater : IDisposable
     private sealed record StartPlan(string Archive, string Digest, string Version, string Publisher, bool UnsignedSource, string? Stage);
     internal static string StartPlanPath => Path.Combine(Root, "install-at-start.json");
 
-    private static void KeepForStart(InstallPlan plan)
+    internal static void KeepForStart(InstallPlan plan)
     {
+        if (AutoInstallStopped(plan.Version)) return;
         try
         {
             Directory.CreateDirectory(Root); UpdatePolicy.PlainPath(Root);
@@ -309,18 +418,16 @@ internal sealed class AppUpdater : IDisposable
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { }
     }
 
-    private static void ForgetStartPlan()
-    {
-        try { File.Delete(StartPlanPath); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-    }
+    private static void ForgetStartPlan() => Forget(StartPlanPath);
 
     // An update downloaded and verified before this start installs now, before
     // the workbench opens: its archive is checked again on this computer, with
-    // no network, and the environment must not be running. Each download gets
-    // one such attempt, kept for the next start only while the environment
-    // runs. False: the start goes on, with the update still downloaded when it
-    // is (ready, installed by 安装并重启 as before).
+    // no network, and the environment must not be running. Each version gets
+    // one such attempt (AutoInstallStopped). While the environment runs, the
+    // start goes on and the same check offers the update for a click; the plan
+    // and its attempt stay for a later start. False: the start goes on, with
+    // the reason shown when the attempt failed and the update still downloaded
+    // when it is (installed by 安装并重启 as before).
     public async Task<bool> InstallAtStart()
     {
         StartPlan? kept;
@@ -333,47 +440,114 @@ internal sealed class AppUpdater : IDisposable
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { kept = null; }
         if (kept == null || !UpdatePolicy.IsNewer(kept.Version, Version)) { ForgetStartPlan(); return false; }
         if (Backend.ClientOnly || PendingConfirmation() != null || prepared != null || cancellation != null) return false;
-        ForgetStartPlan();
-        if (failedBefore) return false;
-        string? archive = null;
+        if (failedBefore) StopAutoInstall(kept.Version);
+        if (failedBefore || AutoInstallStopped(kept.Version)) { ForgetStartPlan(); return false; }
+        // Preparing backs up the whole program folder before it learns that
+        // the environment runs: look first. No answer goes on to the
+        // preparation, which asks again.
+        var running = false;
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-            archive = UpdatePolicy.DownloadPath(kept.Archive, Root);
-            var stage = kept.Stage is { Length: > 0 } staged ? UpdatePolicy.StagePath(staged, archive) : null;
-            if (!File.Exists(archive)) { archive = null; return false; }
+            var (_, environment) = await Backend.Json(["prepare-update", "--json", "--check"], deadline: TimeSpan.FromSeconds(20));
+            running = environment.Text("status") == "running";
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            report?.Invoke("The environment's state is unknown before an update at start: " + error.Message, false);
+        }
+        // The tray can start a check meanwhile.
+        if (prepared != null || cancellation != null) return false;
+        if (running) { _ = PrepareKept(kept, install: false); return false; }
+        ForgetStartPlan();
+        return await PrepareKept(kept, install: true) && await Install(atStart: true);
+    }
+
+    // Checks a kept download again, with no network: prepared when it holds.
+    // install: as the one attempt of this start; otherwise only to offer it,
+    // beside the start.
+    private async Task<bool> PrepareKept(StartPlan kept, bool install)
+    {
+        string? archive = null;
+        var verifying = false;
+        // No check or download from the page or the tray meanwhile.
+        cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var token = cancellation.Token;
+        void Verifying()
+        {
+            state["latestVersion"] = kept.Version;
+            Change("verifying", "正在验证 Windows 签名和安装包内容");
+        }
+        try
+        {
+            // The page that opens now finds this instead of an idle updater,
+            // which it would have check for updates and download again.
+            if (!install) Verifying();
+            var installer = UpdatePolicy.DownloadPath(kept.Archive, Root);
+            if (!File.Exists(installer)) throw new IOException("the downloaded installer is gone");
+            string? stage = null;
+            // Without a whole folder both downloads stay: the next check
+            // builds it again from them.
+            if (kept.Stage is { Length: > 0 } staged)
+            {
+                stage = UpdatePolicy.StagePath(staged, installer);
+                await Task.Run(() => UpdatePolicy.RequireWholeStage(stage), token);
+            }
+            archive = installer;
             // The publisher this App pins now, read as Run reads it.
             string publisher; var unsignedSource = false;
-            try { publisher = await Task.Run(readPublisher, timeout.Token); }
-            catch (Exception error) when (error is IOException or CryptographicException or UnauthorizedAccessException)
+            try { publisher = await Task.Run(readPublisher, token); }
+            catch (Exception error) when (error is IOException and not (PublisherNotTrustedException or SignatureDamagedException) or CryptographicException or UnauthorizedAccessException)
             {
-                if (!await Task.Run(canUpgradeUnsigned, timeout.Token)) throw new IOException("当前程序的签名无法验证");
+                if (!await Task.Run(canUpgradeUnsigned, token)) throw new IOException("当前程序的签名无法验证");
                 publisher = Authenticode.OfficialPublisherKey; unsignedSource = true;
             }
             if (publisher != kept.Publisher || unsignedSource != kept.UnsignedSource) throw new IOException("安装计划发布者不匹配");
-            Change("verifying", "正在验证 Windows 签名和安装包内容");
-            await Task.Run(() => UpdateInstaller.VerifyArchive(archive, kept.Digest, kept.Version, publisher), timeout.Token);
-            prepared = new InstallPlan(archive, kept.Digest, kept.Version, publisher,
+            if (install)
+            {
+                // Written down first: a start that ends in the middle counts too.
+                if (!StopAutoInstall(kept.Version))
+                {
+                    report?.Invoke("Update " + kept.Version + " not installed at start: the attempt could not be recorded", true);
+                    return false;
+                }
+                Verifying();
+            }
+            verifying = true;
+            await Task.Run(() => VerifyArchive(installer, kept.Digest, kept.Version, publisher), token);
+            prepared = new InstallPlan(installer, kept.Digest, kept.Version, publisher,
                 AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar), Environment.ProcessId,
                 Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks, Guid.NewGuid().ToString(), unsignedSource, stage);
-            archive = null;
+            if (install) return true;
+            state["officialUpgrade"] = unsignedSource;
+            Change("ready", "更新已下载，请保存工作并手动停止环境后安装", true);
+            return true;
         }
+        // Cut short, by closing this App for one: that says nothing about the
+        // download.
+        catch (OperationCanceledException) { if (verifying || !install) Change("idle", ""); return false; }
         catch (Exception error)
         {
             // A download that does not check out goes, as in Run: the next
             // check downloads it again.
-            report?.Invoke("Update " + kept.Version + " not installed at start: " + error.Message, true);
-            if (archive != null) { try { Directory.Delete(Path.GetDirectoryName(archive)!, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
-            Change("idle", "");
+            report?.Invoke("Update " + kept.Version + (install ? " not installed at start: " : " no longer offered: ") + error.Message, true);
+            ForgetStartPlan();
+            if (archive != null) UpdateRecovery.CleanupDirectory(Path.GetDirectoryName(archive)!);
+            // As in Run: not downloaded again by itself only to fail again.
+            if (verifying && kept.Stage is { Length: > 0 }) SkipPatch(kept.Version);
+            else if (verifying) Record(RefusedPath, kept.Version);
+            // A plan that does not fit this App was no attempt.
+            if (verifying) Change("failed", UpdateInstaller.UpdateFailure("更新安装包没有通过校验", $"仍在用 {Version}", "重试更新，会重新下载安装包"), true);
+            else if (!install) Change("idle", "");
             return false;
         }
-        return await Install(atStart: true);
+        finally { cancellation.Dispose(); cancellation = null; }
     }
 
     private async Task<bool> Install(bool atStart = false)
     {
         if (prepared == null) return false;
         var environmentRunning = false;
+        var version = prepared.Version;
         cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         var token = cancellation.Token;
         Process? helper = null;
@@ -435,14 +609,20 @@ internal sealed class AppUpdater : IDisposable
         {
             // The workbench opens with the update downloaded, as before this
             // start; the next start tries again only if the environment ran.
-            report?.Invoke("Update " + prepared?.Version + " not installed at start: " + error.Message, !environmentRunning);
-            if (prepared == null) { Change("idle", ""); return false; }
-            if (environmentRunning) KeepForStart(prepared);
+            report?.Invoke("Update " + version + " not installed at start: " + error.Message, !environmentRunning);
+            // Retrying offers the download again (Handle).
+            if (!environmentRunning || prepared == null) { Change("failed", PreparationFailure(error), true); return false; }
+            Forget(AutoInstallPath);
+            KeepForStart(prepared);
             state["officialUpgrade"] = prepared.UnsignedSource;
             Change("ready", "更新已下载，请保存工作并手动停止环境后安装", true);
             return false;
         }
-        catch (Exception error) { Change("failed", error is OperationCanceledException ? UpdateInstaller.UpdateFailure("安装准备超时", $"仍在用 {Version}") : error.Message, true); reconnect(); return false; }
+        catch (Exception error)
+        {
+            if (!environmentRunning) StopAutoInstall(version);
+            Change("failed", PreparationFailure(error), true); reconnect(); return false;
+        }
         finally
         {
             // Whatever the helper's cleanup meets, the next attempt is let in
@@ -469,6 +649,9 @@ internal sealed class AppUpdater : IDisposable
             }
         }
     }
+
+    private static string PreparationFailure(Exception error) => error is OperationCanceledException
+        ? UpdateInstaller.UpdateFailure("安装准备超时", $"仍在用 {Version}") : error.Message;
 
     // The helper's answer to the install plan: READY, or the code of the
     // step its preparation stopped at (UpdateInstaller). A package that did

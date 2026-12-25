@@ -1,0 +1,5 @@
+/* What a page shows until it is read (page-wait.jsx). */
+.page-wait { margin: 0; color: var(--muted); font-size: 0.9286rem; line-height: 1.6; }
+.page-wait.is-failed { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; color: var(--danger); }
+.page-wait.is-failed > p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.page-wait.is-failed > button { flex: none; color: var(--ink); }

@@ -17,7 +17,9 @@ import { modalOpen } from "./modal";
 import { onCloseCommand, onCloseMenus } from "./menu-placement.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { placeUnder } from "./place-under.mjs";
+import { isInert } from "./inert.mjs";
 import { withHttps } from "./web-address.mjs";
+import { useListMotion } from "./list-motion.mjs";
 
 // The folder list's last entry: a new folder, named in the list's place.
 const NEW_FOLDER = "\u0000new-folder";
@@ -106,7 +108,8 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
         event.key === "Escape" &&
         !event.defaultPrevented &&
         !state.current.editor &&
-        !savingRef.current
+        !savingRef.current &&
+        !isInert(panelNode.current)
       ) {
         event.preventDefault();
         event.stopPropagation();
@@ -213,6 +216,10 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
       (folder === "all" || item.folder_id === folder) &&
       `${item.title} ${item.url}`.toLowerCase().includes(query.toLowerCase()),
   );
+  const list = useRef(null);
+  useListMotion(list, visible.map((item) => item.id), {
+    rows: (node) => [...node.querySelectorAll(":scope > .favorite-row")], height: false, still: `${folder} ${query}`,
+  });
   const selectedFolder = data?.folders.find((item) => item.id === folder);
   return (
     <>
@@ -341,7 +348,7 @@ export function BrowserFavorites({ current, ready, onOpen, shortcuts = true, men
                   <button onClick={load}>{tr("重试读取")}</button>
                 </div>
               )}
-              <div className="favorites-list">
+              <div className="favorites-list" ref={list}>
                 {!data && !error && (
                   <p className="favorites-empty">{tr("正在读取收藏…")}</p>
                 )}

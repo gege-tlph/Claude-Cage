@@ -19,7 +19,11 @@ import { marketAnswer, marketKept, marketQuery, marketRequestFailed } from "./pl
 import { appOpening } from "./app-page-failure.mjs";
 import { closedFailure, useClosedFailures } from "./closed-failures.js";
 import { DesktopRowStatus, rowState } from "./desktop-row-status";
-import { grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
+import { Fold } from "./fold";
+import { useListMotion } from "./list-motion.mjs";
+import { alwaysAsks, grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
+import { mayAsk } from "./plugin-calls.mjs";
+import { useTypingBack } from "./typing-focus.js";
 
 const permissions = {
   files: { title: "读写文件", text: "读取或修改这台电脑上的文件。", icon: FolderOpen },
@@ -65,9 +69,9 @@ const pluginText = (plugin, fallbackSource = null) => plugin.built_in && builtIn
   || localizedPluginText(plugin, "description", activeInterfaceLanguage(), fallbackSource)
   || plugin.description || translate("插件没有提供说明");
 const permissionText = list => list?.length ? list.map(name => permissions[name]?.title ? translate(permissions[name].title) : name).join(translate("、")) : translate("未声明任何权限");
-// The app explains in problem when a plugin needs a newer app: a guest plugin,
-// an unmet engines range or more than one MCP server. A plugin that
-// contributes something the app does not read is marked needs_feature.
+// The app explains in problem why it does not start a plugin: a guest plugin or
+// more than one MCP server. A plugin that uses something the app does not read,
+// or whose engines range starts above what it reads, is marked needs_feature.
 // Otherwise an unsupported plugin was not built for this system.
 const unsupportedLabel = item => item.needs_feature ? translate("暂不支持")
   : item.problem ? translate("需要更新 Cage lite") : translate("不支持此系统");
@@ -136,6 +140,9 @@ function PurposeTags({ item }) {
 }
 const size = bytes => !bytes ? "" : bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
+// Where a plugin's unsaved settings are kept (unsavedSettings).
+const unsavedKey = name => `${getClientContext().connection_id}:${name}`;
+
 // useHostPlugins keeps the plugin list current while something shows it,
 // and reads the plugin market once when first shown.
 export function useHostPlugins(active) {
@@ -149,6 +156,12 @@ export function useHostPlugins(active) {
   // clientGrants are the remote hosts' use of this computer's plugins, which
   // this computer keeps, while a remote host is selected: { grants, error }.
   const [clientGrants, setClientGrants] = useState(null);
+  // What was typed in a plugin's settings and not saved, while another page is
+  // shown: { values, secrets, cleared }. In memory only: a secret can be in it.
+  const unsavedSettings = useRef(new Map());
+  // Counts the saves: the form shown then starts over from what was saved,
+  // also one opened while the save was running.
+  const [settingsSaved, setSettingsSaved] = useState(0);
   const mounted = useRef(true), revision = useRef(0), marketRevision = useRef(0), marketStatsRevision = useRef(0), draftsRevision = useRef(0), busyRef = useRef("");
   const beginBusy = useCallback((key) => {
     busyRef.current = key;
@@ -266,11 +279,14 @@ export function useHostPlugins(active) {
   // change sends one request; key names what is in progress, for the buttons.
   const change = useCallback(async (body, key = "change") => {
     beginBusy(key); setActionError(""); revision.current++;
+    const settled = body.settings ? unsavedKey(body.plugin) : body.remove ? unsavedKey(body.remove) : "";
     try {
       const value = await api("/host-tools", body);
+      if (settled) unsavedSettings.current.delete(settled);
       if (mounted.current) {
         setView(value);
         setLoadError("");
+        if (body.settings) setSettingsSaved(count => count + 1);
       }
       if (body.install || body.remove || body.restore_default) void loadMarket();
       return true;
@@ -353,7 +369,7 @@ export function useHostPlugins(active) {
   }, [beginBusy, endBusy]);
   const error = actionError || loadError;
   return { view, error, busy, change, removeWithApps, market, marketStats, loadMarket, drafts, loadDrafts, readDraftFile, installDraft, discardDraft, syncStatus, bridgeStatus, triggerSync, toggleBridge,
-    clientGrants, revokeClientGrant, refreshAfterGrant };
+    clientGrants, revokeClientGrant, refreshAfterGrant, unsavedSettings: unsavedSettings.current, settingsSaved };
 }
 
 // pluginEntries merges what is installed with what can be installed, so the
@@ -395,17 +411,18 @@ function entryInfo(entry, view) {
       : plugin.enabled === false ? { tone: "off", label: "已停用" }
       : !plugin.supported ? { tone: "problem", label: unsupportedLabel(plugin) }
       : plugin.needs_settings ? { tone: "waiting", label: "需要配置" }
+      // One that runs on its own starts with the first use of its page.
+      : plugin.standalone ? plugin.loaded ? { tone: "online", label: "运行中" } : { tone: "", label: "已启用" }
       : !view.enabled ? { tone: "", label: "未开启" }
       : plugin.loaded ? { tone: "online", label: "运行中" }
       : view.running ? { tone: "", label: "未加载" } : { tone: "waiting", label: "等待启动" };
   } else if (!item.supported) state = { tone: "problem", label: unsupportedLabel(item) };
-  return { item, title: pluginTitle(item, fallback), text: plugin?.problem || pluginText(item, fallback), version: item.version, state };
+  return { item, title: pluginTitle(item, fallback), text: localizeBackendMessage(plugin?.problem) || pluginText(item, fallback), version: item.version, state };
 }
 
 export function pluginPageTitle(model, page) {
   if (page.kind === "market") return translate("插件市场");
   if (page.kind === "drafts") return translate("待审核草稿");
-  if (page.kind === "grants") return translate("授权");
   if (page.kind !== "plugin") return translate("插件设置");
   const { installed, available } = pluginEntries(model);
   const entry = [...installed, ...available].find(item => item.name === page.name);
@@ -475,6 +492,8 @@ export function pluginPages(model) {
         view,
         title,
         floating: view.presentation === "floating",
+        standalone: Boolean(plugin.standalone),
+        asks: mayAsk(plugin),
         icon: plugin.icon ? runtimeURL(`/host-tools/icon?name=${encodeURIComponent(plugin.name)}`) : "",
       });
     }
@@ -581,7 +600,7 @@ function SidebarSection({ title, count, open, onToggle, action, children }) {
         </button>
         {action}
       </div>
-      {open && <div className="plugin-sidebar-rows">{children}</div>}
+      <Fold open={open}><div className="plugin-sidebar-rows">{children}</div></Fold>
     </section>
   );
 }
@@ -642,10 +661,11 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
   const draftCount = drafts?.items?.length || 0;
   const inMarket = page?.kind === "market" || page?.kind === "plugin" && !installed.some(entry => entry.name === page.name);
   const inDrafts = page?.kind === "drafts";
-  const inGrants = page?.kind === "grants";
+  const inSettings = page?.kind === "settings";
   // While a remote host is selected, its grants and this computer's record
   // of remote hosts using its plugins are counted together.
   const grantCount = view ? grantList(view).length + (model.clientGrants?.grants.length || 0) : 0;
+  useTypingBack(visible, sidebar);
   useLayoutEffect(() => {
     if (!visible) return;
     setQuery("");
@@ -659,6 +679,8 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
       if (event.key !== "Escape" || event.defaultPrevented || document.querySelector('[role="dialog"], .settings-page')) return;
       // Only from the plugin views: a terminal or page beside them keeps its Escape.
       // The page's own title counts, since opening a plugin page focuses it.
+      // A collapsed sidebar out of sight has no page to go back from.
+      if (sidebar.current?.closest(".sidebar-peek:not(.open)")) return;
       const target = event.target;
       const inPlugins = target.closest?.(".plugin-sidebar, .plugin-panel") || target.closest?.(".management-page")?.querySelector(".plugin-panel");
       if (!inPlugins || target.matches?.('input[type="search"]') && target.value) return;
@@ -676,10 +698,8 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
           {tr("插件")}
         </span>
         <span className="plugin-sidebar-tools">
-          <button className="icon-button" disabled={!view?.enabled || Boolean(busy)} onClick={() => model.change({ reload: true }, "reload")}
+          <button className="icon-button" disabled={!view?.enabled && !view?.plugins.some(plugin => plugin.standalone) || Boolean(busy)} onClick={() => model.change({ reload: true }, "reload")}
             aria-label={tr("重新加载插件")} title={tr("重新加载插件")}><RefreshCw size={15} className={busy === "reload" ? "spin" : undefined} /></button>
-          <button className={`icon-button ${page?.kind === "settings" ? "active" : ""}`} aria-current={page?.kind === "settings" ? "page" : undefined}
-            onClick={() => onPage({ kind: "settings" })} aria-label={tr("插件设置")} title={tr("插件设置")}><Settings size={16} /></button>
         </span>
       </div>
       <label className="plugin-search">
@@ -694,10 +714,10 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
           {updates > 0 && <em aria-hidden="true">{updates}</em>}
           <ChevronRight size={15} className="trailing-icon" />
         </button>
-        <button type="button" className={`plugin-market-entry ${inGrants ? "selected" : ""}`} aria-current={inGrants ? "page" : undefined}
-          onClick={() => onPage({ kind: "grants" })}>
-          <span className="plugin-market-entry-icon"><ShieldCheck size={18} /></span>
-          <span><strong>{tr("授权")}</strong><small>{grantCount ? tr("{0} 项始终允许", grantCount) : ""}</small></span>
+        <button type="button" className={`plugin-market-entry ${inSettings ? "selected" : ""}`} aria-current={inSettings ? "page" : undefined}
+          onClick={() => onPage({ kind: "settings" })}>
+          <span className="plugin-market-entry-icon"><Settings size={18} /></span>
+          <span><strong>{tr("插件设置")}</strong><small>{grantCount ? tr("{0} 项始终允许", grantCount) : ""}</small></span>
           <ChevronRight size={15} className="trailing-icon" />
         </button>
         <button type="button" className={`plugin-market-entry ${inDrafts ? "selected" : ""}`} aria-current={inDrafts ? "page" : undefined}
@@ -707,9 +727,6 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
           {draftCount > 0 && <em aria-hidden="true">{draftCount}</em>}
           <ChevronRight size={15} className="trailing-icon" />
         </button>
-        {view && !view.enabled && view.available && <button type="button" className="plugin-sidebar-notice" onClick={() => onPage({ kind: "settings" })}>
-          <ShieldCheck size={17} /><span><strong>{tr("主机工具未开启")}</strong></span>
-        </button>}
         {!view && <p className="plugin-sidebar-hint" role={error ? "alert" : "status"}>{error || tr("正在读取插件…")}</p>}
         {view && <SidebarSection title={tr("已安装")} count={installed.length} open={open} onToggle={() => setOpen(value => !value)}>
           {shown.map(entry => <PluginRow key={entry.name} entry={entry} view={view} busy={busy}
@@ -862,7 +879,7 @@ function grantName(view, grant) {
 }
 
 // GrantRow is one "always allow": its name, what it covers, and a button to
-// take it back. The authorization page and the plugin pages show the same.
+// take it back. The plugin settings and the plugin pages show the same.
 function GrantRow({ grant, name, where, busy, onRevoke }) {
   const tr = useTranslation();
   const scope = grantScope(grant, where);
@@ -879,7 +896,7 @@ function GrantRow({ grant, name, where, busy, onRevoke }) {
 }
 
 // Grants shows whether the plugin's tools are asked about on each call or
-// allowed for good, from the list the authorization page shows. The same
+// allowed for good, from the list the plugin settings show. The same
 // grant covers calls from Claude and from the plugin's own pages. Host mode
 // grants computer-wide commands and local file access; a project's grant from
 // before it and a remote host's use of a plugin stay listed to be taken back.
@@ -916,7 +933,7 @@ function Grants({ model, plugin, onConfirm }) {
     <section className="plugin-grants" aria-label={tr("授权")}>
       <div className="plugin-grants-head">
         <div><strong>{tr("授权")}</strong></div>
-        <div className="plugin-segmented" role="radiogroup" aria-label={tr("调用工具时")}>
+        <div className="plugin-segmented picked-slide" role="radiogroup" aria-label={tr("调用工具时")}>
           <button type="button" role="radio" aria-checked={!inForce} disabled={Boolean(busy)} onClick={() => inForce && setAlways(false)}>{tr("每次询问")}</button>
           <button type="button" role="radio" aria-checked={inForce} disabled={Boolean(busy)} onClick={() => !inForce && setAlways(true)}>{tr("始终允许")}</button>
         </div>
@@ -930,43 +947,41 @@ function Grants({ model, plugin, onConfirm }) {
   );
 }
 
-// GrantsPage lists every "always allow". While a remote host is selected, the
+function GrantRows({ grants, name, where, busy, onRevoke }) {
+  const list = useRef(null);
+  const keys = grants.map(grant => grant.key || `${grant.kind}:${grant.name}`);
+  useListMotion(list, keys);
+  return (
+    <ul ref={list} className="plugin-grant-list">
+      {grants.map((grant, index) => <GrantRow key={keys[index]} grant={grant} name={name(grant)} where={where} busy={busy} onRevoke={() => onRevoke(grant)} />)}
+    </ul>
+  );
+}
+
+// GrantsCard lists every "always allow". While a remote host is selected, the
 // list is the remote host's, and the remote hosts' use of this computer's
 // plugins comes from this computer.
-function GrantsPage({ model }) {
+function GrantsCard({ model }) {
   const tr = useTranslation();
   const { view, busy, change, revokeClientGrant } = model;
   const remote = isRemoteClient();
   const local = (remote && model.clientGrants) || { grants: [], error: "" };
   const grants = grantList(view);
-  const where = remote ? "远程主机" : "这台电脑";
-  const empty = !grants.length && !local.grants.length;
   return (
-    <div className="plugin-market plugin-grants-page">
-      <header className="plugin-market-head">
-        <div><h2>{tr("授权")}</h2></div>
-      </header>
-      {local.error && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div><strong>{tr(local.error)}</strong></div></div>}
-      {empty ? <div className="plugin-empty">
-        <ShieldCheck size={28} />
-        <strong>{tr("没有始终允许的授权")}</strong>
-      </div> : <>
-        {grants.length > 0 && <section className="plugin-grants" aria-label={remote ? tr("远程主机") : tr("这台电脑")}>
-          {remote && <div className="plugin-grants-head"><div><strong>{tr("远程主机")}</strong></div></div>}
-          <ul className="plugin-grant-list">
-            {grants.map(grant => <GrantRow key={grant.key || `${grant.kind}:${grant.name}`} grant={grant} name={grantName(view, grant)} where={where}
-              busy={Boolean(busy)} onRevoke={() => change(grantRevoke(grant), `revoke:${grant.key || grant.name}`)} />)}
-          </ul>
-        </section>}
-        {local.grants.length > 0 && <section className="plugin-grants" aria-label={tr("这台电脑")}>
-          <div className="plugin-grants-head"><div><strong>{tr("这台电脑")}</strong></div></div>
-          <ul className="plugin-grant-list">
-            {local.grants.map(grant => <GrantRow key={grant.key} grant={grant} name={grant.name} where="这台电脑"
-              busy={Boolean(busy)} onRevoke={() => revokeClientGrant(grant.key)} />)}
-          </ul>
-        </section>}
-      </>}
-    </div>
+    <section className="plugin-card plugin-grants-card" aria-label={tr("授权")}>
+      <h3>{tr("授权")}</h3>
+      {local.error && <p role="alert" className="error-message">{tr(local.error)}</p>}
+      {grants.length > 0 && <div>
+        {remote && <strong>{tr("远程主机")}</strong>}
+        <GrantRows grants={grants} name={grant => grantName(view, grant)} where={remote ? "远程主机" : "这台电脑"} busy={Boolean(busy)}
+          onRevoke={grant => change(grantRevoke(grant), `revoke:${grant.key || grant.name}`)} />
+      </div>}
+      {local.grants.length > 0 && <div>
+        <strong>{tr("这台电脑")}</strong>
+        <GrantRows grants={local.grants} name={grant => grant.name} where="这台电脑" busy={Boolean(busy)} onRevoke={grant => revokeClientGrant(grant.key)} />
+      </div>}
+      {!grants.length && !local.grants.length && <div className="plugin-empty compact"><ShieldCheck size={22} /><p>{tr("没有始终允许的授权")}</p></div>}
+    </section>
   );
 }
 
@@ -975,10 +990,11 @@ function GrantsPage({ model }) {
 // be replaced or cleared.
 function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
   const tr = useTranslation();
-  const { busy, change } = model;
+  const { busy, change, unsavedSettings } = model;
   const settings = plugin.settings || [];
-  const [values, setValues] = useState(() => Object.fromEntries(settings.filter(item => item.type !== "secret").map(item => [item.id, item.value || ""])));
-  const [secrets, setSecrets] = useState({}), [cleared, setCleared] = useState([]), [failed, setFailed] = useState(false);
+  const [unsaved] = useState(() => unsavedSettings.get(unsavedKey(plugin.name)));
+  const [values, setValues] = useState(() => ({ ...Object.fromEntries(settings.filter(item => item.type !== "secret").map(item => [item.id, item.value || ""])), ...unsaved?.values }));
+  const [secrets, setSecrets] = useState(unsaved?.secrets || {}), [cleared, setCleared] = useState(unsaved?.cleared || []), [failed, setFailed] = useState(false);
   const serverValuesRef = useRef(Object.fromEntries(settings.filter(item => item.type !== "secret").map(item => [item.id, item.value || ""])));
   useEffect(() => {
     const prevServer = serverValuesRef.current;
@@ -1000,6 +1016,12 @@ function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
   const key = `settings:${plugin.name}`, guest = plugin.kind === "guest";
   const dirty = settings.some(item => item.type !== "secret" && (values[item.id] || "") !== (item.value || ""))
     || Object.values(secrets).some(Boolean) || cleared.length > 0;
+  // Only what differs from the saved value: the rest follows the server.
+  useEffect(() => {
+    if (!dirty) { unsavedSettings.delete(unsavedKey(plugin.name)); return; }
+    const edited = settings.filter(item => item.type !== "secret" && (values[item.id] || "") !== (item.value || ""));
+    unsavedSettings.set(unsavedKey(plugin.name), { values: Object.fromEntries(edited.map(item => [item.id, values[item.id]])), secrets, cleared });
+  }, [settings, values, secrets, cleared]);
   const save = async event => {
     event.preventDefault();
     const body = {};
@@ -1013,7 +1035,6 @@ function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
       body: translate("这个插件在环境中运行，密钥会离开这台电脑，以环境变量交给它的程序。环境内以同一用户运行的其他程序，包括 Claude，也可能读取到它。只在你信任这个插件时继续。") })) return;
     const saved = await change({ plugin: plugin.name, settings: body, ...(guest && giving ? { confirm_guest_secrets: true } : {}) }, key);
     setFailed(!saved);
-    if (saved) { setSecrets({}); setCleared([]); }
   };
   const set = (id, value) => setValues(previous => ({ ...previous, [id]: value }));
   return (
@@ -1170,7 +1191,7 @@ function Detail({ model, name, status, onConfirm, onPage }) {
             {plugin && !plugin.built_in && <button type="button" disabled={Boolean(busy)} onClick={remove}>
               {removing ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}{removing ? tr("正在卸载…") : tr("卸载")}
             </button>}
-            {plugin && !view.enabled && view.available && <button type="button" onClick={() => onPage({ kind: "settings" })}><Settings size={15} />{tr("开启主机工具")}</button>}
+            {plugin && !plugin.standalone && !view.enabled && view.available && <button type="button" onClick={() => onPage({ kind: "settings" })}><Settings size={15} />{tr("开启主机工具")}</button>}
           </div>
         </div>
       </header>
@@ -1182,10 +1203,10 @@ function Detail({ model, name, status, onConfirm, onPage }) {
       </div>{tab !== "settings" && <button type="button" onClick={() => setTab("settings")}>{tr("填写设置")}</button>}</div>}
       {plugin?.problem && !plugin.needs_settings && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div>
         <strong>{plugin.missing_program ? tr("需要本机安装 {0}", plugin.missing_program) : tr("插件无法加载")}</strong>
-        <p>{plugin.missing_program ? missingProgramGuide(plugin.missing_program) : plugin.problem}</p>
+        <p>{plugin.missing_program ? missingProgramGuide(plugin.missing_program) : localizeBackendMessage(plugin.problem, tr)}</p>
       </div></div>}
-      {offer?.problem && <div className="plugin-banner problem" role="status"><TriangleAlert size={17} /><div><strong>{plugin ? tr("暂时无法更新") : tr("暂时无法安装")}</strong><p>{offer.problem}</p></div></div>}
-      <nav className="plugin-tabs" role="tablist" aria-label={tr("{0} 的内容", (info.title))}>
+      {offer?.problem && <div className="plugin-banner problem" role="status"><TriangleAlert size={17} /><div><strong>{plugin ? tr("暂时无法更新") : tr("暂时无法安装")}</strong><p>{localizeBackendMessage(offer.problem, tr)}</p></div></div>}
+      <nav className="plugin-tabs picked-slide" role="tablist" aria-label={tr("{0} 的内容", (info.title))}>
         <button type="button" role="tab" aria-selected={tab === "tools"} onClick={() => setTab("tools")}>{tr("工具")}<em>{tools.length}</em></button>
         <button type="button" role="tab" aria-selected={tab === "permissions"} onClick={() => setTab("permissions")}>{plugin ? tr("授权与权限") : tr("权限")}<em>{declared.length}</em></button>
         {plugin?.settings?.length > 0 && <button type="button" role="tab" aria-selected={tab === "settings"} onClick={() => setTab("settings")}>{tr("设置")}<em>{plugin.settings.length}</em></button>}
@@ -1194,7 +1215,7 @@ function Detail({ model, name, status, onConfirm, onPage }) {
       <div className="plugin-page-body">
         <div className="plugin-page-main" role="tabpanel">
           {plugin?.settings?.length > 0 && (
-            <PluginSettings key={plugin.name} model={model} plugin={plugin} onConfirm={onConfirm} hidden={tab !== "settings"} />
+            <PluginSettings key={`${plugin.name}:${model.settingsSaved}`} model={model} plugin={plugin} onConfirm={onConfirm} hidden={tab !== "settings"} />
           )}
           {tab === "settings" && plugin?.settings?.length ? null
           : tab === "contributions" && added.length ? <>
@@ -1252,6 +1273,13 @@ function Detail({ model, name, status, onConfirm, onPage }) {
   );
 }
 
+// problemText translates one of view.problems: 「plugin：why」, or why alone.
+function problemText(problem, tr) {
+  const at = problem.indexOf("：");
+  if (at < 0) return localizeBackendMessage(problem, tr);
+  return problem.slice(0, at) + tr("：") + localizeBackendMessage(problem.slice(at + 1), tr);
+}
+
 function SettingsPage({ model, status, onConfirm }) {
   const tr = useTranslation();
   const { view, busy, change, syncStatus, bridgeStatus, triggerSync, toggleBridge } = model;
@@ -1306,10 +1334,11 @@ function SettingsPage({ model, status, onConfirm }) {
         </div>
       </section>
       <ul className="plugin-facts">
-        <li><ShieldCheck size={18} /><div><strong>{tr("每次操作都先征求同意")}</strong></div></li>
+        {alwaysAsks(view, { remote, client: model.clientGrants }) && <li><ShieldCheck size={18} /><div><strong>{tr("每次操作都先征求同意")}</strong></div></li>}
         <li><TriangleAlert size={18} /><div><strong>{tr("不受环境隔离保护")}</strong></div></li>
         <li><CircleAlert size={18} /><div><strong>{tr("试验功能")}</strong></div></li>
       </ul>
+      <GrantsCard model={model} />
       {remote && syncStatus && syncStatus.state !== "unsupported" && (
         <section className="plugin-card">
           <div className="plugin-card-head-row">
@@ -1323,7 +1352,7 @@ function SettingsPage({ model, status, onConfirm }) {
           <div className="plugin-sync-summary">
             <StateChip state={{ tone: syncStatus.state === "error" ? "problem" : syncStatus.state === "syncing" || syncStatus.state === "locked" ? "waiting" : "online", label: syncLabel }} />
           </div>
-          {syncStatus.error && <p className="error-message">{syncStatus.error}</p>}
+          {syncStatus.error && <p className="error-message">{localizeBackendMessage(syncStatus.error, tr)}</p>}
           {syncStatus.skipped?.length > 0 && (
             <ul className="plugin-sync-notes">
               {syncStatus.skipped.map(item => <li key={item.name}><code>{item.name}</code><span>{localizeBackendMessage(item.reason, tr)}</span></li>)}
@@ -1339,7 +1368,7 @@ function SettingsPage({ model, status, onConfirm }) {
       {remote && bridgeStatus?.supported && (
         <section className="plugin-card">
           <h3>{tr("共享本机插件给当前远程")}</h3>
-          {bridgeStatus.error && <p className="error-message">{bridgeStatus.error}</p>}
+          {bridgeStatus.error && <p className="error-message">{localizeBackendMessage(bridgeStatus.error, tr)}</p>}
           {bridgeStatus.plugins?.length ? (
             <ul className="plugin-bridge-list">
               {bridgeStatus.plugins.map(item => (
@@ -1351,8 +1380,8 @@ function SettingsPage({ model, status, onConfirm }) {
                       {item.shared && item.running && <StateChip state={{ tone: "online", label: tr("已共享") }} />}
                     </div>
                     <p>{item.description || tr("本机插件")}</p>
-                    {item.problem && <p className="error-message">{item.problem}</p>}
-                    {item.skipped?.length > 0 && <p className="plugin-bridge-note">{tr("跳过冲突工具：{0}", item.skipped.map(s => s.name).join("、"))}</p>}
+                    {item.problem && <p className="error-message">{localizeBackendMessage(item.problem, tr)}</p>}
+                    {item.skipped?.length > 0 && <p className="plugin-bridge-note">{tr("跳过冲突工具：{0}", item.skipped.map(s => s.name).join(tr("、")))}</p>}
                   </div>
                   <label className="plugin-switch small">
                     <input role="switch" type="checkbox" checked={Boolean(item.shared)} disabled={Boolean(busy) || !view.enabled}
@@ -1368,7 +1397,7 @@ function SettingsPage({ model, status, onConfirm }) {
           )}
         </section>
       )}
-      {view.problems?.length > 0 && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div><strong>{tr("部分插件未能加载")}</strong>{view.problems.map(problem => <p key={problem}>{problem}</p>)}</div></div>}
+      {view.problems?.length > 0 && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div><strong>{tr("部分插件未能加载")}</strong>{view.problems.map(problem => <p key={problem}>{problemText(problem, tr)}</p>)}</div></div>}
       <section className="plugin-card">
         <h3>{tr("可操作的文件夹")}</h3>
         {view.folders.length ? <ul className="plugin-folder-list">
@@ -1512,7 +1541,7 @@ function DraftCard({ draft, model, onConfirm, onPage }) {
       <div className="plugin-draft-meta">
         <div>
           <span className="plugin-draft-label">{tr("运行位置")}</span>
-          <div className="plugin-segmented" role="radiogroup" aria-label={tr("选择运行位置")}>
+          <div className="plugin-segmented picked-slide" role="radiogroup" aria-label={tr("选择运行位置")}>
             <button type="button" role="radio" aria-checked={kind === "guest"} disabled={Boolean(busy)} onClick={() => setKind("guest")}>
               {tr("环境内（推荐）")}
             </button>
@@ -1627,7 +1656,6 @@ export function HostPluginsPanel({ model, page, status, onConfirm, onPage }) {
       {page.kind === "plugin" ? <Detail key={page.name} model={model} name={page.name} status={status} onConfirm={onConfirm} onPage={onPage} />
         : page.kind === "market" ? <Market model={model} onConfirm={onConfirm} onPage={onPage} />
         : page.kind === "drafts" ? <DraftsPage model={model} status={status} onConfirm={onConfirm} onPage={onPage} />
-        : page.kind === "grants" ? <GrantsPage model={model} />
         : <SettingsPage model={model} status={status} onConfirm={onConfirm} />}
     </div>
   );

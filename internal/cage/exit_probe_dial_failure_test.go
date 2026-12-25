@@ -3,6 +3,7 @@ package cage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -87,6 +88,67 @@ func TestExitProbeNamesTheStepTheCoreStoppedAt(t *testing.T) {
 	}
 }
 
+// An HTTP or SOCKS5 node that opens no tunnel says why, and the core logs it.
+func TestExitProbeNamesWhatAProxyNodeAnswered(t *testing.T) {
+	for _, tc := range []struct {
+		record string
+		want   []string
+	}{
+		{"proxy-auth hop=single", []string{"所选节点拒绝了认证", "核对节点的密码"}},
+		{"proxy-auth hop=relay", []string{"代理链前置节点拒绝了认证"}},
+		{"proxy-limit hop=exit", []string{"代理链出口节点限制了连接请求（HTTP 429）", "稍后重试", "连接数上限"}},
+		{"proxy-denied hop=exit", []string{"代理链出口节点拒绝了连接请求（HTTP 403）", "IP 白名单（填前置节点的出口 IP）"}},
+		{"proxy-denied hop=relay", []string{"代理链前置节点拒绝了连接请求（HTTP 403）", "IP 白名单（填本机的公网 IP）"}},
+		{"proxy-denied hop=single", []string{"所选节点拒绝了连接请求（HTTP 403）", "IP 白名单（填本机的公网 IP）"}},
+	} {
+		t.Run(tc.record, func(t *testing.T) {
+			store := useDiagnosticStore(t)
+			addr := closingTLSListener(t, func() {
+				_ = store.Record("warn", "proxy", managedproxy.DialFailureMarker+"handshake/"+tc.record)
+			})
+			services := []exitProbeService{{id: "a", name: "主检测服务", endpoint: "https://" + addr}, {id: "b", name: "备用检测服务", endpoint: "https://" + addr}}
+			ctx := context.WithValue(t.Context(), selectedRouteProbe{}, true)
+			_, err := probeExitIPServices(ctx, &http.Client{Timeout: 2 * time.Second}, services, time.Minute, "")
+			f, ok := usererror.AsFailure(err)
+			if !ok || !f.Route || !errors.Is(err, ErrProxyHandshakeFailed) || ExitProbeTransient(err) {
+				t.Fatalf("failure %+v", f)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("missing %q: %s", want, err)
+				}
+			}
+		})
+	}
+}
+
+// The core's log also has the environment's own requests, and a proxy can
+// refuse one website alone. When the probe's requests timed out, such an
+// answer is not why: the live monitor may still try again.
+func TestExitProbeTimeoutsIgnoreWhatAProxyNodeAnswered(t *testing.T) {
+	withHostTUN(t, "")
+	for _, answer := range []string{"proxy-auth", "proxy-limit", "proxy-denied"} {
+		for _, timedOut := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, core timeout %t", answer, timedOut), func(t *testing.T) {
+				store := useDiagnosticStore(t)
+				services := stallingTLSServices(t, func() {
+					for range 3 {
+						_ = store.Record("warn", "proxy", managedproxy.DialFailureMarker+"handshake/"+answer+" hop=single")
+					}
+					if timedOut {
+						_ = store.Record("warn", "proxy", managedproxy.DialFailureMarker+"connect/timeout hop=single")
+					}
+				})
+				ctx := context.WithValue(t.Context(), selectedRouteProbe{}, true)
+				_, err := probeExitIPServices(ctx, &http.Client{Timeout: 150 * time.Millisecond}, services, time.Minute, "")
+				if !ExitProbeTransient(err) || errors.Is(err, ErrProxyHandshakeFailed) || errors.Is(err, ErrProxyConnectFailed) != timedOut {
+					t.Fatalf("an answer to another request decided: %v", err)
+				}
+			})
+		}
+	}
+}
+
 // A connection the node closed, or a rejection the core logged among the
 // timeouts, closes the gate at once: no retry (upstream 8db62ace).
 func TestExitProbeDoesNotRetryAfterAClosedConnectionOrARejection(t *testing.T) {
@@ -160,7 +222,7 @@ func TestTargetDNSDoesNotOutvoteHandshakeTimeout(t *testing.T) {
 	if err := store.Record("warn", "proxy", managedproxy.DialFailureMarker+"resolve/unavailable"); err != nil {
 		t.Fatal(err)
 	}
-	failure, _, onlyTimeouts := coreDialFailure(time.Now().Add(-time.Minute), false)
+	failure, _, onlyTimeouts := coreDialFailure(time.Now().Add(-time.Minute), false, true)
 	if !onlyTimeouts || failure.Stage != managedproxy.DialStageHandshake || failure.Cause != "timeout" {
 		t.Fatalf("expected only a handshake timeout, got %+v, timeouts=%v", failure, onlyTimeouts)
 	}
@@ -182,6 +244,21 @@ func TestDNSNodeFailureOnlyWhenNoEndpointAnswered(t *testing.T) {
 	}
 	if DNSNodeFailure(started, append(failed, DNSEndpointCheck{Result: "ok"})) != nil {
 		t.Fatal("an endpoint answered, yet the node was blamed")
+	}
+}
+
+// What a proxy node answered explains endpoints that were all cut off, not
+// ones that timed out.
+func TestDNSNodeFailureTakesAProxyAnswerOnlyForInterruptedHandshakes(t *testing.T) {
+	store := useDiagnosticStore(t)
+	started := time.Now().Add(-time.Second)
+	_ = store.Record("warn", "proxy", managedproxy.DialFailureMarker+"handshake/proxy-auth hop=exit")
+	cut := DNSEndpointCheck{Endpoint: "https://a/dns-query", Result: "connection", TLS: "interrupted"}
+	if f := DNSNodeFailure(started, []DNSEndpointCheck{cut, cut}); f == nil || !strings.Contains(f.Error(), "代理链出口节点拒绝了认证") {
+		t.Fatalf("node failure: %+v", f)
+	}
+	if f := DNSNodeFailure(started, []DNSEndpointCheck{cut, {Endpoint: "https://b/dns-query", Result: "connection", TLS: "timeout"}}); f != nil {
+		t.Fatalf("a timed-out endpoint was explained by an answer: %+v", f)
 	}
 }
 
@@ -326,7 +403,7 @@ func TestSSHHostKeyMismatchSurvivesFallbackAndRedaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	since := time.Now().Add(-time.Minute)
-	failure, _, onlyTimeouts := coreDialFailure(since, false)
+	failure, _, onlyTimeouts := coreDialFailure(since, false, true)
 	if failure.Stage != managedproxy.DialStageHandshake || failure.Cause != "host-key" || onlyTimeouts {
 		t.Fatalf("missing SSH diagnosis: %+v", failure)
 	}
@@ -391,7 +468,7 @@ proxy-groups: [{name: CAGE, proxies: [exit]}]`
 	if err := stream.Close(); err != nil {
 		t.Fatal(err)
 	}
-	failure, _, onlyTimeouts := coreDialFailure(time.Now().Add(-time.Minute), true)
+	failure, _, onlyTimeouts := coreDialFailure(time.Now().Add(-time.Minute), true, true)
 	if failure.Cause != "http-302" || failure.Hop != managedproxy.RouteHopExit || onlyTimeouts {
 		t.Fatalf("redirect mistaken for a timeout: %+v", failure)
 	}

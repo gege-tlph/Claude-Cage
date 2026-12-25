@@ -5,6 +5,10 @@
 // an honest 已 N 分钟没有新进展 instead of a spinner that never changes.
 export const STALL_MS = 120000;
 
+// A step says how long it has taken from here on: a start's usual minute
+// passes without a clock on it.
+export const LONG_STEP_MS = 90000;
+
 // The job names its step list carries (the job's own stage changes with
 // each message).
 export const STEP_JOB_NAMES = {

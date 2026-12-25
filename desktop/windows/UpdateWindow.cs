@@ -51,7 +51,8 @@ internal sealed class UpdateWindow : Form
     private readonly System.Windows.Forms.Timer frames = new() { Interval = 15 };
     private string statusText = "";
     private string? detail;
-    private Rectangle statusBounds;
+    private Rectangle statusBounds, reasonBounds;
+    private string reason = "";
     private double statusSince = double.NegativeInfinity;
     private bool tipShown;
     private readonly ToolTip tip = new();
@@ -66,7 +67,7 @@ internal sealed class UpdateWindow : Form
     private double opening = double.NaN, closing = double.NaN, settled = double.NegativeInfinity;
     private (int From, int To, double Since)? growth;
     private bool result, faded, hasStatus;
-    private ITaskbarList3? taskbar;
+    private readonly TaskbarButton taskbar;
 
     // False while an update runs: closing then only minimizes, since a start
     // of the App brings this window back rather than starting.
@@ -76,6 +77,7 @@ internal sealed class UpdateWindow : Form
     public UpdateWindow(string? subtitle, IReadOnlyList<string> stepNames)
     {
         this.subtitle = subtitle;
+        taskbar = new TaskbarButton(this);
         foreach (var name in stepNames) steps.Add(new Step(InterfaceLanguage.Text(name)));
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
         Text = InterfaceLanguage.Text("Cage lite 更新");
@@ -86,7 +88,7 @@ internal sealed class UpdateWindow : Form
         BackColor = colors.Paper; ForeColor = colors.Ink;
         frames.Tick += (_, _) => Frame();
         FormClosing += CloseRequested;
-        FormClosed += (_, _) => { frames.Stop(); SetTaskbar(TaskbarState.None, 0); };
+        FormClosed += (_, _) => { frames.Stop(); taskbar.SetProgress(TaskbarButton.Progress.None, 0); };
         Relayout(false);
     }
 
@@ -115,6 +117,19 @@ internal sealed class UpdateWindow : Form
     // The full message behind the result, for whoever diagnoses it.
     public void SetDetail(string? detail) => this.detail = string.IsNullOrWhiteSpace(detail) ? null : detail;
 
+    // Below the result line: why, and what to do about it.
+    public void SetReason(string text) { reason = text; Relayout(true); }
+
+    // A failure whose cause the user has cleared away: running again.
+    public void Resume()
+    {
+        foreach (var old in actions) { Controls.Remove(old); old.Dispose(); }
+        actions.Clear();
+        result = false; hasStatus = false; statusText = ""; reason = ""; AccessibleDescription = "";
+        Closable = false;
+        UpdateTaskbar(); Relayout(true); Wake();
+    }
+
     // The step at index failed: the result line and what can be done next.
     // The first action is the rightmost, the default one.
     public void Fail(int index, string result, params (string Text, Action<Button> Click)[] next)
@@ -139,7 +154,7 @@ internal sealed class UpdateWindow : Form
         statusText = result; statusSince = now; hasStatus = result.Length > 0; AccessibleDescription = result;
         Relayout(true);
         actions.FirstOrDefault()?.Focus();
-        SetTaskbar(TaskbarState.Error, 1);
+        taskbar.SetProgress(TaskbarButton.Progress.Error, 1);
         Wake();
     }
 
@@ -172,6 +187,9 @@ internal sealed class UpdateWindow : Form
 
     private int S(float value) => (int)Math.Round(value * scale);
 
+    // A path has no spaces to break at.
+    private const TextFormatFlags ReasonFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl;
+
     private void Fonts()
     {
         var family = SystemFonts.MessageBoxFont?.FontFamily.Name ?? "Segoe UI";
@@ -199,13 +217,21 @@ internal sealed class UpdateWindow : Form
         barLeft = S(TextLeft) + names + S(24);
         barRight = width - S(Pad) - S(44);
         if (barRight - barLeft < S(100)) { width += S(100) - (barRight - barLeft); barRight = width - S(Pad) - S(44); }
-        var y = steps.Count == 0 ? S(StepsTop + 12) : S(StepsTop) + steps.Count * S(RowHeight);
+        // Without steps the running bar leaves its place to the result.
+        var y = steps.Count == 0 ? S(result ? StepsTop - 12 : StepsTop + 12) : S(StepsTop) + steps.Count * S(RowHeight);
         if (hasStatus)
         {
             var line = TextRenderer.MeasureText("Ag", result ? resultFont : statusFont, Size.Empty, flags).Height + S(6);
             var left = steps.Count == 0 ? S(Pad) : S(TextLeft);
             statusBounds = new Rectangle(left, y + S(8), width - S(Pad) - left, line);
             y = statusBounds.Bottom;
+        }
+        if (reason.Length > 0)
+        {
+            var left = steps.Count == 0 ? S(Pad) : S(TextLeft);
+            var size = TextRenderer.MeasureText(reason, stepFont, new Size(width - S(Pad) - left, int.MaxValue), ReasonFlags);
+            reasonBounds = new Rectangle(left, y + S(6), width - S(Pad) - left, size.Height);
+            y = reasonBounds.Bottom;
         }
         if (actions.Count > 0)
         {
@@ -271,17 +297,11 @@ internal sealed class UpdateWindow : Form
         TopMost = true; TopMost = false;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct FlashInfo { public uint Size; public IntPtr Window; public uint Flags, Count, Timeout; }
-    [DllImport("user32.dll")] private static extern bool FlashWindowEx(ref FlashInfo info);
-
     // A result that appears while another window has the focus: the taskbar
     // button flashes until the window is activated.
     public void Flash()
     {
-        if (GetForegroundWindow() == Handle) return;
-        var info = new FlashInfo { Size = (uint)Marshal.SizeOf<FlashInfo>(), Window = Handle, Flags = 3 | 12 }; // FLASHW_ALL | FLASHW_TIMERNOFG
-        FlashWindowEx(ref info);
+        if (GetForegroundWindow() != Handle) taskbar.Flash();
     }
 
     protected override void OnResize(EventArgs e)
@@ -355,6 +375,8 @@ internal sealed class UpdateWindow : Form
         var flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
 
         if (productIcon != null) g.DrawIcon(productIcon, new Rectangle(S(Pad), S(HeaderTop), S(IconSize), S(IconSize)));
+        // What it was doing goes once there is a result; versions stay.
+        var subtitle = steps.Count == 0 && result ? null : this.subtitle;
         var titleHeight = TextRenderer.MeasureText("Cage lite", titleFont, Size.Empty, flags).Height;
         var subtitleHeight = subtitle == null ? 0 : TextRenderer.MeasureText(subtitle, subtitleFont, Size.Empty, flags).Height + S(2);
         var top = S(HeaderTop) + (S(IconSize) - titleHeight - subtitleHeight) / 2;
@@ -371,7 +393,8 @@ internal sealed class UpdateWindow : Form
             TextRenderer.DrawText(g, statusText, font, new Rectangle(statusBounds.X, statusBounds.Y + shift, statusBounds.Width, statusBounds.Height), shade,
                 flags | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
-        if (steps.Count == 0) { Indeterminate(g, now); return; }
+        if (reason.Length > 0) TextRenderer.DrawText(g, reason, stepFont, reasonBounds, colors.Ink, ReasonFlags);
+        if (steps.Count == 0) { if (!result) Indeterminate(g, now); return; }
         for (var i = 0; i < steps.Count; i++)
         {
             var step = steps[i];
@@ -535,60 +558,25 @@ internal sealed class UpdateWindow : Form
         g.Clip = clip;
     }
 
-    private enum TaskbarState { None = 0, Indeterminate = 1, Normal = 2, Error = 4 }
-
     // The taskbar button carries the progress too: the window is often
     // minimized while the update runs.
     private void UpdateTaskbar()
     {
         if (result) return;
-        if (steps.Count == 0) { SetTaskbar(TaskbarState.Indeterminate, 0); return; }
-        if (active < 0) { SetTaskbar(TaskbarState.Normal, 0); return; }
-        SetTaskbar(TaskbarState.Normal, (active + (target ?? 0) / 100.0) / steps.Count);
-    }
-
-    private void SetTaskbar(TaskbarState state, double fraction)
-    {
-        if (!IsHandleCreated) return;
-        try
-        {
-            if (taskbar == null)
-            {
-                taskbar = (ITaskbarList3)new TaskbarList();
-                taskbar.HrInit();
-            }
-            taskbar.SetProgressState(Handle, (int)state);
-            if (state is TaskbarState.Normal or TaskbarState.Error)
-                taskbar.SetProgressValue(Handle, (ulong)Math.Round(Math.Clamp(fraction, 0, 1) * 1000), 1000);
-        }
-        catch (Exception error) when (error is COMException or InvalidCastException or NotSupportedException) { taskbar = null; }
+        if (steps.Count == 0) { taskbar.SetProgress(TaskbarButton.Progress.Indeterminate, 0); return; }
+        if (active < 0) { taskbar.SetProgress(TaskbarButton.Progress.Normal, 0); return; }
+        taskbar.SetProgress(TaskbarButton.Progress.Normal, (active + (target ?? 0) / 100.0) / steps.Count);
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
-            frames.Dispose(); tip.Dispose(); productIcon?.Dispose();
+            frames.Dispose(); tip.Dispose(); productIcon?.Dispose(); taskbar.Dispose();
             foreach (var font in new[] { titleFont, subtitleFont, stepFont, percentFont, statusFont, resultFont, buttonFont }) font?.Dispose();
         }
         base.Dispose(disposing);
     }
-
-    [ComImport, Guid("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface ITaskbarList3
-    {
-        void HrInit();
-        void AddTab(IntPtr window);
-        void DeleteTab(IntPtr window);
-        void ActivateTab(IntPtr window);
-        void SetActiveAlt(IntPtr window);
-        void MarkFullscreenWindow(IntPtr window, [MarshalAs(UnmanagedType.Bool)] bool fullscreen);
-        void SetProgressValue(IntPtr window, ulong completed, ulong total);
-        void SetProgressState(IntPtr window, int state);
-    }
-
-    [ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090"), ClassInterface(ClassInterfaceType.None)]
-    private class TaskbarList { }
 
     // A flat button with round corners: filled for the default action,
     // outlined for the others.

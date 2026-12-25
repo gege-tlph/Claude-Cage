@@ -409,7 +409,8 @@ const (
 // operation so sudden bursts (such as opening multiple browser windows) use
 // available capacity immediately without waiting on polling. It only shrinks
 // the traditional balloon after sustained host memory pressure, and restores
-// the full maximum in one step once host pressure clears.
+// the full maximum in one step once host pressure clears. While that lasts, a
+// guest that runs short gets back what it needs in small steps.
 // The requested target is not a measurement of the guest or host's resident RAM.
 type memoryPolicy struct {
 	maximum, target uint64
@@ -463,6 +464,12 @@ func (p *memoryPolicy) next(now time.Time, s ResourceSample, hostPressure bool) 
 	p.hostCalmSince = time.Time{}
 	if s.reclaimIncomplete || pressure || desired+512*mib > p.target {
 		p.hostPressureSince = time.Time{}
+		if !s.reclaimIncomplete && pressure && desired > p.target && s.Balloon <= p.maximum-p.target {
+			// The guest is short of memory that was taken from it. Give back
+			// what it needs now, not the whole maximum, and each step only
+			// after it has the one before.
+			return min(desired, p.target+512*mib)
+		}
 		return p.target
 	}
 	if p.hostPressureSince.IsZero() {

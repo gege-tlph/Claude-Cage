@@ -18,12 +18,14 @@ import (
 )
 
 // discoveringGuest answers the guest's control session: a session listing
-// gets found, anything else nothing.
+// gets found, anything else nothing. status, when set, sees each script while
+// its request waits and says what it exits with.
 type discoveringGuest struct {
-	mu    sync.Mutex
-	buf   []byte
-	conn  *guestSessionConn
-	found []map[string]any
+	mu     sync.Mutex
+	buf    []byte
+	conn   *guestSessionConn
+	found  []map[string]any
+	status func(script string) int
 }
 
 func (g *discoveringGuest) Close() error { return nil }
@@ -58,13 +60,18 @@ func (g *discoveringGuest) Write(p []byte) (int, error) {
 		if strings.Contains(text, "discover") {
 			out, _ = json.Marshal(g.found)
 		}
+		status := g.status
 		go func() {
+			code := 0
+			if status != nil {
+				code = status(text)
+			}
 			g.conn.mu.Lock()
 			reply := g.conn.waiting[id]
 			delete(g.conn.waiting, id)
 			g.conn.mu.Unlock()
 			if reply != nil {
-				reply <- guestSessionReply{stdout: out}
+				reply <- guestSessionReply{code: code, stdout: out}
 			}
 		}()
 	}

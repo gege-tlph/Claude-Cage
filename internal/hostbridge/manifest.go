@@ -434,12 +434,38 @@ const (
 	TooManyServers        = "servers"
 )
 
+// engineExceptions are plugins of the market that this application runs
+// although their engines range starts above version.PluginEngine, each with
+// the format it is read as. Their ranges name the upstream version that
+// reviewed the vendors' download hosts, which this application reviews by
+// itself (reviewedDesktopApps in internal/workbench); of that version they use
+// nothing else. A release whose range asks for more than the format here
+// stays unavailable, and so does every other plugin of that range.
+var engineExceptions = map[string]string{
+	"chrome-app":  "0.2.8",
+	"firefox-app": "0.2.8",
+}
+
+// engineExcepted: the plugin's range is met by the format engineExceptions
+// has it read as.
+func (m Manifest) engineExcepted() bool {
+	engine, ok := engineExceptions[m.Name]
+	return ok && m.EngineSatisfied(engine)
+}
+
 // Unavailable is why this application at version does not start the plugin,
 // or empty when it does. guests says whether there is somewhere to run a
-// guest plugin.
+// guest plugin. It answers for this application alone: another computer's may
+// not know engineExceptions, so EngineSatisfied decides for its engine.
 func (m Manifest) Unavailable(version string, guests bool) string {
+	if release, pinned := pinnedTo(m.Name); pinned {
+		if !release.runs(m) {
+			return NeedsNewerApplication
+		}
+		return ""
+	}
 	switch {
-	case !m.EngineSatisfied(version):
+	case !m.EngineSatisfied(version) && !m.engineExcepted():
 		return NeedsNewerApplication
 	case m.Kind == KindGuest && !guests:
 		return GuestNotSupported

@@ -3,10 +3,11 @@ import { AppWindow, RefreshCw } from "lucide-react";
 import RFB from "../.generated/novnc/core/rfb.js";
 import { releaseCapture } from "../.generated/novnc/core/util/events.js";
 import { Veil, veilContinues } from "./environment-veil.jsx";
-import { screenConnection } from "./screen-connection.mjs";
+import { screenConnection, watchAway } from "./screen-connection.mjs";
 import { blankFrame, freezeFrame, heldPointer, onFirstFrame, releaseFrame, releasePointer } from "./screen-frame.mjs";
 import { hasFiles } from "./image-transfer";
 import { useTranslation } from "./interface-language.mjs";
+import { afterDialogs, modalOpen } from "./modal";
 import { useAfterUnlock } from "./account-lock.js";
 import { native, nativeAvailable } from "./api";
 import { getClientContext } from "./client-context.mjs";
@@ -26,7 +27,9 @@ import "./screen-connection.css";
 //
 // rfb: the caller's ref to its client. visible: the screen is on view (page,
 // window); focused: its pane has the keyboard. keepsFocus: focus there stays
-// when a picture shows. onDisconnect: a connection that worked dropped.
+// when a picture shows. While a dialog is open the focus stays there, and
+// goes to the screen when it closes. onDisconnect: a connection that worked
+// dropped.
 export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".chrome", onStatus, onDisconnect }) {
   const view = useRef(), frozen = useRef(), frozenFrame = useRef();
   const [attempt, setAttempt] = useState(0),
@@ -45,6 +48,9 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
   latest.current = shown;
   const props = useRef();
   props.current = { onStatus, onDisconnect, keepsFocus, visible };
+  // The focus asked for while a dialog is open.
+  const asked = useRef(null);
+  useEffect(() => () => asked.current?.(), []);
   // A drop since the picture last showed (focus goes back only if it stayed),
   // and the mouse button held at the drop (released on the next connection).
   const afterDrop = useRef(false), heldAtDrop = useRef(null);
@@ -66,14 +72,17 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
     const reconnected = afterDrop.current;
     afterDrop.current = false;
     if (!focused || !visible) return;
+    let callOff;
     const t = setTimeout(() => {
-      const active = document.activeElement;
-      // After a drop the keyboard goes back to the screen only if it stayed
-      // with it (on the frozen frame or the veil's button), not from the
-      // address bar or wherever else the user went meanwhile.
-      if (reconnected ? view.current?.contains(active) : !active?.closest(props.current.keepsFocus)) rfb.current?.focus();
+      callOff = afterDialogs(() => {
+        const active = document.activeElement;
+        // After a drop the keyboard goes back to the screen only if it stayed
+        // with it (on the frozen frame or the veil's button), not from the
+        // address bar or wherever else the user went meanwhile.
+        if (reconnected ? view.current?.contains(active) : !active?.closest(props.current.keepsFocus)) rfb.current?.focus();
+      });
     }, 80);
-    return () => clearTimeout(t);
+    return () => { clearTimeout(t); callOff?.(); };
   }, [focused, visible, shown.shown]);
 
   // While the screen is away nothing reaches the guest, and nothing waits to
@@ -107,7 +116,12 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
     wants: (id) => Boolean(id) && machine.current.current(id),
     // Without a picture the keyboard waits on the frozen layer, and goes to
     // the screen when it shows.
-    focus: () => latest.current.shown ? rfb.current?.focus() : frozen.current?.focus({ preventScroll: true }),
+    focus: () => {
+      const take = () => latest.current.shown ? rfb.current?.focus() : frozen.current?.focus({ preventScroll: true });
+      asked.current?.();
+      if (modalOpen()) asked.current = afterDialogs(() => { if (props.current.visible) take(); });
+      else take();
+    },
     // Spread on the element that holds the screen and its cover.
     rootProps: {
       ref: view,
@@ -148,7 +162,7 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
         },
         // A first picture shows at once, and the keyboard goes to it; one
         // that waits for its first frame gets it then (the effect above).
-        focusNow: () => connection.state().shown && !afterDrop.current &&
+        focusNow: () => connection.state().shown && !afterDrop.current && !modalOpen() &&
           !document.activeElement?.closest(props.current.keepsFocus),
         // The connection ended. Everything held is let go here: keys and their
         // repeat (the caller's release: guest-keys, remote-input), and a drag
@@ -193,6 +207,20 @@ export function useRemoteScreen({ rfb, visible, focused = true, keepsFocus = ".c
       };
     },
   };
+}
+
+// Whether a screen stays connected while the window is minimized or in the
+// tray. A GPU output's connection carries no picture (the shell shows it), so
+// after a short absence the picture is back as soon as the window is. But a
+// connected screen is one somebody looks at: the guest's browser goes on
+// drawing its page. After KEPT_AFTER_WINDOW the connection ends, as it does
+// when another page shows, and the browser rests until the window is back.
+// rests: whether what the screen shows does stop drawing once nobody is
+// connected; one that goes on keeps its connection, which costs nothing.
+export function useKeptOnHead(screen, visible, windowVisible, rests = true) {
+  const [away, setAway] = useState(false);
+  useEffect(() => watchAway(windowVisible, setAway), [windowVisible]);
+  return visible && !windowVisible && !(away && rests) && screen.onHead && screen.shown.connected;
 }
 
 // The screen is wanted (on view, or kept warm). session: what the screen

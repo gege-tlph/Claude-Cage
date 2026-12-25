@@ -104,14 +104,15 @@ try {
   await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
   await matched();
   // #1263 (upstream 8bf7dae9): with the sidebar collapsed, the guest's
-  // upper-left menu gets the pointer; 展开侧栏 is in the status bar, not on
-  // the picture.
+  // upper-left menu gets the pointer; 展开侧栏 leaves the picture once the
+  // pointer has, but for a tab at the window's left edge.
   const menuPoint = { x: 20, y: 20 };
+  await page.mouse.move(600, 400);
+  await page.waitForFunction(() => document.querySelector(".sidebar-corner-panel").getBoundingClientRect().right <= 0);
   assert.ok(await canvas.evaluate((el, point) => {
     const box = el.getBoundingClientRect();
     return document.elementFromPoint(box.x + point.x, box.y + point.y) === el;
   }, menuPoint), "Cage chrome intercepts the guest menu");
-  assert.equal(await page.locator(".status-bar").getByRole("button", { name: "展开侧栏", exact: true }).count(), 1);
   await canvas.click({ position: menuPoint });
   const deadline = Date.now() + 3000;
   while (!display.stats.lastLeftPress && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
@@ -120,7 +121,8 @@ try {
     "upper-left click must reach the remote display at its Retina coordinates");
   const connections = display.stats.connections;
   failResize = true;
-  await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
+  await page.mouse.move(2, 20); await page.waitForTimeout(150);
+  await page.mouse.down(); await page.mouse.up();
   // A size the guest did not take: the screen's veil names it, with the
   // request's failure, 重试调整 and 关闭; the next size that is taken lifts it.
   const sizeVeil = page.getByRole("alert").filter({ has: page.getByRole("heading", { name: "画面尺寸未同步", exact: true }) });

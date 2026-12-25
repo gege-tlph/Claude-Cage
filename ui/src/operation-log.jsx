@@ -7,6 +7,7 @@ import { exportDiagnostics } from "./diagnostics.jsx";
 import { ActionButton, usePhase } from "./action-button";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { useTranslation } from "./interface-language.mjs";
+import { isInert } from "./inert.mjs";
 import { HOLD_MS } from "./status-phase.mjs";
 import { eventLog, jobNames, logGroups, logTime, rawLog, simpleLog } from "./status-message.mjs";
 import { useLogLevel } from "./log-level";
@@ -81,7 +82,7 @@ export function OperationLog({ job, exportAlways = false, anchor, onClose }) {
   useEffect(() => {
     box.current?.focus({ preventScroll: true });
     const close = (event) => {
-      if (event.type === "keydown" && event.key !== "Escape") return;
+      if (event.type === "keydown" && event.key !== "Escape" || isInert(box.current)) return;
       // A dialog opened over the log closes first.
       if (document.querySelector(".modal-scrim")) return;
       event.preventDefault();
@@ -144,7 +145,7 @@ export function OperationLog({ job, exportAlways = false, anchor, onClose }) {
     <section ref={box} className="operation-log" role="dialog" aria-label={tr("操作日志")} tabIndex={-1}>
       <header className="operation-log-head">
         <h2>{tr("操作日志")}</h2>
-        <span className="operation-log-views" role="group" aria-label={tr("操作日志")}>
+        <span className="operation-log-views picked-slide" role="group" aria-label={tr("操作日志")}>
           <button type="button" aria-pressed={view === "simple"} onClick={() => choose("simple")}>{tr("简易")}</button>
           <button type="button" aria-pressed={view === "raw"} onClick={() => choose("raw")}>{tr("高级")}</button>
         </span>

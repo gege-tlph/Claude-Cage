@@ -7,6 +7,7 @@ import React, {
   useState,
 } from "react";
 import {
+  AppWindow,
   Archive,
   ArrowRight,
   Pencil,
@@ -19,6 +20,7 @@ import {
   Download,
   Fingerprint,
   Folder,
+  GitBranch,
   Globe2,
   HardDrive,
   Info,
@@ -57,11 +59,19 @@ import { FerryCard, FerrySetup, SetupBack, SetupChooser } from "./ferry-setup.js
 import { chooseFerryManual } from "./ferry-chain.mjs";
 import { StatusIcon } from "./status-icon";
 import { onCloseMenus } from "./menu-placement.mjs";
+import { isInert } from "./inert.mjs";
+import { useTypingBack } from "./typing-focus.js";
+import { PageLayer, overPage, useCoversPage } from "./page-layer.js";
 import { useTrayState } from "./tray-page";
 import { gateState } from "./tray-state.mjs";
 import { AccountLockContext } from "./account-lock.js";
 import { VerifyButton } from "./system-verify";
 import { createSessionBootstrapper } from "./workbench-dialog-state.mjs";
+import { stepFailure } from "./error-message.mjs";
+import { lockLimitMs } from "./quit-lock.mjs";
+import { usePress } from "./use-press.js";
+import { useWindowVisibility } from "./window-visibility";
+import { workbenchConnection } from "./workbench-connection.mjs";
 
 const AccountContext = createContext(null);
 export const useAccount = () => useContext(AccountContext);
@@ -102,7 +112,14 @@ export function useProof() {
 
 export function AccountProvider({ children }) {
   const [account, setAccount] = useState(null);
+  // Why the session could not begin or be taken up again (重新连接), and why
+  // the account cannot be read any more: that by the workbench's own rule for
+  // a lost connection, so a break of a second is not said on the lock either.
   const [error, setError] = useState("");
+  const [lost, setLost] = useState("");
+  const link = useRef(null);
+  const windowVisible = useWindowVisibility();
+  useEffect(() => { link.current?.watch(windowVisible); }, [windowVisible]);
   const [deviceCheck, setDeviceCheck] = useState(null);
   const deviceKey = JSON.stringify([account?.device_binding, account?.devices?.automatic, account?.devices?.biometric]);
   const deviceSupport = deviceCheck?.key === deviceKey ? deviceCheck.value : null;
@@ -115,30 +132,46 @@ export function AccountProvider({ children }) {
   const reconnectRef = useRef(null);
   const refresh = async () => {
     const current = ++sequence.current;
-    try {
-      const value = await api("/account");
-      if (sequence.current === current) {
-        setAccount(value);
-        setError("");
-      }
-      return value;
-    } catch (e) {
-      if (sequence.current === current) setError(e.message);
-      throw e;
+    const value = await api("/account");
+    if (sequence.current === current) {
+      setAccount(value);
+      setError("");
     }
+    return value;
   };
-  const act = async (action, input = {}) => {
-    const current = ++sequence.current;
+  // 锁定 covers the workbench from the press on (AccountGate), and the lock
+  // takes the cover's place once the backend has locked. An account read
+  // that left before it still says unlocked: only the answer counts, or a read
+  // that says locked, as the answer can take longer or get lost.
+  const lockPress = usePress();
+  const lockSeen = useRef(null);
+  useEffect(() => { if (account && !account.unlocked) lockSeen.current?.(); }, [account?.unlocked]);
+  const lock = () => lockPress.run(async () => {
     // The workbench's requests wait from now, so the ones the lock cuts short
     // are read again after unlocking (api.js).
-    if (action === "lock") holdWorkbenchRequests({ kept: true, locked: true });
-    let value;
+    holdWorkbenchRequests({ kept: true, locked: true });
+    const request = new AbortController();
+    const seen = new Promise((resolve) => { lockSeen.current = resolve; });
+    // A backend that does not answer keeps nobody behind the cover.
+    const timer = setTimeout(() => request.abort(new Error(translate("后台 {0} 秒内没有回答", lockLimitMs / 1000))), lockLimitMs);
     try {
-      value = await api(`/account/${action}`, input);
+      const view = await Promise.race([api("/account/lock", {}, undefined, {}, { signal: request.signal }), seen]);
+      if (view) { ++sequence.current; setAccount(view); }
     } catch (e) {
-      if (action === "lock") holdWorkbenchRequests({ kept: true, locked: false });
-      throw e;
+      // It is locked already; api() has said so.
+      if (e.status === 423) return;
+      // It can have locked all the same, with only its answer lost.
+      refresh().catch(() => {});
+      throw new Error(stepFailure("锁定失败，原因是{0}", "/account/lock", e.message, translate), { cause: e });
+    } finally {
+      clearTimeout(timer);
+      lockSeen.current = null;
     }
+  });
+  const act = async (action, input = {}) => {
+    if (action === "lock") return lock();
+    const current = ++sequence.current;
+    const value = await api(`/account/${action}`, input);
     const { recovery_key: recoveryKey, ...view } = value;
     if (recoveryKey) {
       // A status read started during this write must not replace its result or
@@ -176,11 +209,21 @@ export function AccountProvider({ children }) {
   useEffect(() => {
     let live = true,
       timer;
+    const connection = link.current = workbenchConnection({
+      send: (signal) => api("/account", undefined, undefined, {}, { signal }),
+      onChange: setLost,
+      watching: windowVisible,
+    });
     const poll = async () => {
+      const current = ++sequence.current;
       try {
-        await refresh();
+        const value = await connection.read();
+        if (sequence.current === current) {
+          setAccount(value);
+          setError("");
+        }
       } catch {
-        /* Keep the last state while disconnected. */
+        /* Keep the last state; the connection says why (lost). */
       }
       if (live) timer = setTimeout(poll, document.hidden ? 10000 : 2500);
     };
@@ -191,7 +234,7 @@ export function AccountProvider({ children }) {
       postSession: (token) => api("/session", { token }),
       clearHash: () => history.replaceState(null, "", location.pathname),
       onReady: () => window.dispatchEvent(new Event("cage-session-ready")),
-      startPolling: async () => { if (live) await poll(); },
+      startPolling: () => { if (live) void poll(); },
       refresh,
       onError: (message) => { if (live) setError(message); },
     });
@@ -214,7 +257,8 @@ export function AccountProvider({ children }) {
       live = false;
       sequence.current++;
       clearTimeout(timer);
-      reconnectRef.current = null;
+      connection.dispose();
+      link.current = reconnectRef.current = null;
       window.removeEventListener("cage-account-locked", locked);
     };
   }, []);
@@ -228,7 +272,7 @@ export function AccountProvider({ children }) {
     void reconnectRef.current?.();
   };
   return (
-    <AccountContext.Provider value={{ account, error, refresh, reconnect, act, deviceSupport, deviceAction, deviceNotice, setDeviceNotice, recovery: recovery?.binding === account?.device_binding ? recovery : null, dismissRecovery: () => setRecovery(null), recheckDevices: () => setDeviceCheck(null) }}>
+    <AccountContext.Provider value={{ account, error: lost || error, refresh, reconnect, act, lockPhase: lockPress.phase, deviceSupport, deviceAction, deviceNotice, setDeviceNotice, recovery: recovery?.binding === account?.device_binding ? recovery : null, dismissRecovery: () => setRecovery(null), recheckDevices: () => setDeviceCheck(null) }}>
       {children}
     </AccountContext.Provider>
   );
@@ -308,7 +352,7 @@ function PasswordField({
 
 export function AccountGate({ children }) {
   const tr = useTranslation();
-  const { account, error: connectionError, refresh, reconnect, act, deviceSupport, deviceAction, setDeviceNotice, recovery } = useAccount();
+  const { account, error: connectionError, refresh, act, lockPhase, deviceSupport, deviceAction, setDeviceNotice, recovery } = useAccount();
   // The Ferry first run waits here while its new account's recovery key is
   // shown, then goes on with its steps.
   const recoveryWaiters = useRef([]);
@@ -320,7 +364,7 @@ export function AccountGate({ children }) {
   const [confirmation, setConfirmation] = useState("");
   const [rememberLogin, setRememberLogin] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { error, lost, setError, fail } = useFailure(connectionError);
   const [recovering, setRecovering] = useState(false);
   // First run: null (choose), "cage" (the form below), "ferry" (FerrySetup),
   // "done" (Ferry finished or left). Then the official first run continues:
@@ -334,21 +378,29 @@ export function AccountGate({ children }) {
   const [kept, setKept] = useState(false);
   useEffect(() => { if (unlocked) setKept(true); }, [unlocked]);
   const covering = !unlocked && kept && Boolean(account?.exists);
+  // 锁定 was pressed and is not answered yet. Not locked, so the workbench
+  // goes on under the veil, but it can be neither seen nor used.
+  const locking = lockPhase !== "idle" && (unlocked || covering);
+  const veiled = covering || locking;
   // The workbench's requests wait under the lock (api.js). Checked again at
   // every account read, so a hold from a stale refusal ends with it.
-  useEffect(() => { holdWorkbenchRequests({ kept: unlocked || covering, locked: covering }); }, [unlocked, covering, account]);
+  useEffect(() => { holdWorkbenchRequests({ kept: unlocked || covering, locked: veiled }); }, [unlocked, covering, veiled, account]);
   useEffect(() => () => holdWorkbenchRequests({ kept: false, locked: false }), []);
+  // The veil and a new recovery key are drawn over the whole page, SSH
+  // dialogs included (page-layer.js).
+  const { place } = useContext(PageLayer);
+  useCoversPage(setupMode !== "ferry" && (veiled || (unlocked && Boolean(recovery))));
   // The veil fades out over the workbench after unlocking.
   const [lifting, setLifting] = useState(false);
-  const wasCovering = useRef(false);
+  const wasVeiled = useRef(false);
   useEffect(() => {
-    const lifted = wasCovering.current && !covering && unlocked;
-    wasCovering.current = covering;
+    const lifted = wasVeiled.current && !veiled && unlocked;
+    wasVeiled.current = veiled;
     if (!lifted) return;
     setLifting(true);
     const timer = setTimeout(() => setLifting(false), 220);
     return () => clearTimeout(timer);
-  }, [covering, unlocked]);
+  }, [veiled, unlocked]);
   useTrayState(gateState({ account, disconnected: Boolean(connectionError), ferrySetup: setupMode === "ferry", recoveryKey: Boolean(recovery) }));
   const automaticAttempt = useRef("");
   const gateAcknowledged = useRef(false);
@@ -356,9 +408,25 @@ export function AccountGate({ children }) {
   const enterTrusted = async (action) => {
     setBusy(true); setError("");
     try { await trustedLogin(action); await refresh(); }
-    catch (e) { setError(e.message); }
+    catch (e) {
+      // While an account is deleted it is read as locked first: signing in
+      // then fails for want of it, which is no news to the first setup.
+      const left = e.unreachable ? null : await refresh().catch(() => null);
+      if (left?.exists !== false) fail(e);
+    }
     finally { setBusy(false); }
   };
+  // An account deleted while this window is open leaves nothing it had
+  // typed, chosen or failed at to the next first setup.
+  const hadAccount = useRef(false);
+  useEffect(() => {
+    if (!account) return;
+    if (hadAccount.current && !account.exists) {
+      setSetupMode(null); setRecovering(false); setRememberLogin(null);
+      setUsername(""); setPassword(""); setConfirmation(""); setError("");
+    }
+    hadAccount.current = Boolean(account.exists);
+  }, [account]);
   useEffect(() => {
     if (account?.unlocked) { trustedAttempt.current = false; setRememberLogin(null); return; }
     if (!account || !localDesktop() || trustedAttempt.current || account.require_authentication) return;
@@ -379,7 +447,7 @@ export function AccountGate({ children }) {
     if ((account?.trusted_login && localDesktop()) || !id || account.unlocked || account.require_authentication || !deviceSupport?.supported || deviceSupport.device_status?.automatic !== "available" || automaticAttempt.current === id) return;
     automaticAttempt.current = id;
     setBusy(true);
-    deviceAction("unlock", "automatic").catch((e) => setError(e.message)).finally(() => setBusy(false));
+    deviceAction("unlock", "automatic").catch(fail).finally(() => setBusy(false));
   }, [account?.unlocked, account?.devices?.automatic, account?.require_authentication, deviceSupport]);
   // After creating an account: remember this computer (desktop) or enrol automatic login.
   const rememberAfterCreate = async (remember, secret) => {
@@ -424,17 +492,21 @@ export function AccountGate({ children }) {
   // The same two places whether locked or not, so the workbench keeps its
   // state: first the workbench, then the veil over it.
   const workbench = (unlocked || covering) && (
-    <div key="workbench" className="account-workbench" inert={covering || Boolean(recovery) || undefined}>
+    <div key="workbench" className="account-workbench" inert={veiled || Boolean(recovery) || undefined}>
       <AccountLockContext.Provider value={covering}>{children}</AccountLockContext.Provider>
     </div>
   );
   const lockFrame = (content) => covering
-    ? <>{workbench}<main key="veil" className="account-gate account-veil">{content}{quitButton}</main></>
+    ? <>{workbench}{overPage(<main key="veil" className="account-gate account-veil">{content}{quitButton}</main>, place, "veil")}</>
     : <main className="account-gate"><StartupBrand label="" />{content}{quitButton}</main>;
   // A new recovery key over the workbench, which keeps its place (设置 →
   // 账户 stays open under it); with no workbench, on its own.
-  if (recovery) return workbench ? <>{workbench}<RecoveryKeyScreen key="veil" veil /></> : <RecoveryKeyScreen />;
-  if (unlocked) return <>{workbench}{lifting && <div key="veil" className="account-gate account-veil lifting" aria-hidden="true" />}</>;
+  if (recovery) return workbench ? <>{workbench}{overPage(<RecoveryKeyScreen key="veil" veil />, place, "veil")}</> : <RecoveryKeyScreen />;
+  // The veil is the lock's own: AccountLock then comes into it as it stands.
+  if (locking) return <>{workbench}{overPage(<main key="veil" className="account-gate account-veil">
+    <p className="account-lock-wait" role="status">{lockPhase === "busy" && <><StatusIcon state="busy" />{tr("正在锁定")}</>}</p>
+  </main>, place, "veil")}</>;
+  if (unlocked) return <>{workbench}{lifting && overPage(<div key="veil" className="account-gate account-veil lifting" aria-hidden="true" />, place, "veil")}</>;
   if (recovering) return lockFrame(<AccountRecovery onBack={() => setRecovering(false)} onReset={() => { setRecovering(false); setPassword(""); setConfirmation(""); setRememberLogin(false); setError(""); }} />);
   const creating = account && !account.exists;
   if (creating && !account.trusted_local && setupMode === null) return (
@@ -470,20 +542,20 @@ export function AccountGate({ children }) {
     } catch (e) {
       // A wrong password shakes the field, cleared for the next try.
       if (!creating && wrongPassword(e)) { setPassword(""); setWrong((count) => count + 1); }
-      else setError(e.message);
+      else fail(e);
     } finally {
       setBusy(false);
     }
   };
   if (!creating) return lockFrame(<AccountLock
-    account={account} connectionError={connectionError} busy={busy} error={error}
-    password={password} setPassword={setPassword} submit={submit} reconnect={reconnect} wrong={wrong}
+    account={account} connectionError={connectionError} busy={busy} error={error} lost={lost}
+    password={password} setPassword={setPassword} submit={submit} wrong={wrong}
     remember={localDesktop() ? rememberThisDevice : null} setRemember={setRememberLogin}
     deviceSupport={deviceSupport} enterTrusted={enterTrusted}
     unlockBiometric={async () => {
       setBusy(true); setError("");
       try { await deviceAction("unlock", "biometric"); }
-      catch (e) { setError(e.message); }
+      catch (e) { fail(e); }
       finally { setBusy(false); }
     }}
     onForgot={() => { setPassword(""); setError(""); setRecovering(true); }}
@@ -549,11 +621,36 @@ export function AccountGate({ children }) {
   );
 }
 
+// useFailure holds why the last action on the lock failed. lost: the backend
+// could not be reached; that goes once it can be again, at the account's next
+// read (each gives a new account) or once connectionError, theirs, is over.
+function useFailure(connectionError) {
+  const { account } = useAccount();
+  const [failure, setFailure] = useState({ error: "", lost: false });
+  const setError = (error) => setFailure({ error, lost: false });
+  const fail = (e) => setFailure({ error: e.message, lost: Boolean(e.unreachable || [502, 504].includes(e.status)) });
+  useEffect(() => {
+    if (!connectionError) setFailure((previous) => previous.lost ? { error: "", lost: false } : previous);
+  }, [connectionError, account]);
+  return { ...failure, setError, fail };
+}
+// LockFailure says why it failed, or that the backend cannot be reached. Then
+// 重新连接 goes under it: the page's own is beneath the veil.
+function LockFailure({ error, lost }) {
+  const tr = useTranslation();
+  const { error: connectionError, reconnect } = useAccount();
+  if (!error && !connectionError) return null;
+  return <>
+    <p className="account-error" role="alert">{localizeBackendMessage(error || connectionError, tr)}</p>
+    {(lost || connectionError) && <button type="button" onClick={reconnect}>{tr("重新连接")}</button>}
+  </>;
+}
+
 // AccountLock unlocks an account that exists: the page at start, and the veil
 // over the workbench once it has been open. Names and states
 // only: the account, whether its environment runs, the password.
 function AccountLock({
-  account, connectionError, busy, error, password, setPassword, submit, reconnect, wrong,
+  account, connectionError, busy, error, lost, password, setPassword, submit, wrong,
   remember, setRemember, deviceSupport, enterTrusted, unlockBiometric, onForgot,
 }) {
   const tr = useTranslation();
@@ -571,7 +668,7 @@ function AccountLock({
       {account?.trusted_local && <div className="account-trust-choice">
         <p>{!localDesktop() && tr("请回到受信任的桌面设置账户密码，再从此处登录。")}</p>
         {localDesktop() && <button className="quiet-button" disabled={busy} onClick={() => enterTrusted("resume")}>{busy ? tr("正在进入…") : tr("重新进入本机工作区")}</button>}
-        {error && <p className="account-error" role="alert">{tr(error)}</p>}
+        <LockFailure error={error} lost={lost} />
       </div>}
       {account && !account.trusted_local && (
         <form noValidate onSubmit={submit}>
@@ -588,11 +685,7 @@ function AccountLock({
             />
             {/* Said to screen readers only; the field shows it. */}
             {wrong > 0 && <p key={wrong} className="sr-only" role="alert">{tr("密码不正确")}</p>}
-            {(error || connectionError) && (
-              <p className="account-error" role="alert">
-                {localizeBackendMessage(error || connectionError, tr)}
-              </p>
-            )}
+            <LockFailure error={error} lost={lost} />
             {Object.values(status).includes("missing") && (
               <p className="field-help" role="status">{tr("当前目录的快捷登录凭据缺失或已失效。请用密码解锁，再到「设置 → 账户 → 登录与解锁」重新开启。")}</p>
             )}
@@ -617,12 +710,7 @@ function AccountLock({
           </fieldset>
         </form>
       )}
-      {!account && connectionError && (
-        <>
-          <p role="alert" className="account-error">{tr(connectionError)}</p>
-          <button onClick={() => reconnect()}>{tr("重新连接")}</button>
-        </>
-      )}
+      {!account && <LockFailure />}
       <p className="account-lock-note">
         <LockKeyhole size={13} aria-hidden="true" />
         <span>{stored}</span>
@@ -755,7 +843,8 @@ function FerryWelcome() {
 // Claude, the sites and the phone. The network (proxies, Ferry) stays, to
 // sign in again with.
 const FORGOT_CLEARED = [
-  [SquareTerminal, "Claude Code 登录"], [Monitor, "Claude Desktop 登录"], [Globe2, "浏览器网站登录"],
+  [SquareTerminal, "Claude Code 登录"], [Monitor, "Claude Desktop 登录"], [AppWindow, "插件桌面应用登录"], [Globe2, "浏览器网站登录"],
+  [GitBranch, "GitHub 命令行登录"],
   [KeyRound, "密码保险箱"], [Blocks, "插件密钥"], [Network, "Tailscale 登录"], [Server, "SSH 主机凭据"],
   [Smartphone, "手机配对"], [Fingerprint, "快捷解锁"],
 ];
@@ -772,7 +861,7 @@ const DELETE_ALL = [
 const DELETE_KEPT = { account: FORGOT_KEPT, all: ["项目文件夹", "已下载的安装文件"] };
 // Clearing the sign-ins in a running environment ends what uses them
 // (account_wipe.py): said only while it runs. A draft (D-71-7).
-const SIGN_IN_WIPE_ENDS = "终端里正在运行的 Claude Code 会话、浏览器、Claude Desktop 将结束运行，请确认你的工作已保存。";
+const SIGN_IN_WIPE_ENDS = "终端里正在运行的 Claude Code 会话、浏览器、Claude Desktop 和插件桌面应用将结束运行，请确认你的工作已保存。";
 // The keyless reset and deleting the account only in the Cage lite app on
 // this computer: from a browser or another computer, whoever reaches the
 // screen could wipe the account and take the environment. The backend must
@@ -788,7 +877,7 @@ const recoveryKeyLines = (value) => recoveryKeyGroups(value)
   .reduce((text, group, i) => text + (i === 0 ? "" : i === 4 ? "\n" : "-") + group, "");
 function AccountRecovery({ onBack, onReset }) {
   const tr = useTranslation();
-  const { account, act } = useAccount();
+  const { account, act, error: connectionError } = useAccount();
   const first = account.recovery_ready ? "key" : "clear";
   const [step, setStep] = useState(first);
   const [way, setWay] = useState(first);
@@ -797,7 +886,7 @@ function AccountRecovery({ onBack, onReset }) {
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { error, lost, setError, fail } = useFailure(connectionError);
   // A wrong entry shakes its field, emptied, saying why where its name stood.
   const [wrong, setWrong] = useState({ count: 0, text: "", field: "" });
   const [keyShake, setKeyShake] = useState(false);
@@ -847,7 +936,7 @@ function AccountRecovery({ onBack, onReset }) {
       if (recoveryKeyDigits(code).length !== 64) return;
       setBusy(true); setError(""); setKeyShake(false);
       try { await act("recovery-check", { recovery_key: code }); setWay("key"); go("password"); }
-      catch (e) { if (keyWrong(e)) { setKeyShake(true); setKeyMiss((count) => count + 1); } else setError(e.message); }
+      catch (e) { if (keyWrong(e)) { setKeyShake(true); setKeyMiss((count) => count + 1); } else fail(e); }
       finally { setBusy(false); }
       return;
     }
@@ -868,13 +957,13 @@ function AccountRecovery({ onBack, onReset }) {
         // saying so; or the name, emptied, says it in its field.
         setConfirmed({}); setPassword(""); setConfirmation(""); go("clear", true);
         if (proofRefusal(e) === "expired") setInvalid((count) => count + 1); else missName();
-      } else setError(e.message);
+      } else fail(e);
     } finally { setBusy(false); }
   };
   const arrow = (ready, label) => <button className="account-lock-go" aria-label={label} title={label} disabled={busy || !ready}>
     {busy ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />}
   </button>;
-  const failure = error && <p className="account-error" role="alert">{localizeBackendMessage(error, tr)}</p>;
+  const failure = <LockFailure error={error} lost={lost} />;
   const head = (Icon, title, tone = "") => <>
     <span className={`account-step-icon ${tone}`} aria-hidden="true"><Icon size={30} strokeWidth={1.8} /></span>
     <h1>{title}</h1>
@@ -899,6 +988,7 @@ function AccountRecovery({ onBack, onReset }) {
             </span>
           </div>
           {keyShake && <p key={keyMiss} className="sr-only" role="alert">{tr("恢复密钥不正确")}</p>}
+          {failure}
           <button type="button" className="text-button account-step-link" onClick={() => go("clear")}>{tr("没有恢复密钥？")}</button>
         </form>}
         {step === "clear" && <div className="account-step-body">
@@ -1117,7 +1207,7 @@ function AccountDeleteSettings({ disabled }) {
         <form className="account-password-dialog account-delete-dialog" noValidate onSubmit={submit}>
           <fieldset disabled={busy}>
             <p className="account-step-who"><AccountAvatar account={account} />{account.username}</p>
-            <div className="account-delete-scope" role="radiogroup" aria-label={tr("删除范围")}>
+            <div className="account-delete-scope picked-slide" role="radiogroup" aria-label={tr("删除范围")}>
               {[["account", "仅账户"], ["all", "账户和全部数据"]].map(([key, label]) => (
                 <button key={key} type="button" role="radio" aria-checked={scope === key} onClick={() => setScope(key)}>{tr(label)}</button>
               ))}
@@ -1157,7 +1247,7 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
   const tr = useTranslation();
   const { account, act, deviceNotice, setDeviceNotice } = useAccount();
   useEffect(() => {
-    if (deviceNotice) { onStatus(deviceNotice); setDeviceNotice(""); }
+    if (deviceNotice) { onStatus(deviceNotice, "error"); setDeviceNotice(""); }
   }, [deviceNotice]);
   const [open, setOpen] = useState(false);
   const root = useRef();
@@ -1168,6 +1258,8 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
   const language = useLanguageChoice();
   useEffect(() => { if (language.error) onStatus(language.error, "error"); }, [language.error]);
   const go = (section) => { setOpen(false); onSettings(section); };
+  // Before the effect below that takes the focus.
+  useTypingBack(open, root);
   // 本地账户 said nothing most of the time: the words after the name are
   // only a state to mind.
   const subtitle = account.trusted_local ? tr("受信任的本机") : isRemoteClient() ? tr("云端账户") : "";
@@ -1175,6 +1267,7 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
     if (!open) return;
     root.current.querySelector('[role="menuitem"]').focus();
     const dismiss = (event) => {
+      if (isInert(root.current)) return;
       if (
         event.key === "Escape" ||
         (event.type === "click" && !root.current?.contains(event.target))
@@ -1238,7 +1331,7 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
           <div className="account-menu-choice">
             <Palette size={16} aria-hidden="true" />
             <span>{tr("外观")}</span>
-            <div role="group" aria-label={tr("外观")} className="account-menu-segments">
+            <div role="group" aria-label={tr("外观")} className="account-menu-segments picked-slide">
               {[["light", "浅色", Sun], ["dark", "深色", Moon], ["system", "跟随系统", Monitor]].map(([mode, label, Icon]) => (
                 <button key={mode} role="menuitemradio" aria-checked={appearance.mode === mode} aria-label={tr(label)} title={tr(label)}
                   onClick={() => { if (appearance.mode !== mode) void updateAppearance((previous) => ({ ...previous, mode })); }}>
@@ -1250,7 +1343,7 @@ export function AccountMenu({ onSettings, onStatus, environment }) {
           <div className="account-menu-choice">
             <Languages size={16} aria-hidden="true" />
             <span>{tr("语言")}</span>
-            <div role="group" aria-label={tr("界面语言")} className="account-menu-segments">
+            <div role="group" aria-label={tr("界面语言")} className="account-menu-segments picked-slide">
               {[["zh-CN", "中文"], ["en", "EN"]].map(([id, label]) => (
                 <button key={id} role="menuitemradio" aria-checked={language.active === id} aria-busy={language.saving || undefined}
                   disabled={language.saving} onClick={() => { if (language.active !== id) void language.choose(id); }}>

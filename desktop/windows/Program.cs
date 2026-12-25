@@ -25,21 +25,36 @@ internal static class Program
                 return UpdateProgress.Open(versions, updateKey);
             }).GetAwaiter().GetResult();
         }
+        if (args is [InstallationRecovery.Argument, var interrupted, var starter, var started, var takenOver])
+        {
+            ApplicationConfiguration.Initialize();
+            InterfaceLanguage.UseBuiltIn();
+            return InstallationRecovery.Run(interrupted, starter, started, takenOver, RecoveryHost.Real(interrupted)).GetAwaiter().GetResult();
+        }
         if (args is ["--smoke-test", var output] && Path.IsPathFullyQualified(output))
         {
             SmokeOutput = output;
             if (File.Exists(output)) File.Delete(output);
         }
         else if (args.Length != 0) return 2;
-        // The update helper's own start carries its token. Any other start
-        // during its rollback must not run from the folder that it moves.
         var confirmation = AppUpdater.PendingConfirmation();
-        var helper = confirmation == null && SmokeOutput == null ? UpdateWait.RunningHelper() : null;
-        if (helper != null && (UpdateProgress.BringForward(UpdateWait.InstanceKey()) || UpdateWait.RollingBack(UpdateWait.InstallPath))) return 0;
-        // Exit before starting anything from this folder, including the backend
-        // that supplies translations: a dialog would also keep this image busy.
-        // An installer (NSIS, or the update helper restoring) holds it.
-        if (UpdateInstaller.InstallationInProgress()) return SmokeOutput == null ? 0 : 3;
+        var recovered = InstallationRecovery.TakeRecovered();
+        var startedBy = SmokeOutput != null ? StartedBy.SmokeTest : confirmation != null ? StartedBy.Update : recovered ? StartedBy.Repair : StartedBy.User;
+        var step = AppStart.Next(startedBy, StartProbes.Real(UpdateWait.InstallPath, UpdateWait.InstanceKey()));
+        if (step == StartStep.Refused) return 3;
+        if (step == StartStep.Done) return 0;
+        if (step == StartStep.InUse)
+        {
+            InterfaceLanguage.UseBuiltIn();
+            InstallationRecovery.SayInUse();
+            return 0;
+        }
+        if (step == StartStep.Repair)
+        {
+            ApplicationConfiguration.Initialize();
+            InterfaceLanguage.UseBuiltIn();
+            return InstallationRecovery.Begin(UpdateWait.InstallPath, Environment.ProcessPath!, RecoveryHost.Real(UpdateWait.InstallPath)).GetAwaiter().GetResult();
+        }
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Backend.Report(e.ExceptionObject is Exception error ? error.ToString() : "Unhandled native exception").GetAwaiter().GetResult();
         Application.ThreadException += (_, e) => {
             Backend.Report(e.Exception.ToString()).GetAwaiter().GetResult();
@@ -64,7 +79,7 @@ internal static class Program
         // to 10 minutes and the new App 2 more to confirm, then may roll back:
         // the wait covers all of it, so this start never runs from a folder
         // still being replaced; it ends only for a helper that hangs.
-        if (helper != null && UpdateWait.Legacy(helper) && !UpdateWait.Wait(UpdateWait.InstallPath, instanceMutex, TimeSpan.FromMinutes(15))) return 0;
+        if (step == StartStep.OpenAfterUpdate && !UpdateWait.Wait(UpdateWait.InstallPath, instanceMutex, TimeSpan.FromMinutes(15))) return 0;
         using var mutex = new Mutex(true, instanceMutex, out var owner);
         var desktopMarker = SingleInstance.DesktopMarker(key, SingleInstance.CurrentDesktop());
         if (!owner)
@@ -101,6 +116,8 @@ internal static class Program
         // Held, never locked: its existence tells a later start that this
         // App's window is on the same desktop.
         using var onThisDesktop = new Mutex(false, desktopMarker);
+        // Those in the updates folder: AppUpdater.
+        UpdateWait.RemoveTemporaryHelpers();
         using var form = new MainWindow();
         using var cancellation = new CancellationTokenSource();
         _ = Task.Run(async () =>

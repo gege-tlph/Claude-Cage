@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { ChevronDown, ChevronUp, GripHorizontal, PanelLeft, X } from "lucide-react";
 import { api, writeClipboard } from "./api";
 import { clientStorageKey } from "./client-context.mjs";
+import { queueCall } from "./plugin-calls.mjs";
 import { createPluginViewHost, ProtocolError, ERRORS } from "./plugin-view-host.mjs";
 import {
   COLLAPSED_FLOATING_WIDTH,
@@ -12,6 +13,9 @@ import {
   clampFloatingSize,
   defaultFloatingPosition,
 } from "./plugin-floating-state.mjs";
+import { Fold } from "./fold";
+import { PluginTransferNotice } from "./plugin-transfer.jsx";
+import { createTransfer } from "./plugin-transfer.mjs";
 import "./plugin-view.css";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 
@@ -31,6 +35,7 @@ function currentTheme() {
 // A page's saved state is a convenience for this viewer only, like a
 // webview's state in VS Code: it may be missing, and the page must cope.
 const stateKey = (plugin, view) => clientStorageKey(`plugin-view-state:${plugin}/${view}`);
+const transferToldKey = () => clientStorageKey("plugin-transfer-told");
 const floatingLayoutKey = key => clientStorageKey(`plugin-floating-layout:${key}`);
 
 function loadState(key) {
@@ -44,24 +49,41 @@ const currentViewport = () => ({ width: window.innerWidth, height: window.innerH
 
 // PluginView frames one plugin page in a sandbox and answers its requests.
 // The frame has scripts but no same-origin access, so the page reaches the
-// app only through the messages handled here.
-export function PluginView({ plugin, view, visible = true, presentation, onResize, onConfirm, onOpenUrl, onNotify }) {
+// app only through the messages handled here. transfer: the page is that of
+// the plugin that moves accounts, which has the workbench's own part of it and
+// a strip for what the page does not say (plugin-transfer.mjs); onStart starts
+// the environment for it, onTool runs a failure's buttons. asks: a call to the
+// plugin's tools may wait for the user's answer (plugin-calls.mjs).
+export function PluginView({ plugin, view, visible = true, presentation, transfer = false, asks = true, onStart, onTool, onResize, onConfirm, onOpenUrl, onNotify }) {
   const tr = useTranslation();
   const frame = useRef(null);
   const actions = useRef({});
   const mode = presentation || (view.presentation === "floating" ? "floating" : "page");
-  actions.current = { onConfirm, onOpenUrl, onNotify, onResize, visible };
+  actions.current = { onStart, onConfirm, onOpenUrl, onNotify, onResize, visible, asks };
+  const [notice, setNotice] = useState(null);
+  const moving = useRef(null);
   const openUrls = (view.open_urls || []).join("\n");
   useEffect(() => {
     if (!view.url) return undefined;
+    let open = true;
     const send = message => frame.current?.contentWindow?.postMessage(message, "*");
     const key = stateKey(plugin, view.id);
+    const told = transferToldKey();
+    const move = transfer ? createTransfer({
+      api, show: setNotice, confirm: question => actions.current.onConfirm(question), start: () => actions.current.onStart(),
+      seen: () => Number(loadState(told)) || 0, markSeen: at => saveState(told, at),
+    }) : null;
+    moving.current = move;
+    void move?.open();
     const host = createPluginViewHost({
       plugin, view: view.id, presentation: mode, openUrls: openUrls ? openUrls.split("\n") : [],
       locale: activeInterfaceLanguage(),
       call: async request => {
+        const call = () => api("/host-tools/call", { plugin, view: view.id, ...request });
+        // Asking for the list of tools asks the user nothing.
+        const turn = () => actions.current.asks && request.method === "tools/call" ? queueCall(call, () => open) : call();
         try {
-          return await api("/host-tools/call", { plugin, view: view.id, ...request });
+          return await (move ? move.call(request, turn) : turn());
         } catch (error) {
           throw new ProtocolError(error.code || ERRORS.failed, error.detail || error.message);
         }
@@ -75,10 +97,12 @@ export function PluginView({ plugin, view, visible = true, presentation, onResiz
       saveState: state => saveState(key, state),
       resize: next => actions.current.onResize?.(next),
       theme: currentTheme,
+      configureNetwork: move?.configureNetwork,
     });
     const receive = event => {
       if (!frame.current || event.source !== frame.current.contentWindow) return;
-      void host.handle(event.data).then(reply => { if (reply) send(reply); });
+      // Not to the page that took this one's place in the frame.
+      void host.handle(event.data).then(reply => { if (reply && open) send(reply); });
     };
     let theme = JSON.stringify(currentTheme());
     const observer = new MutationObserver(() => {
@@ -96,11 +120,14 @@ export function PluginView({ plugin, view, visible = true, presentation, onResiz
     window.addEventListener("message", receive);
     document.addEventListener("visibilitychange", visibility);
     return () => {
+      open = false;
       window.removeEventListener("message", receive);
       document.removeEventListener("visibilitychange", visibility);
       observer.disconnect();
+      move?.close();
+      setNotice(null);
     };
-  }, [plugin, view.id, view.url, openUrls, mode]);
+  }, [plugin, view.id, view.url, openUrls, mode, transfer]);
   useEffect(() => {
     frame.current?.contentWindow?.postMessage(
       { jsonrpc: "2.0", method: "ui/visibilityChanged", params: { visible: !document.hidden && visible } },
@@ -114,10 +141,13 @@ export function PluginView({ plugin, view, visible = true, presentation, onResiz
       <p>{tr("插件可能已停用或无法运行。可以在插件页查看它的状态。")}</p>
     </div>
   );
-  return <iframe ref={frame} key={view.url}
-    className={`plugin-view-frame${mode === "floating" ? " plugin-view-frame-floating" : ""}`}
-    src={view.url} title={view.title || view.id}
-    sandbox="allow-scripts" referrerPolicy="no-referrer" />;
+  return <>
+    {transfer && <Fold open={notice}>{notice && <PluginTransferNotice notice={notice} onTool={onTool} onClose={() => moving.current?.dismiss()} />}</Fold>}
+    <iframe ref={frame} key={view.url}
+      className={`plugin-view-frame${mode === "floating" ? " plugin-view-frame-floating" : ""}`}
+      src={view.url} title={view.title || view.id}
+      sandbox="allow-scripts" referrerPolicy="no-referrer" />
+  </>;
 }
 
 function FloatingIcon({ src }) {
@@ -316,6 +346,7 @@ export function FloatingPluginView({ page, stackIndex = 0, zIndex = 18, onFocus,
           plugin={page.plugin}
           view={page.view}
           presentation="floating"
+          asks={page.asks}
           visible={!collapsed}
           onResize={handleResize}
           onConfirm={onConfirm}

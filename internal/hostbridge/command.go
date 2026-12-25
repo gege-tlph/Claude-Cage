@@ -270,6 +270,12 @@ func (c Command) run(ctx context.Context, in commandInput) (commandOutput, error
 			return commandOutput{}, err
 		}
 	}
+	if err := stopped(ctx); err != nil {
+		return commandOutput{}, err
+	}
+	if err := checkExactPath(dir); err != nil {
+		return commandOutput{}, err
+	}
 	if in.Background {
 		return c.Jobs.start(in.Command, shell, dir, in.Stdin, in.Env, timeout)
 	}
@@ -340,6 +346,9 @@ func execute(ctx context.Context, command, shell, dir, stdin string, extraEnv ma
 	if ctxErr != nil {
 		result.TimedOut = errors.Is(ctxErr, context.DeadlineExceeded)
 		result.ExitCode = -1
+		if reason := endReason(ctx); reason != nil {
+			result.Warning = fmt.Sprintf("The command was stopped before it finished: %v.", reason)
+		}
 		return result, nil
 	}
 	var exit *exec.ExitError

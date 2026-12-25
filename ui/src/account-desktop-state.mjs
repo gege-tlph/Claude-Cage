@@ -53,6 +53,11 @@ export function desktopInstances(catalog) {
   return (catalog?.instances ?? catalog?.accounts ?? []).filter((item) => !item.browser_standalone);
 }
 
+// desktopAlone: the Desktop runs and is all its display has, so showing its
+// page shows it. An account's browser opens on the display of its Desktop,
+// and either window fills it: then opening Desktop brings it to the front.
+export const desktopAlone = (a) => Boolean(a?.running && !a.browser_profile && !a.browser_only);
+
 export function visibleDesktopCount(catalog) {
   const instances = desktopInstances(catalog);
   const others = instances.filter((item) => item.id !== "default");

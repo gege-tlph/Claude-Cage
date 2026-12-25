@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -125,6 +126,82 @@ func TestProxyDelayBatchBoundsConcurrencyAndKeepsSelection(t *testing.T) {
 	}
 }
 
+// A test of several nodes replies in time for the connection it came over,
+// with the nodes it has measured: one that does not answer holds up neither
+// the others nor the reply, and is in no result when it is given up.
+func TestProxyDelayBatchRepliesWithinItsBounds(t *testing.T) {
+	s := testServer(t)
+	p, _ := managedproxy.Load(s.profile)
+	content := "proxies:\n"
+	for i := range 12 {
+		content += fmt.Sprintf("  - {name: n%d, type: http, server: 203.0.113.10, port: %d}\n", i, 1081+i)
+	}
+	if err := p.Import("batch", "", []byte(content), "batch", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	var order []string
+	for _, n := range p.Sources[1].Nodes {
+		names[n.ID] = n.Name
+		order = append(order, n.ID)
+	}
+	old := measureProxyDelay
+	t.Cleanup(func() { measureProxyDelay = old })
+	for _, tc := range []struct {
+		name, bounds string
+		takes        func(name string) time.Duration // 0: never answers
+		want         func(results []string) bool
+		atMost       time.Duration
+	}{
+		// Three nodes that never answer leave the fourth worker for the others.
+		{"settle_ms", `"settle_ms":300`, func(name string) time.Duration {
+			if name == "n0" || name == "n1" || name == "n2" {
+				return 0
+			}
+			return 10 * time.Millisecond
+		}, func(results []string) bool { return len(results) == 9 && results[0] == "n3" }, 2 * time.Second},
+		{"by_ms", `"by_ms":200`, func(string) time.Duration { return 0 }, func(results []string) bool { return len(results) == 0 }, 2 * time.Second},
+		// Started in time, a node is measured to its end; no other follows.
+		{"within_ms", `"within_ms":100`, func(string) time.Duration { return 400 * time.Millisecond }, func(results []string) bool { return len(results) == 4 }, 3 * time.Second},
+		{"none", `"within_ms":0`, func(string) time.Duration { return 10 * time.Millisecond }, func(results []string) bool { return len(results) == 12 }, 5 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			measureProxyDelay = func(ctx context.Context, _ string, id string) (int, string, error) {
+				var answered <-chan time.Time
+				if takes := tc.takes(names[id]); takes > 0 {
+					answered = time.After(takes)
+				}
+				select {
+				case <-answered:
+					return 80, proxyDelayPrimaryURL, nil
+				case <-ctx.Done():
+					return 0, "", ctx.Err()
+				}
+			}
+			list, _ := json.Marshal(order)
+			start := time.Now()
+			w := request(s, "POST", "/api/proxy/delay", s.origin, `{"node_ids":`+string(list)+`,`+tc.bounds+`}`, true)
+			var reply struct{ Results []proxyDelayResult }
+			if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
+				t.Fatal(err, w.Code, w.Body)
+			}
+			var got []string
+			for _, result := range reply.Results {
+				if result.Delay != 80 || result.Error != "" {
+					t.Fatalf("a node that was given up is told as one that fails: %+v", result)
+				}
+				got = append(got, names[result.NodeID])
+			}
+			if took := time.Since(start); !tc.want(got) || took > tc.atMost {
+				t.Fatalf("after %v: %v", took, got)
+			}
+		})
+	}
+}
+
 // 400 means the node does not work, and a test of several goes on after it.
 // Anything else, such as the computer's network or a core that does not
 // answer, says nothing about the nodes: it must not look like dead ones
@@ -150,6 +227,62 @@ func TestProxyDelayTellsNodeFailuresFromOthers(t *testing.T) {
 		if w := ask(); w.Code != http.StatusBadRequest {
 			t.Fatalf("%v: %d", err, w.Code)
 		}
+	}
+}
+
+// A test of several nodes tells the core's failure from the nodes' as well: it
+// is no result of a node, and answered as such when no node could be measured.
+func TestProxyDelayBatchTellsTheCoreFromTheNodes(t *testing.T) {
+	s := testServer(t)
+	p, _ := managedproxy.Load(s.profile)
+	if err := p.Import("batch", "", []byte(`proxies:
+  - {name: works, type: http, server: 203.0.113.10, port: 1081}
+  - {name: dead, type: http, server: 203.0.113.10, port: 1082}
+  - {name: later, type: http, server: 203.0.113.10, port: 1083}
+`), "batch", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, node := range p.Sources[1].Nodes {
+		ids[node.Name] = node.ID
+	}
+	// No core listens on the profile's socket: the error of a real test.
+	_, _, gone := measureProxyDelay(t.Context(), s.profile, ids["later"])
+	measure := measureProxyDelay
+	t.Cleanup(func() { measureProxyDelay = measure })
+	measureProxyDelay = func(_ context.Context, _, id string) (int, string, error) {
+		switch id {
+		case ids["works"]:
+			return 40, proxyDelayPrimaryURL, nil
+		case ids["dead"]:
+			return 0, "", errors.New("测速超时：5 秒内没有响应")
+		}
+		return 0, "", gone
+	}
+	ask := func(names ...string) *httptest.ResponseRecorder {
+		in := proxyInput{}
+		for _, name := range names {
+			in.NodeIDs = append(in.NodeIDs, ids[name])
+		}
+		body, _ := json.Marshal(in)
+		return request(s, "POST", "/api/proxy/delay", s.origin, string(body), true)
+	}
+	if w := ask("dead", "later"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "代理核心未运行或无法连接") {
+		t.Fatalf("no node measured, the core gone: %d %s", w.Code, w.Body)
+	}
+	w := ask("works", "dead", "later")
+	var reply struct {
+		Results []proxyDelayResult
+		Best    string
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || w.Code != http.StatusOK || reply.Best != ids["works"] || len(reply.Results) != 3 {
+		t.Fatalf("a node measured before the core went: %d %s %v", w.Code, w.Body, err)
+	}
+	if reply.Results[1].Failure != "" || reply.Results[2].Failure != proxyDelayCoreGone {
+		t.Fatalf("the core's failure is not told from a node's: %+v", reply.Results)
 	}
 }
 

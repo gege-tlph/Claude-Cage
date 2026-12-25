@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -47,6 +48,66 @@ type agentNativeQueue struct {
 	items   []*agentNativeItem
 	windows map[string]time.Time
 	notify  chan struct{}
+	calls   int // page calls and slow requests under way (pageCall, slowCall)
+}
+
+// pageCall ends the window's long wait until the returned function is called.
+// A browser opens six connections to one address at most. The window's event
+// streams hold four and this wait one, so with a call of a plugin's page none
+// was left to send the answer to the question that call asks.
+func (q *agentNativeQueue) pageCall() (finish func()) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.calls++
+	q.wakeLocked()
+	return func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		q.calls--
+	}
+}
+
+// slowRequest is how long another request of the window may take before the
+// long wait makes way for it too.
+const slowRequest = 2 * time.Second
+
+// slowCall is pageCall for any other request: it counts only once the request
+// has run for slowRequest. Most are answered sooner and leave the wait alone.
+func (q *agentNativeQueue) slowCall() (finish func()) {
+	var counted, over bool
+	timer := time.AfterFunc(slowRequest, func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if over {
+			return
+		}
+		counted = true
+		q.calls++
+		q.wakeLocked()
+	})
+	return func() {
+		timer.Stop()
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		over = true
+		if counted {
+			q.calls--
+		}
+	}
+}
+
+// staysOpen reports a request that lasts as long as the window does: an event
+// stream, a WebSocket or another upgraded connection. The long wait would never
+// come back if it made way for these.
+func staysOpen(r *http.Request) bool {
+	return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/events") || r.Header.Get("Upgrade") != ""
+}
+
+func (q *agentNativeQueue) wakeLocked() {
+	if q.notify != nil {
+		close(q.notify)
+		q.notify = nil
+	}
 }
 
 // This queue belongs to the window listener, not the selected workload. It
@@ -114,10 +175,7 @@ func (s *Server) agentNative(w http.ResponseWriter, r *http.Request) {
 		}
 		item := &agentNativeItem{ID: randomToken()[:24], Request: append(json.RawMessage(nil), in.Request...), Connection: in.Connection, Status: "pending", created: now}
 		q.items = append(q.items, item)
-		if q.notify != nil {
-			close(q.notify)
-			q.notify = nil
-		}
+		q.wakeLocked()
 		w.WriteHeader(http.StatusAccepted)
 		jsonReply(w, item)
 		return
@@ -229,7 +287,7 @@ func (s *Server) claimAgentNative(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if deadline == nil {
+		if deadline == nil || q.calls > 0 {
 			q.mu.Unlock()
 			jsonReply(w, map[string]any{})
 			return

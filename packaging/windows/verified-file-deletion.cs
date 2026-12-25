@@ -30,10 +30,18 @@ public static class CageVerifiedFile
     private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation info);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref byte delete, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref uint flags, uint size);
+    [DllImport("ntdll.dll")]
+    private static extern int NtFlushBuffersFileEx(SafeFileHandle file, uint flags, IntPtr parameters, uint size, out IOStatus status);
     [DllImport("ntdll.dll")]
     private static extern int NtCreateFile(out SafeFileHandle file, uint access, ref ObjectAttributes attributes,
         out IOStatus status, IntPtr allocationSize, uint fileAttributes, uint share, uint disposition, uint options, IntPtr ea, uint eaLength);
     [DllImport("ntdll.dll")] private static extern uint RtlNtStatusToDosError(int status);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool MoveFileEx(string from, string to, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLink(string path, string existing, IntPtr security);
 
     public static FileStream Open(string root, string relative)
     {
@@ -97,9 +105,58 @@ public static class CageVerifiedFile
         return info.Attributes;
     }
 
+    // One rename over the file already there, written through: whenever the
+    // computer stops, the name leads to one of the two complete files.
+    public static void Replace(string from, string to)
+    {
+        if (!MoveFileEx(from, to, 9)) throw new Win32Exception(Marshal.GetLastWin32Error()); // REPLACE_EXISTING | WRITE_THROUGH
+    }
+
+    // A second name for a file on the same volume; FAT and exFAT have none.
+    public static void Link(string path, string existing)
+    {
+        if (!CreateHardLink(path, existing, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+
     public static void Delete(FileStream file)
     {
         byte delete = 1;
-        if (!SetFileInformationByHandle(file.SafeFileHandle, 4, ref delete, 1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (SetFileInformationByHandle(file.SafeFileHandle, 4, ref delete, 1)) return;
+        int error = Marshal.GetLastWin32Error();
+        // A program folder that was copied or restored can be read-only.
+        uint force = 0x11; // FILE_DISPOSITION_DELETE | FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE
+        if (error == 5 && (GetAttributes(file.SafeFileHandle) & 1) != 0 && SetFileInformationByHandle(file.SafeFileHandle, 21, ref force, 4)) return;
+        throw new Win32Exception(error);
+    }
+
+    // Has the files on the disk when it returns. Each is written out of the
+    // cache by itself; the disk is asked to keep what it took once, with the
+    // last one: asked for thousands of files, it takes a minute. A file that
+    // cannot be opened for writing is left out.
+    public static void WriteOut(string root, string[] paths)
+    {
+        FileStream last = null;
+        try
+        {
+            foreach (string path in paths)
+            {
+                FileStream file;
+                try { file = new FileStream(Path.Combine(root, path), FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete); }
+                catch (IOException) { continue; }
+                catch (UnauthorizedAccessException) { continue; }
+                if (last != null) last.Dispose();
+                last = file;
+                IOStatus status;
+                // Not every file system knows the flag (FLUSH_FLAGS_NO_SYNC).
+                if (NtFlushBuffersFileEx(file.SafeFileHandle, 2, IntPtr.Zero, 0, out status) < 0) TryFlush(file);
+            }
+            if (last != null) TryFlush(last);
+        }
+        finally { if (last != null) last.Dispose(); }
+    }
+
+    private static void TryFlush(FileStream file)
+    {
+        try { file.Flush(true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 }

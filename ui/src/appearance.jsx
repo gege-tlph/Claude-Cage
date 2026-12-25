@@ -38,7 +38,6 @@ export function AppearanceProvider({ children }) {
     matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
   const [loading, setLoading] = useState(true),
-    [saving, setSaving] = useState(false),
     [error, setError] = useState("");
   const revision = useRef(0),
     queue = useRef(Promise.resolve()),
@@ -163,7 +162,6 @@ export function AppearanceProvider({ children }) {
     );
     current.current = next;
     setAppearance(next);
-    setSaving(true);
     setError("");
     const id = ++revision.current;
     queue.current = queue.current
@@ -173,12 +171,10 @@ export function AppearanceProvider({ children }) {
         try {
           await api("/appearance", next);
           localStorage.setItem("cage-appearance", JSON.stringify(next));
-          if (id === revision.current) setSaving(false);
           return true;
         } catch (e) {
           if (id === revision.current) {
             setError(e.message);
-            setSaving(false);
           }
           return false;
         }
@@ -193,7 +189,6 @@ export function AppearanceProvider({ children }) {
         holiday,
         variant,
         loading,
-        saving,
         error,
         update,
         retry: () => update(current.current),

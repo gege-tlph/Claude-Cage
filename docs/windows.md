@@ -22,7 +22,7 @@ DISM /Online /Enable-Feature /FeatureName:HypervisorPlatform /All
 ## 安装并开始工作
 
 1. 在[项目主页](https://claude-cage.com/#download)点击“下载应用”并选择 Windows，核对对应发行条目的 `SHA256SUMS`。签名安装包名为 `Cage-<版本>-windows-amd64-setup.exe`；单独标明未签名的开发预览包名为 `Cage-<版本>-windows-amd64-setup-unsigned.exe`。未签名包可能触发未知发布者提示，需手动安装和更新。
-2. 运行安装程序，选择安装位置。首次安装时，如果本地固定 D 盘根目录可创建暂存目录，默认选择 `D:\Cage`；否则使用当前用户的 `%LOCALAPPDATA%\Programs\Cage`。已有安装沿用原目录，也可以手动选择其他位置。安装器随附 .NET 桌面运行组件、WebView2 安装程序、QEMU、OpenSSH 客户端、代理核心，给 Windows 10 全屏终端转发滚轮的 OpenConsole ConPTY（`resources/runtime/conpty`），以及 GPU 加速用的 Mesa OpenGL（经 Vulkan 或 D3D12 渲染）和微软 dxil.dll（D3D12 用）（与 QEMU 同在 `resources/runtime/qemu`，许可在 `resources/licenses/mesa` 与 `resources/licenses/dxc`）。无需另装 Go、Node.js 或 Clash。Windows 11 仍使用系统控制台主机。
+2. 运行安装程序，选择安装位置。首次安装时，如果本地固定 D 盘根目录可创建暂存目录，默认选择 `D:\Cage`；否则使用当前用户的 `%LOCALAPPDATA%\Programs\Cage`。已有安装沿用原目录，也可以手动选择其他位置。安装器随附 .NET 桌面运行组件、WebView2 安装程序、QEMU、OpenSSH 客户端、代理核心，给 Windows 10 全屏终端转发滚轮的 OpenConsole ConPTY（`resources/runtime/conpty`），以及 GPU 加速用的 Mesa OpenGL（经 Vulkan 或 D3D12 渲染）和微软 dxil.dll（D3D12 用）（与 QEMU 同在 `resources/runtime/qemu`，许可在 `resources/licenses/mesa` 与 `resources/licenses/dxc`）。另随附 Python（`resources/runtime/python`，许可在 `resources/licenses/python`），只用来运行 environment-import 插件，不加入 PATH，也不影响本机已安装的 Python。无需另装 Go、Node.js 或 Clash。Windows 11 仍使用系统控制台主机。
 3. 在“快捷方式”页选择“添加桌面快捷方式”和“添加到开始菜单”。首次安装默认勾选两项，覆盖安装沿用上次选择，旧安装按已有快捷方式恢复选择。卸载会清理 Cage 创建的快捷方式。
 4. 从选中的快捷方式启动 Cage。如果 C 盘空间有限，在初始化界面的“存储目录”中选择其他磁盘的专用空文件夹，再导入代理并启动环境；已有环境也可以从设置迁移。见[选盘与迁移步骤](getting-started.md#选择环境存储位置)。
 
@@ -46,13 +46,17 @@ Windows 快捷键以 `Ctrl` 为主：`Ctrl+O` 打开项目、`Ctrl+T` 新建网�
 
 可在 PowerShell 运行 `cage update --check` 检查新版。安装在工作台的「设置 > 关于」或左下角的更新按钮。待新版工作台就绪，可用 `cage version` 核对。[命令行升级](guide/maintenance.md#从终端升级-cage)
 
-应用内更新从固定的公开 GitHub Releases 来源选择 Windows x64 安装器，并沿用预发行与正式版通道规则。检查与下载先走当前代理链的前置，再走主机网络（遵循系统代理与主机代理环境变量），最后走整条代理链；连接失败或等待响应超时后才换下一条，经前置收到 HTTP 403、429 或 5xx 响应时也改走主机网络。下载安装器后校验 SHA-256、版本、产品名称和 Windows 信任的 Authenticode 签名。新安装器与当前应用的发布者公钥相同，或证书主体的国家与组织均相同，才允许自动安装；后一个条件允许发布者续期证书时更换密钥。通过 Cage 安装程序安装的未签名源码构建（安装目录包含官方 `Cage.install-id`）也会按内置的官方发布者身份校验官方签名安装包，并在用户确认后原地切换为官方签名发行版（设置 `CAGE_DISABLE_OFFICIAL_UPGRADE=1` 可禁用）；直接从开发构建目录运行的未签名程序保持手动更新。
+应用内更新从固定的公开 GitHub Releases 来源选择 Windows x64 安装器，并沿用预发行与正式版通道规则。检查与下载先走当前代理链的前置，再走主机网络（遵循系统代理与主机代理环境变量），最后走整条代理链；连接失败或等待响应超时后才换下一条，经前置收到 HTTP 403、429 或 5xx 响应时也改走主机网络；下载途中长时间收不到数据时也换下一条，从已下载的位置继续。下载安装器后校验 SHA-256、版本、产品名称和 Windows 信任的 Authenticode 签名。新安装器与当前应用的发布者公钥相同，或证书主体的国家与组织均相同，才允许自动安装；后一个条件允许发布者续期证书时更换密钥。通过 Cage 安装程序安装的未签名源码构建（安装目录包含官方 `Cage.install-id`）也会按内置的官方发布者身份校验官方签名安装包，并在用户确认后原地切换为官方签名发行版（设置 `CAGE_DISABLE_OFFICIAL_UPGRADE=1` 可禁用）；直接从开发构建目录运行的未签名程序保持手动更新。正式版本运行在没有信任发布者证书的电脑上时，只检查新版，不下载：从发布页下载安装包，安装时勾选“信任 Cage lite 发布者证书”，以后就能在应用内更新。整个安装包下载后没有通过校验时，以后打开应用不再自动下载这个版本，点击更新按钮才会重新下载。
 
 工作台发现新版后会显示更新按钮。点击即可下载，期间可继续使用 Cage。安装包校验通过后，先保存文件，再在工作台确认“停止环境并安装”。更新器会备份应用，并核对本机环境已停止。旧程序退出后才开始替换文件。新版工作台启动并确认就绪后，更新才算完成。安装或启动失败时会尝试恢复旧程序，并保留失败原因和必要备份。磁盘空间不足或文件被其他软件占用时，按错误信息处理。
 
+更新或覆盖安装途中断电、关机或安装程序被结束，之后照常打开 Cage 即可：它会先把没做完的安装做完或退回原来的版本，再打开。再运行一次安装程序或卸载程序也会先这样处理。安装目录旁的 `.cage-installation.json` 和 `ns*.tmp` 文件夹是恢复要用的，恢复完成前不要删除，完成后会自动清理。恢复时遇到文件被占用或磁盘已满，窗口会写明是哪个位置，处理后点“重试”；仍不行时，点“打开发布页”下载安装包，按窗口里写的文件夹安装。首次安装被中断时还没有快捷方式，再运行一次安装包。
+
 手动更新前也应保存文件、停止环境并退出 Cage，再运行新版安装器。旧后台仍运行时安装器会拒绝覆盖。环境工具在“设置 → 关于”中单独更新，替换应用会保留原环境与数据。
 
-卸载前停止环境并退出，在 Windows“设置 → 应用”中卸载 Cage。卸载保留用户数据：默认配置、代理和环境数据根目录为 `%USERPROFILE%\.claude-cage`，另选的环境存储位置继续保留；下载暂存通常位于 `%USERPROFILE%\.claude-cage-downloads\Downloads`，原 `%USERPROFILE%\.claude-cage-workspace` 中的文件也保留，自行打开的项目仍在原目录。WebView2 可能由其他程序共用，不随 Cage 自动卸载。需要另行删除数据时先备份，删除虚拟磁盘会丢失只保存在环境中的文件与登录状态。
+安装到另一个文件夹时，快捷方式、Windows 应用列表和终端里的 `cage` 都改为指向新位置，旧文件夹里的程序会留下。不再需要时，运行旧文件夹里的 `Uninstall.exe` 删除它，新的安装不受影响。旧文件夹里是 0.3.4 或更早的版本时，它的卸载程序仍会删掉快捷方式和应用列表里的 Cage，之后再运行一次新版安装包就会补上。
+
+卸载前停止环境并退出，在 Windows“设置 → 应用”中卸载 Cage。卸载保留用户数据：默认配置、代理和环境数据根目录为 `%USERPROFILE%\.claude-cage`，另选的环境存储位置继续保留；下载暂存通常位于 `%USERPROFILE%\.claude-cage-downloads\Downloads`，原 `%USERPROFILE%\.claude-cage-workspace` 中的文件也保留，自行打开的项目仍在原目录。WebView2 可能由其他程序共用，不随 Cage 自动卸载。安装时信任的发布者证书“Cage lite”也会保留；不再使用时，打开 `certmgr.msc`，在“受信任的根证书颁发机构 → 证书”中删除“Cage lite”，或在 PowerShell 运行 `Remove-Item Cert:\CurrentUser\Root\C907D4C6B1C3806D5BF839C232977ACD79A8C1D5`。需要另行删除数据时先备份，删除虚拟磁盘会丢失只保存在环境中的文件与登录状态。
 
 ## 常见启动问题
 
@@ -111,7 +115,7 @@ curl -LO https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-SDL2-2.32.10-
 pacman -U mingw-w64-ucrt-x86_64-SDL2-2.32.10-1-any.pkg.tar.zst
 ```
 
-MSYS2 的 `mingw-w64-ucrt-x86_64-SDL2` 现在由 sdl2-compat 提供，它在运行时加载 SDL3.dll，QEMU 的运行时目录不会带上它。所以 SDL2 用 [dependencies.json](../packaging/windows/dependencies.json) 里 `msys2SDL2` 固定的 2.32.10 包，SHA-256 也记在那里；装着 sdl2-compat 时，QEMU 构建在配置前停止。
+MSYS2 的 `mingw-w64-ucrt-x86_64-SDL2` 现在由 sdl2-compat 提供，它在运行时加载 SDL3.dll，QEMU 的运行时目录不会带上它。所以 SDL2 用 [dependencies.json](../packaging/windows/dependencies.json) 里 `msys2SDL2` 固定的 2.32.10 包，SHA-256 也记在那里；装着 sdl2-compat 或其他版本的 SDL2 时，QEMU 构建在配置前停止。
 
 仓库中的 Lima 模板包含 Git 符号链接。Windows 上的 Git 未启用 `core.symlinks`，或当前账户不能创建符号链接时，这些条目会检出为只含目标路径的文本文件，例如 `third_party/lima/pkg/cidata/cloud-config.yaml` 只有一行 `cidata.TEMPLATE.d/user-data`。构建开始时会逐项核对，条目未还原时在编译 QEMU 之前停止。可以启用 Windows 开发者模式后用 `git clone -c core.symlinks=true` 重新克隆；受管电脑无法启用时，在仓库根目录运行 `.\scripts\link-windows.ps1`，脚本以普通用户权限创建文件硬链接和目录联接。exFAT、FAT32 等分区不支持硬链接，脚本会复制文件，并在构建前核对内容。目录联接仍需支持它的文件系统，构建自检也仍需把 `RUNNER_TEMP` 指向 NTFS 分区。还原后 `git status` 会把这些文件列为已修改。拉取或切换分支时若 Git 提示它们有本地修改，先运行 `.\scripts\link-windows.ps1 -Undo`，完成后再运行一次 `.\scripts\link-windows.ps1`。链接目标被 Git 替换后，旧硬链接和副本不会跟随更新，构建检查会提示重新运行脚本。还原和撤销时，若普通文件含有本地编辑或旧模板内容，脚本会先在 Git 目录的 `cage-link-backups` 下保留副本，并打印备份路径。已有符号链接或目录联接指向其他位置时，脚本会停下并显示路径；手动移开该链接后可再运行同一命令。
 回到普通用户的 PowerShell 7，从仓库根目录构建。按实际安装位置设置 `CAGE_MSYS2_ROOT`。
@@ -121,7 +125,7 @@ $env:CAGE_MSYS2_ROOT = 'C:\msys64'
 .\scripts\build-windows.ps1
 ```
 
-首次构建会下载并校验 QEMU 源码，再编译 `qemu-system-x86_64.exe` 和 `qemu-img.exe`。QEMU 配置阶段所需的 pip、setuptools、wheel 与 packaging 由 [dependencies.json](../packaging/windows/dependencies.json) 固定版本与 SHA-256，下载校验后放在依赖缓存的 `qemu-python-wheels` 目录，配置时不访问 PyPI。这些包只用于构建，不随安装包分发。virglrenderer 1.3.0 从固定的源码包编译，依次打上 `patches/virglrenderer/` 里 MSYS2 的两个补丁和 Cage 的补丁，QEMU 链接这份构建，运行时目录带上它的 DLL，不再使用 pacman 的 virglrenderer 包。编译它需要的 Meson 取自 QEMU 源码里自带的 wheel，PyYAML 取自 `dependencies.json` 的 `virglrendererPyYAML`，都只在构建时解包到临时目录，不装进 MSYS2。源码优先使用项目发行页上的归档，下载失败时回退到 Git。两种方式都校验源码 tar 文件的 SHA-256。MSYS2 的 tar 会将归档里的相对链接展开为普通文件或目录，普通账户即可解包。QEMU 在独立的短路径目录下编译，默认尝试 MSYS2 的 `tmp`，Cage 仓库路径可以有空格和中文。如果该目录不可写，可设置 `$env:CAGE_QEMU_BUILD_ROOT = 'D:\CageBuildTemp'`，使用普通用户可写、无空格且仅含 ASCII 字符的路径。这个目录还要足够短：QEMU 配置阶段由 pip 在其下创建很深的临时路径，目录过长时会报 `The filename or extension is too long`，脚本会提前给出警告。用 `SUBST` 映射的短盘符无效，Python 会展开为原来的物理路径，须直接使用短的物理目录。
+首次构建会下载并校验 QEMU 源码，再编译 `qemu-system-x86_64.exe` 和 `qemu-img.exe`。QEMU 配置阶段所需的 pip、setuptools、wheel 与 packaging 由 [dependencies.json](../packaging/windows/dependencies.json) 固定版本与 SHA-256，下载校验后放在依赖缓存的 `qemu-python-wheels` 目录，配置时不访问 PyPI。这些包只用于构建，不随安装包分发。virglrenderer 1.3.0 的源码用 Git 按 `dependencies.json` 里 `virglrendererSource` 固定的提交获取，核对提交号和源码 tar 文件的 SHA-256 后编译，依次打上 `patches/virglrenderer/` 里 MSYS2 的两个补丁和 Cage 的补丁，QEMU 链接这份构建，运行时目录带上它的 DLL，不再使用 pacman 的 virglrenderer 包。编译它需要的 Meson 取自 QEMU 源码里自带的 wheel，PyYAML 取自 `dependencies.json` 的 `virglrendererPyYAML`，都只在构建时解包到临时目录，不装进 MSYS2。QEMU 源码优先使用项目发行页上的归档，下载失败时回退到 Git。两种方式都校验源码 tar 文件的 SHA-256。MSYS2 的 tar 会将归档里的相对链接展开为普通文件或目录，普通账户即可解包。QEMU 在独立的短路径目录下编译，默认尝试 MSYS2 的 `tmp`，Cage 仓库路径可以有空格和中文。如果该目录不可写，可设置 `$env:CAGE_QEMU_BUILD_ROOT = 'D:\CageBuildTemp'`，使用普通用户可写、无空格且仅含 ASCII 字符的路径。这个目录还要足够短：QEMU 配置阶段由 pip 在其下创建很深的临时路径，目录过长时会报 `The filename or extension is too long`，脚本会提前给出警告。用 `SUBST` 映射的短盘符无效，Python 会展开为原来的物理路径，须直接使用短的物理目录。
 
 QEMU 下载前会分别编译、链接并运行最小 C 和 C++ 程序。默认 GCC 和 G++ 的 `-B` 指向 MSYS2 的 `ucrt64/bin`，使汇编器和链接器从同一目录加载工具链 DLL。这能避开 `System32` 内旧版 `zlib1.dll` 与 GCC 默认子工具的冲突。如果设置了 `CC` 或 `CXX`，构建沿用对应的显式配置。
 
@@ -140,7 +144,7 @@ $frontend = & "$bin\gcc.exe" "-B$bin/" -print-prog-name=cc1
 
 `0xC0000135` 表示 Windows 加载程序时缺少 DLL，具体依赖仍需核查。若得到 `0x00000000`，该编译前端可以启动，继续检查原命令的汇编和链接步骤。[#1344](https://github.com/Lee-xeo/Claude-Cage/issues/1344)
 
-依赖默认缓存到 `_output/windows-deps`，可给构建和打包命令传入相同的 `-DependencyCache` 复用缓存。QEMU 按源码、构建脚本和 `CC`/`CXX` 分目录缓存。完整运行时通过加载及哈希校验后才写入缓存，失败后可以直接重试。云部署包的 Linux Mihomo 归档缓存在 `_output/linux-deps`，下载完成并通过 SHA-256 校验后才写入缓存。也可先运行 `.\scripts\fetch-windows-dependencies.ps1` 预取。若公司网络要求代理，在当前构建会话按需设置 `HTTPS_PROXY`、`HTTP_PROXY` 和获准使用的 `GOPROXY`，再重试 NuGet、Go 或构建依赖下载。保留原有证书与哈希校验。
+依赖默认缓存到 `_output/windows-deps`，可给构建和打包命令传入相同的 `-DependencyCache` 复用缓存。QEMU 按源码、补丁、构建脚本、固定的 SDL2 包、`msys2RuntimeRevision` 和 `CC`/`CXX` 分目录缓存。运行时带上的其他 MSYS2 库保持编译时的版本，与当前安装的版本不同时构建会给出警告；要换成当前安装的版本，把 [dependencies.json](../packaging/windows/dependencies.json) 里的 `msys2RuntimeRevision` 加一后重新构建。完整运行时通过加载及哈希校验后才写入缓存，失败后可以直接重试。云部署包的 Linux Mihomo 归档缓存在 `_output/linux-deps`，下载完成并通过 SHA-256 校验后才写入缓存。也可先运行 `.\scripts\fetch-windows-dependencies.ps1` 预取。若公司网络要求代理，在当前构建会话按需设置 `HTTPS_PROXY`、`HTTP_PROXY` 和获准使用的 `GOPROXY`，再重试 NuGet、Go 或构建依赖下载。保留原有证书与哈希校验。
 
 NuGet 报 `Central Directory corrupt` 或 `Received an unexpected EOF or 0 bytes from the transport stream` 时，检查代理是否截断了运行时包的下载。已完成的 QEMU、前端和 NuGet 全局包缓存可以保留。从官方来源下载完整的同版本 `.nupkg`，与 NuGet 官方目录记录的 `packageHash` 核对一致后放入本地目录，再保留 `--locked-mode` 重试还原。命令行同时指定官方源和本地目录时，把 HTTPS 源写在前面，例如 `dotnet restore .\desktop\windows\Cage.Windows.csproj --locked-mode -r win-x64 -p:Configuration=Release --source https://api.nuget.org/v3/index.json --source C:\CageNuGetFeed`；本地目录在前时，部分 SDK 会把后面的地址当作文件路径并报 `NU1301`。也可通过 `NuGet.Config` 配置本地包源。
 

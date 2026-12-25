@@ -111,7 +111,7 @@ test("what keeps the backend from an update reads in English", (t) => {
   t.after(() => setMessages({}));
   const source = readFileSync(new URL("../../internal/workbench/control_lifecycle.go", import.meta.url), "utf8");
   const conditions = [...source.matchAll(/^\thandoff\w+\s+= "([^"]+)。"$/gm), ...source.matchAll(/http\.Error\(w, "(代理尚未停止[^"]+)。"/g)].map((match) => match[1]);
-  assert.equal(conditions.length, 8);
+  assert.equal(conditions.length, 9);
   for (const condition of conditions) {
     const failure = updateFailure(`更新失败，原因是${condition}，仍在用 0.3.4。解决建议：稍后重试更新。`, "failed");
     for (const part of [failure.reason, failure.next]) assert.doesNotMatch(localizeBackendMessage(part, translate), /[\p{Script=Han}。：]/u, part);
@@ -122,6 +122,9 @@ test("a failure that a retry cannot help leads to the release page", () => {
   const tools = (next) => updateFailure(`更新失败，原因是无法替换当前应用，仍在用 0.3.4。解决建议：${next}。`, "failed").tools;
   assert.deepEqual(tools("从发布页下载安装包，替换当前应用"), ["releases", "diagnostics"]);
   assert.deepEqual(tools("从发布页下载适合这台 Mac 的安装包"), ["releases", "diagnostics"]);
+  assert.deepEqual(tools("从发布页下载安装包，重新安装 Cage lite"), ["releases", "diagnostics"]);
+  // The Windows installer's advice starts alike; its card keeps the retry.
+  assert.deepEqual(tools("从发布页下载安装包，安装到原来的文件夹（配置、项目和环境磁盘会保留）"), ["retry-update", "diagnostics"]);
   assert.deepEqual(tools("重试更新，会重新下载安装包"), ["retry-update", "diagnostics"]);
 });
 

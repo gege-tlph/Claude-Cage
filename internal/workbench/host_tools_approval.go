@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -48,7 +47,7 @@ type uiApprovalAsk func(ctx context.Context, req uiApprovalRequest) (desktop.Sco
 // computer and each call to a plugin's tool: in a remote desktop client
 // attached to this server, else in the Cage lite window, else in a system
 // dialog. "Always" is remembered in grants until the user takes it back on
-// the authorization page or the plugin page; one that cannot be written down
+// the plugin settings page or the plugin page; one that cannot be written down
 // allows that one call. "Deny" refuses that one call and is never
 // remembered.
 type hostApprovals struct {
@@ -75,17 +74,35 @@ type hostApprovals struct {
 	// neverAlways lists "plugin/tool" keys that must always be confirmed per
 	// call even when the plugin itself has an "always allow" grant.
 	neverAlways map[string]bool
-	// dialog keeps one question on screen at a time.
-	dialog sync.Mutex
+	// unaskedTools lists "plugin/tool" keys that need no approval in a plugin
+	// that otherwise does.
+	unaskedTools map[string]bool
+	// note, when set, is a sentence a question about a call says besides the
+	// facts, or empty.
+	note func(hostbridge.ToolRequest) string
+	// life, when set, ends when the tools asked about are closed: a question
+	// still open then goes away, and an answer to it allows nothing.
+	life context.Context
+	// lock, when set, reports whether the account is locked and a context
+	// that ends the next time it may have been. While it is locked nobody
+	// is asked: whoever sits there may not be the user. What is always
+	// allowed was allowed by the user before, and still runs.
+	lock func() (until context.Context, locked bool)
+	// dialog holds one value while a question is on screen, to keep it to
+	// one at a time.
+	dialog chan struct{}
 }
 
 func newHostApprovals() *hostApprovals {
-	return &hostApprovals{ask: desktop.AskScope, unasked: map[string]bool{}, neverAlways: map[string]bool{}}
+	return &hostApprovals{ask: desktop.AskScope, dialog: make(chan struct{}, 1), unasked: map[string]bool{}, neverAlways: map[string]bool{}}
 }
 
 // askInWindow has a asks in the Cage lite window first.
 func (s *Server) askInWindow(a *hostApprovals) {
 	a.uiAsk, a.uiWait, a.uiNotice = s.uiApprovals.ask, s.uiApprovals.wait, s.uiApprovals.notice
+	s.uiApprovals.mu.Lock()
+	s.uiApprovals.tab = s.toolCallTab
+	s.uiApprovals.mu.Unlock()
 }
 
 func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandRequest) error {
@@ -203,7 +220,7 @@ const approvalRunsHere = "运行于　这台电脑 · 当前用户"
 // approveTool asks about one call to a plugin's tool. "Always" covers that
 // plugin for as long as it declares no further permission.
 func (a *hostApprovals) approveTool(ctx context.Context, request hostbridge.ToolRequest) error {
-	if a.unasked[request.Plugin] {
+	if a.unasked[request.Plugin] || a.unaskedTools[request.Plugin+"/"+request.Tool] {
 		return nil
 	}
 	forceAsk := a.neverAlways[request.Plugin+"/"+request.Tool]
@@ -235,8 +252,13 @@ func (a *hostApprovals) approveTool(ctx context.Context, request hostbridge.Tool
 		Permissions: a.permissions[request.Plugin],
 		FromView:    request.FromView,
 	}
-	return a.askUnlessAllowed(ctx, hostGrantPlugin+request.Plugin, a.permissions[request.Plugin], title,
-		hostToolApprovalMessage("", request.Plugin, request.Tool, request.Arguments, request.FromView, forceAsk, approvalRunsHere, a.permissions[request.Plugin]),
+	message := hostToolApprovalMessage("", request.Plugin, request.Tool, request.Arguments, request.FromView, forceAsk, approvalRunsHere, a.permissions[request.Plugin])
+	if a.note != nil {
+		if ui.Note = a.note(request); ui.Note != "" {
+			message = ui.Note + "\n\n" + message
+		}
+	}
+	return a.askUnlessAllowed(ctx, hostGrantPlugin+request.Plugin, a.permissions[request.Plugin], title, message,
 		prompt, ui, !forceAsk, !forceAsk)
 }
 
@@ -346,11 +368,28 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 	if useGrant && a.alwaysAllowed(key, permissions) {
 		return nil
 	}
+	ctx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	if err := a.ended(ctx); err != nil {
+		return err
+	}
+	if a.life != nil {
+		defer context.AfterFunc(a.life, func() { end(hostbridge.ErrToolsClosed) })()
+	}
+	if a.lock != nil {
+		go a.endOnLock(ctx, end)
+	}
 	if a.uiWait != nil {
 		defer a.uiWait()()
 	}
-	a.dialog.Lock()
-	defer a.dialog.Unlock()
+	select {
+	case a.dialog <- struct{}{}:
+		defer func() { <-a.dialog }()
+	case <-ctx.Done():
+	}
+	if err := a.ended(ctx); err != nil {
+		return err
+	}
 	// Another call may have been answered for good while this one waited.
 	if useGrant && a.alwaysAllowed(key, permissions) {
 		return nil
@@ -366,15 +405,18 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 		scope, answered = a.remoteAsk(ctx, prompt)
 	}
 	if !answered && a.uiAsk != nil && ui.Kind != "" {
+		ui.toolUse = hostbridge.ToolUseID(ctx)
 		scope, answered = a.uiAsk(ctx, ui)
 	}
-	if !answered && a.ask != nil {
+	// Once the question is over no other way of asking is tried. A window
+	// that went away because the account was locked ends it too.
+	if !answered && a.ask != nil && a.ended(ctx) == nil {
 		scope, answered = a.ask(ctx, title, message, offerAlways)
 	}
 	// An answer that came after the wait ran out, or after the call was
 	// given up, allows nothing (upstream dda5db38).
-	if ctx.Err() != nil {
-		return errors.New("the approval request ended without an answer, so nothing was run")
+	if err := a.ended(ctx); err != nil {
+		return err
 	}
 	if scope == desktop.Always && !offerAlways {
 		scope = desktop.Once
@@ -384,7 +426,7 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 		return errors.New("no approval dialog could be shown on the user's computer, so nothing was run")
 	case scope == desktop.Always:
 		// Only a grant written down allows for good: it is the one the
-		// authorization page lists and takes back. One that cannot be
+		// plugin settings page lists and takes back. One that cannot be
 		// written is not given; this call is allowed once, and the window
 		// says so.
 		if err := a.remember(key, permissions); err != nil {
@@ -394,6 +436,73 @@ func (a *hostApprovals) askUnlessAllowed(ctx context.Context, key string, permis
 		return errors.New("the user did not approve this request, so nothing was run")
 	}
 	return nil
+}
+
+// errAccountLocked is the refusal of a request that needs an answer while the
+// account is locked.
+var errAccountLocked = errors.New("the app on the user's computer is locked, so nobody can approve this request and nothing was run; try again after the user unlocks it")
+
+// ended is the refusal of a request nobody can answer any more, or nil while
+// someone still can.
+func (a *hostApprovals) ended(ctx context.Context) error {
+	if a.lock != nil {
+		if _, locked := a.lock(); locked {
+			return errAccountLocked
+		}
+	}
+	cause := context.Cause(ctx)
+	switch {
+	case errors.Is(cause, errAccountLocked):
+		return errAccountLocked
+	case errors.Is(cause, hostbridge.ErrToolsClosed) || a.life != nil && a.life.Err() != nil:
+		return fmt.Errorf("the approval request ended without an answer, so nothing was run: %w", hostbridge.ErrToolsClosed)
+	case cause != nil:
+		return errors.New("the approval request ended without an answer, so nothing was run")
+	}
+	return nil
+}
+
+// endOnLock ends a question, until ctx does, once the account is locked.
+// Signing in again while unlocked also ends the context lock gives, and the
+// question stays.
+func (a *hostApprovals) endOnLock(ctx context.Context, end context.CancelCauseFunc) {
+	for {
+		until, locked := a.lock()
+		if locked {
+			end(errAccountLocked)
+			return
+		}
+		if until == nil || until.Err() != nil {
+			// No account to lock.
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-until.Done():
+		}
+	}
+}
+
+// lockState reports whether there is an account and it is locked, and a
+// context that ends the next time it is locked or signed in to. With no
+// account there is no password that whoever answers could be missing. Nor is
+// there when the window went away and left the environment running, and opens
+// again without a password.
+func (a *localAccount) lockState() (until context.Context, locked bool) {
+	if a == nil {
+		return nil, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.epoch, a.record != nil && len(a.key) != 32 && !a.record.opensWithoutPassword()
+}
+
+// opensWithoutPassword reports whether this computer's window signs in by
+// itself the next time it opens.
+func (r *accountRecord) opensWithoutPassword() bool {
+	_, automatic := r.Devices["automatic"]
+	return !r.RequireAuthentication && (automatic || r.TrustedDevice != "" || r.TrustedUnlock != nil)
 }
 
 func (a *hostApprovals) alwaysAllowed(key string, permissions []string) bool {

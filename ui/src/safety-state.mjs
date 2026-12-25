@@ -1,4 +1,7 @@
 import { localizeBackendMessage } from "./backend-message.mjs";
+import { pageJob } from "./desktop-install-job.mjs";
+import { failureFromText } from "./failure-text.mjs";
+import { clockTime, promptTools } from "./network-pause.mjs";
 
 // Why the workbench closed networking until the checks run again, as the
 // backend writes it (internal/workbench closeProxyGate, CloseObserved and the
@@ -36,13 +39,30 @@ export function interruptionReason(interruption, tr) {
     : tr("首次关闭原因未记录");
 }
 
+// Why the network closed, for the status bar's popup: the first reason, or
+// what the gate was closed for last.
+export function outageReason(status, tr) {
+  const reason = status.network_interruption?.reason || status.safety?.gate?.reason || status.network_interruption?.last_error;
+  return reason ? localizeBackendMessage(reason, tr) : tr("首次关闭原因未记录");
+}
+
+// What becomes of an outage: a recheck that runs, the clock time of the next
+// one, or what that one waits for. "" when none is on its way.
+export function recheckLine(status, network, { clock12Hour = false, tr }) {
+  if (network.rechecking) return tr("正在重检");
+  const { next, recovery_status: waits } = status.network_interruption || {};
+  if (Date.parse(next) > 0) return tr("下次重检：{0}", clockTime(new Date(next), clock12Hour));
+  return waits ? localizeBackendMessage(waits, tr) : "";
+}
+
 // The line under the welcome title while a job runs or networking is not
 // open, as SafetyMessage props: source is the backend text a translated
-// message stands for. Outside a job it is a state's name only, with no
-// checklist link: the sentence and the tools are on the home's notice card
-// (welcomeNotice).
+// message stands for. Outside a job, and while an outage is checked again, it
+// is a state's name only, with no checklist link: the sentence and the tools
+// are on the home's notice card (welcomeNotice).
 export function welcomeStatus(status, busy, network, tr) {
   if (busy) return { message: localizeBackendMessage(status.job.message, tr), source: status.job.message };
+  if (network.rechecking) return { message: tr("正在检查网络"), source: "" };
   if (!status.ready) return { message: status.environment_update_required ? "环境组件需要更新" : "浏览器连接暂时不可用", source: "" };
   const interruption = status.network_interruption;
   if (interruption && !status.network_paused) return { message: tr(network.label), source: "" };
@@ -54,40 +74,106 @@ export function welcomeStatus(status, busy, network, tr) {
 // environment needs (查看并更新), a broken browser connection, or why
 // networking was closed (查看检查清单 for a check's reason, 重新检测).
 // null while a job runs, the environment is stopped or nothing is wrong.
-export function welcomeNotice(status, busy, network, tr) {
-  if (busy || !status?.vm_running) return null;
+// An outage's card stays from the closure to the reopening, through every
+// recheck: failure, how the last one ended (outageRecheck), adds its reason,
+// its suggestion and its tools.
+export function welcomeNotice(status, busy, network, tr, { failure = null, clock12Hour = false } = {}) {
+  if (!status?.vm_running || (busy && !network.rechecking)) return null;
   if (!status.ready) {
     const note = status.environment_update_error || "";
     if (status.environment_update_required) return { level: "warn", lead: "环境组件需要更新", note, tools: ["settings:about"] };
     return note ? { level: "warn", lead: "浏览器连接暂时不可用", note, tools: [] } : null;
   }
-  const interruption = status.network_interruption;
-  if (!interruption || status.network_paused || network.mode === "open") return null;
+  if (!network.outage) return null;
+  const first = status.network_interruption?.reason;
+  const tools = failure ? promptTools(failure.tools) : ["recheck"];
+  if (isSafetyCheckMessage(first) && !tools.includes("checklist")) tools[failure ? "push" : "unshift"]("checklist");
   return {
-    level: "warn", lead: network.label, note: interruptionReason(interruption, tr),
-    tools: [...(isSafetyCheckMessage(interruption.reason) ? ["checklist"] : []), "recheck"],
+    level: "error", lead: network.label, ...(failure && { reason: failure.reason, subject: failure.subject, next: failure.next }),
+    ...(failure?.raw && { raw: localizeBackendMessage(failure.raw, tr) }),
+    // That the first reason is not known is worth saying only on its own.
+    note: [(first || !(failure?.reason || failure?.raw)) && interruptionReason(status.network_interruption || {}, tr), recheckLine(status, network, { clock12Hour, tr })].filter(Boolean).join(" · "),
+    tools,
   };
+}
+
+// The user's pause, which only the user ends (恢复外网), as opposed to a
+// closure of its own (外网已关闭). pausedAt is "" for one whose time is not
+// known. Stopping the environment records a pause too, without a time: while
+// the stop runs that one is no state to name.
+function networkPause(status) {
+  if (!status.network_paused) return null;
+  const pausedAt = status.network_paused_at || "";
+  if (!pausedAt && status.job?.running && status.job.kind === "stop") return null;
+  return { mode: "paused", label: "外网已暂停", paused: true, pausedAt };
+}
+
+// The jobs that check a closed network again: asked for, or by itself.
+// proxy-network first applies the node in use again, for another network
+// adapter or a core that does not answer; only the backend starts it
+// (internal/workbench proxy_interface.go, proxy_core_restart.go,
+// bind_relay.go). A node the user applies is no recheck.
+const AUTOMATIC = new Set(["network-recovery", "proxy-network"]);
+const RECHECKS = new Set(["safety", ...AUTOMATIC]);
+export const automaticRecheck = (job) => AUTOMATIC.has(job?.kind);
+
+// An outage: the network closed by itself and is to open again. The backend
+// tells of one in network_interruption, which it has only for a network that
+// was open, or that it checks again by itself (internal/workbench
+// network_interruption.go). So a check with one is a recheck: the outage goes
+// on through it, and its look with it. Closed while another job runs, the
+// network waits for that job.
+function networkOutage(status) {
+  const job = status.job?.running && !pageJob(status.job) ? status.job : null;
+  if (status.network_paused || (!status.network_interruption && job?.kind !== "network-recovery")) return null;
+  if (!job) return { outage: true };
+  return RECHECKS.has(job.kind) ? { outage: true, rechecking: true } : null;
+}
+
+// outageRecheck: job is a recheck of the outage there is, running or ended
+// without opening the network. The outage's own card and mark speak for it.
+// An automatic one says nothing either once the user paused the network or
+// the environment stopped.
+export function outageRecheck(status, job) {
+  if (!job || !RECHECKS.has(job.kind)) return false;
+  if (networkState(status).outage) return true;
+  if (job.kind === "network-recovery") return !status.vm_running || Boolean(status.network_paused);
+  // proxy-network also runs without an outage: of a stopped environment's
+  // core, or while the network is paused.
+  return job.kind === "proxy-network" && Boolean(status.network_paused) && !job.running;
+}
+
+// recheckResult is how a recheck failed, for the outage's own card
+// (welcomeNotice): in three parts, read from its text when the backend gives
+// no more, or the text as raw. null when it did not fail.
+export function recheckResult(job) {
+  if (!job?.error) return null;
+  // The node was applied before by the user: that it is saved is no news.
+  const text = job.error.replace(/^代理节点已保存，外网尚未恢复；请重新检查联网条件：/, "");
+  return job.failure || failureFromText(text) || { raw: text };
 }
 
 export function networkState(status, now = Date.now()) {
   if (!status?.vm_running) return { mode: "stopped", label: "环境已停止" };
-  const gate = status.safety?.gate;
-  if (!gate) return { mode: "unknown", label: "外网状态待确认" };
+  const gate = status.safety?.gate, pause = networkPause(status);
+  if (!gate) return pause || { mode: "unknown", label: "外网状态待确认" };
   const until = Date.parse(gate.until);
   // Guest DNS failing leaves the exit open, with a warning. The gate keeps
   // the outcome of the newest query that reached an endpoint (internal/cage
   // gate.go ExchangeDNS), so the warning goes once one is answered.
   if (gate.mode === "open" && Number.isFinite(until) && until > now)
     return gate.dns_unavailable ? { mode: "open", label: "加密 DNS 不可用", warning: true } : { mode: "open", label: "外网已放行" };
+  const outage = networkOutage(status);
   if (gate.mode === "checking" && Number.isFinite(until) && until > now)
-    return { mode: "checking", label: "正在检查" };
+    return outage?.rechecking ? { mode: "checking", label: "外网已关闭", ...outage } : { mode: "checking", label: "正在检查" };
+  if (pause) return pause;
   if (gate.mode === "closed" || (Number.isFinite(until) && until <= now))
-    return { mode: "closed", label: "外网已关闭" };
+    return { mode: "closed", label: "外网已关闭", ...outage };
   return { mode: "unknown", label: "外网状态待确认" };
 }
 
 // The status dot's class (style.css .status-dot) for a network state.
-export const networkDot = (network) => (network.warning ? "warning" : network.mode);
+export const networkDot = (network) => (network.outage ? "outage" : network.warning || network.paused ? "warning" : network.mode);
 
 // The shield's check: the environment is ready and the network open and well.
 export const networkHealthy = (network, ready) => Boolean(ready && network.mode === "open" && !network.warning);

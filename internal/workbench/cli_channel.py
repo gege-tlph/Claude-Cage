@@ -246,7 +246,7 @@ COMMAND_RECORD_TAGS = (
     "local-command-stderr",
     "local-command-caveat",
 )
-SUMMARY_CACHE_VERSION = 2
+SUMMARY_CACHE_VERSION = 3
 
 
 def is_command_record(text):
@@ -287,6 +287,14 @@ def auto_title_from_row(row):
         return ""
     else:
         candidate = text
+    # Prefer the request following a pasted block. For paste-only messages,
+    # show the text itself. Leave the stored prompt and custom titles intact.
+    pasted = None
+    while match := re.match(r'\s*<pasted_content\s+id="[^"]+"[^>]*>(.*?)</pasted_content>', candidate, re.DOTALL):
+        pasted = pasted or match.group(1).strip()
+        candidate = candidate[match.end():]
+    if pasted is not None:
+        candidate = " ".join((candidate.strip() or pasted).split())
     return candidate[:40] if candidate.strip() else ""
 
 
@@ -780,6 +788,11 @@ def hook(connection):
             state["closed"] = False
         if event in ("UserPromptSubmit", "PreToolUse"):
             state["busy"] = True
+        if event == "PreToolUse" and str(payload.get("tool_name", "")).startswith("mcp__") and isinstance(payload.get("tool_use_id"), str):
+            # A tool on the user's computer can ask before it runs: the latest
+            # calls say which terminal asked (cli_events_watch.py). Several
+            # can start at once, faster than the watcher reads.
+            state["mcp_calls"] = [*state.get("mcp_calls", []), payload["tool_use_id"]][-16:]
         if event == "UserPromptSubmit":
             state.pop("account_failure", None)
             state.pop("stopped", None)

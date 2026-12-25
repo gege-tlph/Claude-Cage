@@ -92,6 +92,46 @@ class FileBrokerTests(unittest.TestCase):
             self.assertEqual(len(received), 1)
             self.assertFalse((Path(self.temp.name) / key).exists())
 
+    def test_only_the_application_that_takes_the_files_counts_as_receiving_them(self):
+        class Function:
+            """One GTK, GDK or GLib function: a name and what it does."""
+            def __init__(self, action):
+                self.action = action
+            def __call__(self, *arguments):
+                return self.action(*arguments)
+
+        offered, given, timeouts = {}, [], []
+        def own(_clipboard, targets, count, provide, _clear, _data):
+            offered.update({targets[index].target: targets[index].info for index in range(count)}, provide=provide)
+            return 1
+        actions = {'gdk_atom_intern_static_string': lambda name: name, 'gtk_clipboard_set_with_data': own,
+                   'gtk_selection_data_set': lambda _selection, target, *_: given.append(target),
+                   'g_timeout_add': lambda delay, *_: timeouts.append(delay)}
+        class Library:
+            def __getattr__(self, name):
+                return Function(actions.get(name, lambda *_: 1))
+        path = Path(self.temp.name) / 'report.pdf'
+        path.write_bytes(b'content')
+        with patch.object(files.C, 'CDLL', lambda _name: Library()), patch.object(files.subprocess, 'run'), \
+                patch('builtins.print') as printed:
+            files.clipboard([str(path)])
+            self.assertEqual(timeouts, [120000])
+            provide = offered.pop('provide')
+            self.assertEqual(list(offered), [b'text/uri-list', b'x-special/gnome-copied-files', files.DELIVERY])
+            # A program that asks what kind of selection this is takes no file.
+            provide(None, None, offered[files.DELIVERY], None)
+            printed.assert_not_called()
+            provide(None, None, offered[b'text/uri-list'], None)
+            printed.assert_called_once_with('ok', flush=True)
+            # What the display held before can go back soon after that.
+            self.assertEqual(timeouts, [120000, 3000])
+            provide(None, None, offered[b'x-special/gnome-copied-files'], None)
+            self.assertEqual((printed.call_count, timeouts), (1, [120000, 3000]))
+        self.assertEqual(given, [files.DELIVERY, b'text/uri-list', b'x-special/gnome-copied-files'])
+        # The clipboard shared with the host leaves exactly these unread.
+        shared = Path(__file__).with_name('shared-clipboard.py').read_text(encoding='utf-8')
+        self.assertIn('DELIVERY_TARGET = ' + repr(files.DELIVERY.decode()) + '\n', shared)
+
     def test_directory_selection_returns_live_directory_without_copying(self):
         project = Path(self.temp.name) / '项目 #+%'
         project.mkdir()

@@ -66,12 +66,16 @@ type Job struct {
 	Steps     []JobStep `json:"steps,omitempty"`
 	ElapsedMs int64     `json:"elapsed_ms,omitempty"`
 	QuietMs   int64     `json:"quiet_ms,omitempty"`
+	// StageMs is how long the running job has said the same message: the
+	// step under way, whatever the ones before it took.
+	StageMs int64 `json:"stage_ms,omitempty"`
 	// A failed core start rolls back to this revision. Only its stopped
 	// proxy may use this job's error as the reason it is offline.
 	stoppedProxyRevision string
 	started              time.Time
 	ended                time.Time
 	outputAt             time.Time
+	stageAt              time.Time
 }
 
 var (
@@ -151,7 +155,7 @@ func (m *jobManager) submitWithInitiatorTarget(operation sync.Locker, kind, targ
 	}
 	m.cancelBy = ""
 	started := time.Now()
-	m.state = Job{ID: randomToken()[:12], Kind: kind, Target: target, Initiator: initiator, Running: true, Message: "正在准备…", Stage: jobName(kind), started: started, outputAt: started}
+	m.state = Job{ID: randomToken()[:12], Kind: kind, Target: target, Initiator: initiator, Running: true, Message: "正在准备…", Stage: jobName(kind), started: started, outputAt: started, stageAt: started}
 	m.previous = supersededJob(previous, m.state)
 	m.log.begin(m.previous, m.state)
 	execution := &jobExecution{owner: m, id: m.state.ID, ctx: ctx, pauseVersion: pauseVersion, shared: sharedJobKind(kind)}
@@ -302,9 +306,7 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 		// in three lines.
 		if failure, ok := usererror.AsFailure(err); ok && err.Error() == failure.Error() {
 			copied := *failure
-			if m.state.Stage != jobName(m.state.Kind) {
-				copied.StuckAt(m.state.Stage)
-			}
+			copied.StuckAt(stuckStep(m.state))
 			if m.decorate != nil {
 				m.decorate(&copied)
 			}
@@ -364,7 +366,7 @@ func jobName(kind string) string {
 	names := map[string]string{
 		"rebuild": "重建本机虚拟机",
 		"start":   "启动环境", "stop": "停止环境", "setup": "准备环境", "settings": "应用设置", "project": "连接项目文件夹", "storage": "迁移环境目录", "restore": "恢复配置", "resources": "应用资源配置", "safety": "检查联网条件", "network-recovery": "恢复联网", "proxy": "应用代理节点", "proxy-update": "更新订阅", "proxy-network": "恢复代理连接", "environment-update": "更新环境组件", "environment-tools": "更新环境工具", "claude-desktop-install": "安装 Claude Desktop", "claude-desktop-update": "更新 Claude Desktop", "claude-desktop-repair": "修复 Claude Desktop", "claude-desktop-start": "打开 Claude Desktop", "claude-desktop-stop": "关闭 Claude Desktop", "claude-desktop-remove": "卸载 Claude Desktop", "claude-desktop-clear": "清除 Claude Desktop 的数据", "desktop-instance-reopen": "重新打开 Desktop", "desktop-instance-start": "打开 Claude Desktop",
-		"desktop-instance-browser": "打开账号浏览器", "desktop-instance-browser-ip": "打开账号浏览器", "desktop-instance-browser-claude": "打开账号浏览器", "desktop-instance-browser-resume": "返回授权页", "device-reset": "重置环境与换机", "device-reset-restore": "恢复旧环境", "account-delete": "删除全部数据",
+		"desktop-instance-browser": "打开账号浏览器", "desktop-instance-browser-ip": "打开账号浏览器", "desktop-instance-browser-claude": "打开账号浏览器", "desktop-instance-browser-resume": "返回授权页", "device-reset": "重置环境与换机", "device-reset-restore": "恢复旧环境", deviceImportJob: deviceImportAction, "account-delete": "删除全部数据",
 		"desktop-app-install": "安装应用", "desktop-app-update": "更新应用", "desktop-app-repair": "修复应用", "desktop-app-remove": "卸载应用", "desktop-app-clear": "清除应用数据",
 	}
 	if name := names[kind]; name != "" {
@@ -477,14 +479,14 @@ func (m *jobManager) cancelRunningBy(source string) string {
 	return ""
 }
 
-// cancelRunningKind cancels the running job only when it is of kind and, when
-// id is given, that very job. The check and the cancel share the manager's
+// cancelRunningKind cancels the running job only when it is of kind, of target
+// (jobs that have one) and, when id is given, that very job. The check and the cancel share the manager's
 // lock with admission, so a job admitted meanwhile is never the one canceled.
 // false: no such job runs, and nothing changed.
-func (m *jobManager) cancelRunningKind(kind, id, source string) (Job, bool) {
+func (m *jobManager) cancelRunningKind(kind, target, id, source string) (Job, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.state.Running || m.state.Kind != kind || m.cancel == nil || (id != "" && m.state.ID != id) {
+	if !m.state.Running || m.state.Kind != kind || m.state.Target != target || m.cancel == nil || (id != "" && m.state.ID != id) {
 		return Job{}, false
 	}
 	if source != "" && m.cancelBy == "" {
@@ -546,10 +548,19 @@ func (e *jobExecution) message(message string) {
 			e.savedAnnounced = true
 			message = "设置已保存，" + message
 		}
-		e.owner.state.Message = message
-		e.owner.state.Stage = jobStage(e.owner.state.Kind, message)
-		e.owner.log.progress(e.owner.state)
+		e.owner.sayLocked(message)
 	}
+}
+
+// sayLocked sets the running job's message, and its stage with it. The
+// step's time (StageMs) goes on through the same message said again.
+func (m *jobManager) sayLocked(message string) {
+	if message != m.state.Message {
+		m.state.stageAt = time.Now()
+	}
+	m.state.Message = message
+	m.state.Stage = jobStage(m.state.Kind, message)
+	m.log.progress(m.state)
 }
 
 func (e *jobExecution) importedProxySource(src managedproxy.Source) {

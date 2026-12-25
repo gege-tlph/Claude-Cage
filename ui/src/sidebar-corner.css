@@ -1,0 +1,19 @@
+/* 展开侧栏 over a page without a header (sidebar-corner.jsx). Both the tab and
+   the corner are filled without any see-through and only slide: over a guest's
+   own picture an old one would show through them (gpu-head.mjs STANDING). */
+.sidebar-corner { position: absolute; inset: 0 auto auto 0; z-index: 23; width: 0; height: 0; }
+.sidebar-corner > .sidebar-corner-tab { position: absolute; left: 0; top: 7px; width: 5px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 0 3px 3px 0; background: var(--muted); }
+.sidebar-corner > .sidebar-corner-tab:hover { background: var(--strong); }
+.sidebar-corner > .sidebar-corner-tab.done { background: var(--accent); }
+.sidebar-corner > .sidebar-corner-tab.approval { background: var(--warning); }
+/* As high as the headers of the other pages, the button where they have it. */
+.sidebar-corner-panel {
+  position: absolute; left: 0; top: 0; box-sizing: border-box; display: flex;
+  width: 51px; height: var(--workbench-header-height); padding-left: 12px;
+  border: solid var(--line); border-width: 0 1px 1px 0; border-radius: 0 0 10px;
+  background: var(--chrome); transform: translateX(-100%);
+  transition: transform 160ms var(--ease-out);
+}
+.sidebar-corner[data-shown] > .sidebar-corner-panel { transform: none; }
+:root[data-reduced-motion="true"] .sidebar-corner-panel { transition: none; }
+@media (prefers-reduced-motion: reduce) { .sidebar-corner-panel { transition: none; } }

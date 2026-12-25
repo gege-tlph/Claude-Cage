@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Columns2, Rows2, Archive, ArrowLeft, ArrowRight, ChevronRight, FolderOpen,
-  Globe2, Cookie, Settings, Puzzle, ScanEye, MoreHorizontal, PanelLeftOpen, Plus, RefreshCw, X } from "lucide-react";
+  Globe2, Cookie, Settings, Puzzle, ScanEye, MoreHorizontal, Plus, RefreshCw, X } from "lucide-react";
 import { BrowserPasswordKey, BrowserPasswordMenuItem } from "./password-vault";
 import { WorkspaceTabs } from "./workspace-tabs";
 import { BrowserFavorites } from "./browser-favorites";
@@ -10,15 +10,16 @@ import { BrowserHistory } from "./browser-history";
 import { BrowserAddressBar } from "./browser-address-bar";
 import { tabName } from "./workspace-state.mjs";
 import { isMac, shortcut } from "./platform.mjs";
-import { CageLogo } from "./cage-logo.jsx";
+import { SidebarToggle } from "./sidebar-toggle";
+import { NewTerminalIcon } from "./press-icon.jsx";
+import { SidebarMark, markText } from "./sidebar-mark";
 import { useTranslation } from "./interface-language.mjs";
 import { canNewTerminal, canOpenEditor, canUseBrowser, tabActions } from "./action-availability.mjs";
 
-export const ExpandSidebar = ({ onClick }) => { const tr = useTranslation(); return  <button className="icon-button sidebar-expand"
-  aria-label={tr("展开侧栏")} onClick={onClick}>
-  <CageLogo className="sidebar-expand-logo" />
-  <PanelLeftOpen className="sidebar-expand-icon" size={18} />
-</button>; };
+export const ExpandSidebar = ({ onClick, peek, floating, mark }) => { const tr = useTranslation(); return <SidebarToggle className="icon-button sidebar-toggle sidebar-expand"
+  state={floating ? "floating" : "collapsed"} label={tr("展开侧栏")} aria-description={markText(mark, tr)} {...peek} onClick={onClick}>
+  <SidebarMark kind={mark} />
+</SidebarToggle>; };
 
 // 退出分屏 and 移出分屏 (split-buttons.jsx), shared with Claude Desktop's
 // split. 移出分屏 leaves the terminal open in the sidebar.
@@ -50,7 +51,7 @@ export function TerminalHeader({ tab, contentWorkspace, project, metadata, termi
           data-terminal-location={location}
           ref={triggerRef}
         >
-          <FolderOpen size={15} />
+          <NewTerminalIcon location={location} size={15}><FolderOpen size={15} /></NewTerminalIcon>
           <span>{project}</span>
         </button>
         {tab && (
@@ -71,10 +72,10 @@ export function TerminalHeader({ tab, contentWorkspace, project, metadata, termi
         {canSplit && <>
           <button type="button" className="icon-button" title={tr("向右拆分")} aria-label={tr("向右拆分")}
             aria-haspopup="menu" data-terminal-location={location + "-right"} disabled={!splittable}
-            onClick={event => onSplit("right", event.currentTarget)}><Columns2 size={15} /></button>
+            onClick={event => onSplit("right", event.currentTarget)}><NewTerminalIcon location={location + "-right"} size={15}><Columns2 size={15} /></NewTerminalIcon></button>
           <button type="button" className="icon-button" title={tr("向下拆分")} aria-label={tr("向下拆分")}
             aria-haspopup="menu" data-terminal-location={location + "-bottom"} disabled={!splittable}
-            onClick={event => onSplit("bottom", event.currentTarget)}><Rows2 size={15} /></button>
+            onClick={event => onSplit("bottom", event.currentTarget)}><NewTerminalIcon location={location + "-bottom"} size={15}><Rows2 size={15} /></NewTerminalIcon></button>
         </>}
         {exitButton}
       </div>
@@ -183,7 +184,7 @@ export function BrowserHeader({ loginReturn, vault, onManageVault, tab, tabs, me
             disabled={!usable}
             onClick={onNew}
           >
-            <Plus size={17} />
+            <NewTerminalIcon location={location} size={17}><Plus size={17} /></NewTerminalIcon>
           </button>
         }
       />

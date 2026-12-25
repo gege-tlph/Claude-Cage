@@ -31,6 +31,14 @@ internal static class UpdateWaitTests
         }
     }
 
+    // Without the checks that open a window (Program.cs, --recovery-only).
+    public static async Task RunRecovery()
+    {
+        await HelperRecovery();
+        InstallerPhases();
+        Console.WriteLine($"Windows update helper recovery: {assertions} assertions passed.");
+    }
+
     private static async Task RunInProfile()
     {
         await InstanceMessages();
@@ -195,6 +203,7 @@ internal static class UpdateWaitTests
         {
             Directory.CreateDirectory(Path.Combine(path, "resources"));
             File.WriteAllText(Path.Combine(path, "Cage.install-id"), "io.github.lee-xeo.claude-cage");
+            File.WriteAllText(Path.Combine(path, "Cage.exe"), "launcher " + version);
             File.WriteAllText(Path.Combine(path, "program.txt"), version);
             File.WriteAllText(Path.Combine(path, "resources", "tool.txt"), version);
             File.WriteAllText(Path.Combine(path, "Uninstall.exe"), "uninstaller " + version);
@@ -217,36 +226,41 @@ internal static class UpdateWaitTests
             using (new FileStream(Path.Combine(target, "program.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
                 detached = await (Task<bool>)detach.Invoke(null, [target, backup, failed, receipt])!;
             Check(!detached, "a held program file let detach succeed");
-            Check(File.Exists(receipt) && !Directory.Exists(failed) && File.ReadAllText(Path.Combine(target, "program.txt")) == "candidate", "a failed detach did not put every entry back");
-            // A new start of the helper finds the receipt that moved nothing
-            // and archives it, as the installer does.
-            await UpdateInstaller.HealPendingTransaction(target);
-            Check(!File.Exists(receipt) && Directory.GetFiles(parent, "Cage.cage-installation-archived-*.json").Length == 1, "the unmoved rollback receipt was not archived");
-            Check(Directory.Exists(restored), "healing removed the restore copy");
-            // The same failure inside a rollback: completing the receipt keeps
-            // the new version and blocks nothing.
-            File.Delete(Directory.GetFiles(parent, "Cage.cage-installation-archived-*.json")[0]);
-            await Preserve("prepare", target, restored, receipt, failed);
-            using (new FileStream(Path.Combine(target, "program.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
-                Check(!await (Task<bool>)detach.Invoke(null, [target, backup, failed, receipt])!, "a held program file let detach succeed");
+            bool Whole(string path, string version) => new[] { "program.txt", "Cage.exe" }.All(name => File.ReadAllText(Path.Combine(path, name)).EndsWith(version, StringComparison.Ordinal));
+            Check(!Directory.Exists(failed) && Whole(target, "candidate") && Whole(restored, "previous"), "a failed detach did not put every entry back");
+            // Nothing has moved, so nothing blocks a later installation; the
+            // record under its second name still belongs to this rollback.
+            Check(!File.Exists(receipt) && UpdateRecovery.Pending(target), "a failed detach left a record that blocks installations");
+            // Completing it keeps the new version.
             await Preserve("complete", "", target, receipt);
-            Check(!File.Exists(receipt), "completing after failed detaches kept the receipt");
+            Check(!UpdateRecovery.Pending(target) && Whole(target, "candidate"), "completing after failed detaches kept the receipt");
+            // Up to 0.3.4 the record had the first name from the start: a new
+            // start of the helper archives one that moved nothing.
+            await Preserve("prepare", target, restored, receipt, failed);
+            File.Move(receipt + ".prepared", receipt);
+            await UpdateInstaller.HealPendingTransaction(target);
+            Check(!UpdateRecovery.Pending(target) && Directory.GetFiles(parent, "Cage.cage-installation-archived-*.json").Length == 1, "the unmoved rollback receipt was not archived");
+            Check(Whole(target, "candidate") && Whole(restored, "previous"), "healing changed the installation or removed the restore copy");
             // Nothing held: detach moves the program and leaves CageData.
             await Preserve("prepare", target, restored, receipt, failed);
             Check(await (Task<bool>)detach.Invoke(null, [target, backup, failed, receipt])!, "detach failed without a held file");
-            Check(Directory.GetFileSystemEntries(target).Select(Path.GetFileName).SequenceEqual(["CageData"]), "detach left program entries or moved CageData");
-            // A receipt that moved entries stays: the update refuses to start.
+            Check(Directory.GetFileSystemEntries(target).Select(Path.GetFileName).Order(StringComparer.Ordinal).SequenceEqual(["Cage.exe", "CageData"]), "detach left program entries or moved CageData");
+            Check(File.ReadAllText(Path.Combine(target, "Cage.exe")) == "launcher previous", "detach did not put the restored Cage.exe in place");
+            // The rollback stops here: the next one carries it to its end.
+            await UpdateInstaller.HealPendingTransaction(target);
+            Check(!UpdateRecovery.Pending(target) && Whole(target, "previous") && !Directory.Exists(restored) && !Directory.Exists(failed), "an interrupted rollback was not completed");
+            Check(File.ReadAllText(Path.Combine(target, "CageData", "disk")) == "vm disk", "the interrupted rollback changed CageData");
+            // A record that cannot be read stays: the update refuses to start.
             var moved = target + "-moved";
             App(moved, "candidate");
             var movedReceipt = moved + ".cage-installation.json";
-            File.WriteAllText(movedReceipt, System.Text.Json.JsonSerializer.Serialize(new {
-                kind = "cage-installation", version = 1, installPath = moved, stagePath = moved + ".restore-" + id, backupPath = "",
-                files = Array.Empty<object>(), directories = Array.Empty<string>(), keepInPlace = new[] { "CageData" },
-                moves = new[] { new { path = "my-project", destination = "my-project", directory = true, state = "moved" } },
-            }));
-            try { await UpdateInstaller.HealPendingTransaction(moved); Check(false, "a receipt with moved entries was released"); }
-            catch (IOException) { }
-            Check(File.Exists(movedReceipt), "a receipt with moved entries was archived");
+            File.WriteAllText(movedReceipt, "{\"kind\":\"cage-inst");
+            File.Delete(Path.Combine(moved, "program.txt"));
+            string? refused = null;
+            try { await UpdateInstaller.HealPendingTransaction(moved); }
+            catch (IOException error) { refused = error.Message; }
+            Check(refused == "更新失败，原因是上次中断的安装还没有恢复完。解决建议：退出 Cage lite，重启电脑后再打开，会自动恢复。", "an unreadable record was released: " + refused);
+            Check(File.Exists(movedReceipt), "an unreadable record of a damaged installation was removed");
         }
         finally { Directory.Delete(parent, true); }
     }
@@ -356,6 +370,13 @@ internal static class UpdateWaitTests
                 Save(failed, theme + "3-restored");
             }
             using (var waiting = new UpdateWindow("正在更新", [])) Save(waiting, theme + "4-waiting");
+            using (var repairing = new UpdateWindow("正在恢复上次中断的更新", [])) Save(repairing, theme + "5-repairing");
+            using (var blocked = new UpdateWindow("正在恢复上次中断的更新", []))
+            {
+                blocked.SetReason(InstallationRecovery.Explain(new Settled("failed", @"C:\Users\name\AppData\Local\Programs\Cage\resources", 5)).Reason);
+                blocked.Fail(0, "恢复未完成", ("重试", _ => { }), ("打开发布页", _ => { }));
+                Save(blocked, theme + "6-repair-blocked");
+            }
         }
         UpdateWindow.DarkOverride = null;
     }

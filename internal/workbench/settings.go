@@ -165,7 +165,7 @@ func (s *Server) prepareEnvironment() error {
 	if err = writePrivate(filepath.Join(s.profile, "environment.json"), record); err != nil {
 		return err
 	}
-	_, err = s.updatePreferences(func(p *Preferences) (bool, error) {
+	_, err = s.settlePreferences(func(p *Preferences) (bool, error) {
 		if p.Workspace != "" && record.IdentityDirectory != "" && paths.Equal(paths.Host(p.Workspace), paths.Host(record.IdentityDirectory)) {
 			// A private legacy directory cannot remain an authorized project.
 			if _, err := validateWorkspace(p.Workspace, s.profile); err != nil {
@@ -418,17 +418,14 @@ func probeLocation(ctx context.Context, c cage.Config, options exitpolicy.Lookup
 		return Location{}, err
 	}
 	if state, message := exitpolicy.CheckExitCountry(ip, nil); state == cage.CheckFailed {
-		return Location{IP: ip, CheckedAt: time.Now()}, errors.New(message)
+		return Location{IP: ip, CheckedAt: time.Now()}, exitVerdict(state, message)
 	}
 	loc, err := probeLocationForIP(ctx, c, ip, options)
 	if err != nil {
 		return Location{IP: ip, CheckedAt: time.Now()}, err
 	}
 	observed := loc.exitLocation()
-	if state, message := exitpolicy.CheckExitCountry(ip, &observed); state != cage.CheckPassed {
-		return loc, errors.New(message)
-	}
-	return loc, nil
+	return loc, exitVerdict(exitpolicy.CheckExitCountry(ip, &observed))
 }
 
 // All exit modes need country evidence. Manual locale settings only control

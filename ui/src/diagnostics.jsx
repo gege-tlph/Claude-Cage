@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { ArrowDownToLine, LoaderCircle } from "lucide-react";
+import { Fold } from "./fold";
 import { api, native, nativeAvailable } from "./api";
 import { reportDiagnostic } from "./diagnostics.mjs";
 import { isRemoteClient, runtimeURL } from "./client-context.mjs";
@@ -75,7 +76,7 @@ export function DiagnosticsCard() {
         </button>
       </div>
     </div>
-    {notice && <p role="status" className="about-card-note">{tr(notice)}</p>}
+    <Fold open={Boolean(notice)}><p role="status" className="about-card-note">{tr(notice)}</p></Fold>
     {error && <p role="alert" className="error-message about-card-note">{tr(error)}</p>}
   </section>;
 }

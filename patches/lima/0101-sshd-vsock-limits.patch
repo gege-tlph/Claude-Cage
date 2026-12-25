@@ -1,0 +1,117 @@
+Subject: [PATCH] cidata: raise the limits systemd puts on SSH over VSOCK
+
+12-sshd-max-startups.sh only covered an sshd reached over TCP. With VZ the
+host connects over VSOCK, where the socket unit of systemd-ssh-generator takes
+50 connections within 30 seconds and 64 at a time. With several shared
+folders the connections of an instance start were delayed or refused.
+
+diff --git a/pkg/cidata/cidata.TEMPLATE.d/boot.Linux/12-sshd-max-startups.sh b/pkg/cidata/cidata.TEMPLATE.d/boot.Linux/12-sshd-max-startups.sh
+index 8c83120ed..9c9d6fc3b 100644
+--- a/pkg/cidata/cidata.TEMPLATE.d/boot.Linux/12-sshd-max-startups.sh
++++ b/pkg/cidata/cidata.TEMPLATE.d/boot.Linux/12-sshd-max-startups.sh
+@@ -18,6 +18,28 @@
+ 
+ set -eux
+ 
++# With VZ the host connects over VSOCK, where systemd accepts the connections
++# and starts an sshd for each. It takes 50 within 30 seconds and lets the
++# others wait, and refuses more than 64 at a time, which the host sees as
++# "exit status 255". Every shared project folder keeps one open. Both limits
++# are raised for this boot, unless an administrator changed them. A guest that
++# is reached over TCP does not have the unit.
++unit=/run/systemd/generator/sshd-vsock.socket
++dir=/run/systemd/system/sshd-vsock.socket.d
++if [ -f "$unit" ] && [ ! -e "$dir/00-connection-limits.conf" ] && command -v systemctl >/dev/null 2>&1 &&
++	status=$(systemctl show sshd-vsock.socket -p FragmentPath,PollLimitBurst,MaxConnections) &&
++	echo "$status" | grep -Fxq "FragmentPath=$unit"; then
++	limits=$(
++		if echo "$status" | grep -Fxq PollLimitBurst=50; then echo PollLimitBurst=256; fi
++		if echo "$status" | grep -Fxq MaxConnections=64; then echo MaxConnections=128; fi
++	)
++	if [ -n "$limits" ]; then
++		mkdir -p "$dir"
++		printf '[Socket]\n%s\n' "$limits" >"$dir/00-connection-limits.conf"
++		systemctl daemon-reload
++	fi
++fi
++
+ [ -d /etc/ssh/sshd_config.d ] || exit 0
+ 
+ conf=/etc/ssh/sshd_config.d/10-max-startups.conf
+diff --git a/pkg/cidata/sshd_max_startups_test.go b/pkg/cidata/sshd_max_startups_test.go
+new file mode 100644
+index 000000000..c27bd0f3a
+--- /dev/null
++++ b/pkg/cidata/sshd_max_startups_test.go
+@@ -0,0 +1,71 @@
++// SPDX-FileCopyrightText: Copyright The Lima Authors
++// SPDX-License-Identifier: Apache-2.0
++
++package cidata
++
++import (
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"gotest.tools/v3/assert"
++)
++
++// The boot script raises the limits systemd puts on SSH over VSOCK, once per
++// boot, and only where they are the defaults.
++func TestSSHDVsockLimits(t *testing.T) {
++	shell, err := exec.LookPath("sh")
++	if err != nil {
++		t.Skip("sh unavailable")
++	}
++	b, err := templateFS.ReadFile("cidata.TEMPLATE.d/boot.Linux/12-sshd-max-startups.sh")
++	assert.NilError(t, err)
++	script := strings.NewReplacer("\r\n", "\n", " /etc/", " ./etc/", "=/etc/", "=./etc/", "=/run/", "=./run/").Replace(string(b))
++	const generated = "run/systemd/generator/sshd-vsock.socket"
++	for _, tt := range []struct {
++		name, fragment, limits, want string
++	}{
++		{"defaults", generated, "PollLimitBurst=50\nMaxConnections=64", "[Socket]\nPollLimitBurst=256\nMaxConnections=128\n"},
++		{"one changed", generated, "PollLimitBurst=50\nMaxConnections=200", "[Socket]\nPollLimitBurst=256\n"},
++		{"both changed", generated, "PollLimitBurst=10\nMaxConnections=200", ""},
++		{"no poll limit", generated, "MaxConnections=64", "[Socket]\nMaxConnections=128\n"},
++		{"unit replaced", "etc/systemd/system/sshd-vsock.socket", "PollLimitBurst=50\nMaxConnections=64", ""},
++		{"reached over TCP", "", "", ""},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			root := t.TempDir()
++			assert.NilError(t, os.MkdirAll(filepath.Join(root, "etc/ssh/sshd_config.d"), 0o755))
++			if tt.fragment != "" {
++				assert.NilError(t, os.MkdirAll(filepath.Join(root, "run/systemd/generator"), 0o755))
++				assert.NilError(t, os.WriteFile(filepath.Join(root, generated), nil, 0o644))
++			}
++			systemctl := `systemctl() {
++	case "$1" in
++	show) printf 'FragmentPath=./` + tt.fragment + `\n` + strings.ReplaceAll(tt.limits, "\n", `\n`) + `\n' ;;
++	daemon-reload) echo reload >>reloads ;;
++	*) return 1 ;;
++	esac
++}
++`
++			// The host may run the boot scripts again without a reboot.
++			for range 2 {
++				cmd := exec.Command(shell, "-c", systemctl+script)
++				cmd.Dir = root
++				out, err := cmd.CombinedOutput()
++				assert.NilError(t, err, string(out))
++			}
++			conf, err := os.ReadFile(filepath.Join(root, "run/systemd/system/sshd-vsock.socket.d/00-connection-limits.conf"))
++			reloads, _ := os.ReadFile(filepath.Join(root, "reloads"))
++			if tt.want == "" {
++				assert.Assert(t, os.IsNotExist(err), "limits written: %q", conf)
++				assert.Equal(t, string(reloads), "")
++				return
++			}
++			assert.NilError(t, err)
++			assert.Equal(t, string(conf), tt.want)
++			assert.Equal(t, string(reloads), "reload\n")
++		})
++	}
++}
