@@ -5,6 +5,10 @@
 #   automatic memory: the host takes back what the guest frees. zstd packs
 #     most; memory-trim moves cold memory out while nothing waits for memory,
 #     so the computer gets it back.
+#   a Mac (Virtualization.framework): macOS keeps what the guest frees, with
+#     its old contents, and compresses it or writes it to disk like memory in
+#     use. memory-trim has the kernel fill freed memory with zeros instead,
+#     which compress to almost nothing. The rest is as for the next one.
 #   all memory taken at start (启动时分配全部内存): the memory is the VM's
 #     anyway. zram only keeps a burst from running out; lz4 brings pages back
 #     fastest, and nothing is moved out early.
@@ -20,15 +24,16 @@ if ! systemd-detect-virt --container --quiet; then
 sudo tee /usr/local/libexec/memory-mode >/dev/null <<'SCRIPT'
 #!/bin/sh
 # Prints "returned" when the host takes freed guest memory back (virtio
-# balloon feature 5, free-page reporting), else "kept". udev may not have
-# loaded the balloon driver yet this early in the boot: loading it binds the
-# device before modprobe returns.
+# balloon feature 5, free-page reporting), "compressed" on a Mac that does
+# not, else "kept". udev may not have loaded the balloon driver yet this early
+# in the boot: loading it binds the device before modprobe returns.
 modprobe -q virtio_balloon 2>/dev/null || true
 for features in /sys/bus/virtio/drivers/virtio_balloon/virtio*/features; do
   [ -r "$features" ] || continue
   read -r bits < "$features"
   case "$bits" in ?????1*) echo returned; exit 0 ;; esac
 done
+if [ "$(systemd-detect-virt --vm 2>/dev/null)" = apple ]; then echo compressed; exit 0; fi
 echo kept
 SCRIPT
 sudo chmod 0755 /usr/local/libexec/memory-mode
@@ -88,6 +93,29 @@ for serial in /sys/block/*/serial; do
 done
 SCRIPT
 sudo chmod 0755 /usr/local/libexec/memory-reserve
+sudo tee /usr/local/libexec/memory-clear >/dev/null <<'SCRIPT'
+#!/usr/bin/python3 -I
+# memory-clear <MiB>: takes that much free memory, which the kernel hands out
+# filled with zeros, and gives it straight back. Pages of 4 KiB come from what
+# was freed last; huge ones would come from memory the guest never used, which
+# the host has not had to provide yet. If memory runs out meanwhile, this is
+# the program the kernel ends, and its memory is free again at once.
+import mmap
+import sys
+
+MADV_POPULATE_WRITE = 23  # Linux 5.14; not in Python's mmap module
+
+with open('/proc/self/oom_score_adj', 'w') as f:
+    f.write('1000')
+size = int(sys.argv[1]) << 20
+with mmap.mmap(-1, size, mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS) as memory:
+    memory.madvise(mmap.MADV_NOHUGEPAGE)
+    try:
+        memory.madvise(MADV_POPULATE_WRITE)
+    except OSError:
+        memory[::4096] = bytes(size // 4096)
+SCRIPT
+sudo chmod 0755 /usr/local/libexec/memory-clear
 sudo tee /usr/local/libexec/memory-trim >/dev/null <<'SCRIPT'
 #!/bin/sh
 # Where the host takes freed memory back, move cold memory out a little at a
@@ -99,7 +127,70 @@ sudo tee /usr/local/libexec/memory-trim >/dev/null <<'SCRIPT'
 # the guest at least 1.5 GiB, and stops while zram is three quarters full, so
 # it never pushes pages to the swap disk. Besides sleep, the loop runs only
 # shell builtins.
+#
+# On a Mac, clear freed memory instead. What was used at most since the last
+# time, less what is used now, is free memory with old contents. Memory use is
+# read every 2 s, or the peak of a program that runs for a few seconds would
+# be missed. Once at least 256 MiB stayed free for 30 s, and nothing waits for
+# memory, memory-clear fills what stayed free with zeros in one go. Memory the
+# guest never used is left alone, and an eighth of the memory (at least
+# 512 MiB) stays free. So is what the host takes with the balloon when it is
+# short of memory: that counts as used until it is back, but the host has it
+# already, and clearing it would take it from the host again.
 read -r mode < /run/memory-mode || exit 0
+if [ "$mode" = compressed ]; then
+  [ -r /proc/pressure/memory ] || exit 0
+  page=$(($(getconf PAGESIZE) / 1024))
+  # Pages the balloon took and gave back, since boot.
+  read_balloon() {
+    taken=0 back=0
+    while read -r key value; do
+      case "$key" in
+        balloon_inflate) taken=$value ;;
+        balloon_deflate) back=$value; break ;;
+      esac
+    done < /proc/vmstat
+  }
+  read_balloon
+  peak=0 low=0 reads=0 seen=$back
+  while sleep 2; do
+    total=0 free=0
+    while read -r key value unit; do
+      case "$key" in
+        MemTotal:) total=$value ;;
+        MemFree:) free=$value; break ;;
+      esac
+    done < /proc/meminfo
+    used=$((total - free))
+    [ "$used" -le "$peak" ] || peak=$used
+    idle=$((peak - used))
+    if [ "$idle" -lt 262144 ]; then reads=0; continue; fi
+    # The least that stayed free since the first of these reads.
+    if [ "$reads" -eq 0 ] || [ "$idle" -lt "$low" ]; then low=$idle; fi
+    reads=$((reads + 1))
+    [ "$reads" -gt 15 ] || continue
+    read_balloon
+    [ "$taken" -le "$back" ] || continue
+    if [ "$back" -gt "$seen" ]; then
+      size=$(((back - seen) * page))
+      [ "$size" -le "$idle" ] || size=$idle
+      peak=$((peak - size)) reads=0 seen=$back
+      continue
+    fi
+    spare=$((total / 8))
+    [ "$spare" -ge 524288 ] || spare=524288
+    spare=$((free - spare))
+    size=$low
+    [ "$size" -le "$spare" ] || size=$spare
+    [ "$size" -ge 262144 ] || continue
+    read -r kind avg10 rest < /proc/pressure/memory
+    case "$avg10" in avg10=0.0[0-9]|avg10=0.10) ;; *) continue ;; esac
+    reads=0
+    /usr/local/libexec/memory-clear $((size / 1024)) || continue
+    peak=$((peak - size))
+  done
+  exit 0
+fi
 [ "$mode" = returned ] || exit 0
 [ -w /sys/fs/cgroup/memory.reclaim ] && [ -r /proc/pressure/memory ] || exit 0
 pause=0
