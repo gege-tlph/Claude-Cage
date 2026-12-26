@@ -195,7 +195,7 @@ func TestFerryOwnConnectionsLeaveTheCoreIdle(t *testing.T) {
 func TestFerryRequestsReuseOneConnectionPerHop(t *testing.T) {
 	var mu sync.Mutex
 	opened, closed := 0, 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
@@ -208,6 +208,7 @@ func TestFerryRequestsReuseOneConnectionPerHop(t *testing.T) {
 			closed++
 		}
 	}
+	server.Start()
 	t.Cleanup(server.Close)
 	counts := func() (int, int) {
 		mu.Lock()
