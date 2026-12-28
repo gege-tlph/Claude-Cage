@@ -22,6 +22,16 @@ const proxy = {
 const f = await createWorkbench({ viewport: { width: 1280, height: 1000 }, clientContext: { mode: "local", connection_id: "local", client_platform: "windows", server_platform: "windows", connection: { state: "disconnected" } } });
 const { page, browser, state } = f;
 const posts = [];
+// Everything on the 范围 line sits on one middle line: the label, both
+// choices, and the select or the notes beside them.
+async function rangeAligned(when) {
+  const middles = await page.locator('.proxy-group-line[role="radiogroup"] > *').evaluateAll((items) => items.map((item) => {
+    const box = item.getBoundingClientRect();
+    return { text: item.textContent.trim(), middle: box.top + box.height / 2 };
+  }));
+  assert.ok(middles.length >= 4, `${when}: ${JSON.stringify(middles)}`);
+  for (const item of middles) assert.ok(Math.abs(item.middle - middles[0].middle) <= 1, `${when}, off the line: ${JSON.stringify(middles)}`);
+}
 try {
   await page.route("**/api/proxy", (r) => r.fulfill({ json: proxy }));
   await page.route("**/api/proxy/route", (r) => {
@@ -42,6 +52,7 @@ try {
   await editor.getByText("自动（旅行订阅）").waitFor();
   await editor.getByRole("group", { name: "策略" }).getByRole("button", { name: "最低延迟" }).click();
   await editor.getByText("自动 · 最低延迟 · 旅行订阅").waitFor();
+  await rangeAligned("整份订阅");
   await page.screenshot({ path: path.join(out, "group-source.png") });
 
   // 自选节点: the list ticks nodes into the group.
@@ -49,6 +60,7 @@ try {
   await page.getByRole("button", { name: "中转组节点 Tokyo Transit" }).click();
   await page.getByRole("button", { name: "中转组节点 HK 01" }).click();
   await editor.getByText("已选 2 个").waitFor();
+  await rangeAligned("自选节点");
   assert.equal(await page.getByRole("button", { name: "中转组节点 住宅 IP · 节点001" }).isDisabled(), true, "the fixed exit cannot join the group");
   // 故障转移 tries the chosen nodes in their listed order, which the arrows change.
   await editor.getByRole("group", { name: "策略" }).getByRole("button", { name: "故障转移" }).click();
