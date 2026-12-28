@@ -1,14 +1,20 @@
 package workbench
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 )
 
@@ -146,10 +152,11 @@ func TestDesktopAppUpdateCheckWaiterGetsTheCheckAnswer(t *testing.T) {
 func TestDesktopAppCheckFailure(t *testing.T) {
 	cause := errors.New("exit status 1")
 	for marker, want := range map[string]string{
-		"desktop-app-not-installed":  "原因是 Codex 未安装",
-		"desktop-app-source-missing": "官方安装源",
-		"desktop-app-check-missing":  "官方安装源里没有 Codex",
-		"desktop-app-release-json":   "版本解析程序",
+		"desktop-app-not-installed":                                  "原因是 Codex 未安装",
+		"desktop-app-source-missing":                                 "官方安装源",
+		"desktop-app-check-missing":                                  "官方安装源里没有 Codex",
+		"desktop-app-release-json":                                   "版本解析程序",
+		"Error: remote port forwarding failed for listen port 18963": "环境里的端口 18963 被占用",
 	} {
 		err := desktopAppCheckFailure("Codex", cause, marker+"\n", false)
 		if !strings.Contains(err.Error(), "检查 Codex 的更新") || !strings.Contains(err.Error(), want) {
@@ -158,6 +165,37 @@ func TestDesktopAppCheckFailure(t *testing.T) {
 	}
 	if err := desktopAppCheckFailure("Codex", cause, "", true); !strings.Contains(err.Error(), "超时（3 分钟）") {
 		t.Errorf("timeout: %v", err)
+	}
+}
+
+// The check's forward may not ask for a port the environment already holds: the
+// host's tools keep theirs while it runs, and an install may run beside. SSH
+// would end (ExitOnForwardFailure) and no check could ever answer.
+func TestUpdateCheckForwardsAPortOfItsOwn(t *testing.T) {
+	connect := maintenanceSSH
+	t.Cleanup(func() { maintenanceSSH = connect })
+	var forward, limit string
+	maintenanceSSH = func(_ *Server, ctx context.Context, args ...string) *exec.Cmd {
+		forward, limit = args[slices.Index(args, "-R")+1], args[len(args)-1]
+		cmd := exec.CommandContext(ctx, os.Args[0])
+		cmd.Env = append(os.Environ(), "TEST_MAINTENANCE_COMMAND=done")
+		return cmd
+	}
+	s := testServer(t)
+	cfg, err := cage.Load(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runMaintenanceScriptWith(context.Background(), s.configPath, cfg, ":", maintenanceOptions{desktopApp: true, check: true}, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(limit, "desktop-app-check") {
+		t.Fatalf("not the check's unit: %s", limit)
+	}
+	for _, held := range []int{hostToolsPort, maintenancePort} {
+		if strings.HasPrefix(forward, fmt.Sprintf("127.0.0.1:%d:", held)) {
+			t.Fatalf("the check asks for port %d, which the environment holds: %s", held, forward)
+		}
 	}
 }
 

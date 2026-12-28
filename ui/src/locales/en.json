@@ -8212,6 +8212,7 @@
   "关闭所有 Claude Desktop 后重试": "Close every Claude Desktop, then try again",
   "原因是检查被中止": "the check was stopped",
   "原因是检查超时（3 分钟）": "the check timed out (3 minutes)",
+  "原因是环境里的端口 {0} 被占用": "port {0} in the environment is already in use",
   "原因是 {0} 未安装": "{0} isn't installed",
   "原因是环境里没有 {0} 的官方安装源": "the environment has no official install source for {0}",
   "在管理中修复 {0}": "Repair {0} from Manage",

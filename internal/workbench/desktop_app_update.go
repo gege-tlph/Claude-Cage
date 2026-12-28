@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -271,6 +272,8 @@ func desktopAppCheckFailure(title string, cause error, output string, timedOut b
 		return &copied
 	}
 	for _, m := range []struct{ marker, reason, next string }{
+		// SSH's own words (ExitOnForwardFailure): the check did not start.
+		{"remote port forwarding failed", fmt.Sprintf("原因是环境里的端口 %d 被占用", desktopAppCheckPort), "重启环境后重试"},
 		{"desktop-app-not-installed", "原因是 " + title + " 未安装", "安装 " + title},
 		{"desktop-app-source-missing", "原因是环境里没有 " + title + " 的官方安装源", "在管理中修复 " + title},
 		{"desktop-app-check-apt", "原因是读取 " + title + " 的官方安装源失败（" + lastErrorLine(output) + "）", "重试检查更新"},

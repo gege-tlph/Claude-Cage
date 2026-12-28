@@ -241,8 +241,10 @@ func (p *maintenanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 const maintenancePort = 18961
 
 // desktopAppCheckPort is the guest port of an update check
-// (desktop_app_update.go), which may run beside another operation.
-const desktopAppCheckPort = 18962
+// (desktop_app_update.go), which may run beside another operation. Not
+// hostToolsPort: the host's tools hold that one for as long as the
+// environment runs, and SSH then ends before the check starts.
+const desktopAppCheckPort = 18963
 
 // The script and one-use local credential travel on SSH stdin, never argv.
 // APT_CONFIG is passed explicitly through sudo by the owned install scripts.
