@@ -1,5 +1,6 @@
-// What the Windows tray shows (desktop/windows/TrayState.cs): its icon, the
-// state under its name, and 启动/停止环境.
+// What the Windows tray and the Mac's menu bar icon show (TrayState.cs in
+// desktop/windows, desktop/TrayState.swift): the icon, the state under the
+// name, and 启动/停止环境. Both are the tray below.
 //
 // The page that is up says it. The workbench, the lock screen, first run, the
 // SSH hosts and the error pages each hold the tray while they are shown

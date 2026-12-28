@@ -24,7 +24,9 @@ function hasNewPairing(baseline, list) {
   return false;
 }
 
-export function MobilePairSettings({ relay, savedRelay, onChange, onConfirm }) {
+// onOpenWakeSettings opens 通用, where a Mac's own setting says when a paired
+// phone keeps it awake; other computers have no such choice.
+export function MobilePairSettings({ relay, savedRelay, onChange, onConfirm, onOpenWakeSettings }) {
   const tr = useTranslation();
   const [custom, setCustom] = useState(Boolean(relay));
   const [token, setToken] = useState("");
@@ -33,6 +35,7 @@ export function MobilePairSettings({ relay, savedRelay, onChange, onConfirm }) {
   const [loaded, setLoaded] = useState(false);
   const [maxDevices, setMaxDevices] = useState(8);
   const [power, setPower] = useState(null);
+  const [wakeMode, setWakeMode] = useState("");
   const [officialRelay, setOfficialRelay] = useState("");
   const [mobileAccessBlocked, setMobileAccessBlocked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -54,6 +57,7 @@ export function MobilePairSettings({ relay, savedRelay, onChange, onConfirm }) {
           setMaxDevices(state.max_devices);
         }
         setPower(nextDevices.length > 0 ? state.keep_awake ?? null : null);
+        setWakeMode(state.keep_awake_mode || "");
         setOfficialRelay(state.official_relay || "");
         setMobileAccessBlocked(Boolean(state.mobile_access_blocked));
         if (code && hasNewPairing(pairBaseline.current, nextDevices)) {
@@ -148,6 +152,8 @@ export function MobilePairSettings({ relay, savedRelay, onChange, onConfirm }) {
       setBusy(false);
     }
   }
+  const awake = !paired ? "" : power?.active ? tr("主机保持唤醒中") : wakeMode === "activity" ? tr("仅在 Agent 工作时保持唤醒")
+    : wakeMode === "off" ? tr("保持唤醒已关闭，Mac 空闲时会休眠") : "";
   // Center the QR and its actions. Relay controls use the same theme below.
   return (
     <section className="remote-link-settings" aria-label={tr("远程连接")}>
@@ -200,7 +206,10 @@ export function MobilePairSettings({ relay, savedRelay, onChange, onConfirm }) {
             {tr("当前电脑处于免密码本机工作区或未开启「记住登录」，手机连接后会无法访问。请在「设置 → 账户」设置账户密码或开启「记住登录」。")}
           </p>
         )}
-        {paired && power?.active && <p className="note">{tr("主机保持唤醒中")}</p>}
+        {awake && <p className="note">
+          <span>{awake}</span>
+          {onOpenWakeSettings && <> · <button type="button" className="text-button" onClick={onOpenWakeSettings}>{tr("更改")}</button></>}
+        </p>}
         {paired && power?.error && <p role="alert">{tr("主机防休眠未生效：")}{tr(power.error)}</p>}
         {code && (
           <div className="remote-pair-code">

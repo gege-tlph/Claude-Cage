@@ -456,6 +456,42 @@ func launchdStartArgs(uid int, label, plist string) (bootstrap, kickstart []stri
 	domain := "gui/" + strconv.Itoa(uid)
 	return []string{"bootstrap", domain, plist}, []string{"kickstart", domain + "/" + label}
 }
+
+// launchdBundleID is the identifier of the App that holds executable, or ""
+// for a cage outside an App. It is read from the App: the Intel test App has
+// an identifier of its own.
+func launchdBundleID(executable string) string {
+	resources := filepath.Dir(executable)
+	contents := filepath.Dir(resources)
+	if filepath.Base(resources) != "Resources" || filepath.Base(contents) != "Contents" ||
+		!strings.EqualFold(filepath.Ext(filepath.Dir(contents)), ".app") {
+		return ""
+	}
+	path := filepath.Join(contents, "Info.plist")
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	out, err := exec.Command("/usr/bin/plutil", "-extract", "CFBundleIdentifier", "raw", "-expect", "string", path).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// launchdServicePlist is the core's job. launchd starts it, not the App, so
+// the job names its App itself: System Settings then lists it under the App,
+// and access to the local network is asked for and kept in the App's name
+// (TN3179). For the list macOS wants cage and the App signed by one team, so
+// a build without a Developer ID is not grouped.
+func launchdServicePlist(profile, executable, configPath string) string {
+	escape := func(s string) string { var b bytes.Buffer; _ = xml.EscapeText(&b, []byte(s)); return b.String() }
+	association := ""
+	if id := launchdBundleID(executable); id != "" {
+		association = `<key>AssociatedBundleIdentifiers</key><array><string>` + escape(id) + `</string></array>`
+	}
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>%s</string><key>ProgramArguments</key><array><string>%s</string><string>log-relay</string><string>proxy</string></array><key>EnvironmentVariables</key><dict><key>HOME</key><string>%s</string><key>PATH</key><string>/usr/bin:/bin</string><key>CLAUDE_CAGE_CONFIG</key><string>%s</string></dict>%s<key>RunAtLoad</key><true/></dict></plist>`, escape(label(profile)), escape(executable), escape(Dir(profile)), escape(configPath), association)
+}
+
 func servicePath(profile string) string { return filepath.Join(Dir(profile), "managed-service.plist") }
 func Stop(profile string) error {
 	if runtime.GOOS == "windows" {
@@ -566,9 +602,8 @@ func Start(ctx context.Context, profile string, s Store) error {
 	if configPath == "" {
 		configPath = filepath.Join(profile, "config.json")
 	}
-	escape := func(s string) string { var b bytes.Buffer; _ = xml.EscapeText(&b, []byte(s)); return b.String() }
-	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>%s</string><key>ProgramArguments</key><array><string>%s</string><string>log-relay</string><string>proxy</string></array><key>EnvironmentVariables</key><dict><key>HOME</key><string>%s</string><key>PATH</key><string>/usr/bin:/bin</string><key>CLAUDE_CAGE_CONFIG</key><string>%s</string></dict><key>RunAtLoad</key><true/></dict></plist>`, escape(label(profile)), escape(executable), escape(Dir(profile)), escape(configPath))
-
+	// Written for every start, so a job from an earlier version is replaced.
+	plist := launchdServicePlist(profile, executable, configPath)
 	if err = Write(servicePath(profile), []byte(plist)); err != nil {
 		return err
 	}

@@ -48,21 +48,22 @@ if [[ "$platform" == macos ]]; then
   mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
   xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library \
     -framework Cocoa -framework WebKit -framework Security -framework LocalAuthentication -framework UserNotifications \
-    desktop/Cage.swift desktop/InterfaceLanguage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/Updates.swift desktop/AccountDevice.swift \
+    desktop/Cage.swift desktop/Backend.swift desktop/HostRefresh.swift desktop/InterfaceLanguage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/SharedClipboard.swift desktop/StartupSplash.swift desktop/TrayMenu.swift desktop/TrayState.swift desktop/Updates.swift desktop/AccountDevice.swift \
     -o "$bundle/Contents/MacOS/Cage"
   node scripts/bundle-cloud-kit.mjs "$bundle/Contents/Resources"
   cp "$stage/cage" "$bundle/Contents/Resources/cage"
   node scripts/collect-app-licenses.mjs "$bundle/Contents/Resources/licenses"
   # 先编译再运行图标生成器：仅装 Command Line Tools 时，Swift 解释器的 JIT 可能解析不到 AppKit 符号（#687）
   xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} desktop/Icon.swift -o "$stage/cage-icon"
-  "$stage/cage-icon" logo.png "$stage/Cage.iconset"
+  "$stage/cage-icon" "$stage/Cage.iconset"
   iconutil -c icns "$stage/Cage.iconset" -o "$bundle/Contents/Resources/Cage.icns"
   cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>Cage Client</string>
+<key>CFBundleName</key><string>Cage lite Client</string>
 <key>CFBundleDisplayName</key><string>Cage Client</string>
+<key>LSHasLocalizedDisplayName</key><true/>
 <key>CFBundleIdentifier</key><string>io.github.lee-xeo.claude-cage-client</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>$short_version</string>
@@ -72,11 +73,14 @@ if [[ "$platform" == macos ]]; then
 <key>CFBundleIconFile</key><string>Cage</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>NSLocalNetworkUsageDescription</key><string>Used only to connect to remote hosts you added on your local network.</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Cage only uses your microphone when an application inside the environment requests audio input.</string>
+<key>NSMicrophoneUsageDescription</key><string>Cage lite only uses your microphone when an application inside the environment requests audio input.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
+  macos_localize_bundle "$bundle" "Cage lite Client" "只用来连接局域网里你添加的远程主机。"
   # An ad-hoc development signature makes the local build runnable. No release
   # certificate, notarization, installer, or installed app is touched.
   macos_clear_bundle_attributes "$bundle"

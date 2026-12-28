@@ -22,7 +22,7 @@ func TestClaudeTerminalRunsSavedCommandOnceAndReturnsToShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := `printf '%s\n' 'argument with spaces; $(not-executed)' >> command-result`
-	cmd := exec.Command("bash", "-c", terminalScript(dir, "claude", command))
+	cmd := exec.Command("bash", "-c", terminalScript(dir, "claude", command, ""))
 	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
 	cmd.Stdin = strings.NewReader("printf shell-returned > shell-result\nexit\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -35,6 +35,32 @@ func TestClaudeTerminalRunsSavedCommandOnceAndReturnsToShell(t *testing.T) {
 	b, err = os.ReadFile(filepath.Join(dir, "shell-result"))
 	if err != nil || string(b) != "shell-returned" {
 		t.Fatalf("terminal did not return to shell: %q, %v", b, err)
+	}
+}
+
+// Upstream 832f7b75: a terminal's own ID replaces one its connection carried
+// in, and a terminal without one leaves that alone.
+func TestNewTerminalReceivesRegisteredID(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("guest Bash integration runs on Unix")
+	}
+	inherited, registered := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	const report = `printf %s "$TERM_SESSION_ID" > seen`
+	dir := t.TempDir()
+	for _, tc := range []struct{ name, script, want string }{
+		{"saved command", terminalScript(dir, "claude", report, registered), registered},
+		{"account", managedClaudeTerminalScript(dir, report, "default", "expected", false, registered), registered},
+		{"untracked", terminalScript(dir, "claude", report, ""), inherited},
+	} {
+		cmd := exec.Command("bash", "-c", tc.script)
+		cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "TERM_SESSION_ID="+inherited)
+		cmd.Stdin = strings.NewReader("exit 0\n")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v: %s", tc.name, err, out)
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, "seen")); err != nil || string(got) != tc.want {
+			t.Fatalf("%s: terminal ID %q, want %q: %v", tc.name, got, tc.want, err)
+		}
 	}
 }
 
@@ -223,7 +249,7 @@ func TestManagedTerminalPreservesTheSelectedProfileInTheGuestShell(t *testing.T)
 	} {
 		home := tc.home
 		work := t.TempDir()
-		cmd := exec.Command("bash", "-c", managedClaudeTerminalScript(work, `printf '%s' "$CLAUDE_CONFIG_DIR/$ACCOUNT_PROFILE_ID/$ACCOUNT_SUBJECT" > observed`, tc.guestID, "expected", false))
+		cmd := exec.Command("bash", "-c", managedClaudeTerminalScript(work, `printf '%s' "$CLAUDE_CONFIG_DIR/$ACCOUNT_PROFILE_ID/$ACCOUNT_SUBJECT" > observed`, tc.guestID, "expected", false, ""))
 		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "CLAUDE_CONFIG_DIR=" + home + "/custom-config"}
 		cmd.Stdin = strings.NewReader("exit\n")
 		if b, err := cmd.CombinedOutput(); err != nil {

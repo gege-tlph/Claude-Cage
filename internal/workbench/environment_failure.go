@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -30,6 +31,9 @@ import (
 type failureFacts struct {
 	// dir is the environment's Lima home, on the disk it lives on.
 	dir string
+	// linked: the user led the environment folder there with a link of their
+	// own, which the settings leave alone.
+	linked bool
 	// memoryGiB is the environment's memory setting; 0 when unknown.
 	memoryGiB int
 	// preallocate is 启动时分配全部内存: the start takes it all at once.
@@ -68,6 +72,14 @@ var (
 	hostGOOS            = runtime.GOOS
 )
 
+// posixErrorWords adds the English words to the two system errors that are
+// recognized below: Virtualization.framework gives them in the language of the
+// Mac, with a number that is the same in all.
+var posixErrorWords = strings.NewReplacer(
+	"Domain=NSPOSIXErrorDomain Code=13 ", "Domain=NSPOSIXErrorDomain Code=13 (permission denied) ",
+	"Domain=NSPOSIXErrorDomain Code=28 ", "Domain=NSPOSIXErrorDomain Code=28 (no space left on device) ",
+)
+
 func environmentFailure(op, action string, cause error, output string, facts failureFacts) *usererror.Failure {
 	dir := facts.dir
 	var next string
@@ -80,6 +92,7 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 	default:
 		return nil
 	}
+	output = posixErrorWords.Replace(output)
 	lower := strings.ToLower(output)
 	fail := func(reason, next string, tools ...string) *usererror.Failure {
 		return usererror.Fail(action, reason, next, cause, tools...)
@@ -163,7 +176,7 @@ func environmentFailure(op, action string, cause error, output string, facts fai
 	case containsAny(lower, "base vm not found", "base vm setup did not complete"):
 		return fail("原因是环境安装未完成（基础模板缺失）", "继续安装", usererror.ToolContinueInstall)
 	case containsAny(lower, "no space left on device", "not enough space on the disk"):
-		return spaceFailure(action, cause, dir)
+		return spaceFailure(action, cause, output, facts)
 	case containsAny(lower, "must be less than unix_path_max", "` too long: `", "vm name too long"):
 		return fail("原因是环境目录路径太长", "在环境与恢复 › 资源中把环境目录迁到更短的路径", usererror.ToolSettingsProject)
 	case strings.Contains(lower, "which lima cannot mount"):
@@ -218,15 +231,34 @@ func checkedFailure(action string, cause error, facts failureFacts) *usererror.F
 	if err := hostHypervisorReady(); err != nil {
 		return hypervisorFailure(action, cause)
 	}
-	if facts.dir != "" {
-		if kind := hostVolume(facts.dir); kind != "" {
-			if kind == host.VolumeNetwork {
-				kind = "网络驱动器"
-			}
-			return usererror.Fail(action, "原因是环境目录所在磁盘不支持（"+kind+"）", "在环境与恢复 › 资源中把环境目录迁到 NTFS 磁盘", cause, usererror.ToolSettingsProject)
-		}
+	if f := volumeFailure(action, cause, facts); f != nil {
+		return f
 	}
 	return nil
+}
+
+// volumeFailure names the disk of the environment when none can live there,
+// or is nil.
+func volumeFailure(action string, cause error, facts failureFacts) *usererror.Failure {
+	kind := ""
+	if facts.dir != "" {
+		kind = hostVolume(facts.dir)
+	}
+	if kind == "" {
+		return nil
+	}
+	network, next, linked := "网络驱动器", "在环境与恢复 › 资源中把环境目录迁到 NTFS 磁盘", "把手动链接的环境目录移回 NTFS 磁盘后重试"
+	if hostGOOS == "darwin" {
+		network, next, linked = "网络磁盘", "在环境与恢复 › 资源中把环境目录迁到 APFS 磁盘", "把手动链接的环境目录移回 APFS 磁盘后重试"
+	}
+	tool := usererror.ToolSettingsProject
+	if facts.linked { // the settings refuse to move such a folder
+		next, tool = linked, usererror.ToolStart
+	}
+	if kind == host.VolumeNetwork {
+		kind = network
+	}
+	return usererror.Fail(action, "原因是环境目录所在磁盘不支持（"+kind+"）", next, cause, tool)
 }
 
 func hypervisorFailure(action string, cause error) *usererror.Failure {
@@ -354,11 +386,24 @@ func diskFailure(action string, cause error, dir string) *usererror.Failure {
 	return usererror.Fail(action, reason, "释放磁盘空间后重试，不要删除 Cage lite 的数据目录", cause, usererror.ToolStart, usererror.ToolSettingsProject)
 }
 
+// diskFileRefused is Lima's own attempt to give the file of the virtual disk
+// its size, in Go's words; the environment's truncate writes "truncate: ".
+var diskFileRefused = regexp.MustCompile(`(?i)\btruncate /[^\n]*: no space left on device`)
+
 // spaceFailure: a write found no space. The words are the same for the
 // computer's disk and for the environment's own virtual disk, so the
 // computer is asked: with room left there, the virtual disk is full, and only
-// a larger disk helps.
-func spaceFailure(action string, cause error, dir string) *usererror.Failure {
+// a larger disk helps. On a disk without sparse files the file of a new
+// virtual disk takes its full size at once: exFAT is what to change then, and
+// on HFS+ more room helps.
+func spaceFailure(action string, cause error, output string, facts failureFacts) *usererror.Failure {
+	if f := volumeFailure(action, cause, facts); f != nil {
+		return f
+	}
+	dir := facts.dir
+	if diskFileRefused.MatchString(output) {
+		return diskFailure(action, cause, dir)
+	}
 	if free, ok := hostFreeGiB(dir); dir != "" && ok && free >= lowDiskGiB {
 		return usererror.Fail(action, "原因是环境的虚拟磁盘已满", "在计算资源中调大磁盘后重试", cause, usererror.ToolResources, usererror.ToolStart)
 	}
@@ -572,6 +617,10 @@ func containsAny(text string, patterns ...string) bool {
 func (s *Server) failureFacts() failureFacts {
 	limaHome, _ := s.commandLimaHome()
 	facts := failureFacts{dir: limaHome, orphaned: s.vmOrphaned, activity: s.vmActivity}
+	if location, err := cage.GetStorageLocation(s.profile); err == nil && !location.Custom {
+		_, err := os.Readlink(filepath.Join(s.profile, "state"))
+		facts.linked = err == nil
+	}
 	if a, err := cage.LoadResourceAllocation(s.configPath); err == nil {
 		// The budget the start asked for: automatic memory follows what the
 		// computer had free (#1115).

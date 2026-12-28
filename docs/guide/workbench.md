@@ -41,7 +41,7 @@ keywords: 项目 Claude Code 编辑器 code-server Git GitHub gh 提交 推送 �
 
 ### 在本机终端使用 Claude Code
 
-macOS 在 **Cage → 安装终端命令…** 中安装 `cage`，然后打开新的终端。Windows 安装完整应用后，在新开的 PowerShell 或命令提示符中使用 `cage`。Linux 系统包提供 `claude-cage`，可直接用它替换下文的 `cage`；短名可用时可运行 `claude-cage install-cli` 安装 `cage`。
+macOS 在 **Cage lite → 安装终端命令…** 中安装 `cage`，然后打开新的终端。Windows 安装完整应用后，在新开的 PowerShell 或命令提示符中使用 `cage`。Linux 系统包提供 `claude-cage`，可直接用它替换下文的 `cage`；短名可用时可运行 `claude-cage install-cli` 安装 `cage`。
 
 ```sh
 cage login
@@ -299,5 +299,7 @@ Claude Code 自己管理的选区和 `/copy` 发出的文字复制会写入本�
 | 重启控制服务或虚拟机（如 `cage restart`） | 旧终端进程会结束。结束的 Claude Code 会话从首页“最近会话”或侧栏打开，或在原来的终端里点“继续会话”接上；普通终端点“新建终端”。 |
 | 在环境里重启（如 `sudo reboot`） | 终端进程结束。Windows 上 Cage 先停止环境再自动启动，约 45 秒后恢复；10 分钟内第 4 次重启起保持停止，首页写明原因，需手动启动。 |
 | 在环境里关机，或虚拟机进程意外结束 | 环境停止，首页的环境卡片和停止页写明原因，例如“环境内部关机”或“虚拟机进程崩溃（0xC0000409）”。Cage 窗口开着时意外结束，当前页另外出一张“环境意外停止”的提示，可以启动环境或导出诊断包，每次停止只提示一次。电脑关机、注销时一起结束的不算意外。 |
+
+Windows 的托盘图标和 Mac 的菜单栏图标显示环境状态，关闭窗口后仍在。它们的菜单可以打开窗口、启动或停止环境、检查更新、重新加载界面和退出。
 
 停止前保存编辑器内容。磁盘里保存的文件与 Claude 历史，不等于能恢复已结束的进程和终端临时输出。

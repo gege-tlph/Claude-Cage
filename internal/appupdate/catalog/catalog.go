@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -13,6 +14,9 @@ import (
 // Cage lite publishes its own releases; upstream releases would replace it.
 const Repository = "gege-tlph/Claude-Cage"
 const ReleasesURL = "https://api.github.com/repos/" + Repository + "/releases?per_page=100"
+
+// ReleasesPage is where people read about releases and download them.
+const ReleasesPage = "https://github.com/" + Repository + "/releases"
 
 // ManifestName is the file each release carries from 0.2.3 on: that release
 // as the releases API lists it. Read from github.com, it does not count
@@ -60,6 +64,8 @@ func UpdaterName(version string) string {
 	return "Cage-" + version + "-windows-amd64-update.exe"
 }
 
+var platformNames = map[string]string{"darwin": "Mac", "windows": "Windows", "linux": "Linux", "android": "Android"}
+
 func archiveName(version, goos, goarch string) (string, error) {
 	switch {
 	case goos == "darwin" && goarch == "arm64":
@@ -78,6 +84,16 @@ func archiveName(version, goos, goarch string) (string, error) {
 	}
 }
 
+// newer reports whether r is published in the running version's channel and
+// newer than it. Drafts never are; prereleases are only to a prerelease.
+func (r Release) newer(currentTag string) bool {
+	if r.Draft || !strings.HasPrefix(r.Tag, "v") || !semver.IsValid(r.Tag) || semver.Canonical(r.Tag) != r.Tag || semver.Compare(r.Tag, currentTag) <= 0 {
+		return false
+	}
+	pre := r.Prerelease || semver.Prerelease(r.Tag) != ""
+	return !pre || semver.Prerelease(currentTag) != ""
+}
+
 func Select(releases []Release, current, goos, goarch string) (*Candidate, error) {
 	if _, err := archiveName(current, goos, goarch); err != nil {
 		return nil, err
@@ -88,11 +104,7 @@ func Select(releases []Release, current, goos, goarch string) (*Candidate, error
 	}
 	var best *Candidate
 	for _, r := range releases {
-		if r.Draft || !strings.HasPrefix(r.Tag, "v") || !semver.IsValid(r.Tag) || semver.Canonical(r.Tag) != r.Tag || semver.Compare(r.Tag, currentTag) <= 0 {
-			continue
-		}
-		pre := r.Prerelease || semver.Prerelease(r.Tag) != ""
-		if semver.Prerelease(currentTag) == "" && pre {
+		if !r.newer(currentTag) {
 			continue
 		}
 		v := strings.TrimPrefix(r.Tag, "v")
@@ -139,6 +151,47 @@ func Select(releases []Release, current, goos, goarch string) (*Candidate, error
 		best = &c
 	}
 	return best, nil
+}
+
+// Skipped is a newer release that Select passes over: nothing in it can be
+// installed here.
+type Skipped struct {
+	Version string
+	// Missing names the computers the release has no installer for. It is
+	// empty when the release lists one for this computer that Select refused
+	// for its state, address, size or digest.
+	Missing string
+}
+
+// NewestSkipped is the newest release when Select finds none to install, so
+// that a check does not take the running version for the latest. It is nil
+// when nothing newer is published in this channel.
+func NewestSkipped(releases []Release, current, goos, goarch string) *Skipped {
+	var newest *Release
+	for i := range releases {
+		if r := &releases[i]; r.newer("v"+current) && (newest == nil || semver.Compare(r.Tag, newest.Tag) > 0) {
+			newest = r
+		}
+	}
+	if newest == nil {
+		return nil
+	}
+	s := &Skipped{Version: strings.TrimPrefix(newest.Tag, "v")}
+	lists := func(goarch string) bool {
+		name, err := archiveName(s.Version, goos, goarch)
+		return err == nil && slices.ContainsFunc(newest.Assets, func(a Asset) bool { return a.Name == name })
+	}
+	// "Mac" alone would be untrue when the other kind of Mac has an installer.
+	switch {
+	case lists(goarch):
+	case goos == "darwin" && goarch == "amd64" && lists("arm64"):
+		s.Missing = "Intel Mac"
+	case goos == "darwin" && goarch == "arm64" && lists("amd64"):
+		s.Missing = "Apple Silicon Mac"
+	default:
+		s.Missing = platformNames[goos]
+	}
+	return s
 }
 
 func DigestValue(raw string) (string, error) {
