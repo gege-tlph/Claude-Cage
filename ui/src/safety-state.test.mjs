@@ -12,13 +12,14 @@ import {
   gateCloseReasons,
   isSafetyCheckMessage,
   outageReason,
+  reasonSummary,
   outageRecheck,
   recheckResult,
   recheckLine,
   welcomeNotice,
   welcomeStatus,
 } from "./safety-state.mjs";
-import { formatMessage } from "./message-catalog.mjs";
+import { formatMessage, setMessages } from "./message-catalog.mjs";
 
 test("check failures and incomplete evidence link to the checklist without tagging unrelated errors", () => {
   for (const message of [
@@ -336,9 +337,37 @@ test("why the network closed, and what comes next: a clock time, a recheck, or w
   assert.equal(line(outage.waiting), "自动重检正在等待内存压力缓解");
   assert.equal(line(outage.waiting, { tr: english }), "The automatic recheck is waiting for memory pressure to ease");
   assert.equal(line({ ...outage.closed, network_interruption: { reason: REASON } }), "");
-  assert.equal(outageReason(outage.closed, chinese), REASON);
-  assert.equal(outageReason({ ...outage.closed, network_interruption: {} }, chinese), REASON, "the gate's reason when the first is not known");
-  assert.equal(outageReason({ ...outage.closed, network_interruption: {}, safety: { gate: { mode: "closed" } } }, chinese), "首次关闭原因未记录");
+  assert.deepEqual(outageReason(outage.closed, chinese), { short: REASON, full: REASON });
+  assert.equal(outageReason({ ...outage.closed, network_interruption: {} }, chinese).short, REASON, "the gate's reason when the first is not known");
+  assert.deepEqual(outageReason({ ...outage.closed, network_interruption: {}, safety: { gate: { mode: "closed" } } }, chinese), { short: "首次关闭原因未记录", full: "" });
+  const timedOut = "宿主出口采样失败：原因是连接所选节点超时（端口没有应答）。解决建议：检查本机网络，或换一个节点。";
+  const long = outageReason({ network_interruption: { reason: timedOut } }, chinese);
+  assert.deepEqual(long, { short: "连接所选节点超时", full: timedOut });
+});
+
+test("the popup's reason is a few words: what failed, or the cause", (t) => {
+  const en = JSON.parse(readFileSync(new URL("./locales/en.json", import.meta.url), "utf8"));
+  t.after(() => setMessages({}));
+  const english = (source, ...values) => formatMessage(Object.hasOwn(en, source) ? en[source] : source, ...values);
+  const chinese = (source, ...values) => formatMessage(source, ...values);
+  for (const [reason, zh, inEnglish] of [
+    ["联网检查未通过，原因是出口符合已保存规则未能确认（电脑本机没有取到出口）。解决建议：重新检测。", "联网检查未通过", "Network check failed"],
+    ["宿主出口采样失败：原因是连接所选节点超时（端口没有应答）。解决建议：检查本机网络，或换一个节点。", "连接所选节点超时", "Connecting to the selected node timed out"],
+    ["宿主出口采样失败，外网已暂停：原因是连接所选节点超时（端口没有应答）。解决建议：检查本机网络，或换一个节点。", "连接所选节点超时", "Connecting to the selected node timed out"],
+    ["原因是找不到可用的 IPv4 出口网卡。解决建议：连接以太网、Wi-Fi 或 PPPoE 宽带后重试。", "找不到可用的 IPv4 出口网卡", "No usable IPv4 network adapter was found"],
+    ["宿主出口采样失败：3 个出口检测服务均失败（无法解析服务器域名）", "3 个出口检测服务均失败"],
+    ["物理网卡已变化，正在重新绑定代理并检查出口", "物理网卡已变化", "The physical network adapter changed"],
+    ["代理节点切换中，旧连接及检测授权已关闭", "代理节点切换中", "Switching proxy nodes"],
+    ["原因是节点「东京，备用」拒绝了连接（端口没有开放）", "节点「东京，备用」拒绝了连接"],
+    ["内置代理已停止", "内置代理已停止"],
+  ]) {
+    setMessages({});
+    assert.equal(reasonSummary(reason, chinese), zh);
+    setMessages(en);
+    const said = reasonSummary(reason, english);
+    if (inEnglish) assert.equal(said, inEnglish);
+    assert.ok(said && !/[。；]|解决建议|Suggestion/.test(said), said);
+  }
 });
 
 test("the home keeps one card through an outage, and the line above it names the recheck", () => {

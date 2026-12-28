@@ -40,10 +40,35 @@ export function interruptionReason(interruption, tr) {
 }
 
 // Why the network closed, for the status bar's popup: the first reason, or
-// what the gate was closed for last.
+// what the gate was closed for last. short is what the popup says, full its
+// tooltip; 网络检查, a step below, says it whole.
 export function outageReason(status, tr) {
   const reason = status.network_interruption?.reason || status.safety?.gate?.reason || status.network_interruption?.last_error;
-  return reason ? localizeBackendMessage(reason, tr) : tr("首次关闭原因未记录");
+  if (!reason) return { short: tr("首次关闭原因未记录"), full: "" };
+  return { short: reasonSummary(reason, tr), full: localizeBackendMessage(reason, tr) };
+}
+
+// The first clause, without what stands in brackets after it. A comma inside
+// a name (「…」, "…") or a bracket ends nothing.
+function firstClause(text) {
+  const clause = /^(?:「[^」]*」|"[^"]*"|（[^）]*）|\([^)]*\)|[^，。；：「"（(,.;:]|[,.;:](?!\s|$)|[「"（(])+/u.exec(text)?.[0] || text;
+  return clause.replace(/\s*(?:（[^）]*）|\([^)]*\))$/u, "").trim() || text;
+}
+
+// reasonSummary is a backend reason in a few words. 「联网检查未通过，原因是…」
+// keeps what failed. 「宿主出口采样失败：…」, a step of the check's own, and
+// 「原因是…」 keep the cause. The advice (解决建议) goes.
+export function reasonSummary(reason, tr) {
+  const sentence = reason.trim().split("。")[0].replace(/^宿主出口采样失败[^：]*：/u, "");
+  const cause = /(?:^|：)原因是\s?(.+)$/su.exec(sentence)?.[1];
+  const part = cause || sentence.split("，原因是")[0];
+  // A cause is translated with its 「原因是」 as a rule. What has no translation
+  // of its own is cut from that of the whole.
+  for (const text of [part, "原因是" + part, reason]) {
+    const said = localizeBackendMessage(text, tr);
+    if (said !== text) return firstClause(said).replace(/^\p{Ll}/u, (letter) => letter.toUpperCase());
+  }
+  return firstClause(part);
 }
 
 // What becomes of an outage: a recheck that runs, the clock time of the next

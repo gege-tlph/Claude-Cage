@@ -58,8 +58,8 @@ function UDPMark() {
 // network whose line does not reach Anthropic, that takes the place's place.
 // paused: the user paused the network. No place then, and the popup starts
 // with 恢复外网 (onResume; resumeHeld: why it waits), the pause's time beside it.
-// outage: the network closed by itself: { reason, line }, why and when it is
-// checked again, at the top of the popup. No place either; the bar's item
+// outage: the network closed by itself: { reason: { short, full }, line }, why in a
+// few words and when it is checked again, at the top of the popup. No place either; the bar's item
 // stays as it is until the network opens. stopped: there is no network.
 export function NetworkChip({ label, healthy, warning, paused, outage = null, stopped = false, pausedAt, resumeHeld, onResume, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
   const tr = useTranslation();
@@ -90,7 +90,7 @@ export function NetworkChip({ label, healthy, warning, paused, outage = null, st
       {outage && <>
         <div className="status-outage">
           <EnvironmentShield size={14} outage label={label} />
-          <span><strong>{outage.reason}</strong>{outage.line && <small>{outage.line}</small>}</span>
+          <span><strong title={outage.reason.full || undefined}>{outage.reason.short}</strong>{outage.line && <small>{outage.line}</small>}</span>
         </div>
         <div className="status-menu-sep" />
       </>}

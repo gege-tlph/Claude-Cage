@@ -17,7 +17,7 @@ const workspace = "/Users/shihao/.claude-cage-workspace";
 // What the gate closes for when its lease ran out (internal/cage gate.go).
 const REASON = "检查或监测授权已到期";
 const REBOUND = "物理网卡已变化，正在重新绑定代理并检查出口";
-const LONG = "宿主出口采样失败：3 个出口检测服务均失败（无法解析服务器域名）";
+const LONG = "宿主出口采样失败：原因是连接所选节点超时（端口没有应答）。解决建议：检查本机网络，或换一个节点。";
 const iso = (seconds) => new Date(Date.now() + seconds * 1000).toISOString();
 const time = (value, options) => new Date(value).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", ...options });
 const FAILURE = { level: "error", lead: "联网检查未通过", reason: "原因是本次采样超时，未取得出口地址", next: "换一个节点", tools: ["recheck", "settings:network"] };
@@ -327,13 +327,15 @@ run("the popup: why, and when it is checked again", {}, async ({ page, state, ch
   assert.equal(await why.locator("small").innerText(), "正在重检");
   await shot("menu-checking");
   await go("fails", 30);
-  // A long reason wraps; the time is over and the backend waits for something
-  // else: no clock time.
+  // Of a long reason only its few words, the rest in the tooltip; the time is
+  // over and the backend waits for something else: no clock time.
   state.status.network_interruption.reason = LONG;
   delete state.status.network_interruption.next;
   state.status.network_interruption.recovery_status = "自动重检正在等待内存压力缓解";
   await read();
   assert.equal(await why.locator("small").innerText(), "自动重检正在等待内存压力缓解");
+  assert.equal(await why.locator("strong").innerText(), "连接所选节点超时");
+  assert.equal(await why.locator("strong").getAttribute("title"), LONG);
   assert.ok(await why.evaluate((node) => node.scrollWidth <= node.clientWidth), "the reason is cut off");
   await shot("menu-waiting");
   delete state.status.network_interruption.recovery_status;
