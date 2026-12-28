@@ -89,10 +89,10 @@ try {
   await settle();
   assert.equal(await downloadButton(defaultPane).count(), 1, "a Desktop without downloads has no 下载 button");
   assert.equal(await warning(defaultPane).count(), 0);
-  // 下载 between the name and 向右拆分; the pin last.
+  // 管理 and 下载 between the name and 向右拆分; the pin last.
   const order = await defaultPane.locator(":scope > .desktop-title-float > header").evaluate((header) =>
     [...header.querySelectorAll(":scope > button")].map((button) => button.getAttribute("aria-label")));
-  assert.deepEqual(order.slice(0, 2), ["Desktop 下载", "向右拆分"], `title bar buttons: ${order}`);
+  assert.deepEqual(order.slice(0, 3), ["管理", "Desktop 下载", "向右拆分"], `title bar buttons: ${order}`);
   assert.match(order.at(-1), /^钉住 .+ 的工具栏$/);
   await openPanel(defaultPane);
   await panel.locator(".browser-download-empty").getByText("暂无下载", { exact: true }).waitFor();

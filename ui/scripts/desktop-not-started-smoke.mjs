@@ -122,7 +122,8 @@ try {
   assert.equal(await pane.locator(".screen-veil").count(), 0, "no 正在连接画面 or 画面连接已断开");
   assert.equal(await pane.getByRole("button", { name: "关闭实例", exact: true }).count(), 0, "a stopped instance has nothing to close");
   assert.ok(await paneOpen.isEnabled(), "打开 is offered");
-  assert.equal(await paneVeil.getByRole("button").count(), 1, "打开 only");
+  assert.ok(await paneVeil.getByRole("button", { name: "管理", exact: true }).isEnabled(), "管理 stays under it");
+  assert.equal(await paneVeil.getByRole("button").count(), 2, "打开 and 管理 only");
   await shot("instance-not-started");
 
   // 打开 starts it: the same veil waits under 正在打开 Claude Desktop, then

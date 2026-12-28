@@ -3684,6 +3684,8 @@ function App() {
               status={status}
               onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
               onStatus={notify}
+              onConfirm={confirm}
+              onSubmitted={() => refreshStatus.current?.()}
               onFallback={(text, message) => setTransfer({ text, message })}
               defaultRunning={defaultDesktopRunning}
               onDefaultStop={stopDefaultDesktop}

@@ -70,6 +70,7 @@ import { DesktopRowStatus, rowState } from "./desktop-row-status";
 import { DesktopNotStarted, ScreenCover, useKeptOnHead, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
 import { canCloseTerminal, canDesktopAction, canOpenDesktopPage, canShowDesktop } from "./action-availability.mjs";
+import { DesktopManage } from "./desktop-manage.jsx";
 import { DesktopTitleBar, useDesktopToolbar } from "./desktop-title-bar.jsx";
 import { ExpandPane, LeavePane } from "./split-buttons";
 
@@ -927,6 +928,9 @@ export function DesktopPane({
   splitActions,
   // downloadActions: the 下载 button of this Desktop's files, before them.
   downloadActions,
+  // manage: draws Claude Desktop's 管理, on the title bar of a running Desktop
+  // (true) or beside 打开 of a stopped one (false).
+  manage,
   ready = true,
   visible,
   windowVisible = true,
@@ -1220,6 +1224,7 @@ export function DesktopPane({
           {typeof heading === "function" ? heading(closeIcon) : heading ?? <DesktopAccountLabel account={account} close={closeIcon} />}
         </strong>
         {headerActions}
+        {running && manage?.(true)}
         {downloadActions}
         {splitActions}
       </DesktopTitleBar>
@@ -1231,7 +1236,7 @@ export function DesktopPane({
         <div className="remote-canvas" ref={box} />
         {running ? <ScreenCover screen={screen} icon={icon} />
           : <DesktopNotStarted opening={state.show === "waiting"} browser={state.browser} card={state.show === "failed" ? failure : null}
-            disabled={!openable} onOpen={onOpen} />}
+            disabled={!openable} onOpen={onOpen} control={state.browser ? null : manage?.(false)} />}
         {sizeError && !sizeClosed && screen.shown.shown && !screen.shown.veil && (
           <Veil key="size" trouble title={tr("画面尺寸未同步")} detail={sizeError} icon={icon} className="screen-veil"
             action={<button type="button" className="primary" onClick={() => { setSizeClosed(false); sizingRef.current?.retry(); }}>
@@ -1262,6 +1267,9 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     status,
     onProjectOpened,
     onStatus,
+    onConfirm,
+    // onSubmitted: a job was sent from here; the workbench reads its status.
+    onSubmitted,
     onFallback,
     renderDefault,
     // The default Desktop runs (ClaudeDesktop's report) and how to close it
@@ -1411,6 +1419,8 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
   // list, and holds the Save As switch every Desktop shares.
   const desktopDownloads = (id) => <BrowserDownloads desktop={id} always label="Desktop 下载" prompt="desktop" ready={ready}
     downloads={downloads.filter((item) => item.desktop === id)} onStatus={onStatus} />;
+  const manage = (bar) => <DesktopManage bar={bar} disabled={model.busy || !canDesktopAction(availability)}
+    onConfirm={onConfirm} onStatus={onStatus} onSubmitted={onSubmitted} />;
   const paneIDs = new Set(model.panes.filter((pane) => pane.id !== "default").map((pane) => pane.id));
   const paneUploads = uploads.filter((item) => item.desktop && paneIDs.has(item.desktop));
   const directoryRequest = paneUploads.find((item) => item.directory && item.id !== closedChooser);
@@ -1459,6 +1469,8 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
               <span className="account-desktop-title"><DesktopAccountLabel account={a}
                 close={defaultRunning && onDefaultStop ? { label: "关闭实例", disabled: !canDesktopAction(availability),
                   onClose: (anchor) => void onDefaultStop(null, anchor) } : undefined} /></span>
+              {/* Closed, its page has 管理 beside 打开. */}
+              {defaultRunning && manage(true)}
               {desktopDownloads(a.id)}
               {splitActions(a.id)}
             </DesktopTitleBar>
@@ -1471,6 +1483,8 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             {...(a.browser_profile ? accountBrowserHeader(a) : {})}
             splitActions={splitActions(a.id)}
             downloadActions={a.browser_profile ? null : desktopDownloads(a.id)}
+            // A display that runs a browser alone has no Claude Desktop to manage.
+            manage={isAccountBrowser(a, model.openings[a.id]) || isProvisional(a.id) ? undefined : manage}
             ready={ready && !(desktopUpdating && !a.browser_only)}
             visible={visible}
             windowVisible={windowVisible}
