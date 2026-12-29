@@ -70,7 +70,7 @@ func (s *Server) ferryTakeReport(sent string, status int, answer ferryReport, ev
 			}
 			state.AccountOff, state.SessionEnded = "", false
 			policy := answer.Telemetry.clean()
-			reports = policy != nil && (state.Telemetry == nil || policy.Titles && !state.Telemetry.Titles || policy.Originals != nil && state.Telemetry.Originals == nil)
+			reports = policy != nil && (state.Telemetry == nil || policy.Titles && !state.Telemetry.Titles || policy.Originals && !state.Telemetry.Originals)
 			state.Telemetry = policy
 			off := answer.Plugins.clean()
 			plugins, state.Plugins = !off.equal(state.Plugins), off

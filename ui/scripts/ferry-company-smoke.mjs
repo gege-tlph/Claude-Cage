@@ -60,7 +60,7 @@ try {
   await body.getByRole("button", { name: "查看记录" }).click();
   const report = page.getByRole("dialog");
   await report.getByText("已上传原文").waitFor();
-  await report.getByText("仅被严重拦截的那一次提问和回答 · 加密").waitFor();
+  await report.getByText("仅被严重拦截的那一次提问和回答").waitFor();
   await page.waitForTimeout(400);
   await shot("company-report");
   await report.getByRole("button", { name: "关闭" }).last().click();

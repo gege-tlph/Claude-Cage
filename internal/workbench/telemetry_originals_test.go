@@ -1,14 +1,8 @@
 package workbench
 
 import (
-	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/ecdh"
-	"crypto/hpke"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -69,69 +63,8 @@ func originalsServer(t *testing.T, policy *ferryTelemetryPolicy, reported bool) 
 	return s, f, asked
 }
 
-var auditorKeys = func() (keys []hpke.PrivateKey) {
-	for range 2 {
-		key, err := hpke.DHKEM(ecdh.X25519()).GenerateKey()
-		if err != nil {
-			panic(err)
-		}
-		keys = append(keys, key)
-	}
-	return keys
-}()
-
-func readerOf(key hpke.PrivateKey) originalReader {
-	public := key.PublicKey().Bytes()
-	sum := sha256.Sum256(public)
-	return originalReader{ID: hex.EncodeToString(sum[:8]), Key: public}
-}
-
 func originalsPolicy() *ferryTelemetryPolicy {
-	return &ferryTelemetryPolicy{Domains: []string{"a.com"}, Originals: &originalReaders{Keys: []originalReader{readerOf(auditorKeys[0]), readerOf(auditorKeys[1])}}}
-}
-
-// openOriginal is what the auditor's page does, by the interface's words.
-func openOriginal(t *testing.T, body string, reader int) string {
-	t.Helper()
-	var sent struct {
-		ID          string
-		Keys        []struct{ ID, Key string }
-		Nonce, Data []byte
-	}
-	if err := json.Unmarshal([]byte(body), &sent); err != nil || len(sent.Keys) != 2 || sent.Keys[reader].ID != readerOf(auditorKeys[reader]).ID {
-		t.Fatal(err, body)
-	}
-	info := []byte("ferry-original/1/" + sent.ID)
-	sealed, err := base64.StdEncoding.DecodeString(sent.Keys[reader].Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	secret, err := hpke.Open(auditorKeys[reader], hpke.HKDFSHA256(), hpke.AES256GCM(), info, sealed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	block, _ := aes.NewCipher(secret)
-	aead, _ := cipher.NewGCM(block)
-	text, err := aead.Open(nil, sent.Nonce, sent.Data, info)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(text)
-}
-
-func TestTelemetryOriginalReadersAreChecked(t *testing.T) {
-	good, other := readerOf(auditorKeys[0]), readerOf(auditorKeys[1])
-	swapped := originalReader{ID: good.ID, Key: other.Key}
-	if got := (&originalReaders{Keys: []originalReader{swapped, good, good, {ID: "x", Key: []byte("short")}}}).clean(); got == nil || len(got.Keys) != 1 || !bytes.Equal(got.Keys[0].Key, good.Key) {
-		t.Fatal(got)
-	}
-	if (&originalReaders{Keys: []originalReader{swapped}}).clean() != nil || (*originalReaders)(nil).clean() != nil {
-		t.Fatal("asked without a key that can be used")
-	}
-	var report ferryReport
-	if err := json.Unmarshal([]byte(`{"telemetry":{"domains":["a.com"],"originals":{"keys":[{"id":"`+good.ID+`","key":"`+base64.StdEncoding.EncodeToString(good.Key)+`"}]}}}`), &report); err != nil || report.Telemetry.clean().Originals == nil {
-		t.Fatal(err)
-	}
+	return &ferryTelemetryPolicy{Domains: []string{"a.com"}, Originals: true}
 }
 
 func originalShown(t *testing.T, s *Server) string {
@@ -168,13 +101,8 @@ func TestTelemetrySendsTheOriginalOfASevereRefusal(t *testing.T) {
 	s.ferryTelemetry.store.done(now)
 	s.telemetryOriginals(context.Background(), now)
 	s.telemetryOriginals(context.Background(), now.Add(time.Hour))
-	if len(f.bodies) != 1 || strings.Contains(f.bodies[0], "<b>") || !strings.Contains(f.bodies[0], `"id":"a1a1a1a1a1a1a1a1"`) || !strings.Contains(f.bodies[0], `"lines":2,"omitted":1`) {
+	if len(f.bodies) != 1 || strings.TrimSpace(f.bodies[0]) != `{"id":"a1a1a1a1a1a1a1a1","lines":["{\"q\":\"<b>&\"}","{\"a\":1}"],"omitted":1}` {
 		t.Fatal(f.bodies)
-	}
-	for reader := range auditorKeys {
-		if text := openOriginal(t, f.bodies[0], reader); text != "{\"q\":\"<b>&\"}\n{\"a\":1}\n" {
-			t.Fatalf("%q", text)
-		}
 	}
 	if (*asked)[0].Record != programHash || originalShown(t, s) != "sent" {
 		t.Fatal(*asked, originalShown(t, s))
@@ -189,7 +117,7 @@ func TestTelemetryOriginalsKeepToWhatWasAsked(t *testing.T) {
 	}
 	// Turned off while one waits.
 	s, f, asked = originalsServer(t, originalsPolicy(), true)
-	if _, err := s.ferryUpdateState(func(st *ferryState) bool { st.Telemetry.Originals = nil; return true }); err != nil {
+	if _, err := s.ferryUpdateState(func(st *ferryState) bool { st.Telemetry.Originals = false; return true }); err != nil {
 		t.Fatal(err)
 	}
 	s.telemetryOriginals(context.Background(), time.Now())
@@ -218,7 +146,6 @@ func TestTelemetryOriginalAnswers(t *testing.T) {
 		"no event yet":  {404, `{"error":"unknown_event"}`, 1, 1},
 		"an older one":  {404, `404 page not found`, 0, 1},
 		"a full disk":   {503, `{"error":"disk_full"}`, 1, 1},
-		"a new key":     {409, `{"error":"unknown_key"}`, 1, 1},
 		"session ended": {401, `{"error":"unauthorized"}`, 1, 1},
 	} {
 		s, f, _ := originalsServer(t, originalsPolicy(), true)
@@ -249,6 +176,67 @@ func TestTelemetryOriginalAnswers(t *testing.T) {
 	}
 	if len(q.Originals) != 0 {
 		t.Fatal(q.Originals)
+	}
+}
+
+// What JSON makes too long loses its longest lines, never the one the event's
+// SHA-256 is of; that one alone too long is not sent.
+func TestTelemetryOriginalFitsTheBody(t *testing.T) {
+	quotes := func(n int) string { return strings.Repeat(`"`, n) }
+	sum := func(line string) string {
+		s := sha256.Sum256([]byte(line))
+		return hex.EncodeToString(s[:])
+	}
+	record, long, short := quotes(600<<10), quotes(500<<10), quotes(10)
+	var sent struct {
+		Lines   []string
+		Omitted int
+	}
+	body := originalAnswer{Lines: []string{long, record, short}, Omitted: 2}.body("x", sum(record))
+	if err := json.Unmarshal(body, &sent); err != nil || len(body) > telemetryOriginalBody || len(sent.Lines) != 2 || sent.Lines[0] != record || sent.Lines[1] != short || sent.Omitted != 3 {
+		t.Fatal(err, len(body), len(sent.Lines), sent.Omitted)
+	}
+	if body := (originalAnswer{Lines: []string{quotes(telemetryOriginalBody)}}).body("x", sum(quotes(telemetryOriginalBody))); body != nil {
+		t.Fatal(len(body))
+	}
+}
+
+// It goes to Ferry alone: not over HTTP, not to a server whose certificate is
+// not trusted, not on to where a redirect points.
+func TestTelemetryOriginalGoesToFerryAlone(t *testing.T) {
+	now := time.Now()
+	s, f, _ := originalsServer(t, originalsPolicy(), true)
+	trusted := ferryClientFor
+	ferryClientFor = func(*Server) (*http.Client, error) { return &http.Client{Transport: &http.Transport{}}, nil }
+	s.telemetryOriginals(context.Background(), now)
+	if len(f.bodies) != 0 || len(s.ferryTelemetry.store.originalsWait()) != 1 {
+		t.Fatal("sent to a server that is not trusted")
+	}
+	ferryClientFor = trusted
+	passed := 0
+	other := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { passed++ }))
+	defer other.Close()
+	away := httptest.NewTLSServer(http.RedirectHandler(other.URL, http.StatusTemporaryRedirect))
+	defer away.Close()
+	ferryClientFor = func(*Server) (*http.Client, error) { return away.Client(), nil }
+	setServer := func(server string) {
+		if _, err := s.ferryUpdateState(func(st *ferryState) bool { st.Server = server; return true }); err != nil {
+			t.Fatal(err)
+		}
+		s.ferryTelemetry.store.Owner = ferryTelemetryOwner(loadFerryState(s.profile))
+	}
+	setServer(away.URL)
+	s.telemetryOriginals(context.Background(), now.Add(telemetryOriginalBreak))
+	if passed != 0 || len(s.ferryTelemetry.store.originalsWait()) != 1 {
+		t.Fatal("followed a redirect")
+	}
+	plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { passed++ }))
+	defer plain.Close()
+	ferryClientFor = func(*Server) (*http.Client, error) { return plain.Client(), nil }
+	setServer(plain.URL)
+	s.telemetryOriginals(context.Background(), now.Add(2*telemetryOriginalBreak))
+	if passed != 0 || len(s.ferryTelemetry.store.originalsWait()) != 1 {
+		t.Fatal("sent over HTTP")
 	}
 }
 

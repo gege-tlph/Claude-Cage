@@ -195,7 +195,7 @@ func (s *Server) telemetryRefusals(ctx context.Context, now time.Time) {
 			refusal.Title = telemetryText(found.Title, 80)
 		}
 		m.store.evidence(telemetryEvent{T: found.T, Kind: "refusal", Severe: refusal.Category == "cyber", agentLogin: login, telemetryRefusal: refusal}, found.ID, found.Record)
-		if state.Telemetry.Originals != nil {
+		if state.Telemetry.Originals {
 			m.store.original(m.store.Pending[len(m.store.Pending)-1], found.File)
 		}
 	}

@@ -30,7 +30,7 @@ export function FerryTelemetry({ server, onClose }) {
           <dt>{tr("上报到")}</dt><dd>{hostOf(server)}</dd>
           <dt>{tr("公司账号")}</dt><dd>{accounts.join("、") || "—"}</dd>
           <dt>{tr("会话标题")}</dt><dd>{tr(report?.titles ? "仅被拦截的会话" : "不上报")}</dd>
-          <dt>{tr("拦截原文")}</dt><dd>{tr(report?.originals ? "仅被严重拦截的那一次提问和回答 · 加密" : "不上报")}</dd>
+          <dt>{tr("拦截原文")}</dt><dd>{tr(report?.originals ? "仅被严重拦截的那一次提问和回答" : "不上报")}</dd>
           <dt>{tr("其他账号")}</dt><dd>{tr("只报个数 · {0}", report?.unlisted || 0)}</dd>
         </dl>
         {error && <p className="account-error" role="alert">{localizeBackendMessage(error, tr)}</p>}

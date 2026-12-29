@@ -1,12 +1,8 @@
 package workbench
 
 import (
+	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/ecdh"
-	"crypto/hpke"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,7 +11,6 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
@@ -27,86 +22,16 @@ import (
 // in the environment. It is read when it is sent and never kept here; a record
 // that is gone by then is not sent. It goes after its event, once.
 //
-// It is sealed here for the organisation's auditors: Ferry has their public
-// keys and stores what neither it nor who runs its server can read. The line
-// the event's SHA-256 is of is for the auditor to compare.
+// It goes over HTTPS alone, as all that is said to Ferry (ferryEndpoint), to a
+// server whose certificate this computer trusts, and is not passed on to
+// another one a redirect names. Ferry compares the event's SHA-256.
 
 const (
 	telemetryOriginalsKept = 100
 	telemetryOriginalTries = 20 // for one whose event Ferry does not know
 	telemetryOriginalBody  = 2 << 20
-	telemetryOriginalKeys  = 8
 	telemetryOriginalBreak = 10 * time.Minute // after a failed one
 )
-
-// originalReaders are who can open an original.
-type originalReaders struct {
-	Keys []originalReader `json:"keys"`
-}
-
-// originalReader is an X25519 public key; ID is the start of its SHA-256.
-type originalReader struct {
-	ID  string `json:"id"`
-	Key []byte `json:"key"`
-}
-
-// clean keeps the keys that are what their ID says; none left is not asked.
-func (r *originalReaders) clean() *originalReaders {
-	if r == nil {
-		return nil
-	}
-	var keys []originalReader
-	for _, key := range r.Keys {
-		sum := sha256.Sum256(key.Key)
-		if _, err := ecdh.X25519().NewPublicKey(key.Key); err == nil && key.ID == hex.EncodeToString(sum[:8]) && len(keys) < telemetryOriginalKeys &&
-			!slices.ContainsFunc(keys, func(k originalReader) bool { return k.ID == key.ID }) {
-			keys = append(keys, key)
-		}
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	return &originalReaders{Keys: keys}
-}
-
-// sealedOriginal is an original as it goes out.
-type sealedOriginal struct {
-	ID      string           `json:"id"`
-	Keys    []originalReader `json:"keys"` // the content's key, sealed for each reader
-	Nonce   []byte           `json:"nonce"`
-	Data    []byte           `json:"data"`
-	Lines   int              `json:"lines"`
-	Omitted int              `json:"omitted"`
-}
-
-func (r *originalReaders) seal(id string, answer originalAnswer) (*sealedOriginal, error) {
-	info := []byte("ferry-original/1/" + id)
-	secret := make([]byte, 32)
-	_, _ = rand.Read(secret)
-	block, err := aes.NewCipher(secret)
-	if err != nil {
-		return nil, err
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	sealed := &sealedOriginal{ID: id, Nonce: make([]byte, aead.NonceSize()), Lines: len(answer.Lines), Omitted: answer.Omitted}
-	_, _ = rand.Read(sealed.Nonce)
-	sealed.Data = aead.Seal(nil, sealed.Nonce, []byte(strings.Join(answer.Lines, "\n")+"\n"), info)
-	for _, reader := range r.Keys {
-		public, err := hpke.DHKEM(ecdh.X25519()).NewPublicKey(reader.Key)
-		if err != nil {
-			return nil, err
-		}
-		key, err := hpke.Seal(public, hpke.HKDFSHA256(), hpke.AES256GCM(), info, secret)
-		if err != nil {
-			return nil, err
-		}
-		sealed.Keys = append(sealed.Keys, originalReader{ID: reader.ID, Key: key})
-	}
-	return sealed, nil
-}
 
 // telemetryOriginal is one that waits, or was taken (Done).
 type telemetryOriginal struct {
@@ -127,6 +52,35 @@ type originalAnswer struct {
 	Version int      `json:"version"`
 	Lines   []string `json:"lines"`
 	Omitted int      `json:"omitted"`
+}
+
+// body is the original of event id as it goes out, nil when it is too long.
+// JSON makes the lines longer than the environment counted: then the longest
+// go, never the one the event's SHA-256 is of.
+func (a originalAnswer) body(id, record string) []byte {
+	lines, omitted := slices.Clone(a.Lines), a.Omitted
+	for {
+		var out bytes.Buffer
+		e := json.NewEncoder(&out)
+		e.SetEscapeHTML(false)
+		if e.Encode(map[string]any{"id": id, "lines": lines, "omitted": omitted}) != nil {
+			return nil
+		}
+		if out.Len() <= telemetryOriginalBody {
+			return out.Bytes()
+		}
+		longest := -1
+		for i, line := range lines {
+			sum := sha256.Sum256([]byte(line))
+			if hex.EncodeToString(sum[:]) != record && (longest < 0 || len(line) > len(lines[longest])) {
+				longest = i
+			}
+		}
+		if longest < 0 {
+			return nil
+		}
+		lines, omitted = slices.Delete(lines, longest, longest+1), omitted+1
+	}
 }
 
 var telemetryFileID = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -192,7 +146,7 @@ func (s *Server) telemetryOriginals(ctx context.Context, now time.Time) {
 			m.mu.Unlock()
 			return
 		}
-		if state.Telemetry.Originals == nil { // Turned off since: those that wait are not wanted.
+		if !state.Telemetry.Originals { // Turned off since: those that wait are not wanted.
 			m.store.Originals = slices.DeleteFunc(m.store.Originals, func(o telemetryOriginal) bool { return o.Done == 0 })
 			m.save(s.profile)
 			m.mu.Unlock()
@@ -252,26 +206,23 @@ func (s *Server) sendOriginal(ctx context.Context, state ferryState, original te
 		diagnostics.Log("info", "ferry", "上报的会话原文已不在记录里")
 		return end(originalLeft, 0)
 	}
-	sealed, err := state.Telemetry.Originals.seal(original.ID, answer)
-	if err != nil {
-		diagnostics.Log("warn", "ferry", "会话原文未能加密："+err.Error())
-		return end(originalBroken, telemetryOriginalBreak)
-	}
-	body, err := json.Marshal(sealed)
-	if err != nil || len(body) > telemetryOriginalBody {
+	body := answer.body(original.ID, original.Record)
+	if body == nil {
 		return end(originalLeft, 0)
 	}
 	endpoint, err := ferryEndpoint(state.Server, "cage/v1/telemetry/original")
 	if err != nil {
 		return false
 	}
-	client, err := ferryClientFor(s)
+	base, err := ferryClientFor(s)
 	if err != nil {
 		return end(originalBroken, telemetryOriginalBreak)
 	}
+	client := *base
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	status, raw, err := ferryRequest(ctx, client, endpoint, state.Session, body)
+	status, raw, err := ferryRequest(ctx, &client, endpoint, state.Session, body)
 	if err != nil {
 		return end(originalBroken, telemetryOriginalBreak)
 	}
@@ -293,6 +244,5 @@ func (s *Server) sendOriginal(ctx context.Context, state ferryState, original te
 	case status == http.StatusMethodNotAllowed || status == http.StatusNotFound:
 		return end(originalBroken, ferryTelemetryUnsupported) // An older Ferry.
 	}
-	// Also 409 unknown_key: the next heartbeat brings the keys of now.
 	return end(originalBroken, telemetryOriginalBreak)
 }

@@ -84,9 +84,8 @@ type ferryTelemetryPolicy struct {
 	Accounts []string `json:"accounts"`
 	// Titles: a refused answer is told with its session's title.
 	Titles bool `json:"titles,omitempty"`
-	// Originals: after a severe one follows what was asked and answered,
-	// for the holders of these keys only.
-	Originals *originalReaders `json:"originals,omitempty"`
+	// Originals: after a severe one follows what was asked and answered.
+	Originals bool `json:"originals,omitempty"`
 }
 
 // clean takes what can be a domain or an address; nil stays nil (off).
@@ -108,7 +107,7 @@ func (p *ferryTelemetryPolicy) clean() *ferryTelemetryPolicy {
 	return &ferryTelemetryPolicy{
 		Domains:  list(p.Domains, ferryTelemetryDomains, func(v string) bool { return v != "" && !strings.ContainsAny(v, "@ \t\r\n") }),
 		Accounts: list(p.Accounts, ferryTelemetryAccounts, func(v string) bool { return emailDomain(v) != "" && !strings.ContainsAny(v, " \t\r\n") }),
-		Titles:   p.Titles, Originals: p.Originals.clean(),
+		Titles:   p.Titles, Originals: p.Originals,
 	}
 }
 
@@ -769,7 +768,7 @@ func (s *Server) ferryTelemetryView(w http.ResponseWriter, r *http.Request) {
 	state := loadFerryState(s.profile)
 	events, domains, accounts, titles, originals, unlisted := []shown{}, []string{}, []string{}, false, false, 0
 	if state.telemetryOn() {
-		domains, accounts, titles, originals = state.Telemetry.Domains, state.Telemetry.Accounts, state.Telemetry.Titles, state.Telemetry.Originals != nil
+		domains, accounts, titles, originals = state.Telemetry.Domains, state.Telemetry.Accounts, state.Telemetry.Titles, state.Telemetry.Originals
 		m := &s.ferryTelemetry
 		m.mu.Lock()
 		if store := m.open(s.profile, ferryTelemetryOwner(state)); store != nil {
