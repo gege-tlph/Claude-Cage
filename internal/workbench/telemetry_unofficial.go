@@ -142,7 +142,7 @@ func (s *Server) telemetryUse(ctx context.Context, now time.Time) {
 	owner := ferryTelemetryOwner(state)
 	m.mu.Lock()
 	store := m.open(s.profile, owner)
-	if !m.on || store == nil || len(listed) == 0 {
+	if !m.on || store == nil || len(listed) == 0 && store.Shared == nil {
 		m.mu.Unlock()
 		return
 	}

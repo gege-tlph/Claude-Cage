@@ -6,6 +6,9 @@ SHA-256 of the record, by which the original can be told later from a changed
 one; the session's own title only when asked. Never a message, a path or a
 project.
 
+Says as well when the sign-in the accounts share changed, by a fingerprint: one
+made outside Cage lite's own terminals shows nowhere else.
+
 Asked for the original of one record, it prints that question and the answers
 refused to it, line by line as they are in the file, and nothing else of the
 session.
@@ -104,12 +107,27 @@ def refused_before(path, offset):
     return refused
 
 
+def signed_in(home):
+    """The sign-in in the shared directory, without a name: its fingerprint,
+    "" when there is none, and when its credentials were written."""
+    try:
+        file = (home / ".claude/.credentials.json").stat()
+    except OSError:
+        return {"key": "", "at": 0}
+    try:
+        account = json.loads((home / ".claude.json").read_bytes()).get("oauthAccount") or {}
+        subject = [account.get(name) for name in ("accountUuid", "emailAddress", "organizationUuid")]
+    except (OSError, ValueError, AttributeError):
+        subject = []
+    return {"key": digest(json.dumps([file.st_ino, file.st_size, file.st_mtime_ns, subject]))[:32], "at": int(file.st_mtime)}
+
+
 def refusals(home, accounts, request):
     now = _time.time()
     since = request["since"]
     after = max(request.get("start") or 0, since - LATE)
     offsets = request.get("files") or {}
-    result = {"version": 1, "now": now, "files": {}, "pending": False, "refusals": []}
+    result = {"version": 1, "now": now, "files": {}, "pending": False, "refusals": [], "login": signed_in(home)}
     if since <= 0:  # The first time: from now on.
         return result
     found, scanned, deadline = {}, 0, _time.monotonic() + 8

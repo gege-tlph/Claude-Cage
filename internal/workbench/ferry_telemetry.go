@@ -483,6 +483,22 @@ func (s *Server) ferryTelemetryLook(now time.Time) {
 		var exports []ferryExport
 		exports, told = takeFerryExports(s.profile)
 		logins := environmentLogins(accounts)
+		if m.refusals.read {
+			var shared *agentLogin
+			if state.Telemetry.lists(m.refusals.shared.Email) {
+				shared = &m.refusals.shared
+			}
+			if (shared == nil) != (store.Shared == nil) || shared != nil && *shared != *store.Shared {
+				store.Shared, changed = nil, true
+				if shared != nil {
+					login := *shared
+					store.Shared = &login
+				}
+			}
+			logins = withShared(logins, m.refusals.shared)
+		} else if store.Shared != nil {
+			logins = withShared(logins, *store.Shared) // Not read since Cage started.
+		}
 		changed = store.compare(placeEnv, logins, signIns, state.Telemetry, known, now) || changed
 		changed = store.present(logins, signIns, state.Telemetry, known, now) || changed
 		others := map[string]bool{}
@@ -528,6 +544,16 @@ func environmentLogins(list claudeAccountList) []agentLogin {
 		}
 	}
 	return logins
+}
+
+// withShared adds the sign-in of the shared directory when no card tells of
+// it: a card can be removed while its sign-in stays.
+func withShared(logins []agentLogin, shared agentLogin) []agentLogin {
+	key := shared.key(placeEnv)
+	if shared.Email == "" || slices.ContainsFunc(logins, func(l agentLogin) bool { return l.key(placeEnv) == key }) {
+		return logins
+	}
+	return append(logins, shared)
 }
 
 // compare queues the sign-ins of place that came, went or changed, and says
@@ -586,9 +612,12 @@ func (st *telemetryQueue) compare(place string, logins []agentLogin, notes map[s
 // ferryNoteSignIn: a sign-in in the environment was just completed.
 func (s *Server) ferryNoteSignIn(reading claudeGuestSnapshot) {
 	login, ok := cleanAgentLogin(agentLogin{App: appClaudeCode, Email: reading.Email, Org: reading.Organization})
-	if !ok {
-		return
+	if ok {
+		s.ferryNoteSignInAt(login, time.Now())
 	}
+}
+
+func (s *Server) ferryNoteSignInAt(login agentLogin, at time.Time) {
 	n := &s.ferryTelemetry.noted
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -598,7 +627,7 @@ func (s *Server) ferryNoteSignIn(reading claudeGuestSnapshot) {
 	if n.signIns == nil {
 		n.signIns = map[string]time.Time{}
 	}
-	n.signIns[login.key(placeEnv)] = time.Now()
+	n.signIns[login.key(placeEnv)] = at
 }
 
 // ferryNoteJob: a job ended, stuck at stage when it did not succeed. The job

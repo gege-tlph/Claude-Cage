@@ -92,9 +92,12 @@ type telemetryQueue struct {
 	Unofficial   telemetryUnofficialMark   `json:"unofficial"`
 	Quotas       map[string]telemetryRead  `json:"quotas,omitempty"`
 	Present      []telemetryPresence       `json:"present,omitempty"`
-	Originals    []telemetryOriginal       `json:"originals,omitempty"`
-	Sent         []telemetryEvent          `json:"sent,omitempty"`
-	begun        bool                      // the run is this start's
+	// Shared is who was signed in in the directory the accounts share, when
+	// that is the organisation's: an account without a card counts too.
+	Shared    *agentLogin         `json:"shared,omitempty"`
+	Originals []telemetryOriginal `json:"originals,omitempty"`
+	Sent      []telemetryEvent    `json:"sent,omitempty"`
+	begun     bool                // the run is this start's
 }
 
 func newTelemetryQueue(owner string) *telemetryQueue {

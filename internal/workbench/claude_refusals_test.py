@@ -55,6 +55,22 @@ class RefusalTests(unittest.TestCase):
         self.assertNotIn("msg_1", json.dumps(result))
         self.assertEqual(found["record"], hashlib.sha256(json.dumps(self.row()).encode()).hexdigest())
 
+    def test_the_shared_sign_in_shows_by_a_fingerprint_only(self):
+        key = lambda: helper["refusals"](self.home, self.accounts, {"since": 0})["login"]
+        self.assertEqual(key(), {"key": "", "at": 0})
+        credentials, names = self.home / ".claude/.credentials.json", self.home / ".claude.json"
+        credentials.write_text('{"claudeAiOauth":{"accessToken":"PRIVATE"}}', encoding="utf-8")
+        first = key()
+        self.assertEqual((len(first["key"]), first["at"]), (32, int(credentials.stat().st_mtime)))
+        names.write_text(json.dumps({"projects": {"/PRIVATE": {}}, "oauthAccount": {"emailAddress": "PRIVATE@a.com"}}), encoding="utf-8")
+        second = key()
+        names.write_text(json.dumps({"projects": {}, "oauthAccount": {"emailAddress": "PRIVATE@a.com"}}), encoding="utf-8")
+        self.assertEqual(second, key())  # What else Claude Code writes there says nothing.
+        self.assertNotEqual(first["key"], second["key"])
+        self.assertNotIn("PRIVATE", json.dumps([first, second]))
+        names.write_text("[broken", encoding="utf-8")
+        self.assertEqual(len(key()["key"]), 32)
+
     def test_a_question_tried_again_is_one_refusal(self):
         ask = lambda text, **more: {"type": "user", "message": {"role": "user", "content": text}, **more}
         shown = self.row("shown-1", 7, model="<synthetic>") | {"isApiErrorMessage": True, "error": "invalid_request"}

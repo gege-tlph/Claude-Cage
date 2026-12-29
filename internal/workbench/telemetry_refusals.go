@@ -34,6 +34,7 @@ var refusalsHelper string
 const (
 	telemetryRefusalsEvery = 2 * time.Minute
 	telemetryRefusalsKept  = 500
+	telemetrySignInTries   = 3
 )
 
 type telemetryRefusal struct {
@@ -55,6 +56,14 @@ type telemetryRefusalMark struct {
 type telemetryRefusalLook struct {
 	next  time.Time
 	files map[string]int64
+	// login is the sign-in last asked about, by its fingerprint; asked, that
+	// one was; failed, how often asking failed since. shared is who that was,
+	// read: that is known.
+	login  string
+	asked  bool
+	failed int
+	shared agentLogin
+	read   bool
 }
 
 type refusalRequest struct {
@@ -65,10 +74,16 @@ type refusalRequest struct {
 }
 
 type refusalAnswer struct {
-	Version  int              `json:"version"`
-	Now      float64          `json:"now"`
-	Files    map[string]int64 `json:"files"`
-	Pending  bool             `json:"pending"`
+	Version int              `json:"version"`
+	Now     float64          `json:"now"`
+	Files   map[string]int64 `json:"files"`
+	Pending bool             `json:"pending"`
+	// Login is the sign-in in the directory the accounts share: its
+	// fingerprint, "" without one, and when it was written.
+	Login struct {
+		Key string `json:"key"`
+		At  int64  `json:"at"`
+	} `json:"login"`
 	Refusals []struct {
 		ID       string `json:"id"`
 		File     string `json:"file"`
@@ -141,6 +156,9 @@ func (s *Server) telemetryRefusals(ctx context.Context, now time.Time) {
 	if err != nil {
 		return // The next look reads on from the same place.
 	}
+	if !s.telemetrySignIn(ctx, owner, answer.Login.Key, answer.Login.At) && len(answer.Refusals) > 0 {
+		return // Whose the refusals are is not known yet; read again.
+	}
 	var accounts claudeAccountList
 	var sessions map[string]claudeSelection
 	if len(answer.Refusals) > 0 {
@@ -189,6 +207,61 @@ func (s *Server) telemetryRefusals(ctx context.Context, now time.Time) {
 		m.store.trim(now)
 		m.save(s.profile)
 	}
+}
+
+// telemetrySignIn has Cage look at the shared sign-in when it is another one
+// than at the last look. Cage itself looks when a terminal of its own signs in
+// or the accounts are shown; a sign-in made any other way (over SSH, by a
+// program) would stay unknown, and what is refused to it or passed on with it
+// untold. False: there is one and it could not be read; it is asked again, and
+// after a few times the look goes on without.
+func (s *Server) telemetrySignIn(ctx context.Context, owner, key string, at int64) bool {
+	m := &s.ferryTelemetry
+	m.mu.Lock()
+	same := m.refusals.asked && m.refusals.login == key
+	m.mu.Unlock()
+	if same {
+		return true
+	}
+	reading, _, err := s.inspectClaudeDefault(ctx, true)
+	login, ok := cleanAgentLogin(agentLogin{App: appClaudeCode, Email: reading.Email, Org: reading.Organization, Plan: reading.Plan})
+	m.mu.Lock()
+	if err != nil && key == "" {
+		m.mu.Unlock()
+		return true
+	}
+	if err != nil || !ok && key != "" {
+		// Credentials that name nobody may be a read that went wrong.
+		m.refusals.failed++
+		if m.refusals.failed < telemetrySignInTries {
+			m.mu.Unlock()
+			return false
+		}
+		if err != nil {
+			m.refusals.login, m.refusals.asked, m.refusals.failed = key, true, 0
+			m.mu.Unlock()
+			return true
+		}
+	}
+	m.refusals.login, m.refusals.asked, m.refusals.failed = key, true, 0
+	m.refusals.shared, m.refusals.read = login, true
+	fresh := false
+	if ok && m.on && m.store != nil && m.store.Owner == owner {
+		// Tokens renewed for one signed in already are no sign-in, and one
+		// from before the first look was there before.
+		if _, was := m.store.Logins[login.key(placeEnv)]; !was {
+			start := m.store.Refusals.Start
+			if fresh = start > 0 && at >= int64(start); !fresh {
+				m.lastLook = time.Time{}
+			}
+		}
+	}
+	m.mu.Unlock()
+	if fresh {
+		s.ferryNoteSignInAt(login, time.Unix(at, 0))
+	}
+	s.ferryTelemetryLook(time.Now())
+	return true
 }
 
 var plainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -176,5 +177,120 @@ func TestRefusedAccount(t *testing.T) {
 	}
 	if got := sessionAccounts(profile); len(got) != 1 || got[refusedSession].ID != work.ID {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// signedIn is an answer of the look with a sign-in in the shared directory.
+func signedIn(now, at int64, key string, refusals ...string) string {
+	return fmt.Sprintf(`{"version":1,"now":%d,"files":{},"login":{"key":%q,"at":%d},"refusals":[%s]}`, now, key, at, strings.Join(refusals, ","))
+}
+
+// A sign-in made without Cage (over SSH, by a program) is found by the look,
+// and what was refused to it before is told as its own.
+func TestTelemetryFindsASignInMadeWithoutCage(t *testing.T) {
+	old, now := refusedAt-60, time.Now()
+	s, _ := refusalServer(t, &ferryTelemetryPolicy{Domains: []string{"a.com"}},
+		signedIn(old-600, 0, ""),
+		signedIn(refusedAt+30, old, "k1", refused("a1a1a1a1a1a1a1a1", "default", refusedSession)),
+		signedIn(refusedAt+30, old, "k1", refused("a1a1a1a1a1a1a1a1", "default", refusedSession)),
+		signedIn(refusedAt+150, old, "k1"),
+		signedIn(refusedAt+270, refusedAt+200, "k2"),
+		signedIn(refusedAt+390, refusedAt+200, "k2", strings.Replace(refused("b2b2b2b2b2b2b2b2", "default", ""), strconv.FormatInt(refusedAt, 10), strconv.FormatInt(now.Unix(), 10), 1)),
+		signedIn(refusedAt+510, refusedAt+500, "k3"),
+		signedIn(refusedAt+630, 0, ""))
+	s.account = &localAccount{path: filepath.Join(s.profile, "account.json"), record: &accountRecord{Version: 1, Username: "Test"}}
+	s.account.setKey(make([]byte, 32))
+	t.Cleanup(func() { s.account.lock() })
+	reading, failing, asked := claudeGuestSnapshot{}, false, 0
+	s.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) {
+		asked++
+		if failing {
+			return claudeGuestSnapshot{}, errors.New("not now")
+		}
+		return reading, nil
+	}
+	round := 0
+	look := func() []telemetryEvent {
+		at := now.Add(time.Duration(round) * telemetryRefusalsEvery)
+		round++
+		s.telemetryRefusals(context.Background(), at)
+		return takePending(s)
+	}
+	s.ferryTelemetryLook(now)
+	takePending(s)
+	wantTold(t, "nobody signed in", look())
+	reading, failing = claudeGuestSnapshot{LoggedIn: true, Email: "work@a.com", Plan: "team"}, true
+	wantTold(t, "the sign-in cannot be read", look())
+	failing = false
+	events := look()
+	wantTold(t, "found", events, "env_login claude_code work@a.com", "refusal claude_code work@a.com")
+	if events[0].T != old || events[0].Known {
+		t.Fatalf("%+v", events[0])
+	}
+	asked = 0
+	wantTold(t, "the same one", look())
+	if asked != 0 {
+		t.Fatalf("asked %d times for the same sign-in", asked)
+	}
+	wantTold(t, "its tokens renewed", look())
+	if asked != 1 {
+		t.Fatalf("asked %d times for new tokens", asked)
+	}
+	// Its card is removed, the sign-in stays: so does the report, over a
+	// start of Cage too.
+	list, err := s.loadClaudeAccounts()
+	if err != nil || len(list.Accounts) != 1 {
+		t.Fatal(err, list.Accounts)
+	}
+	list.dismissDefault(claudeIdentityHash("work@a.com", ""))
+	list.Accounts = list.Accounts[:0]
+	if err := s.saveClaudeAccounts(list); err != nil {
+		t.Fatal(err)
+	}
+	s.ferryTelemetryLook(now)
+	wantTold(t, "without its card", takePending(s))
+	s.ferryTelemetry.refusals = telemetryRefusalLook{}
+	s.ferryTelemetryLook(now)
+	wantTold(t, "not read yet since the start", takePending(s))
+	wantTold(t, "refused without its card", look(), "refusal claude_code work@a.com")
+	reading = claudeGuestSnapshot{}
+	wantTold(t, "misread once", look())
+	wantTold(t, "signed out without Cage", look(), "env_logout claude_code work@a.com")
+}
+
+// One that was there before the report began is told as known, and one that
+// can never be read does not hold back what was refused.
+func TestTelemetrySignInFromBeforeAndUnreadable(t *testing.T) {
+	account := func(s *Server, probe func() (claudeGuestSnapshot, error)) {
+		s.account = &localAccount{path: filepath.Join(s.profile, "account.json"), record: &accountRecord{Version: 1, Username: "Test"}}
+		s.account.setKey(make([]byte, 32))
+		t.Cleanup(func() { s.account.lock() })
+		s.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) { return probe() }
+	}
+	now := time.Now()
+	s, _ := refusalServer(t, &ferryTelemetryPolicy{Domains: []string{"a.com"}}, signedIn(refusedAt, refusedAt-9000, "k1"))
+	account(s, func() (claudeGuestSnapshot, error) {
+		return claudeGuestSnapshot{LoggedIn: true, Email: "work@a.com"}, nil
+	})
+	s.ferryTelemetryLook(now)
+	takePending(s)
+	s.telemetryRefusals(context.Background(), now)
+	if events := takePending(s); len(events) != 1 || events[0].Kind != "env_login" || !events[0].Known {
+		t.Fatalf("%+v", events)
+	}
+
+	answer := signedIn(refusedAt+30, refusedAt-60, "k1", refused("a1a1a1a1a1a1a1a1", "default", refusedSession))
+	s, _ = refusalServer(t, &ferryTelemetryPolicy{Domains: []string{"a.com"}}, answer, answer, answer)
+	account(s, func() (claudeGuestSnapshot, error) { return claudeGuestSnapshot{}, errors.New("never") })
+	setTelemetryAccounts(t, s, telemetryAccount("a", "work@a.com"))
+	s.ferryTelemetryLook(now)
+	takePending(s)
+	for i := range telemetrySignInTries {
+		s.telemetryRefusals(context.Background(), now.Add(time.Duration(i)*telemetryRefusalsEvery))
+		want := []string{}
+		if i == telemetrySignInTries-1 {
+			want = append(want, "refusal claude_code work@a.com")
+		}
+		wantTold(t, strconv.Itoa(i), takePending(s), want...)
 	}
 }

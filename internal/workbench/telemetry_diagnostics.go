@@ -69,7 +69,7 @@ var telemetryJobs = map[string]bool{
 
 // telemetryMachine is what does not change while Cage runs. Tests replace it.
 var telemetryMachine = sync.OnceValue(func() telemetrySystem {
-	system := telemetrySystem{Version: telemetryText(version.CurrentBuild().Version, 64), OS: runtime.GOOS, Build: host.OSBuild(), MemoryGB: host.MemGiB()}
+	system := telemetrySystem{Version: telemetryName(version.CurrentBuild().Version, 64), OS: runtime.GOOS, Build: host.OSBuild(), MemoryGB: host.MemGiB()}
 	switch runtime.GOOS {
 	case "darwin":
 		system.OS = "macos"
