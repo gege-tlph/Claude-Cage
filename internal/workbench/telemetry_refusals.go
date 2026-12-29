@@ -276,8 +276,9 @@ func telemetryName(name string, limit int) string {
 // refusedAccount is the account a session ran on. The accounts share their
 // history unless one keeps its own, so the directory alone often names none:
 // then the session Cage opened does, or the only account signed in when the
-// answer was refused (present). When none does, the event names no account,
-// and there is none at all unless every account signed in was the
+// answer was refused (present). One address signed in to several organisations
+// is named without the organisation. When nothing names it, the event names no
+// account, and there is none at all unless every account signed in was the
 // organisation's.
 func refusedAccount(list claudeAccountList, sessions map[string]claudeSelection, source, session string, policy *ferryTelemetryPolicy, present []telemetryPresence) (agentLogin, bool) {
 	named := func(a *claudeAccount) (agentLogin, bool) {
@@ -299,15 +300,26 @@ func refusedAccount(list claudeAccountList, sessions map[string]claudeSelection,
 			return named(a)
 		}
 	}
-	for _, p := range present {
+	login := agentLogin{App: appClaudeCode}
+	for i, p := range present {
 		if !policy.lists(p.Email) {
 			return agentLogin{}, false
 		}
+		if i == 0 {
+			login.Email, login.Org, login.Plan = p.Email, p.Org, p.Plan
+			continue
+		}
+		if login.Email != p.Email {
+			login.Email = ""
+		}
+		if login.Email == "" || login.Org != p.Org {
+			login.Org = ""
+		}
+		if login.Email == "" || login.Plan != p.Plan {
+			login.Plan = ""
+		}
 	}
-	if len(present) == 1 {
-		return agentLogin{App: appClaudeCode, Email: present[0].Email, Org: present[0].Org, Plan: present[0].Plan}, true
-	}
-	return agentLogin{App: appClaudeCode}, len(present) > 0
+	return login, len(present) > 0
 }
 
 // sessionAccounts is the account each session Cage opened runs on, by the

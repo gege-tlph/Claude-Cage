@@ -136,6 +136,8 @@ func TestTelemetryRefusalsKeepToWhatWasAsked(t *testing.T) {
 func TestRefusedAccount(t *testing.T) {
 	policy := &ferryTelemetryPolicy{Domains: []string{"a.com"}}
 	work, other, private := telemetryAccount("a", "work@a.com"), telemetryAccount("b", "dev@a.com"), telemetryAccount("c", "private@gmail.com")
+	second := telemetryAccount("d", "work@a.com") // The same address in another organisation.
+	second.Organization, second.Plan = "org-2", "max"
 	list := func(accounts ...claudeAccount) claudeAccountList { return claudeAccountList{Accounts: accounts} }
 	sessions := map[string]claudeSelection{
 		"s-dev":     {ID: other.ID, Subject: claudeIdentityHash(other.Email, other.Organization)},
@@ -144,23 +146,26 @@ func TestRefusedAccount(t *testing.T) {
 	for name, test := range map[string]struct {
 		list            claudeAccountList
 		source, session string
-		email           string
+		email, org      string
 		told            bool
 	}{
-		"its own directory":               {list(work, private), work.ID, "", "work@a.com", true},
-		"a private one's directory":       {list(work, private), private.ID, "", "", false},
-		"a session Cage opened":           {list(work, other, private), "default", "s-dev", "dev@a.com", true},
-		"a private session":               {list(work, other, private), "default", "s-private", "", false},
-		"the only account":                {list(work), "default", "?", "work@a.com", true},
-		"the only account, private":       {list(private), "default", "?", "", false},
-		"one of the organisation's":       {list(work, other), "default", "?", "", true},
-		"one of several, a private among": {list(work, private), "default", "?", "", false},
-		"nobody signed in":                {list(), "default", "?", "", false},
+		"its own directory":                {list(work, private), work.ID, "", "work@a.com", "org-1", true},
+		"a private one's directory":        {list(work, private), private.ID, "", "", "", false},
+		"a session Cage opened":            {list(work, other, private), "default", "s-dev", "dev@a.com", "org-1", true},
+		"a private session":                {list(work, other, private), "default", "s-private", "", "", false},
+		"the only account":                 {list(work), "default", "?", "work@a.com", "org-1", true},
+		"the only account, private":        {list(private), "default", "?", "", "", false},
+		"one of the organisation's":        {list(work, other), "default", "?", "", "", true},
+		"one of several, a private among":  {list(work, private), "default", "?", "", "", false},
+		"nobody signed in":                 {list(), "default", "?", "", "", false},
+		"one address, two organisations":   {list(work, second), "default", "?", "work@a.com", "", true},
+		"two addresses, one of them twice": {list(work, other, second), "default", "?", "", "", true},
+		"one address twice and a private":  {list(work, second, private), "default", "?", "", "", false},
 	} {
 		q := newTelemetryQueue("x")
 		q.present(environmentLogins(test.list), nil, policy, true, time.Now())
 		login, ok := refusedAccount(test.list, sessions, test.source, test.session, policy, q.presentAt(refusedAt))
-		if ok != test.told || ok && login.Email != test.email {
+		if ok != test.told || ok && (login.Email != test.email || login.Org != test.org || (login.Plan == "") != (test.org == "")) {
 			t.Errorf("%s: %+v %v", name, login, ok)
 		}
 	}
