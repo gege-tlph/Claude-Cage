@@ -8,7 +8,7 @@ An independent fork of [Claude Cage](https://github.com/Lee-xeo/Claude-Cage) · 
 
 [![Release](https://img.shields.io/github/v/release/gege-tlph/Claude-Cage?include_prereleases)](https://github.com/gege-tlph/Claude-Cage/releases) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**[Download](https://github.com/gege-tlph/Claude-Cage/releases) · [Usage guide (Wiki, Chinese)](https://github.com/gege-tlph/Claude-Cage/wiki) · [Upstream project](https://github.com/Lee-xeo/Claude-Cage) · [Documentation (upstream)](https://claude-cage.com/docs/)**
+**[Website](https://gege-tlph.github.io/Cage-Lite/en/) · [Download](https://github.com/gege-tlph/Claude-Cage/releases) · [Compared with WSL 2 and Docker](https://gege-tlph.github.io/Cage-Lite/en/guide/claude-code-windows-isolation/) · [Usage guide (Wiki, Chinese)](https://github.com/gege-tlph/Claude-Cage/wiki) · [Upstream project](https://github.com/Lee-xeo/Claude-Cage) · [Documentation (upstream)](https://claude-cage.com/docs/)**
 
 [简体中文](README.md) · English
 

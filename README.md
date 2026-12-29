@@ -8,7 +8,7 @@
 
 [![Release](https://img.shields.io/github/v/release/gege-tlph/Claude-Cage?include_prereleases)](https://github.com/gege-tlph/Claude-Cage/releases) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**[下载](https://github.com/gege-tlph/Claude-Cage/releases) · [使用教程（Wiki）](https://github.com/gege-tlph/Claude-Cage/wiki) · [上游项目](https://github.com/Lee-xeo/Claude-Cage) · [使用文档（上游）](https://claude-cage.com/docs/)**
+**[官网](https://gege-tlph.github.io/Cage-Lite/) · [下载](https://github.com/gege-tlph/Claude-Cage/releases) · [使用教程（Wiki）](https://github.com/gege-tlph/Claude-Cage/wiki) · [上游项目](https://github.com/Lee-xeo/Claude-Cage) · [使用文档（上游）](https://claude-cage.com/docs/)**
 
 </div>
 
@@ -31,7 +31,7 @@
 
 English: [README.en.md](README.en.md)
 
-第一次使用，按 [Wiki 使用教程](https://github.com/gege-tlph/Claude-Cage/wiki) 从安装走到第一个项目。
+第一次使用，按[使用教程](https://gege-tlph.github.io/Cage-Lite/guide/)从安装走到第一个项目。和 WSL 2、Docker 的区别见[几种隔离方案怎么选](https://gege-tlph.github.io/Cage-Lite/guide/claude-code-windows-isolation/)。
 
 ## 主要功能
 
