@@ -5,6 +5,7 @@ import { StatusIcon } from "./status-icon";
 import { api } from "./api";
 import { useAccount } from "./account";
 import { FerryMark, FerrySetup } from "./ferry-setup.jsx";
+import { FerryTelemetry } from "./ferry-telemetry.jsx";
 import { exitRegion } from "./relay-pick.mjs";
 import { exclusiveFerryRun, ferrySkippedExits, ferryUsageExpired, relaySourceOf, restoreFerryChain } from "./ferry-chain.mjs";
 import { useTranslation } from "./interface-language.mjs";
@@ -93,6 +94,7 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
     if (!ferrySource) setOpen(true);
   }, [resume, known, ferrySource]);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
 
   const restore = async () => {
     if (working) return;
@@ -186,6 +188,14 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
       {known?.server && known?.device && (
         <p className="ferry-import-state ferry-muted">{tr("本机 ID")} · <code>{known.device}</code></p>
       )}
+      {known?.telemetry && (
+        // The organisation asked for the report (ferry_telemetry.go).
+        <p className="ferry-import-state ferry-muted">
+          {tr("企业上报")} · {tr("已开启")}
+          <button type="button" className="text-button ferry-report-open" onClick={() => setReportOpen(true)}>{tr("查看记录")}</button>
+        </p>
+      )}
+      {reportOpen && known?.telemetry && <FerryTelemetry server={known.server} onClose={() => setReportOpen(false)} />}
       {error && <p className="account-error ferry-import-error" role="alert">{localizeBackendMessage(error, tr)}</p>}
       {confirmLogout && (
         // A limited account: signing out stops this computer's Ferry exits.

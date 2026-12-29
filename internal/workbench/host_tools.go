@@ -67,6 +67,8 @@ type hostTools struct {
 	// awaitingUnlock says a plugin was stopped, or not started, because Cage
 	// is locked and the plugin receives secrets; unlocking starts them again.
 	awaitingUnlock bool
+	// companyOff are the plugins left out for the organisation.
+	companyOff []string
 }
 
 // hostCommandsPlugin is the name of the built-in plugin that runs commands.
@@ -189,6 +191,8 @@ func (s *Server) startHostTools(serving bool) error {
 	s.mu.Lock()
 	off := hostPluginsOff(s.preferences)
 	s.mu.Unlock()
+	companyOff := s.companyPluginsOff()
+	off = append(off, companyOff...)
 	var control *workspaceControlBridge
 	if serving && !slices.Contains(off, workspaceControlPlugin) {
 		if _, statErr := os.Lstat(filepath.Join(s.profile, "plugins", workspaceControlPlugin)); statErr == nil {
@@ -269,7 +273,7 @@ func (s *Server) startHostTools(serving bool) error {
 		}
 	}
 	tools := &hostTools{cancel: cancel, endCalls: endCalls, ctx: ctx, done: make(chan struct{}), control: control, plugins: external, jobs: jobs,
-		problems: problems, pluginProblems: pluginProblems, missingPrograms: missingPrograms, serving: serving, awaitingUnlock: awaitingUnlock}
+		problems: problems, pluginProblems: pluginProblems, missingPrograms: missingPrograms, serving: serving, awaitingUnlock: awaitingUnlock, companyOff: companyOff}
 	s.stopSecretPluginsOnLock(tools)
 	if !serving {
 		// Nothing is served and nothing forwarded; done only marks the end.

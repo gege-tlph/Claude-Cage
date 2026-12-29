@@ -28,6 +28,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
+	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
 // Ferry is a sing-box panel an organisation runs for its exits. In the
@@ -547,6 +548,12 @@ type ferryState struct {
 	// moved to a relay in another region: their card says
 	// so, and the next sign-in puts them on Ferry's exits again.
 	StoppedExits map[string]ferryStoppedExit `json:"stopped_ferry_exits,omitempty"`
+	// Telemetry: the organisation asks for the report (ferry_telemetry.go) and
+	// lists its accounts, from Ferry's last answer; nil: it does not.
+	Telemetry *ferryTelemetryPolicy `json:"telemetry,omitempty"`
+	// Plugins: the organisation turned some off (ferry_plugins.go), from
+	// Ferry's last answer.
+	Plugins *ferryPluginPolicy `json:"plugins,omitempty"`
 }
 
 func loadFerryState(profile string) ferryState {
@@ -671,7 +678,7 @@ func (s *Server) ferryStatus(w http.ResponseWriter, r *http.Request) {
 		"signed_in": state.Session != "", "session_ended": state.SessionEnded, "account_off": state.AccountOff, "device": s.ferryDevice(),
 		"device_name": ferryDeviceName(), "max_devices": state.MaxDevices,
 		"revoked": state.Revoked != 0, "cleanup": state.Cleanup, "cleanup_wait": s.ferryCleanupWaits(state), "fallback": state.Fallback, "subscription_off": state.SubscriptionOff,
-		"exit_ok": s.ferryExitState()})
+		"exit_ok": s.ferryExitState(), "telemetry": state.telemetryOn()})
 }
 
 type ferryExit struct {
@@ -693,6 +700,9 @@ type ferryLoginReply struct {
 	// or old session), with the same link and credentials; false for a new
 	// place or an account without a limit. Older Ferry servers leave it out.
 	SeatReused *bool `json:"seat_reused"`
+	// Telemetry: see ferryState.
+	Telemetry *ferryTelemetryPolicy `json:"telemetry"`
+	Plugins   *ferryPluginPolicy    `json:"plugins"`
 }
 
 // ferryDeviceLimit is Ferry's 409 device_limit: the account is signed in on
@@ -1094,6 +1104,7 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 		// signed in, as before.
 		state.Session, state.SessionEnded, state.AccountOff, state.ExitsRev = reply.Session, false, "", ""
 		state.MaxDevices, state.Events = max(reply.MaxDevices, 0), reply.State
+		state.Telemetry, state.Plugins = reply.Telemetry.clean(), reply.Plugins.clean()
 		// Signed in again after being signed out: the exits are this
 		// computer's again and the Ferry source, if still there, is updated
 		// in place instead of removed.
@@ -1110,6 +1121,7 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 	}
 	s.ferryRevokedAt.Store(0) // A page opened from now on has nothing to say.
 	s.ferryEventsSync()
+	s.companyPluginsSync()
 	return reply, nil
 }
 
@@ -1175,7 +1187,8 @@ func (s *Server) ferryKeepSession(old string, reply ferryLoginReply) {
 // that session with a new one, so signing in again does not count the
 // computer twice.
 func ferryPostLogin(ctx context.Context, client *http.Client, endpoint, username, password, session, device, deviceName string) (ferryLoginReply, error) {
-	body, _ := json.Marshal(map[string]string{"username": username, "password": password, "session": session, "device": device, "device_name": deviceName})
+	body, _ := json.Marshal(map[string]string{"username": username, "password": password, "session": session, "device": device, "device_name": deviceName,
+		"version": version.CurrentBuild().Version})
 	status, raw, err := ferryPost(ctx, client, endpoint, body)
 	if err != nil {
 		return ferryLoginReply{}, err

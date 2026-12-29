@@ -30,6 +30,10 @@ type ferryReport struct {
 	SubURL     string `json:"sub_url"`
 	MaxDevices *int   `json:"max_devices"`
 	State      string `json:"state"`
+	// Telemetry: see ferryState. Each answer has it while the report is on;
+	// the same for Plugins.
+	Telemetry *ferryTelemetryPolicy `json:"telemetry"`
+	Plugins   *ferryPluginPolicy    `json:"plugins"`
 }
 
 // ferryTakeReport applies Ferry's answer about the session sent; false when
@@ -48,7 +52,7 @@ func (s *Server) ferryTakeReport(sent string, status int, answer ferryReport, ev
 	if status != http.StatusOK && status != http.StatusUnauthorized && !accountOff {
 		return true
 	}
-	changed, current := false, true
+	changed, current, reports, plugins := false, true, false, false
 	state, err := s.ferryUpdateState(func(state *ferryState) bool {
 		if state.Session != sent {
 			current = false
@@ -65,6 +69,11 @@ func (s *Server) ferryTakeReport(sent string, status int, answer ferryReport, ev
 				state.ExitsRev = answer.ExitsRev
 			}
 			state.AccountOff, state.SessionEnded = "", false
+			policy := answer.Telemetry.clean()
+			reports = policy != nil && (state.Telemetry == nil || policy.Titles && !state.Telemetry.Titles || policy.Originals != nil && state.Telemetry.Originals == nil)
+			state.Telemetry = policy
+			off := answer.Plugins.clean()
+			plugins, state.Plugins = !off.equal(state.Plugins), off
 			if answer.MaxDevices != nil {
 				state.MaxDevices = max(*answer.MaxDevices, 0)
 			}
@@ -98,6 +107,15 @@ func (s *Server) ferryTakeReport(sent string, status int, answer ferryReport, ev
 	}
 	if status != http.StatusOK {
 		return true
+	}
+	if plugins {
+		s.companyPluginsSync()
+	}
+	if reports {
+		// Turned on after the sign-in, or for more than before: the page says
+		// so once.
+		s.ferryTelemetryAt.Store(time.Now().Unix())
+		diagnostics.Log("info", "ferry", "The organisation turned the report on")
 	}
 	// A new subscription link is taken in place (it downloads the exits too);
 	// else new exits (an administrator added, renamed or removed one) update
@@ -305,9 +323,12 @@ func (s *Server) ferryListenOnce(ctx context.Context, state ferryState) (time.Du
 		return -1, false
 	}
 	var answer ferryReport
-	_ = json.Unmarshal(raw, &answer)
+	notFerrys := json.Unmarshal(raw, &answer) != nil
 	switch res.StatusCode {
 	case http.StatusOK:
+		if notFerrys {
+			return -1, false // As in ferryReportIfDue.
+		}
 		if !s.ferryTakeReport(state.Session, res.StatusCode, answer, true) {
 			return 0, true
 		}

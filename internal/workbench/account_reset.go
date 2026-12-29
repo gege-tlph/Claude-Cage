@@ -896,6 +896,8 @@ func (s *Server) removeAccountData() error {
 			failures = append(failures, err)
 		}
 	}
+	// After ferry.json, or the next look would begin another.
+	failures = append(failures, s.ferryTelemetryErase())
 	// agent-awake.json is one of them, and this backend goes on running.
 	s.agentAwake.mu.Lock()
 	s.applyAgentAwakeLocked(awakePreferences{})

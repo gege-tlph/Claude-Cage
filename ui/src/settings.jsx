@@ -3,7 +3,8 @@ import { ArchivedSessions } from "./cli-sessions";
 import { canArchiveSession, canChangeSettings, canProbeExit, reachable, startRoute } from "./action-availability.mjs";
 import { Smartphone } from "lucide-react";
 import { PasswordVaultSettings } from "./password-vault";
-import { KeyRound } from "lucide-react";
+import { Building2, KeyRound } from "lucide-react";
+import { FerryCompany } from "./ferry-company.jsx";
 import { InlineSelect } from "./inline-select";
 import { LanguageSettings } from "./language-settings";
 import { clientKeyboard, getClientContext, isRemoteClient, saveClientKeyboard } from "./client-context.mjs";
@@ -60,6 +61,7 @@ import { languageExitList } from "./language-exit.mjs";
 const sectionGroups = [
   [
     ["account", "账户", UserRound],
+    ["company", "公司", Building2],
     ["vault", "密码保险箱", KeyRound],
     ["archived-sessions", "已归档会话", Archive],
   ],
@@ -519,6 +521,14 @@ export function SettingsPanel({
     ],
     [],
   );
+  // 公司 is there for a computer signed in to the organisation's Ferry.
+  const [companyShown, setCompanyShown] = useState(section === "company");
+  useEffect(() => {
+    let live = true;
+    api("/ferry").then((known) => { if (live) setCompanyShown(Boolean(known?.signed_in)); }, () => {});
+    return () => { live = false; };
+  }, [section, status?.ferry_revoked]);
+  useEffect(() => { if (section === "company" && !companyShown) setSection("network"); }, [section, companyShown]);
   const contentRef = useRef();
   const goToSection = async (target) => {
     const [id, tab] = String(target).split(":");
@@ -605,7 +615,7 @@ export function SettingsPanel({
           {sectionGroups.map((group, groupIndex) => (
             <div className="settings-nav-group" key={groupIndex}>
               {groupIndex > 0 && <div className="settings-nav-divider" aria-hidden="true" />}
-              {group.map(([id, label, Icon]) => (
+              {group.filter(([id]) => id !== "company" || companyShown).map(([id, label, Icon]) => (
                 <button
                   key={id}
                   className={section === id ? "selected" : ""}
@@ -633,6 +643,7 @@ export function SettingsPanel({
             </div>
             <fieldset className="settings-reach" disabled={offline}><ArchivedSessions ready={status.ready && !busy} canRestore={canArchiveSession(availability)} /></fieldset>
           </>}
+          {section === "company" && companyShown && <fieldset className="settings-reach" disabled={offline}><FerryCompany onSection={goToSection} onConfirm={onConfirm} /></fieldset>}
           {section === "vault" && <fieldset className="settings-reach" disabled={offline}><PasswordVaultSettings onConfirm={onConfirm} /></fieldset>}
           {/* The account's routes are served in the storage recovery; its
               usage panel is not (offline). */}

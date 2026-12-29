@@ -96,9 +96,12 @@ type jobManager struct {
 	// decorate adds to a failure what only the server knows (the Ferry
 	// restore tool). It must not call this manager or acquire Server.mu.
 	decorate func(*usererror.Failure)
-	closed   bool
-	workers  sync.WaitGroup
-	log      jobLog
+	// ended hears of every job that ended, with the step it was at. The same
+	// limits as for decorate.
+	ended   func(job Job, stage string)
+	closed  bool
+	workers sync.WaitGroup
+	log     jobLog
 	// gpuSteps: the running job's step list is the one a guest script began
 	// (job_steps.go gpuSteps); gpuStepsResume is the job's message before.
 	gpuSteps       bool
@@ -281,6 +284,7 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 	m.cancelBy = ""
 	m.state.Running = false
 	m.finishStepsLocked(err == nil)
+	stage := jobStuckAt(m.state)
 	switch {
 	case errors.Is(err, context.Canceled):
 		m.state.Canceled = true
@@ -360,6 +364,9 @@ func (m *jobManager) finishLocked(execution *jobExecution, err error) {
 	}
 	m.state.Stage = finishedStage(m.state)
 	m.log.end(m.state)
+	if m.ended != nil {
+		m.ended(m.state, stage)
+	}
 }
 
 func jobName(kind string) string {

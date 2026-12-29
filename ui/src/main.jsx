@@ -706,6 +706,18 @@ function App() {
     try { sessionStorage.setItem(key, String(ferryRevoked)); } catch { /* As above. */ }
     setToast(tr("这台电脑已被 Ferry 注销"), "error");
   }, [ferryRevoked, tr]);
+  // The organisation turned its report on after the sign-in, or for more
+  // (internal/workbench/ferry_telemetry.go): said once too.
+  const ferryReport = Number(status?.ferry_telemetry) || 0;
+  useEffect(() => {
+    if (!ferryReport) return;
+    const key = "cage.ferry-report-seen";
+    let seen = 0;
+    try { seen = Number(sessionStorage.getItem(key)) || 0; } catch { /* Not kept: said again at most. */ }
+    if (ferryReport <= seen) return;
+    try { sessionStorage.setItem(key, String(ferryReport)); } catch { /* As above. */ }
+    setToast(tr("公司已更新企业上报的内容，可在「网络与代理 → 外部导入」查看"));
+  }, [ferryReport, tr]);
   const handleDefaultDesktopRemoved = useCallback(() => {
     setDefaultDesktopRunning(false);
     setDefaultDesktopSignal((n) => n + 1);

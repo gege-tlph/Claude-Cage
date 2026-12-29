@@ -57,6 +57,9 @@ type Server struct {
 	ferryHop               ferryHopCache
 	ferryCleanup           ferryCleanupState
 	ferryRevokedAt         atomic.Int64
+	ferryTelemetry         ferryTelemetryState // ferry_telemetry.go
+	companySyncing         atomic.Bool         // ferry_plugins.go
+	ferryTelemetryAt       atomic.Int64        // when it was turned on after the sign-in
 	shellLoginWatch        shellLoginWatchState
 	guestReboot            guestRebootState // guest_reboot.go
 	desktopCatalogRevision atomic.Uint64
@@ -323,6 +326,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 	s := &Server{profile: profile, configPath: configPath, exe: exe, clientOnly: clientOnly, origin: fmt.Sprintf("http://localhost:%d", port), token: randomToken(), session: randomToken(), preferences: Preferences{Keyboard: defaultKeyboard(), AutoTimezone: true, AutoLanguage: true, BalancedDisplay: true, ProjectFileCache: true, GPUDisplay: defaultGPUDisplay(), GPUDisplayRestored: true}}
 	s.probeAnthropic = cage.ProbeAnthropic
 	s.jobs.decorate = s.ferryFailureTools
+	s.jobs.ended = s.ferryNoteJob
 	if !clientOnly && fullConfigPath == "" {
 		suspected := s.bindRelaySuspected
 		cage.InterfaceDialSuspected.Store(&suspected)
@@ -632,6 +636,10 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/proxy/logs", s.proxyLogs)
 	mux.HandleFunc("POST /api/proxy/{action}", s.proxyMutation)
 	mux.HandleFunc("GET /api/ferry", s.ferryStatus)
+	mux.HandleFunc("GET /api/ferry/telemetry", s.ferryTelemetryView)
+	mux.HandleFunc("GET /api/ferry/company", s.ferryCompanyView)
+	mux.HandleFunc("POST /api/ferry/company/revoke", s.ferryCompanyRevoke)
+	mux.HandleFunc("POST /api/ferry/company/help", s.ferryHelpSend)
 	mux.HandleFunc("POST /api/ferry/login", s.ferryLogin)
 	mux.HandleFunc("POST /api/ferry/logout", s.ferryLogout)
 	mux.HandleFunc("POST /api/ferry/devices/revoke", s.ferryRevokeDevice)
@@ -1055,6 +1063,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		// When Ferry signed this computer out while Cage ran (ferry_revoke.go):
 		// the page says so once.
 		"ferry_revoked": s.ferryRevokedAt.Load(),
+		// The same for the report to Ferry, turned on while signed in
+		// (ferry_telemetry.go).
+		"ferry_telemetry": s.ferryTelemetryAt.Load(),
 	}
 	// The veil over the browser waits for the reload after a grant.
 	view["browser_reloading"] = s.browserReloads > 0

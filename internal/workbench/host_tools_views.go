@@ -99,9 +99,10 @@ func (s *Server) hostViewKey(plugin string) string {
 // this process is not the one that keeps the preferences.
 func (s *Server) hostViewPluginsOff() []string {
 	if !s.desktopEntry {
+		company := s.companyPluginsOff()
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return hostPluginsOff(s.preferences)
+		return append(hostPluginsOff(s.preferences), company...)
 	}
 	var saved Preferences
 	if data, err := os.ReadFile(filepath.Join(s.hostViewProfile(), "workbench.json")); err == nil {

@@ -32,6 +32,19 @@ type sessionFerry struct {
 	noExits bool
 	// seatReused: the login's seat_reused, absent when nil (an older Ferry).
 	seatReused *bool
+	// telemetry: the login's telemetry, absent when nil. reports: the sign-in
+	// reports received, answered with reportStatus (0: 200; -1: cut off).
+	telemetry    map[string]any
+	reports      []ferryTestReport
+	reportStatus int
+}
+
+type ferryTestReport struct {
+	Run      string           `json:"run"`
+	Seq      int64            `json:"seq"`
+	Now      int64            `json:"now"`
+	Unlisted int              `json:"unlisted"`
+	Events   []telemetryEvent `json:"events"`
 }
 
 func newSessionFerry(t *testing.T) *sessionFerry {
@@ -51,6 +64,9 @@ func newSessionFerry(t *testing.T) *sessionFerry {
 			if f.seatReused != nil {
 				reply["seat_reused"] = *f.seatReused
 			}
+			if f.telemetry != nil {
+				reply["telemetry"] = f.telemetry
+			}
 			if _, ok := f.login["device"]; ok {
 				reply["session"] = "session-2"
 			}
@@ -58,6 +74,19 @@ func newSessionFerry(t *testing.T) *sessionFerry {
 		case "/cage/v1/heartbeat":
 			_ = json.NewDecoder(r.Body).Decode(&f.beat)
 			f.beatReply(w)
+		case "/cage/v1/telemetry":
+			var report ferryTestReport
+			_ = json.NewDecoder(r.Body).Decode(&report)
+			f.reports = append(f.reports, report)
+			switch f.reportStatus {
+			case 0:
+				_ = json.NewEncoder(w).Encode(map[string]any{"seq": report.Seq})
+			case -1: // Received, and the answer lost.
+				conn, _, _ := w.(http.Hijacker).Hijack()
+				_ = conn.Close()
+			default:
+				w.WriteHeader(f.reportStatus)
+			}
 		case "/cage/v1/logout":
 			f.logouts++
 			raw, _ := io.ReadAll(r.Body)

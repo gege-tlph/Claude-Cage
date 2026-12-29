@@ -271,5 +271,34 @@
 .ferry-device-revoke { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .ferry-device-revoke .status-icon-ring { stroke: currentColor; }
 .ferry-devices .account-error { margin: 10px 0 0; font-size: 13px; }
+/* 「企业上报」: the accounts it is about, then the events in the rows of the
+   computers' list, their time on the right. */
+.ferry-telemetry { padding: 14px 22px 4px; font-size: 14px; }
+.ferry-telemetry .ferry-summary { margin: 0 0 14px; }
+.ferry-telemetry .ferry-device-list { max-height: min(420px, 50vh); overflow-y: auto; }
+.ferry-telemetry .ferry-device-list li { align-items: flex-start; }
+.ferry-telemetry .status-icon { margin-top: 2px; }
+.ferry-telemetry-title { font-weight: 600; }
+.ferry-telemetry .ferry-device-text .ferry-muted { overflow-wrap: anywhere; }
+.ferry-telemetry-time { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ferry-report-open { margin-left: 8px; }
 .ferry-confirm-line { display: flex; align-items: center; gap: 8px; }
 .ferry-import-state .ferry-import-icon { margin-right: 6px; vertical-align: -2px; }
+
+/* 设置 › 公司 (ferry-company.jsx). */
+.ferry-company { display: flex; flex-direction: column; gap: 16px; }
+.ferry-company > .section-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0; }
+.settings-page .settings-content .ferry-company h4 { margin: 0 0 8px; }
+.settings-page .ferry-company .settings-card { margin: 0; }
+.settings-page .ferry-company .settings-row-control { gap: 12px; max-width: 65%; }
+.ferry-company-stale { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); }
+.ferry-company-value { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); overflow-wrap: anywhere; }
+.ferry-company-notice { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ferry-company .ferry-device-list { margin-bottom: 0; }
+.settings-page .ferry-company .ferry-company-help { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+.ferry-company-help + .ferry-device-list { margin-top: 12px; }
+.ferry-company-help textarea { box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; resize: vertical; }
+.ferry-company-help textarea:focus-visible { outline: none; border-color: var(--accent); }
+.ferry-company-send { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.settings-page .settings-content .ferry-company-send .check-line { display: inline-flex; align-items: center; gap: 6px; margin: 0 auto 0 0; font-weight: 400; }
+.settings-page .settings-content .ferry-company-send .check-line input { margin: 0; }

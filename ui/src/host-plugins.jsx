@@ -401,12 +401,15 @@ export function pluginEntries(model) {
   return { installed, available };
 }
 
+const installableOffer = offer => Boolean(offer?.supported && !offer.company_off);
+
 function entryInfo(entry, view) {
   const item = entry.plugin || entry.offer;
   const fallback = entry.listing || entry.offer;
   const plugin = entry.plugin;
   let state = { tone: "", label: "可安装" };
-  if (plugin) {
+  if (item.company_off) state = { tone: "off", label: "公司已停用" };
+  else if (plugin) {
     state = plugin.problem && !plugin.needs_settings ? { tone: "problem", label: "无法使用" }
       : plugin.enabled === false ? { tone: "off", label: "已停用" }
       : !plugin.supported ? { tone: "problem", label: unsupportedLabel(plugin) }
@@ -608,7 +611,7 @@ function SidebarSection({ title, count, open, onToggle, action, children }) {
 function PluginRow({ entry, view, selected, busy, onSelect, onInstall }) {
   const tr = useTranslation();
   const info = entryInfo(entry, view);
-  const action = !entry.plugin ? info.item.supported && "安装" : entry.offer?.supported && "更新";
+  const action = installableOffer(entry.offer) && (entry.plugin ? "更新" : "安装");
   const installing = busy === `install:${entry.name}`;
   return (
     <div className={`plugin-row ${selected ? "selected" : ""} ${entry.plugin?.enabled === false ? "off" : ""}`}>
@@ -618,7 +621,7 @@ function PluginRow({ entry, view, selected, busy, onSelect, onInstall }) {
         <span className="plugin-row-text">
           <span className="plugin-row-title"><strong>{info.title}</strong>{info.version && <small>{info.version}</small>}</span>
           <span className="plugin-row-description">{info.text}</span>
-          <span className="plugin-row-meta">{entry.plugin || !info.item.supported ? <StateChip state={info.state} /> : <span>{translate(sources[entry.source])}</span>}</span>
+          <span className="plugin-row-meta">{entry.plugin || !info.item.supported || info.item.company_off ? <StateChip state={info.state} /> : <span>{translate(sources[entry.source])}</span>}</span>
         </span>
       </button>
       {action && <button type="button" className="plugin-row-action" disabled={Boolean(busy)} onClick={onInstall}>
@@ -656,8 +659,8 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
   const [open, setOpen] = useState(true);
   const { installed, available } = useMemo(() => pluginEntries(model), [model]);
   const shown = installed.filter(entry => matches(entry, query));
-  const updates = installed.filter(entry => entry.offer?.supported).length;
-  const installable = available.filter(entry => entry.offer.supported).length;
+  const updates = installed.filter(entry => installableOffer(entry.offer)).length;
+  const installable = available.filter(entry => installableOffer(entry.offer)).length;
   const draftCount = drafts?.items?.length || 0;
   const inMarket = page?.kind === "market" || page?.kind === "plugin" && !installed.some(entry => entry.name === page.name);
   const inDrafts = page?.kind === "drafts";
@@ -774,6 +777,7 @@ function MarketCard({ entry, view, busy, onOpen, onInstall }) {
           <ShieldCheck size={13} />{offer.permissions?.length ? permissionText(offer.permissions) : tr("无需额外权限")}
         </span>
         {entry.plugin && !update ? <span className="plugin-state online"><i />{tr("已安装")}</span>
+          : offer.company_off ? <span className="plugin-state off"><i />{tr("公司已停用")}</span>
           : !offer.supported ? <span className="plugin-state problem" title={offer.problem || undefined}><i />{unsupportedLabel(offer)}</span>
           : <button type="button" className="primary" disabled={Boolean(busy)} onClick={onInstall}>
             {installing ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />}{installing ? update ? tr("正在更新") : tr("正在安装") : update ? tr("更新") : tr("安装")}
@@ -795,13 +799,14 @@ function Market({ model, onConfirm, onPage }) {
     && listed.some(entry => categoriesOf(entry.offer || entry.listing).includes(name)));
   const chosen = sections.includes(category) ? category : "";
   const shown = entry => matches(entry, query) && (!chosen || categoriesOf(entry.offer || entry.listing).includes(chosen));
-  const updates = installed.filter(entry => entry.offer && shown(entry));
+  const updates = installed.filter(entry => entry.offer && !entry.offer.company_off && shown(entry));
   // Plugins this app cannot install yet get their own section, after the
   // ones it can, so 可安装 counts only what can be installed.
-  const offers = available.filter(entry => shown(entry) && entry.offer.supported);
-  const blocked = available.filter(entry => shown(entry) && !entry.offer.supported);
+  const offers = available.filter(entry => shown(entry) && installableOffer(entry.offer));
+  const blocked = available.filter(entry => shown(entry) && !entry.offer.supported && !entry.offer.company_off);
+  const companyOff = available.filter(entry => shown(entry) && entry.offer.company_off);
   // Installed plugins stay in the market, marked as such, as in VS Code.
-  const current = installed.filter(entry => entry.listing && !entry.offer && shown(entry));
+  const current = installed.filter(entry => entry.listing && (!entry.offer || entry.offer.company_off) && shown(entry));
   const card = entry => <MarketCard key={entry.name} entry={entry} view={view} busy={busy}
     onOpen={() => onPage({ kind: "plugin", name: entry.name })} onInstall={() => installPlugin(model, entry, onConfirm)} />;
   const fetched = market.fetched ? new Date(market.fetched) : null;
@@ -843,6 +848,10 @@ function Market({ model, onConfirm, onPage }) {
           : market.error && !query ? null
           : <div className="plugin-empty compact"><Store size={22} /><p>{query ? tr("没有匹配的插件。") : chosen ? tr("这个分类下没有可安装的新插件。") : current.length ? tr("市场里的插件都已安装。") : tr("没有可安装的新插件。")}</p></div>}
       </section>
+      {companyOff.length > 0 && <section className="plugin-market-section">
+        <h3>{tr("公司已停用")}<em>{companyOff.length}</em></h3>
+        <div className="plugin-card-grid">{companyOff.map(card)}</div>
+      </section>}
       {blocked.length > 0 && <section className="plugin-market-section">
         <h3>{tr("暂不支持")}<em>{blocked.length}</em></h3>
         <div className="plugin-card-grid">{blocked.map(card)}</div>
@@ -1173,19 +1182,19 @@ function Detail({ model, name, status, onConfirm, onPage }) {
           <div className="plugin-hero-actions">
             {plugin && <label className={`plugin-enable ${on ? "on" : ""}`}>
               <span className="plugin-switch small">
-                <input role="switch" type="checkbox" checked={on} disabled={Boolean(busy)} aria-label={tr("启用 {0}", (info.title))}
+                <input role="switch" type="checkbox" checked={on} disabled={Boolean(busy) || Boolean(plugin.company_off)} aria-label={tr("启用 {0}", (info.title))}
                   onChange={() => switchPlugin(!on)} />
                 <span aria-hidden="true" />
               </span>
-              {switching ? on ? tr("正在停用…") : tr("正在启用…") : on ? tr("已启用") : tr("已停用")}
+              {switching ? on ? tr("正在停用…") : tr("正在启用…") : on ? tr("已启用") : plugin.company_off ? tr("公司已停用") : tr("已停用")}
             </label>}
-            {!plugin && <button type="button" className="primary" disabled={Boolean(busy) || !offer.supported} onClick={() => installPlugin(model, entry, onConfirm)}>
-              {installing ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{!offer.supported ? unsupportedLabel(offer) : installing ? tr("正在安装…") : tr("安装")}
+            {!plugin && <button type="button" className="primary" disabled={Boolean(busy) || !offer.supported || Boolean(offer.company_off)} onClick={() => installPlugin(model, entry, onConfirm)}>
+              {installing ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{offer.company_off ? tr("公司已停用") : !offer.supported ? unsupportedLabel(offer) : installing ? tr("正在安装…") : tr("安装")}
             </button>}
-            {plugin && offer && <button type="button" className="primary" disabled={Boolean(busy) || !offer.supported} onClick={() => installPlugin(model, entry, onConfirm)}>
+            {plugin && offer && !offer.company_off && <button type="button" className="primary" disabled={Boolean(busy) || !offer.supported} onClick={() => installPlugin(model, entry, onConfirm)}>
               {installing ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{!offer.supported ? unsupportedLabel(offer) : installing ? tr("正在更新…") : tr("更新到 {0}", (offer.version))}
             </button>}
-            {plugin && !offer && plugin.default_update && <button type="button" className="primary" disabled={Boolean(busy)} onClick={updateDefault}>
+            {plugin && !offer && plugin.default_update && !plugin.company_off && <button type="button" className="primary" disabled={Boolean(busy)} onClick={updateDefault}>
               {busy === `restore:${name}` ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{busy === `restore:${name}` ? tr("正在更新…") : tr("更新到 {0}", plugin.default_update)}
             </button>}
             {plugin && !plugin.built_in && <button type="button" disabled={Boolean(busy)} onClick={remove}>
@@ -1196,7 +1205,7 @@ function Detail({ model, name, status, onConfirm, onPage }) {
         </div>
       </header>
       {plugin && !on && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
-        <strong>{plugin.built_in && name === "commands" ? tr("主机模式已停用") : tr("插件已停用")}</strong>
+        <strong>{plugin.built_in && name === "commands" ? tr("主机模式已停用") : plugin.company_off ? tr("公司已停用") : tr("插件已停用")}</strong>
       </div></div>}
       {plugin && on && plugin.needs_settings && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
         <strong>{tr("插件需要配置")}</strong>
@@ -1249,7 +1258,7 @@ function Detail({ model, name, status, onConfirm, onPage }) {
             {(plugin || offer).kind && <div><dt>{tr("运行位置")}</dt><dd>{(plugin || offer).kind === "guest" ? (isRemoteClient() ? tr("远程环境") : tr("环境")) : (isRemoteClient() ? tr("远程主机") : tr("这台电脑"))}</dd></div>}
             {runtimeLabel && <div><dt>{tr("运行环境")}</dt><dd>{runtimeLabel}</dd></div>}
             {platformList && <div><dt>{tr("支持系统")}</dt><dd>{platformList}</dd></div>}
-            <div><dt>{tr("状态")}</dt><dd>{plugin ? tr(info.state.label) : offer.supported ? tr("未安装") : unsupportedLabel(offer)}</dd></div>
+            <div><dt>{tr("状态")}</dt><dd>{plugin || offer.company_off ? tr(info.state.label) : offer.supported ? tr("未安装") : unsupportedLabel(offer)}</dd></div>
             {listing?.downloads > 0 && <div><dt>{tr("下载次数")}</dt><dd>{listing.downloads.toLocaleString(activeInterfaceLanguage() || undefined)}</dd></div>}
             {!plugin && offer?.bytes > 0 && <div><dt>{tr("大小")}</dt><dd>{size(offer.bytes)}</dd></div>}
           </dl>

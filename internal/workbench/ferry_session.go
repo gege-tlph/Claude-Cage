@@ -135,14 +135,19 @@ func (s *Server) ferryReportIfDue() {
 		checkedAt = checked.Unix()
 	}
 	body, _ := json.Marshal(map[string]any{"version": version.CurrentBuild().Version, "exit": exit, "exit_ok": ok, "checked_at": checkedAt})
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 30*time.Second)
 	defer cancel()
 	status, raw, err := ferryRequest(ctx, client, endpoint, state.Session, body)
 	if err != nil {
 		return // Offline through the relay: Ferry shows the computer offline.
 	}
 	var answer ferryReport
-	_ = json.Unmarshal(raw, &answer)
+	if err := json.Unmarshal(raw, &answer); err != nil && status == http.StatusOK {
+		// Not Ferry's: a page something on the way shows for everything. It
+		// would read as an answer with the report turned off.
+		diagnostics.Log("warn", "ferry", "Ferry heartbeat: the answer is not Ferry's")
+		return
+	}
 	accountOff := status == http.StatusForbidden && (answer.Error == "disabled" || answer.Error == "expired")
 	if status != http.StatusOK && status != http.StatusUnauthorized && !accountOff {
 		diagnostics.Log("warn", "ferry", fmt.Sprintf("Ferry heartbeat: HTTP %d", status))
@@ -153,7 +158,16 @@ func (s *Server) ferryReportIfDue() {
 	// the old session at a new sign-in of the same computer: its 401 must
 	// not end the new one (ferryTakeReport). 401 revoked: this computer was
 	// signed out of a limited account (ferryRevoked).
-	s.ferryTakeReport(sent, status, answer, false)
+	if s.ferryTakeReport(sent, status, answer, false) && status == http.StatusOK {
+		s.ferryTelemetryReport(client)
+	}
+}
+
+// ferryTelemetryReport sends the report that waits (ferry_telemetry.go).
+func (s *Server) ferryTelemetryReport(client *http.Client) {
+	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 30*time.Second)
+	defer cancel()
+	s.ferryTelemetrySend(ctx, client, loadFerryState(s.profile))
 }
 
 // ferryLogout is POST /api/ferry/logout: Ferry ends this computer's session,
@@ -167,42 +181,56 @@ func (s *Server) ferryReportIfDue() {
 func (s *Server) ferryLogout(w http.ResponseWriter, r *http.Request) {
 	state := loadFerryState(s.profile)
 	limited := state.MaxDevices > 0 && state.Session != ""
-	reached := false
+	reached, failure := false, "无法连接 Ferry，未退出"
 	// The long poll stops first: Ferry wakes it with the session's end at
 	// once, and that news is this very sign-out.
 	s.ferryEventsStop()
 	if state.Session != "" && state.Server != "" {
 		if endpoint, err := ferryEndpoint(state.Server, "cage/v1/logout"); err == nil {
 			if client, err := ferryClientFor(s); err == nil {
-				ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+				// What the report still holds goes out first: Ferry
+				// takes none without the session.
+				ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+				s.ferryTelemetrySend(ctx, client, state)
+				cancel()
+				ctx, cancel = context.WithTimeout(r.Context(), 15*time.Second)
 				status, _, err := ferryRequest(ctx, client, endpoint, state.Session, ferryLogoutFree)
 				cancel()
 				// Ferry answers 200, or 401 for a session it ended already.
 				reached = err == nil && (status == http.StatusOK || status == http.StatusUnauthorized)
+				if err == nil && !reached { // It could not save the sign-out (500).
+					failure = fmt.Sprintf("Ferry 返回 HTTP %d，未退出", status)
+				}
 			}
 		}
 	}
 	if limited {
 		if !reached {
 			s.ferryEventsSync() // Still signed in: listening again.
-			http.Error(w, "无法连接 Ferry，未退出", http.StatusBadGateway)
+			http.Error(w, failure, http.StatusBadGateway)
 			return
 		}
 		s.ferryRevokedAs(state.Session, false, true)
+		s.ferryTelemetryForget()
 		s.ferryStatus(w, r)
 		return
 	}
+	out := false
 	if _, err := s.ferryUpdateState(func(st *ferryState) bool {
 		// Signed in again meanwhile: that session stays. One a report heard
 		// had ended (this sign-out) is signed out as well, not 「失效」.
 		if st.Session != state.Session && st.Session != "" {
 			return false
 		}
+		out = true
 		st.Session, st.SessionEnded, st.AccountOff, st.Events = "", false, "", ""
 		return true
 	}); err != nil {
 		requestError(w, err)
 		return
+	}
+	if out {
+		s.ferryTelemetryForget()
 	}
 	s.ferryEventsSync()
 	s.ferryStatus(w, r)

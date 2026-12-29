@@ -11,7 +11,7 @@ const { browser, page, state, errors } = await createWorkbench({ viewport: { wid
 const timeout = 20_000;
 // CAGE_FERRY_CASE runs one case by its name (wrong-password, unreachable,
 // silent, relay-change, english, leave, sign-out, put-back-fails,
-// relay-is-ferry, account-relay).
+// relay-is-ferry, account-relay, report).
 const only = process.env.CAGE_FERRY_CASE || "";
 const ran = [];
 const wanted = (name) => (!only || only === name) && Boolean(ran.push(name));
@@ -49,6 +49,48 @@ const signIn = async (card, password) => {
 const submit = (form) => form.locator("button.account-submit");
 
 try {
+  // The organisation's report: the card says it is on, and its records show
+  // what went out, under the privacy mask too. Off, the card says nothing of
+  // it; the sign-in page names it either way.
+  if (wanted("report")) {
+    const { m, card } = await setup({ signedIn: true });
+    assert.equal(await card.getByText(/企业上报/).count(), 0, "named while off");
+    m.ferry.telemetry = true;
+    const now = Math.floor(Date.now() / 1000);
+    const events = [
+      { t: now - 50, k: "unofficial", role: "proxy", tool: "helper", sure: true, severe: true, evidence: ["connected", "listening", "serves_api", "subscription_token"], port: 8317 },
+      { t: now - 60, k: "host_login", app: "claude_code", email: "work@a.com", plan: "team", waiting: true },
+      { t: now - 120, k: "job", job: "start", result: "failed", secs: 92, stage: "启动虚拟机", lead: "启动环境失败", reason: "原因未识别" },
+      { t: now - 150, k: "refusal", app: "claude_code", email: "work@a.com", model: "claude-opus-5-6", category: "cyber", title: "检查服务器的开放端口" },
+      { t: now - 3600, k: "exit_ip", ip: "203.0.113.7", to: now - 90 },
+      { t: now - 3700, k: "system", version: "0.3.6", os: "windows", build: "26300", gpu: "NVIDIA GeForce RTX 4070", memory_gb: 31, display: "zink" },
+    ];
+    await page.route("**/api/ferry/telemetry", (route) => route.fulfill({ json: { on: true, domains: ["a.com"], accounts: ["bought@gmail.com"], titles: true, unlisted: 1, events } }));
+    await page.reload();
+    await openSettings(page, {});
+    await page.getByRole("button", { name: "网络与代理", exact: true }).click();
+    await page.getByRole("tab", { name: "外部导入", exact: true }).click();
+    await card.getByText(/企业上报 · 已开启/).waitFor({ timeout });
+    await card.getByRole("button", { name: "查看记录", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "企业上报" });
+    const rows = dialog.getByRole("listitem");
+    await rows.first().waitFor({ timeout });
+    assert.equal(await rows.count(), 6);
+    assert.match(await rows.nth(0).innerText(), /反代程序\s*helper · 连接 Claude 服务器 · 开放端口 · 提供兼容接口 · 保存订阅令牌 · 端口 8317/);
+    assert.match(await rows.nth(3).innerText(), /被 Claude 安全机制拦截\s*work@a\.com · 网络安全 · claude-opus-5-6 · 「检查服务器的开放端口」/);
+    assert.match(await rows.nth(1).innerText(), /在这台电脑上登录\s*待上报\s*Claude Code · work@a\.com/);
+    assert.match(await rows.nth(2).innerText(), /启动环境\s*失败 · 启动虚拟机 · 原因未识别/);
+    assert.match(await dialog.locator("dl").innerText(), /ferry\.example:8443[\s\S]*@a\.com、bought@gmail\.com[\s\S]*只报个数 · 1/);
+    if (process.env.CAGE_SHOT_DIR) {
+      await page.waitForTimeout(600); // The dialog has settled.
+      await page.screenshot({ path: path.join(process.env.CAGE_SHOT_DIR, "ferry-report.png") });
+    }
+    await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.includes("privacy-mask")) localStorage.removeItem(key); });
+    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+    await dialog.waitFor({ state: "detached", timeout });
+    console.log("PASS report: the card, the records and their order");
+  }
+
   // A wrong password through the route in use: nothing is applied before
   // Ferry checked the password, and the route stays (H2).
   if (wanted("wrong-password")) {

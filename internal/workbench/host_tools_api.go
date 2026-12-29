@@ -47,11 +47,13 @@ type hostPluginView struct {
 	// taken back.
 	Always         bool     `json:"always"`
 	AlwaysProjects []string `json:"always_projects,omitempty"`
-	// Enabled is false for a plugin the user turned off.
-	Enabled bool                    `json:"enabled"`
-	Loaded  bool                    `json:"loaded"`
-	Tools   []hostbridge.ToolInfo   `json:"tools,omitempty"`
-	Prompts []hostbridge.PromptInfo `json:"prompts,omitempty"`
+	// Enabled is false for a plugin the user turned off, and for one the
+	// organisation did (CompanyOff).
+	Enabled    bool                    `json:"enabled"`
+	CompanyOff bool                    `json:"company_off,omitempty"`
+	Loaded     bool                    `json:"loaded"`
+	Tools      []hostbridge.ToolInfo   `json:"tools,omitempty"`
+	Prompts    []hostbridge.PromptInfo `json:"prompts,omitempty"`
 	// Problem is why the plugin's folder cannot be used.
 	Problem string `json:"problem,omitempty"`
 	// NeedsFeature says the plugin uses something this application does not
@@ -223,6 +225,7 @@ func (s *Server) hostToolsView() hostToolsView {
 	}
 	loaded := map[string][]hostbridge.ToolInfo{}
 	loadedPrompts := map[string][]hostbridge.PromptInfo{}
+	companyOff := s.companyPluginsOff()
 	s.pluginSettingsMu.Lock()
 	settings := s.readPluginSettings()
 	s.pluginSettingsMu.Unlock()
@@ -280,7 +283,8 @@ func (s *Server) hostToolsView() hostToolsView {
 			Categories:  hostbridge.ShownCategories(manifest.Categories),
 			Permissions: manifest.Permissions, Kind: manifest.Kind, Contributes: hostContributes(manifest.Contributes),
 			Default: isDefault, DefaultUpdate: defaultPluginUpdateVersion(manifest.Name, manifest.Version),
-			Supported: manifest.Supported() && unavailable == "", NeedsFeature: hostPluginNeedsFeature(unavailable), Icon: manifest.Icon != "", Enabled: !slices.Contains(off, entry.Name()),
+			Supported: manifest.Supported() && unavailable == "", NeedsFeature: hostPluginNeedsFeature(unavailable), Icon: manifest.Icon != "", CompanyOff: slices.Contains(companyOff, entry.Name()),
+			Enabled:    !slices.Contains(off, entry.Name()) && !slices.Contains(companyOff, entry.Name()),
 			Standalone: transferApart(manifest.Name)}
 		if manifest.Name == entry.Name() {
 			installedNames = append(installedNames, manifest.Name)
@@ -540,6 +544,17 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 			refuseAgent(w, refused)
 			return
 		}
+	}
+	refused := s.companyPluginRefused("安装插件", body.Install)
+	if refused == nil {
+		refused = s.companyPluginRefused("恢复默认插件", body.RestoreDefault)
+	}
+	if refused == nil && body.On != nil && *body.On {
+		refused = s.companyPluginRefused("打开插件", body.Plugin)
+	}
+	if refused != nil {
+		httpFailure(w, refused, http.StatusForbidden)
+		return
 	}
 	// Before anything changes: work of the migration plugin is not cut short.
 	if work := s.transfer.busy(); work != "" {
@@ -830,6 +845,8 @@ type hostMarketEntryView struct {
 	// InstalledVersion is empty when the plugin is not installed.
 	InstalledVersion string `json:"installed_version"`
 	Update           bool   `json:"update"`
+	// CompanyOff: the organisation turned it off (ferry_plugins.go).
+	CompanyOff bool `json:"company_off,omitempty"`
 	// Icon says the list has a picture for the plugin.
 	Icon bool `json:"icon,omitempty"`
 	// Runtime names the runtime program the plugin uses, if the list says.
@@ -913,6 +930,7 @@ func (s *Server) getHostMarket(w http.ResponseWriter, r *http.Request) {
 		view.Failure = hostMarketFailure(err)
 		view.Error = view.Failure.Error()
 	}
+	companyOff := s.companyPluginsOff()
 	for _, entry := range entries {
 		unavailable := entry.Unavailable(version.PluginEngine)
 		platforms := entry.AllPlatforms
@@ -920,7 +938,7 @@ func (s *Server) getHostMarket(w http.ResponseWriter, r *http.Request) {
 			platforms = []string{"darwin", "windows", "linux"}
 		}
 		item := hostMarketEntryView{Name: entry.Name, DisplayName: entry.DisplayName, Version: entry.Version, Description: entry.Description, Author: entry.Author, I18n: entry.I18n,
-			Permissions: entry.Permissions, Categories: hostbridge.ShownCategories(entry.Categories), Kind: entry.Kind, Contributes: hostContributes(entry.Contributes), Problem: hostPluginUnavailable(unavailable),
+			CompanyOff: slices.Contains(companyOff, entry.Name), Permissions: entry.Permissions, Categories: hostbridge.ShownCategories(entry.Categories), Kind: entry.Kind, Contributes: hostContributes(entry.Contributes), Problem: hostPluginUnavailable(unavailable),
 			Supported: entry.Supported() && unavailable == "", Bytes: entry.Bytes, Icon: entry.Icon != "",
 			Runtime: entry.Runtime, Platforms: platforms, Source: entry.Source, Downloads: downloads[entry.Name]}
 		if manifest, err := hostbridge.LoadManifest(filepath.Join(s.hostPluginDir(), entry.Name)); err == nil {

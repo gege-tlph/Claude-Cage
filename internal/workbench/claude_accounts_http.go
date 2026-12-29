@@ -1064,6 +1064,9 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 			m.loginNotice = notice
 		}
 	}
+	if err == nil && finished && reading.subject() != "" {
+		s.ferryNoteSignIn(reading)
+	}
 }
 
 func (s *Server) recoverClaudeLogin(ctx context.Context, accountID, target, source, subject string) (claudeGuestSnapshot, error) {

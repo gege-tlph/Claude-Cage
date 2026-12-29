@@ -76,6 +76,7 @@ func (s *Server) getHostPluginSync(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	off := hostPluginsOff(s.preferences)
 	s.mu.Unlock()
+	off = append(off, s.companyPluginsOff()...)
 	result := remotePluginSyncManifest{
 		Platform:     runtime.GOOS,
 		Headless:     s.hostIsHeadless(),

@@ -34,7 +34,7 @@ func (s *Server) startMonitors() {
 		return
 	}
 	ctx := s.lifetimeContextLocked()
-	s.monitors.Add(7)
+	s.monitors.Add(8)
 	s.mu.Unlock()
 	go func() {
 		defer s.monitors.Done()
@@ -42,6 +42,7 @@ func (s *Server) startMonitors() {
 	}()
 	go func() { defer s.monitors.Done(); s.monitorDesktopCodex(ctx) }()
 	go func() { defer s.monitors.Done(); s.monitorTerminalNotifications(ctx) }()
+	go func() { defer s.monitors.Done(); s.monitorTelemetry(ctx) }()
 	go func() {
 		defer s.monitors.Done()
 		ticker := time.NewTicker(time.Hour)
@@ -106,6 +107,7 @@ func (s *Server) closeBackground() {
 	s.beginClose()
 	s.jobs.close()
 	s.monitors.Wait()
+	s.ferryTelemetryClose(time.Now())
 }
 
 // An activity lasts through the handler's stream and child goroutine cleanup.

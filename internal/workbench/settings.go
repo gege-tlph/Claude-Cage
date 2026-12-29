@@ -250,10 +250,14 @@ func writePrivate(path string, v any) error {
 
 // writePrivateBytes replaces path with data, readable only by this user.
 func writePrivateBytes(path string, data []byte) error {
-	err := host.EnsurePrivateDir(filepath.Dir(path))
-	if err != nil {
+	if err := host.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return err
 	}
+	return replacePrivateBytes(path, data)
+}
+
+// replacePrivateBytes is writePrivateBytes in a folder known to be private.
+func replacePrivateBytes(path string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".cage-write-*")
 	if err != nil {
 		return err

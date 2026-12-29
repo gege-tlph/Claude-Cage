@@ -1691,6 +1691,7 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	s.finishSafetyObservation(ctx, client, state, ip, issue, recoverable)
 	timing.stage("finish_observation")
 	if issue == "" {
+		s.ferryNoteExitIP(ip, time.Now())
 		s.followUDPRoute(ctx, client, cfg, ip, false)
 		timing.stage("udp_route")
 		s.followAnthropicLine(cfg)

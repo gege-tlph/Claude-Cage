@@ -136,6 +136,9 @@ func TestFerrySignInSendsTheComputerName(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = saveFerryState(s.profile, ferryState{}); s.ferryEventsSync() })
 	name := f.login["device_name"]
+	if f.login["version"] == "" {
+		t.Fatal("the sign-in does not say which Cage it is")
+	}
 	if !strings.HasPrefix(name, "DESKTOP-长") || strings.ContainsAny(name, "\t ") || len([]rune(name)) != 64 || f.login["device"] != s.ferryDevice() {
 		t.Fatalf("login sent %q", f.login)
 	}
@@ -467,12 +470,14 @@ func TestFerryLogoutOfALimitedAccount(t *testing.T) {
 	s := testServer(t)
 	signedIn := ferryState{Server: f.URL, User: "张三", Session: "session-1", Source: "ferry", Exits: ferryTestExits, MaxDevices: 2}
 	_ = saveFerryState(s.profile, signedIn)
-	f.logout = -1
-	if w := request(s, "POST", "/api/ferry/logout", s.origin, "{}", true); w.Code != http.StatusBadGateway {
-		t.Fatal(w.Code, w.Body.String())
-	}
-	if got := loadFerryState(s.profile); got.Session != "session-1" || got.Revoked != 0 || runs.Load() != 0 {
-		t.Fatalf("%+v", got)
+	for answer, want := range map[int]string{-1: "无法连接 Ferry，未退出", http.StatusInternalServerError: "Ferry 返回 HTTP 500，未退出"} {
+		f.logout = answer
+		if w := request(s, "POST", "/api/ferry/logout", s.origin, "{}", true); w.Code != http.StatusBadGateway || strings.TrimSpace(w.Body.String()) != want {
+			t.Fatal(answer, w.Code, w.Body.String())
+		}
+		if got := loadFerryState(s.profile); got.Session != "session-1" || got.Revoked != 0 || runs.Load() != 0 {
+			t.Fatalf("%d: %+v", answer, got)
+		}
 	}
 	f.logout = 0
 	if w := request(s, "POST", "/api/ferry/logout", s.origin, "{}", true); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"revoked":true`) {
@@ -576,6 +581,64 @@ func TestFerryEventsLongPoll(t *testing.T) {
 	if running {
 		t.Fatal("the long poll still runs without a session")
 	}
+}
+
+// A disabled account's long poll hears the new state first, without the
+// rules, then 403 at once each time: Cage keeps the session, says so, and does
+// not ask again before ferryEventsAccountOff.
+func TestFerryEventsOfADisabledAccountWait(t *testing.T) {
+	f := newLimitFerry(t)
+	oldOff := ferryEventsAccountOff
+	t.Cleanup(func() { ferryEventsAccountOff = oldOff })
+	ferryEventsAccountOff = 300 * time.Millisecond
+	s := &Server{profile: t.TempDir()}
+	_ = saveFerryState(s.profile, ferryState{Server: f.URL, Session: "session-1", Events: "state-1", Telemetry: &ferryTelemetryPolicy{}})
+	var off atomic.Bool
+	off.Store(true)
+	f.events = func(w http.ResponseWriter, r *http.Request) {
+		state, extra := "state-off", ""
+		if !off.Load() {
+			state, extra = "state-on", `,"telemetry":{"domains":["a.com"]}`
+		}
+		switch {
+		case r.URL.Query().Get("state") != state:
+			_, _ = w.Write([]byte(`{"state":"` + state + `","max_devices":0` + extra + `}`))
+		case off.Load():
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"disabled"}`))
+		default:
+			<-r.Context().Done()
+		}
+	}
+	asked := func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.polls)
+	}
+	until := func(what string, done func(ferryState) bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !done(loadFerryState(s.profile)); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %+v after %d polls", what, loadFerryState(s.profile), asked())
+			}
+		}
+	}
+	s.ferryEventsSync()
+	t.Cleanup(s.ferryEventsStop)
+	until("disabled", func(st ferryState) bool { return st.AccountOff == "disabled" })
+	if got := loadFerryState(s.profile); got.Session != "session-1" || got.Events != "state-off" || got.telemetryOn() || got.Telemetry != nil {
+		t.Fatalf("%+v", got)
+	}
+	if n := asked(); n != 2 {
+		t.Fatalf("%d polls before the wait", n)
+	}
+	time.Sleep(ferryEventsAccountOff + ferryEventsAccountOff/2)
+	if n := asked(); n != 3 {
+		t.Fatalf("%d polls after one wait, want 3", n)
+	}
+	// Enabled again: the next poll has the rules back.
+	off.Store(false)
+	until("enabled", func(st ferryState) bool { return st.AccountOff == "" && st.telemetryOn() })
 }
 
 // A signed-out computer still on the shared exits, after the account got a

@@ -60,12 +60,24 @@ func (s *Server) diagnosticExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.diagnosticMu.Unlock()
+	bundle, err := s.diagnosticBundle(r.Context())
+	if err != nil {
+		requestError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="cage-diagnostics.zip"`)
+	_, _ = w.Write(bundle)
+}
+
+// diagnosticBundle makes the diagnostics package. With diagnosticMu held.
+func (s *Server) diagnosticBundle(ctx context.Context) ([]byte, error) {
 	guestState := "environment unavailable"
 	var guest []byte
 	if s.storageRecoveryStatus().Required {
 		guestState = "environment storage recovery pending"
 	} else if s.vmRunning() {
-		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
 		var err error
 		guest, err = s.guest(ctx, `sudo python3 - <<'CAGE_DIAGNOSTIC_JOURNAL'
@@ -91,12 +103,9 @@ CAGE_DIAGNOSTIC_JOURNAL`)
 	}
 	var bundle bytes.Buffer
 	if err := diagnostics.New(s.profile).Export(&bundle, version.Version, guest, guestState, limaDiagnostics(s.profile)...); err != nil {
-		requestError(w, errors.New("诊断包生成失败，请检查存储权限和剩余空间"))
-		return
+		return nil, errors.New("诊断包生成失败，请检查存储权限和剩余空间")
 	}
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="cage-diagnostics.zip"`)
-	_, _ = w.Write(bundle.Bytes())
+	return bundle.Bytes(), nil
 }
 
 // ExportDiagnostics works without a running controller. A reachable

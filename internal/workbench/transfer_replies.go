@@ -476,6 +476,9 @@ func (s *Server) callTransfer(ctx context.Context, run *transferRun, name string
 	if name == "export_status" {
 		return t.exportAnswer()
 	}
+	if (name == "export_current" || name == "export_package") && slices.Contains(s.companyOff(), companyExportOff) {
+		return toolFailure(errCompanyExport), nil
+	}
 	askedForExit := name == "prepare_network"
 	if askedForExit {
 		// The plugin would import the package's route and restart the core.

@@ -203,6 +203,9 @@ func (t *LoginTransfer) Finish(profile string, output []byte, exit int) ([]byte,
 	if err := t.save(profile); err != nil {
 		return nil, err
 	}
+	if err := noteFerryExport(profile, t); err != nil {
+		diagnostics.Log("warn", "ferry", "登录导出未能记录："+err.Error())
+	}
 	if exit != 0 || !hasReply {
 		return nil, nil
 	}

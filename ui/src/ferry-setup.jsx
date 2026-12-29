@@ -68,6 +68,9 @@ export const FERRY_HELP = {
     "用 Ferry 管理员给你的用户名和密码登录。登录经刚才连好的前置进行，成功后导入 Ferry 的出口。",
     "登录成功后，用这个密码创建这台电脑上的 Cage 账户；之后两边的密码各改各的，互不影响。",
     "勾选「记住我」，以后在这台电脑上打开 Cage 不用再输入密码。",
+    "公司可以开启「企业上报」：Cage 会把公司的 Claude 账号在哪里登录、额度读数、哪些回答被 Claude 安全机制拦截、环境里有没有反代等非官方程序在使用、出口 IP、电脑配置和操作失败的原因报给公司的 Ferry。",
+    "上报默认不包含对话内容、项目和文件。公司另外开启「会话标题」时，被拦截的会话会带上标题；另外开启「拦截原文」时，被严重拦截的那一次提问和回答会加密上传，只有公司的审计人能打开。每一条记录都可以在「网络与代理 → 外部导入」查看。",
+    "公司也可以停用部分插件，插件页会显示「公司已停用」。",
   ]],
   welcome: ["保存恢复密钥", [
     "恢复密钥是忘记 Cage 密码时唯一的找回方式，只在这里完整显示一次。",
@@ -770,6 +773,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
         </label>
         {passwordShort && !busy && <p className="account-error ferry-field-state">{tr("密码至少 8 个字符")}</p>}
         {firstRunAccount && <p className="field-help ferry-password-note">{tr("Ferry 密码也将作为这台电脑上 Cage 的默认登录密码")}</p>}
+        <p className="field-help ferry-password-note">{tr("公司可开启企业上报：Claude 账号的登录和使用情况、诊断信息")}</p>
         {firstRunAccount && (
           <label className="account-device-option check-line">
             <span><strong>{tr("记住我")}</strong></span>
