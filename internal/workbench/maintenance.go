@@ -417,6 +417,7 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 	if !containerenv.Configured(filepath.Dir(configPath)) {
 		themePrefix += "CAGE_ACCOUNT_BROWSERS=1\n"
 	}
+	copyDisplayPackages(ctx, &Server{profile: filepath.Dir(configPath)}, stdout)
 	// A start probes the Debian sources only before a package install.
 	return runMaintenanceScriptWith(ctx, configPath, cfg, "CAGE_DISPLAY_SCALE="+scale+"\n"+themePrefix+cfg.StartScript(), maintenanceOptions{prepare: cage.DebianSourcesOnDemand}, stdout, stderr)
 }

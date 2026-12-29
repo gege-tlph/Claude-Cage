@@ -59,6 +59,23 @@ gpu_display_compositor() {
   echo "xcompmgr not installed: $step failed (exit $status); the GPU display stays as it is, the browser runs without a compositor, the next start tries again." >&2
   return 0
 }
+# The full package's archives of what is missing, copied before the start by the
+# host (internal/workbench/display_packages.go) with the signed indexes they
+# come from: installed from there without a download. When that fails, the
+# archives go to APT's cache, where the online installation below takes those
+# its own indexes still name. The copy goes either way.
+gpu_display_local() {
+  local root=/var/cache/display-packages status=0
+  [ -e "$root/ready" ] || return 1
+  echo 'Installing them from the full package.'
+  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="$root/apt.conf" apt-get install -y --no-install-recommends --no-remove "$@" xcompmgr </dev/null || status=$?
+  if [ "$status" != 0 ]; then
+    echo "The full package's display packages were not installed (exit $status); they are downloaded instead." >&2
+    sudo find "$root/apt/archives" -maxdepth 1 -type f -name '*.deb' -exec mv -f -t /var/cache/apt/archives/ {} + || true
+  fi
+  sudo rm -rf "$root"
+  return "$status"
+}
 gpu_display_setup() {
   local packages='linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0' missing='' package
   [ "$(dpkg --print-architecture)" = amd64 ] || return 0
@@ -92,9 +109,10 @@ GRUB_DEFAULTS
     gpu_display_steps=1
     gpu_display_step gpu-packages
     echo "Installing the GPU display packages:$missing"
-    # The full package's archives are in APT's cache: try without fetching
-    # the indexes first.
-    if ! sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends --no-remove $missing </dev/null; then
+    # The base build of a full package has its archives in APT's cache: try
+    # without fetching the indexes first.
+    # shellcheck disable=SC2086 # $missing is a list of packages
+    if ! gpu_display_local $missing && ! sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends --no-remove $missing </dev/null; then
       if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources || return 1; fi
       sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
         -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' \

@@ -136,6 +136,18 @@ func Find(exe, version, arch string) (string, *Manifest, error) {
 	return dir, m, nil
 }
 
+// Subset is the manifest with only the guest files keep names.
+func (m *Manifest) Subset(keep func(path string) bool) *Manifest {
+	part := *m
+	part.Files = nil
+	for _, f := range m.Files {
+		if keep(f.Path) {
+			part.Files = append(part.Files, f)
+		}
+	}
+	return &part
+}
+
 // TotalBytes is the size of the files copied into the guest.
 func (m *Manifest) TotalBytes() int64 {
 	var n int64

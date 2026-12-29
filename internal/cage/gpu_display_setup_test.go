@@ -62,7 +62,7 @@ cage_prepare_debian_sources() { :; }
 `
 		// As in a start after one that finished.
 		script := "guest_units_changed=\n" + guestUnits + profile.Linux(gpuDisplaySetup)
-		for _, p := range []string{"/sys/bus/pci/devices", "/etc/default/grub.d", "/etc/systemd/system", "/sys/class/drm"} {
+		for _, p := range []string{"/sys/bus/pci/devices", "/etc/default/grub.d", "/etc/systemd/system", "/sys/class/drm", "/var/cache/display-packages"} {
 			script = strings.ReplaceAll(script, p, slash+p)
 		}
 		for _, d := range []string{"/etc/default/grub.d", "/etc/systemd/system"} {
@@ -260,6 +260,54 @@ cage_prepare_debian_sources() { :; }
 		out, recorded := cleanup(t, "6.12.48+deb13-amd64", kernels+"Remv cloud-guest-utils [0.33-1]\n")
 		if strings.Contains(recorded, "purge -y") || !strings.Contains(out, "would also remove cloud-guest-utils.") {
 			t.Fatalf("removed more than the cloud kernel, or said nothing:\n%s\n%s", out, recorded)
+		}
+	})
+	// The host copied the full package's archives: they are installed, the
+	// copy goes, and nothing is asked of the environment's own sources.
+	fullPackage := func(t *testing.T, root string, ready bool) string {
+		dir := filepath.Join(root, "var/cache/display-packages")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if ready {
+			os.WriteFile(filepath.Join(dir, "ready"), nil, 0o644)
+		}
+		return dir
+	}
+	t.Run("full package", func(t *testing.T) {
+		root := t.TempDir()
+		device(t, root, "0x1af4", "0x1050")
+		dir := fullPackage(t, root, true)
+		out, recorded := run(t, root, "", 0)
+		local := "APT_CONFIG=" + filepath.ToSlash(dir) + "/apt.conf apt-get install -y --no-install-recommends --no-remove linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0 xcompmgr\n"
+		if !strings.Contains(recorded, local) || strings.Contains(recorded, "libegl-mesa0\n") {
+			t.Fatalf("not installed from the full package alone:\n%s", recorded)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("the copy stays: %v", err)
+		}
+		if !strings.Contains(out, "CAGE_STEP gpu-done\nCAGE_GPU_DISPLAY restart\n") {
+			t.Fatalf("no restart asked for:\n%s", out)
+		}
+	})
+	t.Run("full package refused", func(t *testing.T) {
+		root := t.TempDir()
+		device(t, root, "0x1af4", "0x1050")
+		dir := fullPackage(t, root, true)
+		out, recorded := run(t, root, "", 1)
+		if !strings.Contains(recorded, "-t /var/cache/apt/archives/ {} +") || !strings.Contains(recorded, "libegl-mesa0\n") || !strings.Contains(out, "they are downloaded instead") {
+			t.Fatalf("the online installation did not follow:\n%s\n%s", out, recorded)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("the copy stays: %v", err)
+		}
+	})
+	t.Run("full package half copied", func(t *testing.T) {
+		root := t.TempDir()
+		device(t, root, "0x1af4", "0x1050")
+		fullPackage(t, root, false)
+		if _, recorded := run(t, root, "", 0); strings.Contains(recorded, "display-packages/apt.conf") || !strings.Contains(recorded, "libegl-mesa0\n") {
+			t.Fatalf("installed from half a copy:\n%s", recorded)
 		}
 	})
 	t.Run("install fails", func(t *testing.T) {
