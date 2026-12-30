@@ -188,4 +188,10 @@ func TestDisplayPackagesMatchTheGuestScript(t *testing.T) {
 			t.Error("the scripts and the host name different folders")
 		}
 	}
+	// Both leave the cloud kernel out in the same way, or the copy would lack
+	// an archive the installation asks for.
+	if !strings.Contains(string(setup), "-o APT::Get::Upgrade-By-Source-Package=false ") ||
+		!strings.Contains(displayPackagesScript, `'APT::Get::Upgrade-By-Source-Package "false";'`) {
+		t.Error("the guest and the copy upgrade packages of the same source differently")
+	}
 }

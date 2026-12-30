@@ -4,8 +4,9 @@
 # installation runs as usual and finds it there: the packages in APT's
 # download cache, the tool releases in cage_install_tool's cache. Until the
 # installation finishes, APT reads only the indexes copied here: Debian's and
-# NodeSource's own signed files. Nothing is trusted that the archives did not
-# sign; apt-get checks every cached package against them.
+# NodeSource's own signed files. APT compares only the size of a cached
+# package; what is in them was checked on the host, against the SHA-256 of
+# every file of the package's data (offlinepack.Verify), before it came here.
 set -euo pipefail
 root=/var/cache/cage-offline
 test -s "$root/apt/sources.list"

@@ -14,7 +14,8 @@ func TestCollectDownloadsGPUDisplayPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	installed := regexp.MustCompile(`local packages='([^']+)'`).FindSubmatch(setup)
-	downloaded := regexp.MustCompile(`apt-get install -y --download-only --no-install-recommends ([^<\n]+?) </dev/null >&2`).FindStringSubmatch(collectScript)
+	// With the option of that installation, or the cloud kernel comes along.
+	downloaded := regexp.MustCompile(`apt-get install -y --download-only --no-install-recommends -o APT::Get::Upgrade-By-Source-Package=false ([^<\n]+?) </dev/null >&2`).FindStringSubmatch(collectScript)
 	if installed == nil || downloaded == nil {
 		t.Fatalf("package lists not found: setup %v, collect %v", installed != nil, downloaded != nil)
 	}

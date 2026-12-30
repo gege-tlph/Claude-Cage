@@ -736,14 +736,33 @@ func TestGeneratedGuestScriptsParseAsBash(t *testing.T) {
 	}
 }
 
-func TestChromiumPrefetchFallsBackButPropagatesCancellation(t *testing.T) {
+// What cage_apt_fetch does not fetch is APT's; a stop ends the installation.
+func TestPackageFetchFallsBackButPropagatesCancellation(t *testing.T) {
 	skipGuestScriptOnWindows(t)
-	for _, status := range []int{1, 143} {
-		cmd := exec.Command("bash", "-c", fmt.Sprintf("set -e\nsudo() { cat >/dev/null; return %d; }\n", status)+ToolInstallPrelude()+"cage_cache_chromium --only-upgrade chromium\necho normal-apt")
+	for _, status := range []int{0, 1, 143} {
+		script := fmt.Sprintf(`set -e
+sudo() {
+  local all="$*"
+  cat >/dev/null
+  case "$all" in *python3*) echo "fetch: ${all##* - }"; return %d ;; *) echo "apt: ${all##*Timeout=0 }" >&3 ;; esac
+}
+`, status) + ToolInstallPrelude() + `
+cage_apt_get update
+cage_apt_get install -y chromium
+cage_apt_get install -y -o APT::Status-Fd=1 app
+`
+		cmd := exec.Command("bash", "-s")
+		cmd.Stdin = strings.NewReader(script)
 		out, err := cmd.CombinedOutput()
-		fellBack := err == nil && strings.Contains(string(out), "normal-apt")
-		if (status == 1 && !fellBack) || (status == 143 && (err == nil || cmd.ProcessState.ExitCode() != 143)) {
-			t.Fatalf("prefetch exit %d: %v %s", status, err, out)
+		want := " update\nfetch: install -y chromium\napt: install -y chromium\napt: install -y -o APT::Status-Fd=1 app\n"
+		if status < 128 {
+			if err != nil || !strings.HasSuffix(string(out), want) {
+				t.Fatalf("fetch exit %d: %v %s", status, err, out)
+			}
+			continue
+		}
+		if err == nil || cmd.ProcessState.ExitCode() != status || strings.Contains(string(out), "apt: install") {
+			t.Fatalf("fetch exit %d: %v %s", status, err, out)
 		}
 	}
 }

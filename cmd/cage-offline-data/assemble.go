@@ -396,8 +396,9 @@ func assemble(collected, imageEntry, version, toolVersions, out string, log io.W
 
 	// The archives, under the names APT gave them in its download cache: the
 	// guest puts them back there, so apt-get finds each one already
-	// downloaded, checks it against the signed index and does not fetch it.
-	// Only archives an index lists are taken.
+	// downloaded and does not fetch it. APT compares only their size there:
+	// each is checked against the signed index here, and only archives an
+	// index lists are taken.
 	archives, err := os.ReadDir(filepath.Join(work, "archives"))
 	if err != nil {
 		return err

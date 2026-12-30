@@ -345,3 +345,56 @@ func TestSetupProgressFollowsResumeAndLockWaits(t *testing.T) {
 		t.Fatalf("phases: %q", phases)
 	}
 }
+
+// The packages of a step arrive under the step's own name, with their bytes
+// and rate, also right after a lock wait; once they are there the step goes on
+// without a count, and none of these lines is in the log.
+func TestSetupProgressShowsPackageDownloads(t *testing.T) {
+	var m jobManager
+	var op sync.Mutex
+	_, err := m.submit(&op, "start", 0, nil, nil, func() error {
+		e := m.execution()
+		write := func(line string) SetupProgress {
+			_, _ = e.Write([]byte(line + "\n"))
+			return *m.snapshot().SetupProgress
+		}
+		e.setSetupProgress(&SetupProgress{Phase: "image", System: "debian-13"})
+		for _, step := range []struct{ line, phase, label string }{
+			{"Installing base packages...", "packages", "正在安装 Linux 基础软件包"},
+			{"Running custom setup from C:/setup.sh...", "services", "正在配置桌面服务"},
+			{"Installing the GPU display packages: linux-image-amd64 sway", "services", "正在安装显示组件"},
+		} {
+			write(step.line)
+			write("Waiting for another package manager to release the APT lock (0s of 300s)...")
+			p := write("CAGE_APT_BYTES 100 1000")
+			if p.Phase != step.phase || p.Label != step.label || p.System != "debian-13" || p.Received == nil || *p.Received != 100 || p.Total != 1000 {
+				t.Errorf("%s: %+v", step.label, p)
+			}
+			m.mu.Lock()
+			e.progressUpdated = time.Now().Add(-2 * time.Second)
+			m.mu.Unlock()
+			if p = write("CAGE_APT_BYTES 600 1000"); *p.Received != 600 || p.BytesPerSecond < 240 || p.BytesPerSecond > 260 {
+				t.Errorf("%s: rate %+v", step.label, p)
+			}
+			for _, bad := range []string{"CAGE_APT_BYTES 2000 1000", "CAGE_APT_BYTES -1 1000", "CAGE_APT_BYTES x 1000", "CAGE_APT_BYTES 1 2 3"} {
+				if p = write(bad); *p.Received != 600 {
+					t.Errorf("%s taken: %+v", bad, p)
+				}
+			}
+			if p = write("Reading package lists..."); p.Received == nil {
+				t.Errorf("%s: other output ended the count", step.label)
+			}
+			if p = write("CAGE_APT_BYTES done"); p.Label != step.label || p.Received != nil || p.Total != 0 || p.BytesPerSecond != 0 {
+				t.Errorf("%s: still counting: %+v", step.label, p)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitJobIdle(t, &m)
+	if log := m.snapshot().Log; strings.Contains(log, "CAGE_APT_BYTES 100 ") || strings.Contains(log, "CAGE_APT_BYTES done") {
+		t.Fatalf("the counts are in the log: %q", log)
+	}
+}

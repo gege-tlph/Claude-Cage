@@ -754,7 +754,13 @@ func run() int {
 		if err = os.MkdirAll(state, 0700); err != nil {
 			return fail(err)
 		}
-		if err = os.WriteFile(filepath.Join(state, "setup.sh"), []byte(cfg.SetupScript()), 0600); err != nil {
+		script := cfg.SetupScript()
+		if os.Getenv("CAGE_SETUP_PROGRESS") == "1" {
+			// A shell variable of the second stage, as cageInstallEnv sets it
+			// for the first: its package downloads report their bytes too.
+			script = "CAGE_SETUP_PROGRESS=1\n" + script
+		}
+		if err = os.WriteFile(filepath.Join(state, "setup.sh"), []byte(script), 0600); err != nil {
 			return fail(err)
 		}
 		memory, cpus, resourceErr := cage.ConfiguredResourceLimits(path)

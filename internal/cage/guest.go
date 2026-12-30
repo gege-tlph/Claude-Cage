@@ -485,11 +485,38 @@ func DebianPrepareScriptFor(preference string) string {
 	return "#!/bin/sh\n" + APTBootstrapScript + "\n" + debianMirrorChoice(preference) + DebianMirrorsScript
 }
 
-//go:embed chromium-download.py
-var chromiumDownload string
+//go:embed apt-download.py
+var aptDownload string
+
+// aptFetch defines cage_apt_fetch, which cage_apt_get calls before an
+// installation where it is defined (guest-apt.sh): the archives APT is about
+// to fetch come over a few connections into its cache (apt-download.py).
+// Without Python, or with the full package's repositories, which hold the
+// archives, it does nothing. Whatever it does not fetch APT does.
+var aptFetch = `
+cage_apt_fetch() {
+  local status=0
+  if [ ! -x /usr/bin/python3 ] || [ -s /var/cache/cage-offline/apt/sources.list ]; then return 0; fi
+  sudo env APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" CAGE_SETUP_PROGRESS="${CAGE_SETUP_PROGRESS:-}" /usr/bin/python3 -I - "$@" <<'CAGE_APT_DOWNLOAD' || status=$?
+` + aptDownload + `
+CAGE_APT_DOWNLOAD
+  if (( status >= 128 )); then return "$status"; fi
+}
+# After an installation: what the download had kept of archives that APT then
+# fetched itself. What it kept of others is for the attempt that needs them.
+cage_apt_fetch_tidy() {
+  local archives=''
+  eval "$(APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-config shell archives Dir::Cache::archives/d 2>/dev/null || :)"
+  archives=${archives%/}
+  if [ -z "$archives" ] || [ ! -d "$archives-parts" ]; then return 0; fi
+  sudo sh -c 'cd "$1-parts" || exit 0
+for kept in *.deb-*; do if [ -e "$1/${kept%-*}" ]; then rm -rf -- "./$kept" "$1/partial/${kept%-*}.joining"; fi; done
+cd /; rmdir "$1-parts" 2>/dev/null || :' sh "$archives" </dev/null || :
+}
+`
 
 func toolInstallFunctions() string {
-	return toolVersions + offlinepack.FetchFunction + `
+	return toolVersions + offlinepack.FetchFunction + aptFetch + `
 cage_curl_download() {
   if cage_offline_fetch "$@"; then return 0; fi
   CAGE_SETUP_PROGRESS="${CAGE_SETUP_PROGRESS:-}" python3 - "$@" <<'CAGE_DOWNLOAD_IDLE'
@@ -498,26 +525,12 @@ CAGE_DOWNLOAD_IDLE
 }
 ` + guestTools + `
 cage_install_chromium() {
-  cage_cache_chromium --no-install-recommends chromium chromium-l10n
   cage_apt_get install -y --no-install-recommends chromium chromium-l10n
 }
 `
 }
 
-func ToolInstallPrelude() string {
-	return toolInstallFunctions() + `
-cage_cache_chromium() {
-  local status=0
-  # The full package's repositories hold the archives.
-  if [ -s /var/cache/cage-offline/apt/sources.list ]; then return 0; fi
-  sudo env APT_CONFIG="${CAGE_APT_CONFIG:-}" CAGE_SETUP_PROGRESS="${CAGE_SETUP_PROGRESS:-}" /usr/bin/python3 -I - "$@" <<'CAGE_CHROMIUM_DOWNLOAD' || status=$?
-` + chromiumDownload + `
-CAGE_CHROMIUM_DOWNLOAD
-  if (( status >= 128 )); then return "$status"; fi
-  if (( status != 0 )); then echo 'Chromium mirror prefetch unavailable; continuing with APT.' >&2; fi
-}
-`
-}
+func ToolInstallPrelude() string { return toolInstallFunctions() }
 
 func RequiredToolVersions() map[string]string {
 	result := map[string]string{"chromium": "Debian security repository"}

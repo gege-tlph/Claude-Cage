@@ -109,7 +109,7 @@ cage_prepare_debian_sources() { :; }
 			}
 			out, recorded := run(t, root, c.env, 0)
 			for _, want := range []string{
-				"apt-get install -y --no-install-recommends --no-remove linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0\n",
+				"apt-get install -y --no-install-recommends --no-remove -o APT::Get::Upgrade-By-Source-Package=false linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0\n",
 				"install -y --no-install-recommends --no-remove xcompmgr\n",
 				"update-grub",
 				"groupadd --system gpu-desktops",

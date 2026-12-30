@@ -83,9 +83,10 @@ func TestToolsUpdateCompletesInterruptedPackagesFromEverySource(t *testing.T) {
 	commands := map[string]string{
 		"sudo": "#!/bin/sh\nexec \"$@\"\n",
 		"dpkg": "#!/bin/sh\n[ \"$1\" = --audit ] && echo 'nodejs  JavaScript runtime'\nexit 0\n",
-		// Each call's command and the sources its configuration selects.
+		// Each call's command and the sources its configuration selects; the
+		// download's look at the list (cage_apt_fetch) changes nothing.
 		"apt-get": `#!/bin/sh
-case " $* " in *" check "*) exit 100;; esac
+case " $* " in *" check "*) exit 100;; *" --print-uris "*) exit 0;; esac
 case " $* " in *" --simulate "*) step=simulate;; *" --fix-broken "*) step=complete;; *) step=other;; esac
 config=${APT_CONFIG:-}
 if [ "$1" = -c ]; then config=$2; fi

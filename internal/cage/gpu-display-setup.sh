@@ -59,6 +59,12 @@ gpu_display_compositor() {
   echo "xcompmgr not installed: $step failed (exit $status); the GPU display stays as it is, the browser runs without a compositor, the next start tries again." >&2
   return 0
 }
+gpu_display_install() {
+  set -- install -y --no-install-recommends --no-remove -o APT::Get::Upgrade-By-Source-Package=false "$@"
+  if command -v cage_apt_fetch >/dev/null 2>&1; then cage_apt_fetch "$@" || return; fi
+  sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get "$@" </dev/null || return
+  if command -v cage_apt_fetch_tidy >/dev/null 2>&1; then cage_apt_fetch_tidy; fi
+}
 # The full package's archives of what is missing, copied before the start by the
 # host (internal/workbench/display_packages.go) with the signed indexes they
 # come from: installed from there without a download. When that fails, the
@@ -76,6 +82,11 @@ gpu_display_local() {
   sudo rm -rf "$root"
   return "$status"
 }
+# Both display installations keep APT from upgrading other packages of the
+# same sources along (APT::Get::Upgrade-By-Source-Package): with
+# linux-image-amd64 it would fetch the newest cloud kernel too, 35 MB that no
+# start boots and gpu_display_cleanup removes. The full package leaves it out
+# in the same way (display-packages.sh, cage-offline-data's collect.sh).
 gpu_display_setup() {
   local packages='linux-image-amd64 sway swaybg seatd xwayland libgl1-mesa-dri libegl-mesa0' missing='' package
   [ "$(dpkg --print-architecture)" = amd64 ] || return 0
@@ -112,12 +123,13 @@ GRUB_DEFAULTS
     # The base build of a full package has its archives in APT's cache: try
     # without fetching the indexes first.
     # shellcheck disable=SC2086 # $missing is a list of packages
-    if ! gpu_display_local $missing && ! sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends --no-remove $missing </dev/null; then
+    if ! gpu_display_local $missing && ! gpu_display_install $missing; then
       if command -v cage_prepare_debian_sources >/dev/null 2>&1; then cage_prepare_debian_sources || return 1; fi
       sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
         -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' \
         -o APT::Update::Error-Mode=any update </dev/null || return 1
-      sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get install -y --no-install-recommends --no-remove $missing </dev/null || return 1
+      # shellcheck disable=SC2086
+      gpu_display_install $missing || return 1
     fi
     grub_changed=1
   fi
@@ -222,4 +234,4 @@ if [ "$gpu_display_wanted" = 1 ]; then
   gpu_display_cleanup
 fi
 unset gpu_display_wanted gpu_display_path gpu_display_steps gpu_display_restart
-unset -f gpu_display_setup gpu_display_compositor gpu_display_cleanup gpu_display_step
+unset -f gpu_display_setup gpu_display_install gpu_display_compositor gpu_display_cleanup gpu_display_step

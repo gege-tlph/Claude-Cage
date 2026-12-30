@@ -107,7 +107,6 @@ chromium_install="$(
   INSTALL_CHROMIUM=1 CLAUDE_CAGE=1
   sudo() { :; }
   apt_get() { printf 'install: %s\n' "$*"; }
-  cage_cache_chromium() { printf 'cache: %s\n' "$*"; }
   eval "$chromium_block"
 )"
 case "$chromium_install" in

@@ -37,6 +37,9 @@ func packageLockWaitLine(line string) bool {
 // wait shows over the step it interrupted, and the next other output line
 // returns to that step unless it names one itself.
 func nextSetupProgress(line string, previous *SetupProgress) *SetupProgress {
+	if p, ok := packageDownloadProgress(line, previous); ok {
+		return p
+	}
 	if packageLockWaitLine(line) {
 		if previous.beforeLockWait != nil {
 			return nil
@@ -50,6 +53,35 @@ func nextSetupProgress(line string, previous *SetupProgress) *SetupProgress {
 		return &step
 	}
 	return p
+}
+
+// packageDownloadProgress: the packages of the step under way arrive
+// (internal/cage apt-download.py, CAGE_APT_BYTES <received> <total>). The step
+// keeps its name and shows the bytes, until the line that ends them: APT then
+// unpacks. ok is false for any other line.
+func packageDownloadProgress(line string, previous *SetupProgress) (*SetupProgress, bool) {
+	fields := strings.Fields(line)
+	if len(fields) < 2 || fields[0] != "CAGE_APT_BYTES" {
+		return nil, false
+	}
+	step := *previous
+	if previous.beforeLockWait != nil {
+		step = *previous.beforeLockWait
+	}
+	step.Received, step.Total, step.Operation, step.BytesPerSecond = nil, 0, "", 0
+	if len(fields) == 2 && fields[1] == "done" {
+		return &step, true
+	}
+	if len(fields) != 3 {
+		return nil, true
+	}
+	received, err := strconv.ParseInt(fields[1], 10, 64)
+	total, te := strconv.ParseInt(fields[2], 10, 64)
+	if err != nil || te != nil || total <= 0 || received < 0 || received > total {
+		return nil, true
+	}
+	step.Received, step.Total = &received, total
+	return &step, true
 }
 
 // Only fixed component names from the installer are displayed. Other output

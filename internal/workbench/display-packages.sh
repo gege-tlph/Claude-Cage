@@ -33,7 +33,8 @@ printf '%s\n' \
   "Dir::Cache::archives \"$root/apt/archives\";" \
   'Dir::Cache::pkgcache "";' \
   'Dir::Cache::srcpkgcache "";' \
-  'Acquire::Languages "none";' | sudo tee "$root/apt.conf" >/dev/null
+  'Acquire::Languages "none";' \
+  'APT::Get::Upgrade-By-Source-Package "false";' | sudo tee "$root/apt.conf" >/dev/null
 sudo env APT_CONFIG="$root/apt.conf" apt-get -qq -o APT::Update::Error-Mode=any update </dev/null >&2
 # shellcheck disable=SC2086 # $missing is a list of packages
 sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="$root/apt.conf" apt-get install --print-uris -qq -y --no-install-recommends --no-remove $missing xcompmgr </dev/null |

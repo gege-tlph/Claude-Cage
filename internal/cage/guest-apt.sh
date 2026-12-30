@@ -17,9 +17,17 @@
 # does not fail it, and a package that is really missing still fails at the
 # install. A caller that wants every index fetched passes
 # -o APT::Update::Error-Mode=any after the command.
+#
+# Where the script defines cage_apt_fetch (guest.go), an installation's
+# archives come through it first, over several connections, and APT finds them
+# in its cache. Not for a caller that reads APT's own progress
+# (APT::Status-Fd): it would see none meanwhile.
 cage_apt_get() {
   local status errors archives='' options lock waited=0 since=-1 report=0 held=''
   : "${cage_apt_lock_left:=$cage_apt_lock_wait}" "${cage_apt_lock_waited:=0}"
+  if [[ $1 == install && "$*" != *APT::Status-Fd* ]] && declare -F cage_apt_fetch >/dev/null; then
+    cage_apt_fetch "$@" || return
+  fi
   while :; do
     if (( since >= 0 )); then waited=$((SECONDS - since)); fi
     options=(-o DPkg::Lock::Timeout=0)
@@ -64,14 +72,18 @@ cage_apt_get() {
   done
   cage_apt_lock_waited=$((cage_apt_lock_waited + waited))
   cage_apt_lock_left=$((waited < cage_apt_lock_left ? cage_apt_lock_left - waited : 0))
-  if (( status == 0 )); then return 0; fi
+  if (( status == 0 )); then
+    if [[ $1 == install ]] && declare -F cage_apt_fetch_tidy >/dev/null; then cage_apt_fetch_tidy; fi
+    return 0
+  fi
   if [[ -n $held ]]; then
     printf 'APT_LOCK_WAIT seconds=%s\n' "$cage_apt_lock_waited" >&2
   fi
   if [[ $1 == install ]]; then
     eval "$(APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-config shell archives Dir::Cache::archives/d 2>/dev/null || :)"
     if [[ -n $archives ]]; then
-      sudo find "${archives%/}/partial" -maxdepth 1 -type f -name '*.deb' -exec wc -c {} \; 2>/dev/null |
+      # APT's own partial files, and those of cage_apt_fetch.
+      sudo find "${archives%/}/partial" "${archives%/}-parts" -type f \( -name '*.deb' -o -path '*-parts/*' \) -exec wc -c {} \; 2>/dev/null |
         awk '{ total += $1 } END { if (total > 0) printf "APT_PARTIAL bytes=%.0f\n", total }' >&2 || :
     fi
   fi
