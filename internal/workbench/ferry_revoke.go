@@ -345,7 +345,7 @@ func ferryFallbackNodes(p managedproxy.Store, ferry managedproxy.Source, relayID
 	}
 	var nodes []string
 	for _, src := range relays {
-		if src.Name != ferryRelaySourceName && (relayID == "" || src.ID != relayID) {
+		if src.Name != ferryRelaySourceName && !src.Relay && (relayID == "" || src.ID != relayID) {
 			continue
 		}
 		for _, n := range src.Nodes {

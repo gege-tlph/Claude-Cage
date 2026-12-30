@@ -8,7 +8,8 @@ type accountEpochKey struct{}
 
 // firstRunRoute: what the Ferry first run does before any account exists
 // (2026-11-30), so the account is made with a Ferry password Ferry has just
-// accepted: the relay subscription is downloaded, applied and measured, and
+// accepted: the relay subscription is downloaded (or this computer's proxy
+// software read for it, proxy_import.go), applied and measured, and
 // Ferry signed in to through it, its exits imported; when all the computers
 // the account may use are signed in, one is signed out (the 409 dialog,
 // ferry_revoke.go). Only the trusted window
@@ -18,6 +19,7 @@ func firstRunRoute(r *http.Request) bool {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/status", "GET /api/proxy", "GET /api/ferry",
 		"POST /api/proxy/import", "POST /api/proxy/edit", "POST /api/proxy/refresh",
+		"GET /api/proxy/local-configs", "POST /api/proxy/import-local",
 		"POST /api/proxy/select", "POST /api/proxy/delay", "POST /api/ferry/login",
 		"POST /api/ferry/devices/revoke":
 		return true

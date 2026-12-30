@@ -200,10 +200,16 @@
 }
 .ferry-card .account-field { margin: 0; }
 .ferry-report-note { margin: 0; }
-.ferry-paste { display: flex; align-items: center; gap: 12px; min-height: 34px; font-size: 13px; }
-.ferry-paste button { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 34px; padding: 0 12px; }
-.ferry-paste .account-error { margin: 0; }
-.ferry-paste-done { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ferry-field { display: grid; gap: 6px; }
+.ferry-code { display: flex; gap: 8px; }
+.ferry-code input { flex: 1; min-width: 0; }
+.ferry-code button { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 40px; padding: 0 12px; }
+.ferry-taken { min-height: 40px; font-weight: 400; }
+.ferry-relay { position: relative; display: block; }
+.ferry-relay .inline-select { display: block; width: 100%; }
+.ferry-relay .inline-select input { width: 100%; text-overflow: ellipsis; }
+.ferry-relay[data-list] .inline-select input { padding-right: 34px; }
+.ferry-relay > svg { position: absolute; top: 50%; right: 13px; margin-top: -7px; pointer-events: none; }
 /* Under a field: what it wants, or what is wrong with it, in the same place
    and height, so the fields below stay where they are. */
 .ferry-card .ferry-field-state, .ferry-setup .ferry-field-state { margin: -2px 0 0; font-size: 13px; line-height: 20px; }

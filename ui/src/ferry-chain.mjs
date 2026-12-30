@@ -15,6 +15,8 @@ export function ferryUsageExpired(usage, now = Date.now()) {
 // RELAY_SOURCE is the name the Ferry steps import the relay subscription as
 // (the backend's ferryRelaySourceName).
 export const RELAY_SOURCE = "前置订阅";
+// relay: the backend says so (Source.IsRelaySubscription), whatever its name.
+const isRelaySource = (source) => Boolean(source.relay || source.name === RELAY_SOURCE && source.remote);
 
 // A relay can reach the internet on its own and still not carry a Ferry exit:
 // an airport node may refuse the exit's port, or break its protocol (a VLESS
@@ -293,8 +295,8 @@ export async function restoreFerryChain(api, runJob, { alive = () => true } = {}
 // (known.relay_source, kept by ID so a renamed one is still found), else the
 // one with its name.
 export function relaySourceOf(sources, known) {
-  return (sources || []).find((source) => source.id && source.id === known?.relay_source && source.remote)
-    || (sources || []).find((source) => source.name === RELAY_SOURCE && source.remote) || null;
+  return (sources || []).find((source) => source.id && source.id === known?.relay_source && (source.remote || source.relay))
+    || (sources || []).find(isRelaySource) || null;
 }
 
 // ferrySkippedExits: the exits of the Ferry source its last import skipped
@@ -330,7 +332,7 @@ export function ferryChainInUse(proxy, known) {
 export function ferryStoppedPartWay(proxy, sourceId = "", storage = globalThis.localStorage) {
   if (ferryManualChosen(storage)) return false;
   const sources = proxy?.sources || [];
-  if (!sources.some((source) => source.name === RELAY_SOURCE && source.remote && source.nodes?.length)) return false;
+  if (!sources.some((source) => isRelaySource(source) && source.nodes?.length)) return false;
   const ferry = sources.find((source) => sourceId && source.id === sourceId) || sources.find((source) => source.name === "Ferry" && source.remote);
   return !ferry?.nodes?.some((node) => node.id === proxy.selected);
 }

@@ -110,7 +110,7 @@ try {
     const { m, card } = await setup();
     m.login = () => ({ status: 502, body: "无法登录 Ferry：这个地址会跳转到别的网址", recovery: "ferry-address" });
     const form = await signIn(card, "wrong-password");
-    const address = form.getByLabel("Ferry 地址", { exact: true });
+    const address = form.getByLabel("Ferry 配置或地址", { exact: true });
     assert.equal(await address.inputValue(), FERRY_SERVER);
     await address.fill("https://elsewhere.example/sub/token?f=cage");
     await submit(form).click();
@@ -144,10 +144,10 @@ try {
     assert.equal(await submit(form).isDisabled(), true);
     await form.getByText("密码至少 8 个字符").waitFor({ timeout });
     await form.getByRole("button", { name: "更换", exact: true }).click();
-    await form.getByLabel("前置订阅", { exact: true }).fill("http://airport-b.example/sub/b");
+    await form.getByLabel("前置", { exact: true }).fill("http://airport-b.example/sub/b");
     await form.getByText("需要 HTTPS 订阅链接").waitFor({ timeout });
     assert.equal(await submit(form).isDisabled(), true);
-    assert.equal(await form.getByLabel("前置订阅", { exact: true }).getAttribute("aria-invalid"), "true");
+    assert.equal(await form.getByLabel("前置", { exact: true }).getAttribute("aria-invalid"), "true");
   }
   // A new relay link while the route goes through the old relay: imported as
   // its own source, the chain moves to it, then the old one goes (H1).
@@ -155,7 +155,7 @@ try {
     const { m, card } = await setup();
     const form = await signIn(card, "correct-horse");
     await form.getByRole("button", { name: "更换", exact: true }).click();
-    await form.getByLabel("前置订阅", { exact: true }).fill(LINK_B);
+    await form.getByLabel("前置", { exact: true }).fill(LINK_B);
     // The password was typed before: one click goes on through the sign-in.
     await submit(form).click();
     await page.getByText("代理链已就绪").waitFor({ timeout });
@@ -171,7 +171,7 @@ try {
     m.login = () => ({ status: 409, body: "前置订阅不能用 Ferry 的订阅链接", recovery: "ferry-relay-is-ferry" });
     const form = await signIn(card, "correct-horse");
     await submit(form).click();
-    await form.getByLabel("Relay subscription", { exact: true }).waitFor({ timeout });
+    await form.getByLabel("Relay", { exact: true }).waitFor({ timeout });
     assert.equal(await form.locator("input[type=password]").count(), 0, "the sign-in page stayed");
     await form.getByText(/can't be the Ferry subscription link/).first().waitFor({ timeout });
   }
@@ -222,8 +222,8 @@ try {
       ? { status: 409, body: "前置订阅不能用 Ferry 的订阅链接", recovery: "ferry-relay-is-ferry" } : undefined);
     const form = await signIn(card, "correct-horse");
     await submit(form).click();
-    await form.getByLabel("前置订阅", { exact: true }).waitFor({ timeout });
-    await form.getByLabel("前置订阅", { exact: true }).fill(LINK_B);
+    await form.getByLabel("前置", { exact: true }).waitFor({ timeout });
+    await form.getByLabel("前置", { exact: true }).fill(LINK_B);
     // The password was typed before: one click goes on through the sign-in.
     await submit(form).click();
     await page.getByText("代理链已就绪").waitFor({ timeout });
@@ -238,7 +238,7 @@ try {
       ? r.fulfill({ json: { accounts: [{ id: "a".repeat(24), proxy_node_id: "fj", proxy_via_id: "a1" }] } }) : r.fallback()));
     const form = await signIn(card, "correct-horse");
     await form.getByRole("button", { name: "更换", exact: true }).click();
-    await form.getByLabel("前置订阅", { exact: true }).fill(LINK_B);
+    await form.getByLabel("前置", { exact: true }).fill(LINK_B);
     // The password was typed before: one click goes on through the sign-in.
     await submit(form).click();
     await page.getByText("代理链已就绪").waitFor({ timeout });

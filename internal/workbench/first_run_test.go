@@ -3,6 +3,8 @@ package workbench
 import (
 	"net/http"
 	"testing"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/proxyimport"
 )
 
 // Before any account exists, the trusted window on this computer may set up
@@ -17,10 +19,27 @@ func TestFerryFirstRunRoutesBeforeTheAccount(t *testing.T) {
 	t.Cleanup(a.lock)
 	s.account = a
 
-	for _, path := range []string{"/api/proxy", "/api/ferry", "/api/status"} {
+	discover := discoverProxyConfigs
+	t.Cleanup(func() { discoverProxyConfigs = discover })
+	read := 0
+	discoverProxyConfigs = func([]byte) ([]proxyimport.Config, error) { read++; return nil, nil }
+	for _, path := range []string{"/api/proxy", "/api/ferry", "/api/status", "/api/proxy/local-configs"} {
 		if w := desktopRequestForTest(s, "GET", path, nil); w.Code == http.StatusLocked {
 			t.Errorf("first run: %s locked for the trusted window", path)
 		}
+	}
+	if w := desktopRequestForTest(s, "POST", "/api/proxy/import-local", []byte(`{}`)); w.Code != http.StatusBadRequest && w.Code != http.StatusConflict {
+		t.Errorf("first run: importing this computer's proxy software: %d", w.Code)
+	}
+	// Another client does not read this computer's proxy software.
+	reads := read
+	for _, r := range [][2]string{{"GET", "/api/proxy/local-configs"}, {"POST", "/api/proxy/import-local"}} {
+		if w := request(s, r[0], r[1], s.origin, `{"id":"x"}`, true); w.Code != http.StatusLocked {
+			t.Errorf("first run: an untrusted client reached %s: %d", r[1], w.Code)
+		}
+	}
+	if read != reads || reads != 1 {
+		t.Errorf("this computer's proxy software was read %d times, then %d", reads, read-reads)
 	}
 	if w := desktopRequestForTest(s, "POST", "/api/proxy/delay", []byte(`{"node_ids":[]}`)); w.Code == http.StatusLocked {
 		t.Error("first run: measuring the relay was locked")
@@ -55,10 +74,12 @@ func TestFerryFirstRunRoutesBeforeTheAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.lock()
-	if w := desktopRequestForTest(s, "GET", "/api/proxy", nil); w.Code != http.StatusLocked {
-		t.Errorf("a locked account's proxy was read: %d", w.Code)
+	for _, path := range []string{"/api/proxy", "/api/proxy/local-configs"} {
+		if w := desktopRequestForTest(s, "GET", path, nil); w.Code != http.StatusLocked {
+			t.Errorf("a locked account's %s was read: %d", path, w.Code)
+		}
 	}
-	for _, path := range []string{"/api/ferry/login", "/api/ferry/devices/revoke"} {
+	for _, path := range []string{"/api/ferry/login", "/api/ferry/devices/revoke", "/api/proxy/import-local"} {
 		if w := desktopRequestForTest(s, "POST", path, []byte(`{}`)); w.Code != http.StatusLocked {
 			t.Errorf("a locked account reached %s: %d", path, w.Code)
 		}

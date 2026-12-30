@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ChevronLeft, CircleHelp, ClipboardPaste, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, CircleHelp, ClipboardPaste, X } from "lucide-react";
 import { api, readClipboard } from "./api";
 import { CageLogo } from "./cage-logo.jsx";
 import { useTranslation } from "./interface-language.mjs";
@@ -12,6 +12,8 @@ import { withHttps } from "./web-address.mjs";
 import { regionLabel } from "./proxy-region.mjs";
 import { runFerryJob } from "./failure-flows.mjs";
 import { deviceState, sortDevices } from "./ferry-devices.mjs";
+import { InlineSelect } from "./inline-select";
+import { localRelays, nodeLinks, relayLabels, sameLocal } from "./ferry-relay.mjs";
 import { StatusIcon } from "./status-icon";
 import { Modal } from "./modal";
 import "./ferry-setup.css";
@@ -58,12 +60,12 @@ export function SetupBack({ onClick, disabled }) {
 // What each page of the Ferry first run is for, behind its 「?」:
 // the page itself only names things.
 export const FERRY_HELP = {
-  relay: ["Ferry 地址和前置订阅", [
-    "管理员从 Ferry 后台复制给你的配置是 ferry1_ 开头的一行。复制后点「粘贴配置」，Cage 会填好其中的地址、用户名和密码。配置里有你的密码，不要转发给别人。",
-    "Ferry 地址由公司的管理员提供，例如 https://ferry.example.com:8443。只有 Ferry 的订阅链接时，也可以粘贴在这里，Cage 会取出其中的地址。",
-    "前置订阅是你自己的代理订阅（例如机场订阅）。在国内直接连不上 Ferry，Cage 先经它连到外网，再经它连接 Ferry。",
-    "点「下一步」会下载这个订阅、连接其中的节点并逐个测速；不通的话会在这里写明原因。",
-    "这一步不会创建账户，也不会联系 Ferry。",
+  relay: ["Ferry 配置和前置", [
+    "管理员从 Ferry 后台复制给你的配置是 ferry1_ 开头的一行。复制后点「粘贴」，Cage 会填好其中的地址、用户名和密码。配置里有你的密码，不要转发给别人。",
+    "没有配置时，填公司管理员给的 Ferry 地址，例如 https://ferry.example.com:8443，用户名和密码在下一页填。粘贴 Ferry 的订阅链接也可以，Cage 会取出其中的地址。",
+    "在国内直接连不上 Ferry，Cage 先经前置连到外网，再经它连接 Ferry。前置可以是订阅链接（例如机场订阅）或节点链接（ss://、vmess:// 等），你自己的、公司给的都行。",
+    "下拉列表是这台电脑上代理软件里已有的配置，例如 Clash Verge、FlClash。只有选中并继续后才会导入，不会改动原来的软件。列表里没有的软件，请在它里面复制订阅链接。",
+    "继续后，Cage 会连接前置里的节点并逐个测速，不通的话在这里写明原因。粘贴过配置时会接着登录 Ferry，并创建这台电脑上的 Cage 账户。",
   ]],
   login: ["登录 Ferry", [
     "用 Ferry 管理员给你的用户名和密码登录。登录经刚才连好的前置进行，成功后导入 Ferry 的出口。",
@@ -262,6 +264,16 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // localStorage, across profiles) does not hold for this one.
   useEffect(() => { if (!inline) chooseFerryManual(false); }, [inline]);
   const keptRelay = relaySource || loaded?.relay || null;
+  // This computer's proxy software (null while it is looked for): only this
+  // window may read it, and a computer without any has the link field.
+  const [locals, setLocals] = useState(null);
+  const readLocals = async () => localRelays((await api("/proxy/local-configs")).configs);
+  useEffect(() => {
+    let live = true;
+    readLocals().catch(() => []).then((found) => { if (live) setLocals(found); });
+    return () => { live = false; };
+  }, []);
+  const local = relayLabels(locals || [], tr);
   useEffect(() => {
     if (inline) return undefined;
     let live = true;
@@ -303,11 +315,15 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // A bare host in either field is an HTTPS address (web-address.mjs): the
   // fields are plain text, with no bubble of the browser's own (UI scan 12-14).
   const server = ferryAddress(form.server);
-  const relayLink = withHttps(form.relay);
+  const localRelay = local.find(({ label }) => label === form.relay.trim())?.config || null;
+  const relayNodes = localRelay ? "" : nodeLinks(form.relay);
+  const relayLink = localRelay || relayNodes ? "" : withHttps(form.relay);
+  // What the relay step would import: a change of it runs the step again.
+  const relayKey = localRelay ? `${localRelay.client}\n${localRelay.name}` : relayNodes || relayLink;
   const serverValid = httpsAddress(server);
   // Inline, an empty field keeps the relay subscription imported before.
   const relayLinkIsFerry = Boolean(relayLink) && ferryOwnLink(relayLink, server);
-  const relayValid = httpsAddress(relayLink) && !relayLinkIsFerry || Boolean(keptRelay) && !relayLink;
+  const relayValid = Boolean(localRelay || relayNodes) || httpsAddress(relayLink) && !relayLinkIsFerry || Boolean(keptRelay) && !relayKey;
   const stepList = inline ? STEPS.filter(([key]) => key !== "account") : STEPS;
   const passwordShort = form.password.length > 0 && [...form.password].length < 8;
   const loginValid = Boolean(form.username.trim()) && [...form.username.trim()].length <= 40 && [...form.password].length >= 8;
@@ -365,10 +381,27 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
 
   const steps = {
     relay: async (ctx) => {
-      const url = relayLink;
+      const url = relayNodes || relayLink;
       // The relay imported before — by this run, or before the inline card.
       let kept = ctx.relaySource || keptRelay;
-      if (kept && !url) {
+      const replaces = (added) => {
+        if (kept && added && kept.id === added.id) kept = null;
+        if (added) ctx.replaced = ctx.replaced.filter((item) => item.id !== added.id);
+        if (kept && added && !ctx.replaced.some((item) => item.id === kept.id)) ctx.replaced.push(kept);
+        ctx.relaySource = added;
+      };
+      if (localRelay) {
+        // Read again: its software may have rewritten it since the page
+        // opened. Importing the same one again updates its source in place.
+        const found = await readLocals();
+        const config = sameLocal(found, localRelay);
+        if (!config) {
+          setLocals(found);
+          throw new Error(tr("这份配置已不在 {0} 中", localRelay.client));
+        }
+        const job = await proxyJob("import-local", { id: config.id, relay: true });
+        replaces((await api("/proxy")).sources.find((s) => s.id === job.proxy_import?.source_id) || null);
+      } else if (kept && !url) {
         ctx.relaySource = (await api("/proxy")).sources.find((s) => s.id === kept.id) || null;
       } else {
         // A new link is imported as a source of its own, and the old one goes
@@ -381,16 +414,14 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
         const before = await api("/proxy");
         let added = before.sources.find((s) => s.id === ctx.imported?.[url]) || null;
         if (!added) {
-          await proxyJob("import", { name: RELAY_SOURCE, url, interval_hours: kept?.interval_hours || 24, host_download: true });
+          await proxyJob("import", relayNodes ? { name: RELAY_SOURCE, content: relayNodes, relay: true }
+            : { name: RELAY_SOURCE, url, interval_hours: kept?.interval_hours || 24, host_download: true });
           added = newSource(before, await api("/proxy"));
           if (added) ctx.imported = { ...ctx.imported, [url]: added.id };
         }
-        if (kept && added && kept.id === added.id) kept = null;
-        if (added) ctx.replaced = ctx.replaced.filter((item) => item.id !== added.id);
-        if (kept && added && !ctx.replaced.some((item) => item.id === kept.id)) ctx.replaced.push(kept);
-        ctx.relaySource = added;
+        replaces(added);
       }
-      ctx.relayUrl = url;
+      ctx.relayKey = relayKey;
       if (!ctx.relaySource?.nodes.length) throw new Error(tr("前置订阅没有可用节点"));
     },
     connect: async (ctx) => {
@@ -452,7 +483,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
           // The relay link must change: its page, and its steps run again.
           ctx.relayRejected = true;
           for (const key of ["relay", "connect", "chain"]) ctx.done.delete(key);
-          ctx.relayUrl = "";
+          ctx.relayKey = "";
         }
         throw e;
       }
@@ -590,14 +621,14 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     if (running || !relayValid || !serverValid) return;
     const ctx = run.current;
     // A changed link imports it again, then measures and chains anew.
-    if (ctx.done.has("relay") && relayLink && relayLink !== ctx.relayUrl) {
+    if (ctx.done.has("relay") && relayKey && relayKey !== ctx.relayKey) {
       for (const key of ["relay", "connect", "chain"]) { ctx.done.delete(key); mark(key, undefined); }
     }
     if (!(await runSteps(RELAY_STEPS))) return;
     // Signed in already (a 修改 after the chain failed): on to the chain.
     if (ctx.done.has("ferry")) return toChain();
     setPage("login");
-    // The user name and the password came along (粘贴配置): straight on.
+    // The user name and the password came along (a setup code): straight on.
     if (loginValid) await submitLogin();
   };
   const submitLogin = async () => {
@@ -626,47 +657,94 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // into any field: every value goes to its place at once. False when the
   // text has none.
   const [pasteFailed, setPasteFailed] = useState("");
+  // taken: a code filled the fields.
+  const [taken, setTaken] = useState(false);
   const takeConfig = (text) => {
     const found = ferryConfig(text);
     if (!found) return false;
     setPasteFailed(found.broken ? "配置不完整，请重新复制" : "");
     if (found.broken) return true;
+    run.current.serverRejected = false;
     setError("");
     setLoginFailed(false);
     setForm((current) => ({ ...current, ...found }));
+    setTaken(Boolean(found.server && found.username));
     return true;
   };
   const pasteConfig = async () => {
     try {
-      if (!takeConfig(await readClipboard())) setPasteFailed("剪贴板里没有 Ferry 配置");
+      const text = String(await readClipboard() || "").trim();
+      if (takeConfig(text)) return;
+      if (!/^https:\/\/\S+$/i.test(text)) return setPasteFailed("剪贴板里没有 Ferry 配置");
+      setPasteFailed("");
+      setForm((current) => ({ ...current, server: ferryAddress(text) }));
     } catch {
       setPasteFailed("无法读取剪贴板");
     }
   };
   const onPaste = (event) => {
-    if (!busy && !run.current.done.has("ferry") && takeConfig(event.clipboardData.getData("text"))) event.preventDefault();
+    const text = event.clipboardData.getData("text");
+    if (!busy && !run.current.done.has("ferry") && takeConfig(text)) return event.preventDefault();
+    // Several node links, a line each: a one-line field would join them.
+    const links = event.target.name === "relay" && !busy && nodeLinks(text);
+    if (!links || !links.includes("\n")) return;
+    event.preventDefault();
+    setForm((current) => ({ ...current, relay: links.replaceAll("\n", " ") }));
   };
-  const pasteButton = () => (
-    <div className="ferry-paste">
-      <button type="button" disabled={busy || run.current.done.has("ferry")} onClick={pasteConfig}><ClipboardPaste size={16} />{tr("粘贴配置")}</button>
-      {pasteFailed ? <span className="account-error" role="status">{tr(pasteFailed)}</span>
-        : page === "relay" && loginValid && <span className="ferry-paste-done" role="status"><StatusIcon state="done" size={16} />{tr("用户名和密码")}<span className="ferry-muted"> · {form.username.trim()}</span></span>}
+  const locked = busy || run.current.done.has("ferry");
+  // The Ferry field gives way to what was taken: on to the 前置.
+  const relayBox = useRef(null);
+  useEffect(() => { if (taken) relayBox.current?.querySelector("input")?.focus(); }, [taken]);
+  // Whose setup was taken and where it signs in, in place of the field.
+  const takenLine = () => (
+    <div className="account-field ferry-field"><span>{tr("Ferry 配置或地址")}</span>
+      <p className="ferry-relay-line ferry-taken">
+        <StatusIcon state="done" size={16} />
+        <span>{form.username.trim()}</span>
+        <span className="ferry-muted" title={server}>· {new URL(server).host}</span>
+        {!locked && <button type="button" className="text-button" onClick={() => { setTaken(false); setForm((current) => ({ ...current, server: "", username: "", password: "" })); }}>{tr("更换")}</button>}
+      </p>
     </div>
   );
+  // The 前置: this computer's configurations are its list, and a link goes
+  // into the same field.
+  const custom = tr("自定义");
+  const relayField = () => <>
+    <label className="account-field">{tr("前置")}
+      <span className="ferry-relay" ref={relayBox} data-list={local.length > 0 || undefined}>
+        <InlineSelect editable listAll aria-label={tr("前置")} name="relay" type="text" spellCheck={false} autoCapitalize="off" readOnly={busy} disabled={busy} autoFocus={Boolean(form.server) && !run.current.serverRejected}
+          placeholder={keptRelay ? keptRelay.host || keptRelay.name : tr(local.length ? "填入订阅链接，或下拉导入" : "填入订阅链接")} aria-invalid={!relayValid && Boolean(form.relay.trim()) || Boolean(error && !busy && !run.current.serverRejected)}
+          value={form.relay} onValueChange={(value) => setForm((current) => ({ ...current, relay: value === custom ? "" : value }))}>
+          {local.map(({ label }) => <option key={label} value={label}>{label}</option>)}
+          {local.length > 0 && <option value={custom}>{custom}</option>}
+        </InlineSelect>
+        {local.length > 0 && <ChevronDown size={14} aria-hidden="true" />}
+      </span>
+    </label>
+    {relayLinkIsFerry ? <p className="account-error ferry-field-state" role="alert">{tr(RELAY_IS_FERRY)}</p>
+      : relayLink && !relayValid ? <p className="account-error ferry-field-state">{tr("需要 HTTPS 订阅链接")}</p>
+        : !relayValid && loginValid && serverValid && locals && <p className="account-error ferry-field-state" role="status">{tr("还缺前置")}</p>}
+  </>;
   const reportNote = <p className="field-help ferry-report-note">{tr("公司可开启企业上报：Claude 账号的登录和使用情况、诊断信息")}</p>;
   // A page that opens with the wrong address focuses it; the card stays on
   // its page.
   useEffect(() => { if (error && run.current.serverRejected) addressInput.current?.focus(); }, [error]);
   // An address used before is filled in: where to get one is no question.
   const remembered = Boolean(known.last_server || known.server || loaded?.server);
+  // One field for the setup code and for the address alone.
   const addressField = () => <>
-    <label className="account-field">{tr("Ferry 地址")}
-      <input ref={addressInput} autoFocus={!form.server || Boolean(run.current.serverRejected)} type="text" inputMode="url" autoComplete="url" spellCheck={false} autoCapitalize="off" placeholder="https://ferry.example.com:8443"
-        readOnly={busy || run.current.done.has("ferry")} aria-invalid={!busy && (Boolean(form.server.trim()) && !serverValid || Boolean(error && run.current.serverRejected))}
-        {...field("server")} onBlur={() => { if (serverValid && server !== form.server) setForm((current) => ({ ...current, server: ferryAddress(current.server) })); }} />
-    </label>
-    {form.server.trim() && !serverValid ? <p className="account-error ferry-field-state">{tr("需要 HTTPS 地址")}</p>
-      : !remembered && (page === "relay" || !form.server) && <p className="field-help ferry-field-state">{tr("Ferry 平台地址请向公司管理员索取")}</p>}
+    <div className="account-field ferry-field"><label htmlFor="ferry-address">{tr("Ferry 配置或地址")}</label>
+      <span className="ferry-code">
+        <input id="ferry-address" ref={addressInput} autoFocus={!form.server || Boolean(run.current.serverRejected)} type="text" inputMode="url" autoComplete="url" spellCheck={false} autoCapitalize="off" placeholder="https://ferry.example.com:8443"
+          readOnly={locked} aria-invalid={!busy && (Boolean(pasteFailed) || Boolean(form.server.trim()) && !serverValid || Boolean(error && run.current.serverRejected))}
+          value={form.server} onChange={(event) => { const { value } = event.target; if (!takeConfig(value)) { setPasteFailed(""); setForm((current) => ({ ...current, server: value })); } }}
+          onBlur={() => { if (serverValid && server !== form.server) setForm((current) => ({ ...current, server: ferryAddress(current.server) })); }} />
+        <button type="button" disabled={locked} onClick={pasteConfig}><ClipboardPaste size={16} />{tr("粘贴")}</button>
+      </span>
+    </div>
+    {pasteFailed ? <p className="account-error ferry-field-state" role="status">{tr(pasteFailed)}</p>
+      : form.server.trim() && !serverValid ? <p className="account-error ferry-field-state">{tr("需要 HTTPS 地址")}</p>
+        : !remembered && (page === "relay" || !form.server) && <p className="field-help ferry-field-state">{tr("Ferry 平台地址请向公司管理员索取")}</p>}
   </>;
   // The first run's pages are cards of one size; inline, they fill the card
   // of the proxy settings.
@@ -759,20 +837,14 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // From the sign-in page to the relay link and the Ferry address, until
   // Ferry has taken the sign-in.
   const changeButton = !run.current.done.has("ferry") && <button type="button" className="text-button" disabled={busy} onClick={() => { setError(""); setPage("relay"); }}>{tr("更换")}</button>;
-  const relayHost = () => { try { return new URL(relayLink).hostname; } catch { return ""; } };
   const label = inline ? "从 Ferry 导入" : "从 Ferry 配置";
 
   if (page === "relay") return frame({
     label, title: label, back, help: "relay",
     onSubmit: submitRelay,
     body: <>
-      {pasteButton()}
-      {addressField()}
-      <label className="account-field">{tr("前置订阅")}
-        <input autoFocus={Boolean(form.server) && !run.current.serverRejected} type="text" inputMode="url" spellCheck={false} autoCapitalize="off" readOnly={busy} aria-invalid={!relayValid && Boolean(form.relay.trim()) || Boolean(error && !busy && !run.current.serverRejected)} placeholder={keptRelay?.host || "https://"} {...field("relay")} />
-      </label>
-      {relayLinkIsFerry && <p className="account-error" role="alert">{tr(RELAY_IS_FERRY)}</p>}
-      {!relayLinkIsFerry && form.relay.trim() && !relayValid && <p className="account-error ferry-field-state">{tr("需要 HTTPS 订阅链接")}</p>}
+      {taken && serverValid && !run.current.serverRejected ? takenLine() : addressField()}
+      {relayField()}
     </>,
     status: progress(RELAY_STEPS) || loginValid && <>
       {firstRunAccount && <p className="field-help ferry-report-note">{tr("Ferry 密码也将作为这台电脑上 Cage 的默认登录密码")}</p>}
@@ -791,7 +863,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
           <p className="ferry-relay-line">
             <StatusIcon state="done" size={16} />
             <span>{tr("已连接前置")}</span>
-            <span className="ferry-muted">· {relayHost() || run.current.relaySource.host} · {tr("{0} 个节点", run.current.relaySource.nodes.length)}</span>
+            <span className="ferry-muted">· {run.current.relaySource.host || run.current.relaySource.name} · {tr("{0} 个节点", run.current.relaySource.nodes.length)}</span>
             {changeButton}
           </p>
         ) : relayKept && (
@@ -802,7 +874,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
             {changeButton}
           </p>
         )}
-        {addressAtLogin && <>{pasteButton()}{addressField()}</>}
+        {addressAtLogin && addressField()}
         <div className="ferry-login-user">
           <label className="account-field">{tr("用户名")}
             <input autoFocus={!form.username && !(addressAtLogin && !form.server)} autoComplete="username" maxLength={40} readOnly={busy} {...field("username")} />

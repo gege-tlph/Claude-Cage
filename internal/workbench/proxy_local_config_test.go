@@ -394,3 +394,99 @@ func TestImportLocalRelayInFrontOfFerryKeepsTheChainUntilConfirmed(t *testing.T)
 		t.Fatalf("the local source was not replaced: %+v", last)
 	}
 }
+
+// The Ferry steps' 前置 from this computer's proxy software, or from node
+// links: it counts as the relay subscription although it has another name or
+// no link, stays that over an update, and one with a link is updated daily.
+func TestImportedFerryRelayIsTheRelaySubscription(t *testing.T) {
+	s := testServer(t)
+	cfg, _ := loadConfig(s.configPath)
+	cfg.ProxyRevision = ""
+	if err := writePrivate(s.configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	oldDiscover, oldValidate := discoverProxyConfigs, validateProxyCore
+	t.Cleanup(func() { discoverProxyConfigs, validateProxyCore = oldDiscover, oldValidate })
+	validateProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
+	node := []byte("proxies: [{name: HK, type: ss, server: hk.example.test, port: 443, cipher: aes-128-gcm, password: p}]")
+	discoverProxyConfigs = func([]byte) ([]proxyimport.Config, error) {
+		return []proxyimport.Config{
+			{ID: "file", SourceID: "s-file", Client: "FlClash", Name: "机场", Data: node},
+			{ID: "link", SourceID: "s-link", Client: "Clash Verge Rev", Name: "机场", Data: node, URL: "https://airport.example.test/sub"},
+			{ID: "plain", SourceID: "s-plain", Client: "Clash", Name: "config.yaml", Data: node},
+		}, nil
+	}
+	send := func(action, body string) managedproxy.Store {
+		t.Helper()
+		if w := configImportRequest(s, "POST", "/api/proxy/"+action, body, true); w.Code != 200 {
+			t.Fatal(action, body, w.Code, w.Body.String())
+		}
+		if job := awaitJobIdle(t, &s.jobs); job.Error != "" {
+			t.Fatal(action, body, job.Error)
+		}
+		p, err := managedproxy.Load(s.profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	source := func(p managedproxy.Store, id string) managedproxy.Source {
+		t.Helper()
+		i := slices.IndexFunc(p.Sources, func(src managedproxy.Source) bool { return src.ID == id })
+		if i < 0 {
+			t.Fatal("no source", id)
+		}
+		return p.Sources[i]
+	}
+	send("import-local", `{"id":"file","relay":true}`)
+	send("import-local", `{"id":"link","relay":true}`)
+	p := send("import-local", `{"id":"plain"}`)
+	if src := source(p, "s-file"); !src.IsRelaySubscription() || src.Interval != 0 || src.Name != "FlClash · 机场" {
+		t.Errorf("without a link: %+v", src)
+	}
+	if src := source(p, "s-link"); !src.IsRelaySubscription() || src.Interval != 24 {
+		t.Errorf("with a link: relay %v, every %d h", src.IsRelaySubscription(), src.Interval)
+	}
+	if source(p, "s-plain").IsRelaySubscription() {
+		t.Error("an ordinary import became the relay subscription")
+	}
+	if got := ferryRelaySourceID(p, "", func(string) string { return "" }); got != "s-link" {
+		t.Error("the last one imported is the relay without a route:", got)
+	}
+
+	// From the proxy settings, without the mark, after another interval.
+	send("edit", `{"id":"s-link","name":"我的机场","interval_hours":6}`)
+	send("import-local", `{"id":"link"}`)
+	p = send("import-local", `{"id":"file"}`)
+	if src := source(p, "s-link"); !src.IsRelaySubscription() || src.Interval != 6 {
+		t.Errorf("imported again: relay %v, every %d h", src.IsRelaySubscription(), src.Interval)
+	}
+	if !source(p, "s-file").IsRelaySubscription() {
+		t.Error("imported again, the relay without a link lost its mark")
+	}
+
+	// Node links, and what the interface is told.
+	count := len(p.Sources)
+	p = send("import", `{"name":"前置订阅","relay":true,"content":"ss://YWVzLTEyOC1nY206cA@one.example.test:443#A\nss://YWVzLTEyOC1nY206cA@two.example.test:443#B"}`)
+	if len(p.Sources) != count+1 || len(p.Sources[count].Nodes) != 2 || !p.Sources[count].IsRelaySubscription() {
+		t.Errorf("node links: %+v", p.Sources[count:])
+	}
+	var view struct {
+		Sources []struct {
+			ID    string `json:"id"`
+			Relay bool   `json:"relay"`
+		} `json:"sources"`
+	}
+	w := configImportRequest(s, "GET", "/api/proxy", "", true)
+	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range view.Sources {
+		if want := src.ID != "s-plain" && source(p, src.ID).Relay; src.Relay != want {
+			t.Errorf("%s: relay %v in the reply", src.ID, src.Relay)
+		}
+	}
+	if w := configImportRequest(s, "POST", "/api/proxy/refresh", `{"id":"s-link","relay":true}`, true); w.Code != 400 {
+		t.Error("relay taken by another action:", w.Code)
+	}
+}

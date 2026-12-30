@@ -80,6 +80,10 @@ type Source struct {
 	// domains (NodeDNS.Policy). A version that does not know the field leaves
 	// it out of what it saves, until the next update.
 	NodeDNSPolicy map[string][]string `json:"node_dns_policy,omitempty"`
+	// Relay marks the 前置 of the Ferry steps that has no name of theirs or no
+	// link: a configuration of this computer's proxy software, or node links
+	// (IsRelaySubscription). Updates keep it.
+	Relay bool `json:"relay,omitempty"`
 }
 
 // AwaitsBinding says rule, the environment's exit rule, is a static one that
@@ -364,6 +368,7 @@ func (s *Store) importSource(name, rawURL string, data []byte, id string, interv
 	for i := range s.Sources {
 		if s.Sources[i].ID == id {
 			retainRealityOverrides(s.Sources[i].Nodes, src.Nodes)
+			src.Relay = s.Sources[i].Relay
 			if len(s.RouteHops) > 0 {
 				nextHops, pruned, err := s.refreshRouteHopsForSource(i, src)
 				var removed *RouteRemovedError

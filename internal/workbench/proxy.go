@@ -41,6 +41,8 @@ type proxyInput struct {
 	Content      string `json:"content"`
 	Interval     int    `json:"interval_hours"`
 	HostDownload bool   `json:"host_download"`
+	// Relay: what is imported is the 前置 of the Ferry steps (Source.Relay).
+	Relay bool `json:"relay"`
 	// ViaNode downloads this once through the selected node (the
 	// 「经所选节点更新」 tool), whatever the preference says.
 	ViaNode    bool                    `json:"via_node"`
@@ -430,7 +432,7 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 		if u, e := url.Parse(src.URL); e == nil {
 			host = u.Hostname()
 		}
-		sources = append(sources, map[string]any{"id": src.ID, "name": src.Name, "remote": src.URL != "", "host": host, "interval_hours": src.Interval, "updated_at": src.Updated, "error": src.Error, "usage": src.Usage, "nodes": nodes, "skipped": src.Skipped, "ferry": slices.Contains(ferry, src.ID)})
+		sources = append(sources, map[string]any{"id": src.ID, "name": src.Name, "remote": src.URL != "", "host": host, "interval_hours": src.Interval, "updated_at": src.Updated, "error": src.Error, "usage": src.Usage, "nodes": nodes, "skipped": src.Skipped, "ferry": slices.Contains(ferry, src.ID), "relay": src.IsRelaySubscription()})
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
@@ -583,6 +585,9 @@ var proxyCoreActions = map[string]bool{"import": true, "import-local": true, "re
 func checkProxyInput(action string, in proxyInput) error {
 	if in.ConfirmRefresh != "" && (action != "refresh" && action != "import-local" || in.Content != "" || in.URL != "" || in.HostDownload) {
 		return errors.New("确认更新时仅需提供来源 id 和首次更新的作业 confirm_refresh")
+	}
+	if in.Relay && action != "import" && action != "import-local" {
+		return errors.New("relay 只用于 proxy.import 和 proxy.import-local")
 	}
 	switch action {
 	case "import":
@@ -759,6 +764,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 	// Nobody asked for this change and waits for its result.
 	automatic := resumeVersion == nil
 	var localHandle string
+	ferryRelay := in.Relay
 	if action == "import-local" {
 		localHandle = in.ID
 		// Resolve the content-bound handle again inside the serialized job.
@@ -837,6 +843,13 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			index = i
 			break
 		}
+	}
+	// A 前置 read from this computer's software is updated from its link as a
+	// typed one is, once a day; imported again, it keeps the interval set.
+	if action == "import-local" && index >= 0 && p.Sources[index].Relay {
+		in.Interval = p.Sources[index].Interval
+	} else if action == "import-local" && ferryRelay && in.URL != "" {
+		in.Interval = 24
 	}
 	prunedRelayNodes := 0
 	var ferryExit managedproxy.Node // the exit in use, when Ferry's source is updated
@@ -1069,10 +1082,14 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		if now, ok := p.Find(p.Selected); ok && ferryExit.ID != "" {
 			followExitPolicy(&p, ferryExit, now, cfg.ExitPolicy)
 		}
-		added := p.Sources[len(p.Sources)-1]
+		at := len(p.Sources) - 1
 		if index >= 0 && in.ID != "" {
-			added = p.Sources[index]
+			at = index
 		}
+		if ferryRelay {
+			p.Sources[at].Relay = true
+		}
+		added := p.Sources[at]
 		if resumeVersion != nil {
 			s.jobs.execution().importedProxySource(added)
 		}

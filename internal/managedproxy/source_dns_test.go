@@ -213,6 +213,16 @@ func TestRelaySubscriptionNodesUseMainlandDNS(t *testing.T) {
 		if got, _, err = policies(t, s); err != nil || len(got) != 0 {
 			t.Fatal(name, got, err)
 		}
+		// What the Ferry steps imported in its place is one, also updated.
+		s.Sources[0].Relay = true
+		for range 2 {
+			if got, _, err = policies(t, s); err != nil || !reflect.DeepEqual(got, map[string][]string{"relay.example.test": MainlandDNSURLs()}) {
+				t.Fatal(name, got, err)
+			}
+			if err := s.Import(name, url, []byte(sourceDNSInput("relay.example.test")), s.Sources[0].ID, 0, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
 

@@ -132,10 +132,11 @@ func validateSourceDNS(servers []string) ([]string, error) {
 // as (ferry-setup.jsx RELAY_SOURCE).
 const RelaySourceName = "前置订阅"
 
-// IsRelaySubscription: src is Ferry's relay subscription. An imported file of
-// that name has no link and is not one.
+// IsRelaySubscription: src is Ferry's relay subscription, or what the Ferry
+// steps imported in its place (Relay). A file the user imported under that
+// name has no link and is not one.
 func (src Source) IsRelaySubscription() bool {
-	return src.Name == RelaySourceName && src.URL != ""
+	return src.Relay || src.Name == RelaySourceName && src.URL != ""
 }
 
 // resolverHost is a server a node dials (nodeServers: its server, or each

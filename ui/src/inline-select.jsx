@@ -13,6 +13,8 @@ export function InlineSelect({
   disabled,
   editable = false,
   inline = false,
+  // An editable one lists every option on a click, whatever is typed in it.
+  listAll = false,
   displayLabel,
   ...props
 }) {
@@ -41,7 +43,7 @@ export function InlineSelect({
   });
   const selected = options.find((option) => option.value === String(value));
   const filtered =
-    editable && (typed || !selected) && value
+    editable && (typed || !selected && !listAll) && value
       ? options.filter((option) =>
           (option.label + " " + option.value)
             .toLowerCase()

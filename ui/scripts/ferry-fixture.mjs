@@ -13,7 +13,7 @@
 export const LINK_A = "https://airport-a.example/sub/a";
 export const LINK_B = "https://airport-b.example/sub/b";
 export const FERRY_SERVER = "https://ferry.example:8443";
-const FIRST_RUN = new Set(["GET /proxy", "GET /ferry", "POST /proxy/import", "POST /proxy/edit", "POST /proxy/refresh",
+const FIRST_RUN = new Set(["GET /proxy", "GET /ferry", "GET /proxy/local-configs", "POST /proxy/import-local", "POST /proxy/import", "POST /proxy/edit", "POST /proxy/refresh",
   "POST /proxy/select", "POST /proxy/delay", "POST /ferry/login", "POST /ferry/devices/revoke"]);
 
 export function ferryBackend(page, state) {
@@ -23,6 +23,8 @@ export function ferryBackend(page, state) {
       [LINK_B]: [{ id: "b1", name: "🇯🇵 日本 B1", type: "trojan" }, { id: "b2", name: "🇸🇬 新加坡 B2", type: "trojan" }],
     },
     sources: [],
+    // This computer's proxy software: configurations with their node list.
+    locals: [],
     route: [],
     running: false,
     ferryNodes: [{ id: "fj", name: "🇯🇵 JP", type: "vless" }],
@@ -43,9 +45,9 @@ export function ferryBackend(page, state) {
     jobs: 0,
   };
   const uses = (source) => source.nodes.some((node) => m.route.includes(node.id));
-  const job = (route, { error = "", recovery = "", hold = 0 } = {}) => {
+  const job = (route, { error = "", recovery = "", hold = 0, imported = "" } = {}) => {
     const id = `ferry-job-${++m.jobs}`;
-    const finish = () => { state.status = { ...state.status, job: { id, kind: "proxy", running: false, error, recovery, message: "" } }; };
+    const finish = () => { state.status = { ...state.status, job: { id, kind: "proxy", running: false, error, recovery, message: "", ...(imported && { proxy_import: { source_id: imported } }) } }; };
     if (hold > 0) {
       state.status = { ...state.status, job: { id, kind: "proxy", running: true, message: "正在应用内置代理节点…" } };
       setTimeout(finish, hold);
@@ -72,6 +74,18 @@ export function ferryBackend(page, state) {
     if (body) m.calls.push({ path, body });
     if (path === "/proxy" && !body) return route.fulfill({ json: proxyView() });
     if (path === "/ferry" && !body) return route.fulfill({ json: { ...m.ferry } });
+    if (path === "/proxy/local-configs") return route.fulfill({ json: { configs: m.locals.map(({ list, ...config }) => ({ ...config, nodes: list.length })) } });
+    if (path === "/proxy/import-local") {
+      const config = m.locals.find((item) => item.id === body.id);
+      if (!config) return job(route, { error: "这份配置已经更新或不在原位置，请点击“重新检测”后再导入" });
+      const source = { id: `local-${config.client}`, name: `${config.client} · ${config.name}`, remote: config.refreshable, relay: Boolean(body.relay), host: config.refreshable ? "airport-l.example" : "", interval_hours: 0, nodes: config.list.map((node) => ({ ...node })) };
+      m.sources = [...m.sources.filter((item) => item.id !== source.id), source];
+      return job(route, { imported: source.id });
+    }
+    if (path === "/proxy/import" && body.content) {
+      m.sources.push({ id: `src-${m.sources.length + 1}`, name: body.name, remote: false, relay: Boolean(body.relay), host: "", interval_hours: 0, nodes: body.content.split("\n").map((link, at) => ({ id: `n${at + 1}`, name: decodeURIComponent(link.split("#")[1] || link), type: "ss" })) });
+      return job(route);
+    }
     if (path === "/proxy/import") {
       const nodes = m.links[body.url];
       if (!nodes) return job(route, { error: "导入订阅失败，原因是订阅服务器返回 HTTP 404。解决建议：到服务商处重新复制订阅地址。" });

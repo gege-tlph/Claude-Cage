@@ -29,7 +29,7 @@ try {
   m.sources.push({ id: "relayA", name: "前置订阅", remote: true, host: "airport-a.example", interval_hours: 24, nodes: m.links[LINK_A] });
   await page.reload();
   await setUp.click();
-  await page.locator(".ferry-card").getByText("Ferry 地址", { exact: true }).waitFor({ timeout });
+  await page.locator(".ferry-card").getByText("Ferry 配置或地址", { exact: true }).waitFor({ timeout });
   await page.waitForTimeout(300);
   await page.getByRole("button", { name: "返回", exact: true }).click();
   await setUp.waitFor({ timeout });
@@ -45,7 +45,7 @@ try {
   await page.locator(".ferry-card button.account-submit").click();
   await page.getByRole("alert").filter({ hasText: "解析不了 Ferry 的域名" }).waitFor({ timeout });
   await page.getByRole("button", { name: "更换", exact: true }).click();
-  assert.equal(await page.getByLabel("Ferry 地址", { exact: true }).inputValue(), "https://gone.example");
+  assert.equal(await page.getByLabel("Ferry 配置或地址", { exact: true }).inputValue(), "https://gone.example");
   assert.equal(await page.getByText("Ferry 平台地址请向公司管理员索取").count(), 0, "an address used before needs no hint");
   assert.equal(await page.getByRole("alert").count(), 0, "the old failure stayed");
   // Afresh.
@@ -57,12 +57,12 @@ try {
   await setUp.click();
   const card = page.locator(".ferry-card");
   const next = card.locator("button.account-submit");
-  const address = card.getByLabel("Ferry 地址", { exact: true });
+  const address = card.getByLabel("Ferry 配置或地址", { exact: true });
   assert.equal(await address.inputValue(), "");
   assert.equal(await address.evaluate((input) => input === document.activeElement), true, "the address is asked for first");
   await card.getByText("Ferry 平台地址请向公司管理员索取").waitFor({ timeout });
   // Within the card, which may still be coming in.
-  const place = () => card.getByLabel("前置订阅", { exact: true }).evaluate((input) => input.offsetTop);
+  const place = () => card.getByLabel("前置", { exact: true }).evaluate((input) => input.offsetTop);
   const before = await place();
   await address.fill("http://ferry.example");
   await card.getByText("需要 HTTPS 地址").waitFor({ timeout });
@@ -71,7 +71,7 @@ try {
   await address.fill("wrong.example/sub/token?f=cage");
   // An http:// link does not go silently: the button is off and says why.
   // The field is plain text (inputMode url): no bubble of the browser's own.
-  const link = card.getByLabel("前置订阅", { exact: true });
+  const link = card.getByLabel("前置", { exact: true });
   assert.equal(await link.getAttribute("type"), "text");
   assert.equal(await next.isDisabled(), true, "下一步 with no link");
   await link.fill("http://airport-a.example/sub/a");
@@ -108,8 +108,9 @@ try {
   await card.getByText("配置不完整，请重新复制").waitFor({ timeout });
   assert.equal(await address.inputValue(), "https://wrong.example", "a code cut short changed a field");
   await paste(code);
-  assert.equal(await address.inputValue(), "https://ferry.example:8443");
-  await card.getByText("用户名和密码").waitFor({ timeout });
+  const taken = card.locator(".ferry-taken");
+  await taken.waitFor({ timeout });
+  assert.match(await taken.innerText(), /张三[\s\S]*ferry\.example:8443/);
   assert.equal(await next.innerText(), "登录");
   const logins = m.calls.filter((call) => call.path === "/ferry/login").length;
   let release;
