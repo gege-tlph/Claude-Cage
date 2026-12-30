@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -109,4 +110,43 @@ func TestSSHConfigImportedHostAuthenticatesWithLocalAgent(t *testing.T) {
 	if typed, ok := err.(*Error); !ok || typed.Code != "agent_unavailable" {
 		t.Fatalf("unavailable agent: %v", err)
 	}
+}
+
+func TestAgentApprovalAfterListingTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, server := net.Pipe()
+		defer client.Close()
+		keyring := agent.NewKeyring()
+		_, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := keyring.Add(agent.AddedKey{PrivateKey: private}); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			defer server.Close()
+			_ = agent.ServeAgent(keyring, server)
+		}()
+		keys, err := agentSigners(client)
+		if err != nil || len(keys) != 1 {
+			t.Fatalf("listed %d keys: %v", len(keys), err)
+		}
+		// Dial and approve after the listing deadline, within the SSH handshake budget.
+		time.Sleep(16 * time.Second)
+		if _, err := keys[0].Sign(rand.Reader, []byte("handshake")); err != nil {
+			t.Fatalf("sign after listing: %v", err)
+		}
+	})
+}
+
+func TestUnresponsiveAgentStillTimesOutDuringListing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, server := net.Pipe()
+		defer client.Close()
+		defer server.Close()
+		if _, err := agentSigners(client); err == nil {
+			t.Fatal("silent agent returned keys")
+		}
+	})
 }
