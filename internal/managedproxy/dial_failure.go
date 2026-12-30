@@ -203,7 +203,13 @@ func classifyDial(line string, directPeer func(protocol, proxy string) string) (
 		}
 		failure := DialFailure{Stage: rule.stage, Cause: rule.cause}
 		if rule.stage == DialStageResolve && len(endpoints) == 0 && tcpProxy != "" && directPeer != nil {
-			if peer := directPeer("hysteria2", tcpProxy); peer != "" {
+			protocol := "hysteria2"
+			// A direct AnyTLS session is opened before the target is asked
+			// for, so the lookup that fails here can only be the node's.
+			if tcpProxy == Group && strings.HasPrefix(cause, "failed to create session: dns resolve failed:") {
+				protocol = "anytls"
+			}
+			if peer := directPeer(protocol, tcpProxy); peer != "" {
 				endpoints = []string{peer}
 			}
 		}
