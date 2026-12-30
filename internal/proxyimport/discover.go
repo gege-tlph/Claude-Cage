@@ -42,6 +42,9 @@ type Config struct {
 	MigrationGuide bool   `json:"migration_guide,omitempty"`
 	Data           []byte `json:"-"`
 	URL            string `json:"-"`
+	// Providers: nodes come from proxy-providers, whose lists the link's own
+	// answer does not have.
+	Providers bool `json:"-"`
 }
 
 // Layout selects how a client directory is read. Plain scans top-level
@@ -219,6 +222,7 @@ func Scan(locations []Location, key []byte) []Config {
 				encrypted = true
 				c.Error = privateConfigError
 			} else {
+				c.Providers = remoteProviders(data)
 				c.Data, c.Warning, err = nodeData(root, providers, data, selections[file])
 				if err != nil {
 					c.Error = "这份配置没有可导入的节点，或格式暂不支持；请从原软件导出 Clash/Mihomo 配置"
@@ -870,6 +874,24 @@ func lenientGroups(n yaml.Node) []map[string]any {
 		}
 	}
 	return out
+}
+
+// remoteProviders: a proxy-providers entry that is not inline.
+func remoteProviders(data []byte) bool {
+	var input struct {
+		Providers map[string]struct {
+			Type string `yaml:"type"`
+		} `yaml:"proxy-providers"`
+	}
+	if managedproxy.UnmarshalClashConfig(data, &input) != nil {
+		return false
+	}
+	for _, provider := range input.Providers {
+		if !strings.EqualFold(provider.Type, "inline") {
+			return true
+		}
+	}
+	return false
 }
 
 // selected names each proxy group's member the client saved as its choice, when

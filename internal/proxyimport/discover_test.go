@@ -1222,3 +1222,19 @@ proxy-providers:
 		t.Fatal("alias change must invalidate the preview without duplicating the source")
 	}
 }
+
+// Providers says that a configuration's nodes are not in its link's answer.
+func TestRemoteProvidersAreNamed(t *testing.T) {
+	for config, want := range map[string]bool{
+		"proxies: [{name: a, type: ss}]":                                                           false,
+		"proxy-providers: {air: {type: http, path: ./air.yaml}}":                                   true,
+		"proxies: [{name: a, type: ss}]\nproxy-providers: {air: {type: file, path: ./air.yaml}}":   true,
+		"proxy-providers: {own: {type: inline, payload: [{name: a, type: ss}]}}":                   false,
+		"proxy-providers: {own: {type: inline, payload: []}, air: {type: http, path: ./air.yaml}}": true,
+		"{": false,
+	} {
+		if got := remoteProviders([]byte(config)); got != want {
+			t.Errorf("%s: %v", config, got)
+		}
+	}
+}

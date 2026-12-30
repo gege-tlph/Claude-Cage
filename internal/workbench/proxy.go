@@ -586,7 +586,7 @@ func checkProxyInput(action string, in proxyInput) error {
 	if in.ConfirmRefresh != "" && (action != "refresh" && action != "import-local" || in.Content != "" || in.URL != "" || in.HostDownload) {
 		return errors.New("确认更新时仅需提供来源 id 和首次更新的作业 confirm_refresh")
 	}
-	if in.Relay && action != "import" && action != "import-local" {
+	if in.Relay && (action != "import" && action != "import-local" || in.ConfirmRefresh != "") {
 		return errors.New("relay 只用于 proxy.import 和 proxy.import-local")
 	}
 	switch action {
@@ -770,7 +770,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		// Resolve the content-bound handle again inside the serialized job.
 		// Never accept a path, subscription URL, or raw node secrets from the UI.
 		confirm := in.ConfirmRefresh
-		in, err = s.localProxyConfig(in.ID)
+		in, err = s.localProxyConfig(in.ID, ferryRelay)
 		if err != nil {
 			return err
 		}
@@ -843,13 +843,6 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			index = i
 			break
 		}
-	}
-	// A 前置 read from this computer's software is updated from its link as a
-	// typed one is, once a day; imported again, it keeps the interval set.
-	if action == "import-local" && index >= 0 && p.Sources[index].Relay {
-		in.Interval = p.Sources[index].Interval
-	} else if action == "import-local" && ferryRelay && in.URL != "" {
-		in.Interval = 24
 	}
 	prunedRelayNodes := 0
 	var ferryExit managedproxy.Node // the exit in use, when Ferry's source is updated

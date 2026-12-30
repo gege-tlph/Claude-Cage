@@ -218,7 +218,9 @@ const LOGIN_STEPS = ["relay", "connect", "ferry", "exit", "account"];
 const STATE_ICON = { running: "busy", done: "done", failed: "fail" };
 export { RELAY_SOURCE } from "./ferry-chain.mjs";
 const FERRY_SOURCE = "Ferry";
+// Chrome takes a host with spaces in it.
 const httpsAddress = (value) => {
+  if (/\s/.test(value.trim())) return false;
   try { const u = new URL(value.trim()); return u.protocol === "https:" && Boolean(u.hostname); } catch { return false; }
 };
 const newSource = (before, after) => after.sources.find((s) => !before.sources.some((b) => b.id === s.id)) || null;
@@ -274,6 +276,14 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     return () => { live = false; };
   }, []);
   const local = relayLabels(locals || [], tr);
+  // The configuration picked in the 前置 field; its text is its label, in the
+  // language of the moment. null: what is typed there (form.relay).
+  const [localRelay, setLocalRelay] = useState(null);
+  const relayText = localRelay ? local.find(({ config }) => config.id === localRelay.id)?.label || localRelay.name : form.relay;
+  const setRelay = (text, config = null) => {
+    setLocalRelay(config);
+    setForm((current) => ({ ...current, relay: config ? "" : text }));
+  };
   useEffect(() => {
     if (inline) return undefined;
     let live = true;
@@ -315,11 +325,10 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // A bare host in either field is an HTTPS address (web-address.mjs): the
   // fields are plain text, with no bubble of the browser's own (UI scan 12-14).
   const server = ferryAddress(form.server);
-  const localRelay = local.find(({ label }) => label === form.relay.trim())?.config || null;
   const relayNodes = localRelay ? "" : nodeLinks(form.relay);
   const relayLink = localRelay || relayNodes ? "" : withHttps(form.relay);
   // What the relay step would import: a change of it runs the step again.
-  const relayKey = localRelay ? `${localRelay.client}\n${localRelay.name}` : relayNodes || relayLink;
+  const relayKey = localRelay ? `local:${localRelay.id}` : relayNodes || relayLink;
   const serverValid = httpsAddress(server);
   // Inline, an empty field keeps the relay subscription imported before.
   const relayLinkIsFerry = Boolean(relayLink) && ferryOwnLink(relayLink, server);
@@ -381,46 +390,53 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
 
   const steps = {
     relay: async (ctx) => {
-      const url = relayNodes || relayLink;
-      // The relay imported before — by this run, or before the inline card.
-      let kept = ctx.relaySource || keptRelay;
-      const replaces = (added) => {
-        if (kept && added && kept.id === added.id) kept = null;
-        if (added) ctx.replaced = ctx.replaced.filter((item) => item.id !== added.id);
-        if (kept && added && !ctx.replaced.some((item) => item.id === kept.id)) ctx.replaced.push(kept);
-        ctx.relaySource = added;
+      // The relay in use until now — this run's, or the one kept from before.
+      const last = ctx.relaySource || keptRelay;
+      const use = (source) => {
+        ctx.replaced = ctx.replaced.filter((item) => item.id !== source?.id);
+        if (last && source && last.id !== source.id && !ctx.replaced.some((item) => item.id === last.id)) ctx.replaced.push(last);
+        ctx.relaySource = source;
+      };
+      // A new 前置 is imported as a source of its own, and the old one goes
+      // only once the route no longer uses it. Updating the old one in
+      // place was refused whenever the applied route had one of its nodes
+      // (another airport has none of them), which it always does here
+      // (audit 12-12 H1); confirming that update would drop the route, and
+      // the network, before the new one was shown to work.
+      // One this run imported already is used again, not a second copy.
+      const add = async (key, action, input) => {
+        const before = await api("/proxy");
+        const own = before.sources.find((s) => s.id === ctx.imported?.[key]);
+        if (own) return own;
+        let failure = null;
+        await proxyJob(action, input).catch((e) => { failure = e; });
+        const added = newSource(before, await api("/proxy"));
+        // Saved, and then the check through the route in use failed: that is
+        // the route this 前置 is to replace.
+        if (failure && !(failure.jobEnded && added?.nodes.length)) throw failure;
+        if (added) ctx.imported = { ...ctx.imported, [key]: added.id };
+        return added;
       };
       if (localRelay) {
         // Read again: its software may have rewritten it since the page
-        // opened. Importing the same one again updates its source in place.
+        // opened. The ID goes with the content.
         const found = await readLocals();
         const config = sameLocal(found, localRelay);
         if (!config) {
           setLocals(found);
+          setRelay("");
           throw new Error(tr("这份配置已不在 {0} 中", localRelay.client));
         }
-        const job = await proxyJob("import-local", { id: config.id, relay: true });
-        replaces((await api("/proxy")).sources.find((s) => s.id === job.proxy_import?.source_id) || null);
-      } else if (kept && !url) {
-        ctx.relaySource = (await api("/proxy")).sources.find((s) => s.id === kept.id) || null;
+        use(await add(`local:${config.id}`, "import-local", { id: config.id, relay: true }));
+      } else if (relayKey) {
+        use(await add(relayKey, "import", relayNodes ? { name: RELAY_SOURCE, content: relayNodes, relay: true }
+          : { name: RELAY_SOURCE, url: relayLink, interval_hours: last?.interval_hours || 24, host_download: true }));
       } else {
-        // A new link is imported as a source of its own, and the old one goes
-        // only once the route no longer uses it. Updating the old one in
-        // place was refused whenever the applied route had one of its nodes
-        // (another airport has none of them), which it always does here
-        // (audit 12-12 H1); confirming that update would drop the route, and
-        // the network, before the new link was shown to work.
-        // A link this run imported already is used again, not a second copy.
-        const before = await api("/proxy");
-        let added = before.sources.find((s) => s.id === ctx.imported?.[url]) || null;
-        if (!added) {
-          await proxyJob("import", relayNodes ? { name: RELAY_SOURCE, content: relayNodes, relay: true }
-            : { name: RELAY_SOURCE, url, interval_hours: kept?.interval_hours || 24, host_download: true });
-          added = newSource(before, await api("/proxy"));
-          if (added) ctx.imported = { ...ctx.imported, [url]: added.id };
-        }
-        replaces(added);
+        // An empty field: the one kept from before, whatever was tried since.
+        const { sources } = await api("/proxy");
+        use(sources.find((s) => s.id === keptRelay?.id) || sources.find((s) => s.id === last?.id) || null);
       }
+      ctx.relayChoice = { text: form.relay, config: localRelay };
       ctx.relayKey = relayKey;
       if (!ctx.relaySource?.nodes.length) throw new Error(tr("前置订阅没有可用节点"));
     },
@@ -617,13 +633,28 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     setPage("run");
     await runSteps(allSteps);
   };
+  const resetRelay = () => {
+    for (const key of ["relay", "connect", "chain"]) { run.current.done.delete(key); mark(key, undefined); }
+  };
+  // Back to the sign-in page, which names the 前置 in use: what was picked
+  // here without going on is dropped, for the connected one or the kept one.
+  const leaveRelay = () => {
+    const ctx = run.current;
+    setError("");
+    if (ctx.done.has("connect")) setRelay(ctx.relayChoice?.text || "", ctx.relayChoice?.config);
+    else {
+      resetRelay();
+      setRelay("");
+    }
+    setPage("login");
+  };
   const submitRelay = async () => {
     if (running || !relayValid || !serverValid) return;
     const ctx = run.current;
-    // A changed link imports it again, then measures and chains anew.
-    if (ctx.done.has("relay") && relayKey && relayKey !== ctx.relayKey) {
-      for (const key of ["relay", "connect", "chain"]) { ctx.done.delete(key); mark(key, undefined); }
-    }
+    // A changed 前置 is imported, then measured and chained anew; so is a
+    // configuration none of whose nodes worked: its software may have
+    // updated it since.
+    if (ctx.done.has("relay") && (relayKey !== ctx.relayKey && (relayKey || keptRelay) || localRelay && !ctx.done.has("connect"))) resetRelay();
     if (!(await runSteps(RELAY_STEPS))) return;
     // Signed in already (a 修改 after the chain failed): on to the chain.
     if (ctx.done.has("ferry")) return toChain();
@@ -667,7 +698,10 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     run.current.serverRejected = false;
     setError("");
     setLoginFailed(false);
-    setForm((current) => ({ ...current, ...found }));
+    // The sign-in page names the 前置 in use; another is for 更换.
+    const { relay, ...rest } = found;
+    if (relay && page === "relay") setRelay(relay);
+    setForm((current) => ({ ...current, ...rest }));
     setTaken(Boolean(found.server && found.username));
     return true;
   };
@@ -689,7 +723,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     const links = event.target.name === "relay" && !busy && nodeLinks(text);
     if (!links || !links.includes("\n")) return;
     event.preventDefault();
-    setForm((current) => ({ ...current, relay: links.replaceAll("\n", " ") }));
+    setRelay(links.replaceAll("\n", " "));
   };
   const locked = busy || run.current.done.has("ferry");
   // The Ferry field gives way to what was taken: on to the 前置.
@@ -714,7 +748,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       <span className="ferry-relay" ref={relayBox} data-list={local.length > 0 || undefined}>
         <InlineSelect editable listAll aria-label={tr("前置")} name="relay" type="text" spellCheck={false} autoCapitalize="off" readOnly={busy} disabled={busy} autoFocus={Boolean(form.server) && !run.current.serverRejected}
           placeholder={keptRelay ? keptRelay.host || keptRelay.name : tr(local.length ? "填入订阅链接，或下拉导入" : "填入订阅链接")} aria-invalid={!relayValid && Boolean(form.relay.trim()) || Boolean(error && !busy && !run.current.serverRejected)}
-          value={form.relay} onValueChange={(value) => setForm((current) => ({ ...current, relay: value === custom ? "" : value }))}>
+          value={relayText} onValueChange={(value) => setRelay(value === custom ? "" : value, local.find(({ label }) => label === value)?.config)}>
           {local.map(({ label }) => <option key={label} value={label}>{label}</option>)}
           {local.length > 0 && <option value={custom}>{custom}</option>}
         </InlineSelect>
@@ -830,7 +864,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // steps.
   const relayKept = Boolean(keptRelay);
   let back = null;
-  if (page === "relay") back = accountMade ? { onClick: () => { setError(""); setPage("run"); } } : relayKept && (serverValid || addressAtLogin) ? { onClick: () => { setError(""); setPage("login"); } } : onBack && { close: inline, onClick: onBack };
+  if (page === "relay") back = accountMade ? { onClick: () => { setError(""); setPage("run"); } } : relayKept && (serverValid || addressAtLogin) ? { onClick: leaveRelay } : onBack && { close: inline, onClick: onBack };
   else if (page === "login") back = relayKept ? { close: true, onClick: onBack } : { onClick: () => { setError(""); setPage("relay"); } };
   else if (inline && !busy) back = { close: true, onClick: onBack };
   if (!inline && accountMade && page !== "relay") back = null;

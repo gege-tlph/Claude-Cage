@@ -164,6 +164,48 @@ try {
     assert.deepEqual(m.sources.map((source) => source.id).sort(), ["ferry", "src-3"], "the replaced relay stayed");
     assert.equal(m.calls.find((call) => call.path === "/proxy/import")?.body.url, LINK_B);
   }
+  // A 前置 kept from before stays the one in use unless another is taken: a
+  // setup code's own on the sign-in page, one picked and left with 返回, and
+  // one that failed and was emptied again (审查 12-31).
+  if (wanted("kept-relay")) {
+    const spare = { id: "l1", client: "FlClash", name: "备用", current: true, refreshable: false, list: [{ id: "d1", name: "🇯🇵 日本 D1", type: "ss" }] };
+    const code = `ferry1_${Buffer.from(JSON.stringify({ s: FERRY_SERVER, u: "张三", p: "correct-horse", r: LINK_B })).toString("base64url")}`;
+    for (const way of ["code", "back", "emptied", "emptied-back"]) {
+      const { m, card } = await setup();
+      m.locals = [spare];
+      if (way.startsWith("emptied")) m.deadRelays = new Set(["d1"]);
+      const form = await signIn(card, "correct-horse");
+      const relay = form.getByLabel("前置", { exact: true });
+      if (way === "code") {
+        await form.getByLabel("Ferry 配置或地址", { exact: true }).evaluate((input, value) => {
+          const clipboardData = new DataTransfer();
+          clipboardData.setData("text", value);
+          input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+        }, code);
+      } else {
+        await form.getByRole("button", { name: "更换", exact: true }).click();
+        await relay.click();
+        await page.getByRole("option", { name: /FlClash/ }).click();
+        if (way.startsWith("emptied")) {
+          await submit(form).click();
+          await form.getByRole("alert").waitFor({ timeout });
+        }
+        if (way === "emptied") {
+          await relay.click();
+          await page.getByRole("option", { name: "自定义" }).click();
+          await submit(form).click();
+        } else await form.getByRole("button", { name: "返回", exact: true }).click();
+      }
+      if (way !== "emptied") {
+        await form.getByText(/airport-a\.example/).waitFor({ timeout });
+        await submit(form).click();
+      }
+      await page.getByText("代理链已就绪").waitFor({ timeout });
+      assert.ok(m.sources.some(({ id }) => id === "relayA"), `${way}: the kept 前置 was deleted`);
+      assert.match(m.route[0], /^a/, `${way}: another 前置 was used`);
+      assert.equal(m.calls.some(({ path }) => path === "/proxy/import"), false, `${way}: the link was imported`);
+    }
+  }
   // English page: Ferry refuses the relay as its own link. The page knows by
   // the code, not the Chinese text, and goes back to the relay link (M1).
   if (wanted("english")) {

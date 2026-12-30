@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -396,8 +397,9 @@ func TestImportLocalRelayInFrontOfFerryKeepsTheChainUntilConfirmed(t *testing.T)
 }
 
 // The Ferry steps' 前置 from this computer's proxy software, or from node
-// links: it counts as the relay subscription although it has another name or
-// no link, stays that over an update, and one with a link is updated daily.
+// links: a source of its own that counts as the relay subscription although
+// it has another name or no link, stays that over an update, and is updated
+// daily when its link has its nodes.
 func TestImportedFerryRelayIsTheRelaySubscription(t *testing.T) {
 	s := testServer(t)
 	cfg, _ := loadConfig(s.configPath)
@@ -408,15 +410,17 @@ func TestImportedFerryRelayIsTheRelaySubscription(t *testing.T) {
 	oldDiscover, oldValidate := discoverProxyConfigs, validateProxyCore
 	t.Cleanup(func() { discoverProxyConfigs, validateProxyCore = oldDiscover, oldValidate })
 	validateProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
-	node := []byte("proxies: [{name: HK, type: ss, server: hk.example.test, port: 443, cipher: aes-128-gcm, password: p}]")
-	discoverProxyConfigs = func([]byte) ([]proxyimport.Config, error) {
-		return []proxyimport.Config{
-			{ID: "file", SourceID: "s-file", Client: "FlClash", Name: "机场", Data: node},
-			{ID: "link", SourceID: "s-link", Client: "Clash Verge Rev", Name: "机场", Data: node, URL: "https://airport.example.test/sub"},
-			{ID: "plain", SourceID: "s-plain", Client: "Clash", Name: "config.yaml", Data: node},
-		}, nil
+	nodes := func(name string) []byte {
+		return []byte("proxies: [{name: " + name + ", type: ss, server: hk.example.test, port: 443, cipher: aes-128-gcm, password: p}]")
 	}
-	send := func(action, body string) managedproxy.Store {
+	link := "https://airport.example.test/sub"
+	configs := []proxyimport.Config{
+		{ID: "file", SourceID: "s-file", Client: "FlClash", Name: "机场", Data: nodes("HK")},
+		{ID: "link", SourceID: "s-link", Client: "Clash Verge Rev", Name: "机场", Data: nodes("HK"), URL: link},
+		{ID: "lists", SourceID: "s-lists", Client: "Clash Verge Rev", Name: "转换", Data: nodes("HK"), URL: link, Providers: true},
+	}
+	discoverProxyConfigs = func([]byte) ([]proxyimport.Config, error) { return configs, nil }
+	send := func(action, body string) (managedproxy.Store, managedproxy.Source) {
 		t.Helper()
 		if w := configImportRequest(s, "POST", "/api/proxy/"+action, body, true); w.Code != 200 {
 			t.Fatal(action, body, w.Code, w.Body.String())
@@ -428,7 +432,7 @@ func TestImportedFerryRelayIsTheRelaySubscription(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return p
+		return p, p.Sources[len(p.Sources)-1]
 	}
 	source := func(p managedproxy.Store, id string) managedproxy.Source {
 		t.Helper()
@@ -438,38 +442,49 @@ func TestImportedFerryRelayIsTheRelaySubscription(t *testing.T) {
 		}
 		return p.Sources[i]
 	}
-	send("import-local", `{"id":"file","relay":true}`)
-	send("import-local", `{"id":"link","relay":true}`)
-	p := send("import-local", `{"id":"plain"}`)
-	if src := source(p, "s-file"); !src.IsRelaySubscription() || src.Interval != 0 || src.Name != "FlClash · 机场" {
-		t.Errorf("without a link: %+v", src)
+
+	// The user's own import of it, and then the 前置: two sources.
+	_, own := send("import-local", `{"id":"link"}`)
+	p, first := send("import-local", `{"id":"link","relay":true}`)
+	if own.ID != "s-link" || first.ID == own.ID || !reflect.DeepEqual(source(p, own.ID), own) || own.IsRelaySubscription() {
+		t.Errorf("the user's own import became the 前置: %+v, then %+v", own, source(p, own.ID))
 	}
-	if src := source(p, "s-link"); !src.IsRelaySubscription() || src.Interval != 24 {
-		t.Errorf("with a link: relay %v, every %d h", src.IsRelaySubscription(), src.Interval)
+	if !first.IsRelaySubscription() || first.Interval != 24 || first.Name != "Clash Verge Rev · 机场" {
+		t.Errorf("with a link: %+v", first)
 	}
-	if source(p, "s-plain").IsRelaySubscription() {
-		t.Error("an ordinary import became the relay subscription")
+	if _, src := send("import-local", `{"id":"lists","relay":true}`); !src.IsRelaySubscription() || src.Interval != 0 {
+		t.Errorf("nodes its link does not have: relay %v, updated every %d h", src.IsRelaySubscription(), src.Interval)
 	}
-	if got := ferryRelaySourceID(p, "", func(string) string { return "" }); got != "s-link" {
+	p, file := send("import-local", `{"id":"file","relay":true}`)
+	if !file.IsRelaySubscription() || file.Interval != 0 {
+		t.Errorf("without a link: %+v", file)
+	}
+	if got := ferryRelaySourceID(p, "", func(string) string { return "" }); got != file.ID {
 		t.Error("the last one imported is the relay without a route:", got)
 	}
 
-	// From the proxy settings, without the mark, after another interval.
-	send("edit", `{"id":"s-link","name":"我的机场","interval_hours":6}`)
-	send("import-local", `{"id":"link"}`)
-	p = send("import-local", `{"id":"file"}`)
-	if src := source(p, "s-link"); !src.IsRelaySubscription() || src.Interval != 6 {
-		t.Errorf("imported again: relay %v, every %d h", src.IsRelaySubscription(), src.Interval)
+	// Its software lists other nodes now, while the route uses an old one.
+	p.Selected = file.Nodes[0].ID
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
 	}
-	if !source(p, "s-file").IsRelaySubscription() {
-		t.Error("imported again, the relay without a link lost its mark")
+	configs[0].Data = nodes("JP")
+	p, again := send("import-local", `{"id":"file","relay":true}`)
+	if again.ID == file.ID || again.Nodes[0].Name != "JP" || source(p, file.ID).Nodes[0].Name != "HK" {
+		t.Errorf("imported again: %+v", again)
+	}
+
+	// An update keeps the mark.
+	p, _ = send("refresh", `{"id":"`+again.ID+`","content":`+strconv.Quote(string(nodes("SG")))+`}`)
+	if src := source(p, again.ID); !src.IsRelaySubscription() || src.Nodes[0].Name != "SG" {
+		t.Errorf("updated: %+v", src)
 	}
 
 	// Node links, and what the interface is told.
 	count := len(p.Sources)
-	p = send("import", `{"name":"前置订阅","relay":true,"content":"ss://YWVzLTEyOC1nY206cA@one.example.test:443#A\nss://YWVzLTEyOC1nY206cA@two.example.test:443#B"}`)
-	if len(p.Sources) != count+1 || len(p.Sources[count].Nodes) != 2 || !p.Sources[count].IsRelaySubscription() {
-		t.Errorf("node links: %+v", p.Sources[count:])
+	p, typed := send("import", `{"name":"前置订阅","relay":true,"content":"ss://YWVzLTEyOC1nY206cA@one.example.test:443#A\nss://YWVzLTEyOC1nY206cA@two.example.test:443#B"}`)
+	if len(p.Sources) != count+1 || len(typed.Nodes) != 2 || !typed.IsRelaySubscription() {
+		t.Errorf("node links: %+v", typed)
 	}
 	var view struct {
 		Sources []struct {
@@ -482,11 +497,13 @@ func TestImportedFerryRelayIsTheRelaySubscription(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, src := range view.Sources {
-		if want := src.ID != "s-plain" && source(p, src.ID).Relay; src.Relay != want {
+		if src.Relay != source(p, src.ID).Relay {
 			t.Errorf("%s: relay %v in the reply", src.ID, src.Relay)
 		}
 	}
-	if w := configImportRequest(s, "POST", "/api/proxy/refresh", `{"id":"s-link","relay":true}`, true); w.Code != 400 {
-		t.Error("relay taken by another action:", w.Code)
+	for action, body := range map[string]string{"refresh": `{"id":"s-link","relay":true}`, "import-local": `{"id":"link","relay":true,"confirm_refresh":"x"}`} {
+		if w := configImportRequest(s, "POST", "/api/proxy/"+action, body, true); w.Code != 400 {
+			t.Error("relay taken by", action, body, w.Code)
+		}
 	}
 }

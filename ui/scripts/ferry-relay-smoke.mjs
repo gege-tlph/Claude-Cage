@@ -12,7 +12,9 @@ const encode = (value) => `ferry1_${Buffer.from(JSON.stringify(value)).toString(
 const OWN = { id: "l1", client: "Clash Verge Rev", name: "机场", current: true, refreshable: true, list: [{ id: "c1", name: "🇭🇰 香港 C1", type: "trojan" }, { id: "c2", name: "🇯🇵 日本 C2", type: "trojan" }] };
 const SPARE = { id: "l2", client: "FlClash", name: "备用", current: false, refreshable: false, list: [{ id: "d1", name: "🇯🇵 日本 D1", type: "ss" }] };
 
+// CAGE_RELAY_CASE runs the ones whose name has it.
 const scenario = async (name, locals, run) => {
+  if (!name.includes(process.env.CAGE_RELAY_CASE || "")) return;
   const { browser, page, state } = await createWorkbench({ viewport: { width: 1000, height: 800 } });
   try {
     const { m, install } = ferryBackend(page, state);
@@ -70,8 +72,44 @@ await Promise.all([
     await ready(page);
     assert.deepEqual(called(m, "/proxy/import-local"), [{ id: "l1-new", relay: true }]);
     assert.deepEqual(called(m, "/proxy/import"), []);
-    assert.deepEqual(called(m, "/ferry/login").map((body) => [body.server, body.username, body.password, body.relay_source]), [["https://ferry.example:8443", "张三 样例", "6c9jv2wvj2u3cy", "local-Clash Verge Rev"]]);
+    assert.deepEqual(called(m, "/ferry/login").map((body) => [body.server, body.username, body.password, body.relay_source]), [["https://ferry.example:8443", "张三 样例", "6c9jv2wvj2u3cy", m.sources.find((source) => source.relay).id]]);
     assert.equal(state.account.exists, true);
+  }),
+  scenario("its software updated it after a failure; the user's own import stays", [OWN], async ({ m, page, card, paste, relay, next }) => {
+    const mine = { id: "local-Clash Verge Rev", name: "Clash Verge Rev · 机场", remote: true, relay: false, host: "airport-l.example", interval_hours: 6, nodes: [{ id: "m1", name: "自己导入的", type: "ss" }] };
+    m.sources.push(mine);
+    m.deadRelays = new Set(["c1", "c2"]);
+    await paste("Ferry 配置或地址", CODE);
+    await relay.click();
+    await page.getByRole("option", { name: /Clash Verge Rev/ }).click();
+    await next.click();
+    await card.getByRole("alert").waitFor({ timeout });
+    m.locals = [{ ...OWN, id: "l1-new", list: [{ id: "e1", name: "🇯🇵 日本 E1", type: "trojan" }] }];
+    m.checkFails = true;
+    await next.click();
+    await ready(page);
+    assert.deepEqual(called(m, "/proxy/import-local").map(({ id }) => id), ["l1", "l1-new"], "read again, and saved although the old route's check failed");
+    assert.equal(m.route[0], "e1");
+    assert.deepEqual(m.sources.find(({ id }) => id === mine.id), mine);
+    assert.equal(called(m, "/proxy/delete").some(({ id }) => id === mine.id), false, "the user's own import was deleted");
+    assert.equal(m.sources.filter((source) => source.relay).length, 1, "the replaced 前置 stayed");
+  }),
+  scenario("two of one name, and the language changed", [{ ...OWN, list: [{ id: "c1", name: "x", type: "ss" }] }, { ...OWN, id: "l3", current: false }], async ({ m, page, card, paste, relay, next }) => {
+    m.deadRelays = new Set(["c1"]);
+    await paste("Ferry 配置或地址", CODE);
+    await relay.click();
+    await page.getByRole("option", { name: /1 个节点/ }).click();
+    await next.click();
+    await card.getByRole("alert").waitFor({ timeout });
+    m.deadRelays = new Set();
+    await relay.click();
+    await page.getByRole("option", { name: /2 个节点/ }).click();
+    await page.getByRole("combobox", { name: "界面语言" }).click();
+    await page.getByRole("option", { name: "English" }).click();
+    await page.waitForFunction(() => /2 nodes$/.test(document.querySelector(".ferry-relay input").value));
+    await next.click();
+    await page.getByRole("heading", { name: "Chain ready" }).waitFor({ timeout });
+    assert.deepEqual(called(m, "/proxy/import-local").map(({ id }) => id), ["l1", "l3"]);
   }),
   scenario("another configuration, and one that is gone", [OWN, SPARE], async ({ m, page, card, paste, relay, next }) => {
     await paste("Ferry 配置或地址", CODE);
@@ -82,6 +120,10 @@ await Promise.all([
     await next.click();
     await card.getByRole("alert").filter({ hasText: "这份配置已不在 FlClash 中" }).waitFor({ timeout });
     assert.deepEqual(called(m, "/proxy/import-local"), []);
+    assert.equal(await relay.inputValue(), "", "what is gone stayed in the field");
+    await relay.fill("Clash Verge Rev · 机场");
+    await card.getByText("需要 HTTPS 订阅链接").waitFor({ timeout });
+    assert.equal(await next.isDisabled(), true, "words were taken for a link");
     await relay.click();
     await page.getByRole("option", { name: /Clash Verge Rev/ }).click();
     await next.click();
