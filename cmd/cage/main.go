@@ -696,7 +696,7 @@ func run() int {
 	// Every Cage operation targets this profile's one persistent environment.
 	var runVMDir string
 	switch args[0] {
-	case "up", "login", "shell", "run", "claude", "stop", "doctor", "access", "name":
+	case "up", "login", "shell", "run", "claude", "stop", "doctor", "access", "name", "update-tools":
 		directory := cage.EnvironmentDir(filepath.Dir(path))
 		if err := os.MkdirAll(directory, 0700); err != nil {
 			return fail(err)
