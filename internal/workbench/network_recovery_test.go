@@ -8,12 +8,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
@@ -832,5 +834,285 @@ func TestSupersededRecheckCannotAdoptAnotherClosure(t *testing.T) {
 	})
 	if !errors.Is(err, cage.ErrObservationSuperseded) || s.recovery.RunID != "" || g.Status().Reason != "new policy failure" {
 		t.Fatal("obsolete check scheduled recovery for another closure", err)
+	}
+}
+
+func staticDriftServer(t *testing.T, source string) (*Server, *cage.EgressGate) {
+	t.Helper()
+	s := testServer(t)
+	cfg, err := loadConfig(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ExitPolicy = cage.ExitPolicy{Mode: "static", IP: "8.8.8.8"}.Normalized()
+	if err := writePrivate(s.configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	gate, err := cage.NewEgressGate(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(s.instanceDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	stop, err := cage.StartGateControl(s.configPath, s.instanceDir(), gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatal(err)
+	}
+	grantTestGate(t, gate)
+	s.ready = true
+	open := gate.Status()
+	s.publishGate(open)
+	s.safety.VerifiedAt = time.Now().Add(-time.Minute)
+	if source == "settings" {
+		if err := s.finishLocationProbe(t.Context(), &open, cfg, Location{IP: "8.8.4.4", CountryCode: "US"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) { return "8.8.4.4", nil })
+	}
+	if gate.Status().Mode != cage.GateClosed || s.recovery.RunID == "" {
+		t.Fatalf("%s drift left gate %q (%s), recovery pending = %v", source, gate.Status().Mode, gate.Status().Reason, s.recovery.RunID != "")
+	}
+	return s, gate
+}
+
+func TestStaticExitMustReturnBeforeAFullRecoveryCheck(t *testing.T) {
+	for _, source := range []string{"monitor", "settings"} {
+		t.Run(source, func(t *testing.T) {
+			s, gate := staticDriftServer(t, source)
+			s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) {
+				t.Fatal("probed before the retry time")
+				return "", nil
+			})
+			for _, ip := range []string{"8.8.4.4", "", "8.8.8.8"} {
+				s.recovery.Next = time.Now().Add(-time.Second)
+				calls := 0
+				s.monitorSafetyWithProbe(func(_ context.Context, cfg cage.Config) (string, error) {
+					calls++
+					if cfg.ExitPolicy.IP != "8.8.8.8" || gate.Status().Mode != cage.GateClosed {
+						t.Fatal("rule changed or gate opened for preflight")
+					}
+					if ip == "" {
+						return "", context.DeadlineExceeded
+					}
+					return ip, nil
+				})
+				if calls != 1 || gate.Status().Mode != cage.GateClosed {
+					t.Fatalf("sample %q: calls %d, mode %s", ip, calls, gate.Status().Mode)
+				}
+				if ip != "8.8.8.8" && !s.recovery.Next.After(time.Now()) {
+					t.Fatalf("no backoff after %q", ip)
+				}
+			}
+			expected := s.recovery
+			if time.Now().Before(expected.Next) {
+				t.Fatal("original IP returned but no full check due")
+			}
+			called := false
+			err := s.runNetworkRecovery(expected, func() error {
+				called = true
+				if gate.Status().Mode != cage.GateClosed {
+					t.Fatal("sample alone granted access")
+				}
+				if err := gate.BeginCheck(); err != nil {
+					return err
+				}
+				grantTestGate(t, gate)
+				s.publishGate(gate.Status())
+				return nil
+			})
+			if err != nil || !called || s.recovery.RunID != "" || gate.Status().Mode != cage.GateOpen {
+				t.Fatalf("recovery failed: %v, called %v", err, called)
+			}
+		})
+	}
+}
+
+func TestStaticExitRetryDoesNotRaceUserChanges(t *testing.T) {
+	for _, change := range []string{"pause", "stop", "node", "new check"} {
+		t.Run(change, func(t *testing.T) {
+			s, gate := staticDriftServer(t, "monitor")
+			s.recovery.Next = time.Now().Add(-time.Second)
+			s.op.Lock()
+			s.recoverNetwork()
+			job := s.jobs.snapshot()
+			s.op.Unlock()
+			if job.Running {
+				t.Fatal("queued a full check before probing the bound address")
+			}
+			old := s.recovery
+			s.monitorSafetyWithProbe(func(_ context.Context, cfg cage.Config) (string, error) {
+				switch change {
+				case "pause":
+					if err := s.pauseNetworkNow("manual pause"); err != nil {
+						t.Fatal(err)
+					}
+				case "stop":
+					s.beginClose()
+				case "node":
+					cfg.ProxyRevision = "different-node"
+					if err := writePrivate(s.configPath, cfg); err != nil {
+						t.Fatal(err)
+					}
+				case "new check":
+					if err := gate.BeginCheck(); err != nil {
+						t.Fatal(err)
+					}
+					gate.Close("other check failed")
+					s.scheduleNetworkRecovery(gate.Status())
+				}
+				return "8.8.8.8", nil
+			})
+			if gate.Status().Mode != cage.GateClosed || s.recovery == old {
+				t.Fatalf("%s left the old retry active: %+v", change, s.recovery)
+			}
+			if change == "new check" {
+				if s.recovery.Epoch != gate.Status().Epoch {
+					t.Fatal("newer retry was lost")
+				}
+			} else if s.recovery.RunID != "" {
+				t.Fatalf("%s did not cancel recovery", change)
+			}
+		})
+	}
+}
+
+func TestManualStaticDriftFailureKeepsRecoveryClosedAndScheduled(t *testing.T) {
+	s, gate := staticDriftServer(t, "monitor")
+	client, err := s.gateClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, err := client.BeginCheck(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.publishGate(owned)
+	report := *owned.Report
+	report.CheckID, report.CreatedAt = owned.CheckID, time.Now()
+	cfg, _ := loadConfig(s.configPath)
+	for i, check := range report.Checks {
+		report.Checks[i].CheckedAt = report.CreatedAt
+		if check.ID == "exit_consistency" {
+			report.Checks[i].State, report.Checks[i].Evidence = cfg.ExitPolicy.Evaluate("8.8.4.4", nil)
+		}
+	}
+	s.publishReport(report)
+	rejected := report.Authorizes(owned.RunID, owned.Configuration, time.Now())
+	if rejected == nil {
+		t.Fatal("ten checks must not suffice")
+	}
+	if s.finishSafetyCheck(client, owned, false, rejected) == nil {
+		t.Fatal("missing deviation failure")
+	}
+	if gate.Status().Mode != cage.GateClosed || s.recovery.Epoch != gate.Status().Epoch || s.recovery.Next.Before(time.Now()) {
+		t.Fatalf("failed manual check lost the static retry: %+v", s.recovery)
+	}
+	s.recovery.Next = time.Now().Add(-time.Second)
+	calls := 0
+	s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) { calls++; return "8.8.4.4", nil })
+	if calls != 1 || gate.Status().Mode != cage.GateClosed {
+		t.Fatal("manual failure did not resume sampling under a closed gate")
+	}
+}
+
+func TestStaticExitFailedFullCheckRequiresFreshBoundSample(t *testing.T) {
+	s, gate := staticDriftServer(t, "monitor")
+	s.recovery.Next = time.Now().Add(-time.Second)
+	s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) { return "8.8.8.8", nil })
+	failed := errors.New("联网检查未通过：浏览器时区与语言未通过。外网保持关闭。")
+	err := s.runNetworkRecovery(s.recovery, func() error {
+		if err := gate.BeginCheck(); err != nil {
+			return err
+		}
+		gate.Close(failed.Error())
+		s.publishGate(gate.Status())
+		return failed
+	})
+	if !errors.Is(err, failed) || gate.Status().Mode != cage.GateClosed || !s.recovery.Next.After(time.Now()) {
+		t.Fatalf("failed full check did not stay closed and back off: %v", err)
+	}
+	s.recovery.Next = time.Now().Add(-time.Second)
+	s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) { return "", context.DeadlineExceeded })
+	view := s.interruptionStatusLocked(time.Now())
+	if view == nil || view.RecoveryStatus != "等待绑定的静态 IP 恢复" || !strings.Contains(view.LastError, "浏览器时区与语言") || view.Next == nil || !view.Next.After(time.Now()) {
+		t.Fatalf("missing the wait or the full-check failure: %+v", view)
+	}
+	s.recovery.Next = time.Now().Add(-time.Second)
+	s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) { return "8.8.4.4", nil })
+	view = s.interruptionStatusLocked(time.Now())
+	if view == nil || view.Next == nil || !view.Next.After(time.Now()) || gate.Status().Mode != cage.GateClosed {
+		t.Fatalf("second drift was missed: %+v", view)
+	}
+}
+
+// An exit that jumps between two addresses waits longer each time it leaves
+// the bound one again, instead of reopening the network every half minute.
+func TestStaticExitThatKeepsLeavingWaitsLonger(t *testing.T) {
+	s, gate := staticDriftServer(t, "monitor")
+	drift := func() time.Duration {
+		s.safety.VerifiedAt = time.Now().Add(-time.Minute)
+		s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) { return "8.8.4.4", nil })
+		if gate.Status().Mode != cage.GateClosed || s.recovery.staticExit != waitForBoundIP {
+			t.Fatalf("drift not noticed: %+v", s.recovery)
+		}
+		return time.Until(s.recovery.Next).Round(time.Second)
+	}
+	reopen := func() {
+		s.recovery.Next = time.Now().Add(-time.Second)
+		s.monitorSafetyWithProbe(func(context.Context, cage.Config) (string, error) { return "8.8.8.8", nil })
+		if err := s.runNetworkRecovery(s.recovery, func() error {
+			if err := gate.BeginCheck(); err != nil {
+				return err
+			}
+			grantTestGate(t, gate)
+			s.publishGate(gate.Status())
+			return nil
+		}); err != nil || gate.Status().Mode != cage.GateOpen {
+			t.Fatalf("not reopened: %v", err)
+		}
+	}
+	first := time.Until(s.recovery.Next).Round(time.Second)
+	reopen()
+	second := drift()
+	reopen()
+	third := drift()
+	if first != 30*time.Second || second != time.Minute || third != 2*time.Minute {
+		t.Fatalf("waits = %s, %s, %s", first, second, third)
+	}
+	reopen()
+	s.staticReturn.at = time.Now().Add(-staticExitUnstable)
+	if again := drift(); again != 30*time.Second {
+		t.Fatalf("after a stable stretch it still waits %s", again)
+	}
+}
+
+func TestStaticMismatchOnlyNeedsNoOtherFailure(t *testing.T) {
+	owned := cage.GateStatus{RunID: "run", Configuration: "cfg", CheckID: "check"}
+	exit := cage.SafetyCheck{ID: "exit_consistency", Critical: true, State: cage.CheckFailed, Evidence: exitpolicy.StaticIPMismatch}
+	for _, tc := range []struct {
+		name  string
+		check cage.SafetyCheck
+		want  bool
+	}{
+		{"other passed", cage.SafetyCheck{ID: "guest_settings", Critical: true, State: cage.CheckPassed}, true},
+		{"other without a result", cage.SafetyCheck{ID: "browser_settings", Critical: true, State: cage.CheckUnknown}, true},
+		{"other failed", cage.SafetyCheck{ID: "ipv6_policy", Critical: true, State: cage.CheckFailed}, false},
+		{"advice failed", cage.SafetyCheck{ID: "third_party_reputation", State: cage.CheckFailed}, true},
+	} {
+		report := &cage.SafetyReport{RunID: "run", Configuration: "cfg", CheckID: "check", Checks: []cage.SafetyCheck{exit, tc.check}}
+		if got := staticMismatchOnly(report, owned); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	mainland := exit
+	mainland.Evidence = "当前出口位于中国大陆"
+	if staticMismatchOnly(&cage.SafetyReport{RunID: "run", Configuration: "cfg", CheckID: "check", Checks: []cage.SafetyCheck{mainland}}, owned) {
+		t.Error("another exit rule waits for the static IP")
 	}
 }

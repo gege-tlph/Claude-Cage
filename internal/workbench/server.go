@@ -214,6 +214,7 @@ type Server struct {
 	clientWorkspace         string
 	safety                  safetyState
 	recovery                networkRecovery
+	staticReturn            staticExitReturn
 	locations               map[string]Location
 	exitPlacements          exitpolicy.Placements
 	monitorCancel           context.CancelFunc

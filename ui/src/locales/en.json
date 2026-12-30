@@ -7327,6 +7327,7 @@
   "原因是浏览器控制命令超时": "a browser control command timed out",
   "联网检测所属的授权已失效": "The grant this network check belonged to has expired",
   "自动重检正在等待内置代理就绪": "The automatic recheck is waiting for the built-in proxy",
+  "等待绑定的静态 IP 恢复": "Waiting for the bound static IP to return",
   "请重启环境加载新版网络组件。{0}": "Restart the environment to load the new network components. {0}",
   "读取代理出口": "Read the proxy exit",
   "首次关闭原因：{0}": "First closed because: {0}",

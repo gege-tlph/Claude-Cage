@@ -8,10 +8,36 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
+// staticExitStage is set for a network closed because the exit left its bound
+// static IP. The exit is then only sampled, with the network closed, and a full
+// check runs once the bound address is back.
+type staticExitStage uint8
+
+const (
+	_ staticExitStage = iota // Other closures go directly to the full check.
+	waitForBoundIP
+	boundIPObserved
+)
+
+// staticExitReturn is the last time a returned static IP reopened the network.
+// An exit that leaves its address again within staticExitUnstable continues the
+// retry delays where they were: a line that jumps between two addresses would
+// otherwise reopen the network every half minute, and each time use the wrong
+// address until the next sample.
+type staticExitReturn struct {
+	configuration string
+	at            time.Time
+	attempts      int
+}
+
+const staticExitUnstable = 10 * time.Minute
+
 type networkRecovery struct {
+	staticExit           staticExitStage
 	RunID, Configuration string
 	PauseVersion         uint64
 	Epoch                uint64
@@ -85,6 +111,9 @@ func (s *Server) networkRecoveryStatusLocked(now time.Time) (string, *time.Time)
 	if r.coreUnavailable {
 		return "自动重检正在等待内置代理就绪", nil
 	}
+	if r.staticExit == waitForBoundIP {
+		return "等待绑定的静态 IP 恢复", &r.Next
+	}
 	if now.Before(r.Next) {
 		seconds := (r.Next.Sub(now) + time.Second - 1) / time.Second
 		return fmt.Sprintf("自动重检将在 %d 秒后尝试", seconds), &r.Next
@@ -95,11 +124,31 @@ func (s *Server) networkRecoveryStatusLocked(now time.Time) (string, *time.Time)
 	return "自动重检正在等待后台调度", nil
 }
 
+func recoveryDelay(attempts int) time.Duration {
+	return time.Duration(min(300, 15<<min(attempts, 5))) * time.Second
+}
+
 func (s *Server) scheduleNetworkRecovery(state cage.GateStatus) {
+	s.scheduleRecovery(state, state.Reason == exitpolicy.StaticIPMismatch)
+}
+
+func (s *Server) scheduleRecovery(state cage.GateStatus, staticMismatch bool) {
 	if state.Report == nil {
 		return
 	}
 	s.scheduleRecheck(state)
+	if !staticMismatch {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.recovery.RunID == state.RunID && s.recovery.Epoch == state.Epoch && s.recovery.Configuration == state.Configuration {
+		s.recovery.staticExit = waitForBoundIP
+		if last := s.staticReturn; last.configuration == state.Configuration && time.Since(last.at) < staticExitUnstable {
+			s.recovery.Attempts = last.attempts + 1
+		}
+		s.recovery.Next = time.Now().Add(recoveryDelay(s.recovery.Attempts + 1))
+	}
 }
 
 // scheduleRecheck has a closed network checked again by itself. The caller
@@ -157,6 +206,57 @@ func (s *Server) keepRecovery(r networkRecovery, state cage.GateStatus, configur
 	return true
 }
 
+// Reuse the safety monitor's serialized, cancellable probe. Until the bound
+// address returns there is no foreground job, permission or guest traffic.
+func (s *Server) probeBoundExit(ctx context.Context, client *cage.GateClient, state cage.GateStatus, probe func(context.Context, cage.Config) (string, error)) {
+	s.mu.Lock()
+	r := s.recovery
+	paused, generation := s.networkPaused, s.safety.pauseVersion
+	blocked := !s.ready || s.networkMonitorBlockedLocked()
+	s.mu.Unlock()
+	if blocked || r.staticExit != waitForBoundIP || r.coreUnavailable || time.Now().Before(r.Next) {
+		return
+	}
+	cfg, err := loadConfig(s.configPath)
+	policy := cfg.ExitPolicy.Normalized()
+	if err != nil || policy.Mode != "static" || policy.IP == "" || !recoveryMatches(r, state, cfg.Fingerprint(), paused, generation) {
+		s.mu.Lock()
+		if s.recovery == r {
+			s.recovery = networkRecovery{}
+		}
+		s.mu.Unlock()
+		return
+	}
+	ip, err := probe(ctx, cfg)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
+	observationErr := client.CheckObservation(ctx, state)
+	// The proxy, manual pause or a replacement check can change while the
+	// host request is in flight. Never transfer a hit to a different route.
+	current, readErr := loadConfig(s.configPath)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.recovery != r || !s.ready || s.networkMonitorBlockedLocked() {
+		return
+	}
+	if errors.Is(observationErr, cage.ErrObservationSuperseded) || readErr != nil || !recoveryMatches(r, state, current.Fingerprint(), s.networkPaused, s.safety.pauseVersion) {
+		s.recovery = networkRecovery{}
+		return
+	}
+	now := time.Now()
+	if err == nil && observationErr == nil && ctx.Err() == nil {
+		s.safety.ExitIP = ip
+		if ip == policy.IP {
+			s.recovery.staticExit = boundIPObserved
+			s.recovery.Next = now
+			return
+		}
+	}
+	s.recovery.Attempts++
+	s.recovery.Next = now.Add(recoveryDelay(s.recovery.Attempts + 1))
+}
+
 // Called with s.op held. Admission uses the ordinary job queue and never changes
 // saved network intent. The worker rechecks after acquiring s.op as well.
 func (s *Server) recoverNetwork() {
@@ -178,6 +278,9 @@ func (s *Server) recoverNetwork() {
 		return
 	case jobRunning:
 		timing.result = "job_running"
+		return
+	case r.staticExit == waitForBoundIP:
+		timing.result = "waiting_static_exit"
 		return
 	case r.coreUnavailable:
 		timing.result = "proxy_not_ready"
@@ -350,7 +453,10 @@ func (s *Server) finishNetworkRecovery(expected networkRecovery, err error) erro
 		return err
 	}
 	s.recovery.Attempts++
-	delay := time.Duration(min(300, 15<<min(s.recovery.Attempts, 5))) * time.Second
+	delay := recoveryDelay(s.recovery.Attempts)
+	if expected.staticExit == boundIPObserved {
+		s.recovery.staticExit = waitForBoundIP
+	}
 	now := time.Now()
 	s.recovery.Next = now.Add(delay)
 	s.recovery.pressureLogged = false
