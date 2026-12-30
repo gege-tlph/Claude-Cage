@@ -331,18 +331,18 @@ func TestFerryLogoutForgetsTheSession(t *testing.T) {
 // sources on that host (a user's own import) are not the relay.
 func TestFerryRelayCannotBeFerrysOwnSubscription(t *testing.T) {
 	p := managedproxy.Store{Sources: []managedproxy.Source{
-		{ID: "au", Name: "AU", URL: "https://kova.example.com:8443/sub/a?f=clash"},
+		{ID: "au", Name: "AU", URL: "https://ferry.example.com:8443/sub/a?f=clash"},
 		{ID: "relay", Name: "前置订阅", URL: "https://airport.example.net/link/x?clash=3"},
 	}}
-	sub := "https://kova.example.com:8443/sub/b?f=cage"
+	sub := "https://ferry.example.com:8443/sub/b?f=cage"
 	if ferryRelayIsFerry(p, sub, "relay") {
 		t.Fatal("an airport relay was refused")
 	}
-	p.Sources[1].URL = "https://KOVA.example.com:8443/sub/c?f=cage"
+	p.Sources[1].URL = "https://FERRY.example.com:8443/sub/c?f=cage"
 	if !ferryRelayIsFerry(p, sub, "relay") {
 		t.Fatal("Ferry's own subscription was taken as the relay")
 	}
-	if ferryRelayIsFerry(p, "https://kova.example.com/sub/b?f=cage", "relay") {
+	if ferryRelayIsFerry(p, "https://ferry.example.com/sub/b?f=cage", "relay") {
 		t.Fatal("another port is another server")
 	}
 	// Renamed, the relay is still known by the ID the sign-in recorded.
@@ -361,14 +361,14 @@ func TestFerryRelayIsFerryLooksOnlyAtTheRelayInUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Import("前置订阅", "https://kova.example.com:8443/sub/c?f=cage", []byte(`proxies: [{name: "🇯🇵 JP", type: socks5, server: 192.0.2.9, port: 1}]`), "wrong", 24, ""); err != nil {
+	if err := p.Import("前置订阅", "https://ferry.example.com:8443/sub/c?f=cage", []byte(`proxies: [{name: "🇯🇵 JP", type: socks5, server: 192.0.2.9, port: 1}]`), "wrong", 24, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.Import("前置订阅", "https://airport.example.net/link/x", []byte(`proxies: [{name: "HK 01", type: socks5, server: 192.0.2.10, port: 1}]`), "right", 24, ""); err != nil {
 		t.Fatal(err)
 	}
 	none := func(string) string { return "" }
-	sub := "https://kova.example.com:8443/sub/b?f=cage"
+	sub := "https://ferry.example.com:8443/sub/b?f=cage"
 	p.Selected = p.Sources[1].Nodes[0].ID
 	if ferryRelayIsFerry(p, sub, ferryRelaySourceID(p, "", none)) {
 		t.Fatal("the corrected relay was refused for the wrong one still there")

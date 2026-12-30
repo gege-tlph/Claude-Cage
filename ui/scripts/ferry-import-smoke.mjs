@@ -104,6 +104,23 @@ try {
     assert.deepEqual(m.route, ["a2", "fj"]);
     assert.equal(await form.locator("input[type=password]").getAttribute("aria-invalid"), "true");
   }
+  // The address is above the user name here, as last used. One that is not
+  // Ferry's is marked where it is.
+  if (wanted("wrong-address")) {
+    const { m, card } = await setup();
+    m.login = () => ({ status: 502, body: "无法登录 Ferry：这个地址会跳转到别的网址", recovery: "ferry-address" });
+    const form = await signIn(card, "wrong-password");
+    const address = form.getByLabel("Ferry 地址", { exact: true });
+    assert.equal(await address.inputValue(), FERRY_SERVER);
+    await address.fill("https://elsewhere.example/sub/token?f=cage");
+    await submit(form).click();
+    await form.getByRole("alert").filter({ hasText: "会跳转到别的网址" }).waitFor({ timeout });
+    assert.equal(m.calls.findLast((call) => call.path === "/ferry/login").body.server, "https://elsewhere.example");
+    assert.equal(await address.getAttribute("aria-invalid"), "true");
+    assert.equal(await address.evaluate((input) => input === document.activeElement), true, "the wrong address has the focus");
+    assert.equal(await form.locator("input[type=password]").getAttribute("aria-invalid"), "false");
+    assert.deepEqual(m.route, ["a2", "fj"]);
+  }
   // Ferry not reached through the route in use: once more through the best
   // relay, and when the password is wrong after all, the route goes back.
   if (wanted("unreachable")) {
@@ -127,10 +144,10 @@ try {
     assert.equal(await submit(form).isDisabled(), true);
     await form.getByText("密码至少 8 个字符").waitFor({ timeout });
     await form.getByRole("button", { name: "更换", exact: true }).click();
-    await form.locator("input[inputmode=url]").fill("http://airport-b.example/sub/b");
+    await form.getByLabel("前置订阅", { exact: true }).fill("http://airport-b.example/sub/b");
     await form.getByText("需要 HTTPS 订阅链接").waitFor({ timeout });
     assert.equal(await submit(form).isDisabled(), true);
-    assert.equal(await form.locator("input[inputmode=url]").getAttribute("aria-invalid"), "true");
+    assert.equal(await form.getByLabel("前置订阅", { exact: true }).getAttribute("aria-invalid"), "true");
   }
   // A new relay link while the route goes through the old relay: imported as
   // its own source, the chain moves to it, then the old one goes (H1).
@@ -138,7 +155,7 @@ try {
     const { m, card } = await setup();
     const form = await signIn(card, "correct-horse");
     await form.getByRole("button", { name: "更换", exact: true }).click();
-    await form.locator("input[inputmode=url]").fill(LINK_B);
+    await form.getByLabel("前置订阅", { exact: true }).fill(LINK_B);
     await submit(form).click();
     await form.locator("input[type=password]").waitFor({ timeout });
     await form.locator("input[type=password]").fill("correct-horse");
@@ -156,7 +173,7 @@ try {
     m.login = () => ({ status: 409, body: "前置订阅不能用 Ferry 的订阅链接", recovery: "ferry-relay-is-ferry" });
     const form = await signIn(card, "correct-horse");
     await submit(form).click();
-    await form.locator("input[inputmode=url]").waitFor({ timeout });
+    await form.getByLabel("Relay subscription", { exact: true }).waitFor({ timeout });
     assert.equal(await form.locator("input[type=password]").count(), 0, "the sign-in page stayed");
     await form.getByText(/can't be the Ferry subscription link/).first().waitFor({ timeout });
   }
@@ -207,8 +224,8 @@ try {
       ? { status: 409, body: "前置订阅不能用 Ferry 的订阅链接", recovery: "ferry-relay-is-ferry" } : undefined);
     const form = await signIn(card, "correct-horse");
     await submit(form).click();
-    await form.locator("input[inputmode=url]").waitFor({ timeout });
-    await form.locator("input[inputmode=url]").fill(LINK_B);
+    await form.getByLabel("前置订阅", { exact: true }).waitFor({ timeout });
+    await form.getByLabel("前置订阅", { exact: true }).fill(LINK_B);
     await submit(form).click();
     await form.locator("input[type=password]").waitFor({ timeout });
     await form.locator("input[type=password]").fill("correct-horse");
@@ -225,7 +242,7 @@ try {
       ? r.fulfill({ json: { accounts: [{ id: "a".repeat(24), proxy_node_id: "fj", proxy_via_id: "a1" }] } }) : r.fallback()));
     const form = await signIn(card, "correct-horse");
     await form.getByRole("button", { name: "更换", exact: true }).click();
-    await form.locator("input[inputmode=url]").fill(LINK_B);
+    await form.getByLabel("前置订阅", { exact: true }).fill(LINK_B);
     await submit(form).click();
     await form.locator("input[type=password]").waitFor({ timeout });
     await form.locator("input[type=password]").fill("correct-horse");

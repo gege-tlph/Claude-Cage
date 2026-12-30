@@ -98,10 +98,9 @@
   font-size: 12px;
 }
 
-/* Back (top left) and the Ferry address gear (top right) of first-run cards. */
+/* Back, at the top left of first-run cards. */
 .account-entry { position: relative; }
-.setup-back,
-.setup-gear {
+.setup-back {
   position: absolute;
   top: 14px;
   display: inline-flex;
@@ -116,13 +115,9 @@
   cursor: pointer;
 }
 .setup-back { left: 14px; padding: 4px 8px 4px 4px; }
-.setup-gear { right: 14px; padding: 6px; }
-.setup-back:hover:not(:disabled),
-.setup-gear:hover,
-.setup-gear.is-open { color: var(--ink); background: var(--hover, color-mix(in srgb, var(--ink) 6%, transparent)); }
+.setup-back:hover:not(:disabled) { color: var(--ink); background: var(--hover, color-mix(in srgb, var(--ink) 6%, transparent)); }
 .setup-back:disabled { opacity: 0.5; cursor: default; }
-.setup-back:focus-visible,
-.setup-gear:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 1px; }
+.setup-back:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 1px; }
 /* Centred like the Ferry mark, clear of the back button in the corner. */
 .account-entry > .account-welcome-logo { margin-left: auto; margin-right: auto; }
 
@@ -161,7 +156,6 @@
 .ferry-card-top { position: relative; }
 .ferry-card-top .setup-back { top: -6px; left: -18px; }
 .ferry-card-tools { position: absolute; top: -8px; right: -18px; display: flex; align-items: center; gap: 2px; }
-.ferry-card-tools .setup-gear { position: static; }
 .ferry-help {
   display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0;
   border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer;
@@ -205,6 +199,13 @@
   .account-gate { padding-bottom: 16px; }
 }
 .ferry-card .account-field { margin: 0; }
+.ferry-report-note { margin: 0; }
+/* One line, whatever the names and the language: the fields fill the rest. */
+.ferry-card .ferry-relay-line > span { flex: none; }
+.ferry-card .ferry-relay-line > .ferry-muted { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ferry-card .ferry-relay-line > .text-button { flex: none; }
+.ferry-login-user { position: relative; }
+.ferry-login-server { position: absolute; top: 0; right: 0; max-width: 72%; overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .ferry-card .ferry-password-note { margin: -4px 0 0; }
 /* 「记住我」 below the password note: 36px, not check-line's 44, so the sign-in
    page's fields fit their row with room to spare (2026-11-30: they were 1px

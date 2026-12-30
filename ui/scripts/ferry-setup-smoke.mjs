@@ -18,13 +18,54 @@ try {
   m.pairWorks = (relay) => relay.startsWith("b");
   await install();
   Object.assign(state.account, { exists: false, unlocked: false, username: "", devices: {}, require_authentication: false });
+  // A new computer: no address is filled in, and the first page asks for it.
+  Object.assign(m.ferry, { last_server: "", last_user: "" });
+  let elsewhere = true;
+  m.login = (body) => (elsewhere ? { status: 502, body: "无法登录 Ferry：这个地址不是 Ferry（HTTP 404）", recovery: "ferry-address" } : undefined);
   await page.reload();
-  await page.getByRole("button", { name: "从 Ferry 配置" }).click();
+  const setUp = page.getByRole("button", { name: "从 Ferry 配置" });
+  // Left after the relay was imported, before any sign-in: 返回 leaves the
+  // first page, not to a sign-in page without an address.
+  m.sources.push({ id: "relayA", name: "前置订阅", remote: true, host: "airport-a.example", interval_hours: 24, nodes: m.links[LINK_A] });
+  await page.reload();
+  await setUp.click();
+  await page.locator(".ferry-card").getByText("Ferry 地址", { exact: true }).waitFor({ timeout });
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: "返回", exact: true }).click();
+  await setUp.waitFor({ timeout });
+  // Left after an address that could not be reached: the sign-in page shows
+  // it and leads back to it, also after the next failure.
+  m.ferry.last_server = "https://gone.example";
+  m.login = () => ({ status: 502, body: "无法连接 Ferry：经前置解析不了 Ferry 的域名", recovery: "ferry-unreachable" });
+  await page.reload();
+  await setUp.click();
+  await page.getByText("gone.example", { exact: true }).waitFor({ timeout });
+  await page.getByLabel("用户名", { exact: true }).fill("张三");
+  await page.locator(".ferry-card input[type=password]").fill("correct-horse");
+  await page.locator(".ferry-card button.account-submit").click();
+  await page.getByRole("alert").filter({ hasText: "解析不了 Ferry 的域名" }).waitFor({ timeout });
+  await page.getByRole("button", { name: "更换", exact: true }).click();
+  assert.equal(await page.getByLabel("Ferry 地址", { exact: true }).inputValue(), "https://gone.example");
+  assert.equal(await page.getByRole("alert").count(), 0, "the old failure stayed");
+  // Afresh.
+  m.sources.length = m.route.length = m.calls.length = 0;
+  m.running = false;
+  m.ferry.last_server = "";
+  m.login = (body) => (elsewhere ? { status: 502, body: "无法登录 Ferry：这个地址不是 Ferry（HTTP 404）", recovery: "ferry-address" } : undefined);
+  await page.reload();
+  await setUp.click();
   const card = page.locator(".ferry-card");
   const next = card.locator("button.account-submit");
+  const address = card.getByLabel("Ferry 地址", { exact: true });
+  assert.equal(await address.inputValue(), "");
+  assert.equal(await address.evaluate((input) => input === document.activeElement), true, "the address is asked for first");
+  await address.fill("http://ferry.example");
+  await card.getByText("需要 HTTPS 地址").waitFor({ timeout });
+  // Ferry's own subscription link does: its address stays.
+  await address.fill("wrong.example/sub/token?f=cage");
   // An http:// link does not go silently: the button is off and says why.
   // The field is plain text (inputMode url): no bubble of the browser's own.
-  const link = card.locator("input[inputmode=url]");
+  const link = card.getByLabel("前置订阅", { exact: true });
   assert.equal(await link.getAttribute("type"), "text");
   assert.equal(await next.isDisabled(), true, "下一步 with no link");
   await link.fill("http://airport-a.example/sub/a");
@@ -40,6 +81,21 @@ try {
   assert.equal(await next.isDisabled(), true, "登录 with no password");
   await card.getByLabel("用户名", { exact: true }).fill("张三");
   await card.locator("input[type=password]").fill("correct-horse");
+  await next.click();
+  // Something else answered there: back to the address, which says so. The
+  // rest is kept.
+  await card.getByRole("alert").filter({ hasText: "这个地址不是 Ferry（HTTP 404）" }).waitFor({ timeout });
+  assert.equal(await address.inputValue(), "https://wrong.example");
+  assert.equal(await address.getAttribute("aria-invalid"), "true");
+  assert.equal(await address.evaluate((input) => input === document.activeElement), true, "the wrong address has the focus");
+  assert.equal(state.account.exists, false, "an account was made without Ferry");
+  elsewhere = false;
+  await address.fill("ferry.example:8443");
+  await next.click();
+  // The page says where the password goes, and fits without a scroll bar.
+  await card.getByText("ferry.example:8443", { exact: true }).waitFor({ timeout });
+  assert.equal(await card.locator(".ferry-card-body").evaluate((body) => body.scrollHeight - body.clientHeight), 0, "the sign-in page does not fit");
+  assert.equal(await card.locator("input[type=password]").inputValue(), "correct-horse");
   await next.click();
   // No pair of the first airport reaches the exit: it says which was last
   // and why, and the best relay alone keeps the network.

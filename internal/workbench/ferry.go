@@ -54,11 +54,15 @@ var ferryClientFor = func(s *Server) (*http.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	client.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return errors.New("Ferry 地址发生跳转，已停止")
-	}
+	client.CheckRedirect = ferryNoRedirect
 	return client, nil
 }
+
+// errFerryRedirect: the address sends to another one. The password does not
+// go there.
+var errFerryRedirect = errors.New("Ferry 地址发生跳转，已停止")
+
+func ferryNoRedirect(*http.Request, []*http.Request) error { return errFerryRedirect }
 
 // ferryImport saves the exits as a source, as POST /api/proxy/import does.
 // Tests replace it.
@@ -828,6 +832,26 @@ type ferryUnreachable struct {
 func (e *ferryUnreachable) Error() string { return e.message }
 func (e *ferryUnreachable) Unwrap() error { return e.cause }
 
+// ferryWrongAddress: a server answered the sign-in, and it is not Ferry. The
+// page asks for the address again (X-Cage-Recovery ferry-address).
+type ferryWrongAddress struct{ message string }
+
+func (e *ferryWrongAddress) Error() string { return e.message }
+
+// ferryNotFerry says so of an answer that is none of Ferry's: every refusal of
+// its sign-in is JSON with an error code. A server error or a limit may come
+// from a proxy before a Ferry that is there.
+func ferryNotFerry(status int, raw []byte) error {
+	var answer struct {
+		Error string `json:"error"`
+	}
+	if status >= http.StatusInternalServerError || status == http.StatusTooManyRequests ||
+		status != http.StatusOK && json.Unmarshal(raw, &answer) == nil && answer.Error != "" {
+		return nil
+	}
+	return &ferryWrongAddress{fmt.Sprintf("无法登录 Ferry：这个地址不是 Ferry（HTTP %d）", status)}
+}
+
 // ferryReachFailure says why a request did not reach Ferry: the certificate,
 // the local core, the 前置 (hop, its name when known) that could not reach
 // Ferry or resolve its name, a dropped connection, or a timeout.
@@ -904,6 +928,12 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(map[string]any{"error": "device_limit", "message": full.Error(), "limit": full.Limit, "devices": full.Devices})
+			return
+		}
+		var wrong *ferryWrongAddress
+		if errors.As(err, &wrong) {
+			w.Header().Set("X-Cage-Recovery", ferryAddressRecovery)
+			http.Error(w, wrong.message, http.StatusBadGateway)
 			return
 		}
 		var unreachable *ferryUnreachable
@@ -1001,6 +1031,7 @@ var errFerryRelayIsFerry = errors.New("前置订阅不能用 Ferry 的订阅链�
 const (
 	ferryRelayIsFerryRecovery = "ferry-relay-is-ferry"
 	ferryUnreachableRecovery  = "ferry-unreachable"
+	ferryAddressRecovery      = "ferry-address"
 )
 
 // ferryRelayIsFerry: the relay subscription relayID (ferryRelaySourceID) is
@@ -1219,6 +1250,9 @@ func ferryPostLogin(ctx context.Context, client *http.Client, endpoint, username
 	body, _ := json.Marshal(map[string]string{"username": username, "password": password, "session": session, "device": device, "device_name": deviceName,
 		"version": version.CurrentBuild().Version})
 	status, raw, err := ferryPost(ctx, client, endpoint, body)
+	if errors.Is(err, errFerryRedirect) {
+		return ferryLoginReply{}, &ferryWrongAddress{"无法登录 Ferry：这个地址会跳转到别的网址"}
+	}
 	if err != nil {
 		return ferryLoginReply{}, err
 	}
@@ -1235,11 +1269,14 @@ func ferryPostLogin(ctx context.Context, client *http.Client, endpoint, username
 		}
 	}
 	if status != http.StatusOK {
+		if err := ferryNotFerry(status, raw); err != nil {
+			return ferryLoginReply{}, err
+		}
 		return ferryLoginReply{}, ferryStatusError(status, raw)
 	}
 	var reply ferryLoginReply
 	if err := json.Unmarshal(raw, &reply); err != nil {
-		return ferryLoginReply{}, errors.New("Ferry 的回答无法识别")
+		return ferryLoginReply{}, ferryNotFerry(status, raw)
 	}
 	if err := reply.check(); err != nil {
 		// Ferry signed the computer in all the same (a place of a limited

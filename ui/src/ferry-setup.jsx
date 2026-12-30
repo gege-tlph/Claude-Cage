@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ChevronLeft, CircleHelp, Settings, X } from "lucide-react";
+import { ChevronLeft, CircleHelp, X } from "lucide-react";
 import { api } from "./api";
 import { CageLogo } from "./cage-logo.jsx";
 import { useTranslation } from "./interface-language.mjs";
@@ -7,10 +7,9 @@ import { localizeBackendMessage } from "./backend-message.mjs";
 import { translate } from "./message-catalog.mjs";
 import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chainFailure, chooseFerryManual, exclusiveFerryRun, ferryChainInUse, measureNearExits, orderedExits, pageLeft, relaySourceOf, routeIs, routeNodes, savedRoute } from "./ferry-chain.mjs";
 import { loadNodes, measureNodes, noWorkingNode } from "./node-delays.mjs";
-import { ferryOwnLink } from "./ferry-link.mjs";
+import { ferryAddress, ferryOwnLink } from "./ferry-link.mjs";
 import { withHttps } from "./web-address.mjs";
 import { regionLabel } from "./proxy-region.mjs";
-import { FERRY_SERVER } from "./ferry-preset.mjs";
 import { runFerryJob } from "./failure-flows.mjs";
 import { deviceState, sortDevices } from "./ferry-devices.mjs";
 import { StatusIcon } from "./status-icon";
@@ -59,7 +58,8 @@ export function SetupBack({ onClick, disabled }) {
 // What each page of the Ferry first run is for, behind its 「?」:
 // the page itself only names things.
 export const FERRY_HELP = {
-  relay: ["前置订阅", [
+  relay: ["Ferry 地址和前置订阅", [
+    "Ferry 地址由公司的管理员提供，例如 https://ferry.example.com:8443。只有 Ferry 的订阅链接时，也可以粘贴在这里，Cage 会取出其中的地址。",
     "前置订阅是你自己的代理订阅（例如机场订阅）。在国内直接连不上 Ferry，Cage 先经它连到外网，再经它连接 Ferry。",
     "点「下一步」会下载这个订阅、连接其中的节点并逐个测速；不通的话会在这里写明原因。",
     "这一步不会创建账户，也不会联系 Ferry。",
@@ -169,9 +169,8 @@ export function FerryHelp({ topic, className = "" }) {
 // recovery key included: one size, and the same rows in the same places (the
 // heading, the page's fields, its progress or failure, its buttons), so
 // nothing moves when a step starts, ends or fails. With onSubmit the fields
-// and the buttons are one form. The top right holds the page's 「?」, then the
-// Ferry address gear when it can still change.
-export function FerryCard({ label, back, help, tools, head, body, status, actions, onSubmit, children }) {
+// and the buttons are one form. The top right holds the page's 「?」.
+export function FerryCard({ label, back, help, head, body, status, actions, onSubmit, children }) {
   const rows = <>
     <div className="ferry-card-body">{body}</div>
     <div className="ferry-card-status">{status}</div>
@@ -181,7 +180,7 @@ export function FerryCard({ label, back, help, tools, head, body, status, action
     <section className="account-entry ferry-card" aria-label={label}>
       <div className="ferry-card-top">
         {back}
-        <span className="ferry-card-tools">{help && <FerryHelp topic={help} />}{tools}</span>
+        <span className="ferry-card-tools">{help && <FerryHelp topic={help} />}</span>
       </div>
       <div className="ferry-card-head">{head}</div>
       {onSubmit ? <form className="ferry-card-form" noValidate onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>{rows}</form> : rows}
@@ -242,7 +241,7 @@ const ferryUnreachable = (e) => e?.recovery === "ferry-unreachable";
 //      while the steps wait (waitRecovery).
 //   4. The proxy chain, then what it is.
 // Finished steps are kept, so a retry continues where it stopped. The Ferry
-// address is preset; the gear shows it.
+// address has no default: the first page asks for it beside the relay link.
 //
 // With an account already there (inline, the 「从 Ferry 导入」 card of the proxy
 // settings), the same pages run without the account. Either way what was
@@ -254,9 +253,7 @@ const ferryUnreachable = (e) => e?.recovery === "ferry-unreachable";
 export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, onManual, onDone, inline = false, known = {}, relaySource = null }) {
   const tr = useTranslation();
   const [page, setPage] = useState(relaySource ? "login" : "relay");
-  const typedServer = known.last_server || known.server || FERRY_SERVER;
-  const [form, setForm] = useState({ server: typedServer, username: known.last_user || known.user || (inline ? account?.username || "" : ""), password: "", relay: "" });
-  const [showServer, setShowServer] = useState(!httpsAddress(typedServer));
+  const [form, setForm] = useState({ server: known.last_server || known.server || "", username: known.last_user || known.user || (inline ? account?.username || "" : ""), password: "", relay: "" });
   // The first run reads what it kept itself (the card passes it in): the
   // backend answers these before the account exists (firstRunRoute).
   const [loaded, setLoaded] = useState(null);
@@ -274,10 +271,10 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       setLoaded({ relay, deviceName: ferry?.device_name || "" });
       setForm((current) => ({
         ...current,
-        server: current.server === FERRY_SERVER && ferry?.last_server ? ferry.last_server : current.server,
+        server: current.server || ferry?.last_server || "",
         username: current.username || ferry?.last_user || "",
       }));
-      if (relay) setPage((current) => (current === "relay" ? "login" : current));
+      if (relay && ferry?.last_server) setPage((current) => (current === "relay" ? "login" : current));
     });
     return () => { live = false; };
   }, [inline]);
@@ -304,7 +301,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   const field = (key) => ({ value: form[key], onChange: (event) => setForm({ ...form, [key]: event.target.value }) });
   // A bare host in either field is an HTTPS address (web-address.mjs): the
   // fields are plain text, with no bubble of the browser's own (UI scan 12-14).
-  const server = withHttps(form.server);
+  const server = ferryAddress(form.server);
   const relayLink = withHttps(form.relay);
   const serverValid = httpsAddress(server);
   // Inline, an empty field keeps the relay subscription imported before.
@@ -449,6 +446,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       } catch (e) {
         setLoginFailed(e.status === 422);
         if (e.deviceLimit) setDevices(e.deviceLimit);
+        if (e?.recovery === "ferry-address") ctx.serverRejected = true;
         if (relayIsFerry(e)) {
           // The relay link must change: its page, and its steps run again.
           ctx.relayRejected = true;
@@ -550,7 +548,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   const runSteps = async (keys) => {
     if (running) return false;
     const ctx = run.current;
-    ctx.relayRejected = false;
+    ctx.relayRejected = ctx.serverRejected = false;
     setError("");
     try {
       return await exclusiveFerryRun(async () => {
@@ -602,7 +600,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   const submitLogin = async () => {
     if (running || !loginValid || !serverValid) return;
     if (!(await runSteps(LOGIN_STEPS))) {
-      if (run.current.relayRejected) setPage("relay");
+      if (run.current.relayRejected || run.current.serverRejected && !addressAtLogin) setPage("relay");
       return;
     }
     await toChain();
@@ -617,15 +615,29 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   };
 
   const busy = Boolean(running);
+  // The settings card has room for the address above the user name; the first
+  // run's card asks for it a page earlier.
+  const addressAtLogin = inline && Boolean(keptRelay);
+  const addressInput = useRef(null);
+  // A page that opens with the wrong address focuses it; the card stays on
+  // its page.
+  useEffect(() => { if (error && run.current.serverRejected) addressInput.current?.focus(); }, [error]);
+  const addressField = () => <>
+    <label className="account-field">{tr("Ferry 地址")}
+      <input ref={addressInput} autoFocus={!form.server || Boolean(run.current.serverRejected)} type="text" inputMode="url" autoComplete="url" spellCheck={false} autoCapitalize="off" placeholder="https://ferry.example.com:8443"
+        readOnly={busy || run.current.done.has("ferry")} aria-invalid={!busy && (Boolean(form.server.trim()) && !serverValid || Boolean(error && run.current.serverRejected))}
+        {...field("server")} onBlur={() => { if (serverValid && server !== form.server) setForm((current) => ({ ...current, server: ferryAddress(current.server) })); }} />
+    </label>
+    {form.server.trim() && !serverValid && <p className="account-error ferry-field-state">{tr("需要 HTTPS 地址")}</p>}
+  </>;
   // The first run's pages are cards of one size; inline, they fill the card
   // of the proxy settings.
-  const frame = ({ label, title, head, help, back, gear, body, status, actions, onSubmit, children }) => inline ? (
+  const frame = ({ label, title, head, help, back, body, status, actions, onSubmit, children }) => inline ? (
     <section className="ferry-import ferry-setup" aria-label={tr(label)}>
       <div className="ferry-import-heading">
         <h4>{tr(title)}</h4>
         <div className="ferry-import-tools">
           {help && <FerryHelp topic={help} className="icon-button" />}
-          {gear}
           {back && <button type="button" className="icon-button" aria-label={tr(back.close ? "关闭" : "返回")} title={tr(back.close ? "关闭" : "返回")} disabled={busy} onClick={back.onClick}>{back.close ? <X size={16} /> : <ChevronLeft size={16} />}</button>}
         </div>
       </div>
@@ -639,7 +651,6 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       label={tr(label)}
       back={back && <SetupBack onClick={back.onClick} disabled={busy} />}
       help={help}
-      tools={gear}
       head={head || <><FerryMark size={56} className="ferry-card-mark" /><h1>{tr(title)}</h1></>}
       body={body}
       status={status}
@@ -694,49 +705,31 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     });
   }
 
-  // The address can change until Ferry has answered.
-  const serverEditable = !busy && !run.current.done.has("ferry");
-  if (showServer && serverEditable) return frame({
-    label: "Ferry 地址",
-    title: "Ferry 地址",
-    back: serverValid ? { onClick: () => setShowServer(false) } : inline ? { close: true, onClick: onBack } : null,
-    onSubmit: () => { if (serverValid) setShowServer(false); },
-    body: (
-      <label className="account-field">{tr("Ferry 地址")}
-        <input autoFocus type="text" inputMode="url" autoComplete="url" spellCheck={false} autoCapitalize="off" placeholder="https://" aria-invalid={!serverValid} {...field("server")} />
-      </label>
-    ),
-    actions: <>
-      <button className="primary account-submit" disabled={!serverValid}>{tr("完成")}</button>
-      {form.server !== FERRY_SERVER && <button type="button" className="text-button ferry-link" onClick={() => setForm({ ...form, server: FERRY_SERVER })}>{tr("恢复默认地址")}</button>}
-    </>,
-  });
-
   // Back: the relay page leaves (the first screen, or closes the card); the
   // sign-in page returns to the relay page unless the relay is kept from
-  // before. Once the first run made the account there is no first screen to
+  // before, and the relay page to a sign-in page that knows the address or
+  // asks for it. Once the first run made the account there is no first screen to
   // return to: the relay page (修改 after the chain failed) goes back to the
   // steps.
   const relayKept = Boolean(keptRelay);
   let back = null;
-  if (page === "relay") back = accountMade ? { onClick: () => { setError(""); setPage("run"); } } : relayKept ? { onClick: () => setPage("login") } : onBack && { close: inline, onClick: onBack };
+  if (page === "relay") back = accountMade ? { onClick: () => { setError(""); setPage("run"); } } : relayKept && (serverValid || addressAtLogin) ? { onClick: () => { setError(""); setPage("login"); } } : onBack && { close: inline, onClick: onBack };
   else if (page === "login") back = relayKept ? { close: true, onClick: onBack } : { onClick: () => { setError(""); setPage("relay"); } };
   else if (inline && !busy) back = { close: true, onClick: onBack };
   if (!inline && accountMade && page !== "relay") back = null;
-  const gear = serverEditable && (
-    <button type="button" className={inline ? "icon-button" : "setup-gear"} aria-label={tr("Ferry 地址")} title={tr("Ferry 地址")} onClick={() => setShowServer(true)}>
-      <Settings size={inline ? 16 : 17} />
-    </button>
-  );
+  // From the sign-in page to the relay link and the Ferry address, until
+  // Ferry has taken the sign-in.
+  const changeButton = !run.current.done.has("ferry") && <button type="button" className="text-button" disabled={busy} onClick={() => { setError(""); setPage("relay"); }}>{tr("更换")}</button>;
   const relayHost = () => { try { return new URL(relayLink).hostname; } catch { return ""; } };
   const label = inline ? "从 Ferry 导入" : "从 Ferry 配置";
 
   if (page === "relay") return frame({
-    label, title: label, back, gear, help: "relay",
+    label, title: label, back, help: "relay",
     onSubmit: submitRelay,
     body: <>
+      {addressField()}
       <label className="account-field">{tr("前置订阅")}
-        <input autoFocus type="text" inputMode="url" spellCheck={false} autoCapitalize="off" readOnly={busy} aria-invalid={!relayValid && Boolean(form.relay.trim()) || Boolean(error && !busy)} placeholder={keptRelay?.host || "https://"} {...field("relay")} />
+        <input autoFocus={Boolean(form.server) && !run.current.serverRejected} type="text" inputMode="url" spellCheck={false} autoCapitalize="off" readOnly={busy} aria-invalid={!relayValid && Boolean(form.relay.trim()) || Boolean(error && !busy && !run.current.serverRejected)} placeholder={keptRelay?.host || "https://"} {...field("relay")} />
       </label>
       {relayLinkIsFerry && <p className="account-error" role="alert">{tr(RELAY_IS_FERRY)}</p>}
       {!relayLinkIsFerry && form.relay.trim() && !relayValid && <p className="account-error ferry-field-state">{tr("需要 HTTPS 订阅链接")}</p>}
@@ -748,7 +741,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   if (page === "login") {
     const relayReady = run.current.done.has("connect") && run.current.relaySource;
     return frame({
-      label, title: label, back, gear, help: "login",
+      label, title: label, back, help: "login",
       onSubmit: submitLogin,
       body: <>
         {relayReady ? (
@@ -756,24 +749,29 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
             <StatusIcon state="done" size={16} />
             <span>{tr("已连接前置")}</span>
             <span className="ferry-muted">· {relayHost() || run.current.relaySource.host} · {tr("{0} 个节点", run.current.relaySource.nodes.length)}</span>
+            {changeButton}
           </p>
         ) : relayKept && (
           <p className="ferry-relay-line">
             <StatusIcon state="done" size={16} />
             <span>{tr("已导入前置订阅")}</span>
             <span className="ferry-muted">· {keptRelay.host || keptRelay.name} · {tr("{0} 个节点", keptRelay.nodes?.length || 0)}</span>
-            <button type="button" className="text-button" disabled={busy} onClick={() => setPage("relay")}>{tr("更换")}</button>
+            {changeButton}
           </p>
         )}
-        <label className="account-field">{tr("用户名")}
-          <input autoFocus={!form.username} autoComplete="username" maxLength={40} readOnly={busy} {...field("username")} />
-        </label>
+        {addressAtLogin && addressField()}
+        <div className="ferry-login-user">
+          <label className="account-field">{tr("用户名")}
+            <input autoFocus={!form.username && !(addressAtLogin && !form.server)} autoComplete="username" maxLength={40} readOnly={busy} {...field("username")} />
+          </label>
+          {/* Where the password goes. */}
+          {!addressAtLogin && serverValid && <span className="ferry-login-server" title={server}>{new URL(server).host}</span>}
+        </div>
         <label className="account-field">{tr("密码")}
-          <input type="password" autoFocus={Boolean(form.username)} autoComplete="current-password" readOnly={busy} aria-invalid={(loginFailed || passwordShort) && !busy} {...field("password")} />
+          <input type="password" autoFocus={Boolean(form.username) && !(addressAtLogin && !form.server)} autoComplete="current-password" readOnly={busy} aria-invalid={(loginFailed || passwordShort) && !busy} {...field("password")} />
         </label>
         {passwordShort && !busy && <p className="account-error ferry-field-state">{tr("密码至少 8 个字符")}</p>}
         {firstRunAccount && <p className="field-help ferry-password-note">{tr("Ferry 密码也将作为这台电脑上 Cage 的默认登录密码")}</p>}
-        <p className="field-help ferry-password-note">{tr("公司可开启企业上报：Claude 账号的登录和使用情况、诊断信息")}</p>
         {firstRunAccount && (
           <label className="account-device-option check-line">
             <span><strong>{tr("记住我")}</strong></span>
@@ -781,7 +779,10 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
           </label>
         )}
       </>,
-      status: progress(LOGIN_STEPS.filter((key) => key !== "relay" && key !== "connect" || states[key] === "running" || states[key] === "failed")),
+      // Above the button, where a failure takes its place: the fields above
+      // fill their row.
+      status: progress(LOGIN_STEPS.filter((key) => key !== "relay" && key !== "connect" || states[key] === "running" || states[key] === "failed"))
+        || <p className="field-help ferry-report-note">{tr("公司可开启企业上报：Claude 账号的登录和使用情况、诊断信息")}</p>,
       actions: submit("登录", loginValid),
       children: devices && !busy && (
         <FerryDevices limit={devices.limit} devices={devices.devices} thisName={thisName} onRevoke={revokeDevice} onClose={() => setDevices(null)} />
@@ -791,7 +792,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
 
   // The steps, the chain last.
   return frame({
-    label, title: label, back, gear, help: "run",
+    label, title: label, back, help: "run",
     onSubmit: () => runSteps(allSteps),
     body: <>
       <ul className="ferry-progress ferry-steps" aria-label={tr("配置步骤")}>{stepList.map(([key]) => stepLine(key))}</ul>

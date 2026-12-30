@@ -528,3 +528,35 @@ func TestFerrySignInUpdatesOnlyItsOwnSource(t *testing.T) {
 		t.Fatal("the same subscription under Ferry's name is not reused", i)
 	}
 }
+
+// An address typed wrong usually reaches some other server. Its answer is not
+// told as a refusal of the user name or the password.
+func TestFerrySignInToSomethingElseAsksForTheAddress(t *testing.T) {
+	for name, test := range map[string]struct {
+		answer func(http.ResponseWriter, *http.Request)
+		wrong  bool
+		text   string
+	}{
+		"a page not found": {func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "<html>404</html>", 404) }, true, "这个地址不是 Ferry（HTTP 404）"},
+		"a page for all":   {func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>")) }, true, "这个地址不是 Ferry（HTTP 200）"},
+		"another sign-in":  {func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "Unauthorized", 401) }, true, "这个地址不是 Ferry（HTTP 401）"},
+		"sent elsewhere":   {func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "https://other.example/", 302) }, true, "会跳转到别的网址"},
+		"a wrong password": {func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(401)
+			_, _ = w.Write([]byte(`{"error":"bad_login"}`))
+		}, false, "Ferry 用户名或密码错误"},
+		"a proxy before it":  {func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "<html>bad gateway</html>", 502) }, false, "Ferry 返回 HTTP 502"},
+		"too many, no words": {func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "slow down", 429) }, false, "Ferry 登录尝试过多"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(test.answer))
+			defer server.Close()
+			client := server.Client()
+			client.CheckRedirect = ferryNoRedirect
+			_, err := ferryPostLogin(t.Context(), client, server.URL+"/cage/v1/login", "u", "password", "", "device", "PC")
+			if _, wrong := errors.AsType[*ferryWrongAddress](err); wrong != test.wrong || err == nil || !strings.Contains(err.Error(), test.text) {
+				t.Fatalf("wrong address %v: %v", wrong, err)
+			}
+		})
+	}
+}
