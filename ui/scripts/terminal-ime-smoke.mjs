@@ -5,61 +5,186 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 // .xterm-rows; without WebGL it falls back to the DOM renderer, whose rows are read here.
 const domRenderer = { args: ["--disable-webgl", "--disable-3d-apis"] };
 
-const inputs = [];
-const { browser, page, errors } = await createWorkbench({
-  launchOptions: domRenderer,
-  mockWebSockets: false,
-  async beforeNavigate(page) {
-    await page.routeWebSocket("**/api/**", socket => {
-      if (!socket.url().includes("/terminals/")) return socket.close();
-      socket.onMessage(message => {
-        const { type, data } = JSON.parse(message);
-        if (type === "input") {
-          inputs.push(data);
-          if (data.includes("\r")) socket.send(Buffer.from("INPUT_DONE"));
-        }
+for (const platform of ["MacIntel", "Win32"]) {
+  const inputs = [];
+  const { browser, page, errors } = await createWorkbench({
+    launchOptions: domRenderer,
+    mockWebSockets: false,
+    async beforeNavigate(page) {
+      await page.addInitScript(platform => {
+        Object.defineProperty(navigator, "platform", { value: platform });
+      }, platform);
+      await page.routeWebSocket("**/api/**", socket => {
+        if (!socket.url().includes("/terminals/")) return socket.close();
+        socket.onMessage(message => {
+          const { type, data } = JSON.parse(message);
+          if (type === "input") {
+            inputs.push(data);
+            if (inputs.join("").endsWith("t\r")) socket.send(Buffer.from("INPUT_DONE"));
+          }
+        });
+        socket.send(Buffer.from("$ "));
       });
-      socket.send(Buffer.from("$ "));
-    });
-  },
-});
-try {
-  await page.getByRole("button", { name: "启动环境", exact: true }).click();
-  await page.getByRole("button", { name: "新建终端", exact: true }).first().click();
-  await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
-  await page.getByText("$", { exact: true }).first().waitFor();
-  const textarea = page.locator(".xterm-helper-textarea");
-  await textarea.focus();
-  await textarea.evaluate(async el => {
-    const key = (type, key, keyCode) => el.dispatchEvent(new KeyboardEvent(type, {
-      key, keyCode, shiftKey: true, bubbles: true, cancelable: true, composed: true,
-    }));
-    const commit = data => {
-      const init = { inputType: "insertText", data, bubbles: true, composed: true };
-      el.dispatchEvent(new InputEvent("beforeinput", init));
-      el.value += data;
-      el.dispatchEvent(new InputEvent("input", init));
-    };
-    for (const [order, mark] of [
-      ["input-first", "（"],
-      ["keydown-first", "）"],
-      ["modifier-after-keydown", "？"],
-    ]) {
-      if (order === "modifier-after-keydown") key("keydown", "Process", 229);
-      key("keydown", "Shift", 16);
-      if (order === "keydown-first") key("keydown", "Process", 229);
-      commit(mark);
-      if (order === "input-first") key("keydown", "Process", 229);
-      // xterm's keyCode 229 handler reads the textarea on its next timer.
-      await new Promise(resolve => setTimeout(resolve, 0));
-      key("keyup", "Process", 229);
-      key("keyup", "Shift", 16);
-    }
+    },
   });
-  await page.keyboard.press("a");
-  await page.keyboard.press("Enter");
-  await page.locator(".xterm-rows").getByText(/INPUT_DONE/).waitFor();
-  assert.equal(inputs.join(""), "（）？a\r");
-  assert.deepEqual(errors, []);
-  console.log("IME direct commits and ordinary input reached the shell once per key.");
-} finally { await browser.close(); }
+  try {
+    await page.getByRole("button", { name: "启动环境", exact: true }).click();
+    await page.getByRole("button", { name: "新建终端", exact: true }).first().click();
+    await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
+    await page.getByText("$", { exact: true }).first().waitFor();
+    const textarea = page.locator(".xterm-helper-textarea");
+    await textarea.focus();
+    await textarea.evaluate(async el => {
+      const key = (type, key, keyCode, options = { shiftKey: true }) => el.dispatchEvent(new KeyboardEvent(type, {
+        key, keyCode, ...options, bubbles: true, cancelable: true, composed: true,
+      }));
+      const commit = data => {
+        const init = { inputType: "insertText", data, bubbles: true, composed: true };
+        el.dispatchEvent(new InputEvent("beforeinput", init));
+        el.value += data;
+        el.dispatchEvent(new InputEvent("input", init));
+      };
+      for (const [order, mark] of [
+        ["input-first", "（"],
+        ["keydown-first", "）"],
+        ["modifier-after-keydown", "？"],
+      ]) {
+        if (order === "modifier-after-keydown") key("keydown", "Process", 229);
+        key("keydown", "Shift", 16);
+        if (order === "keydown-first") key("keydown", "Process", 229);
+        commit(mark);
+        if (order === "input-first") key("keydown", "Process", 229);
+        // xterm's keyCode 229 handler reads the textarea on its next timer.
+        await new Promise(resolve => setTimeout(resolve, 0));
+        key("keyup", "Process", 229);
+        key("keyup", "Shift", 16);
+      }
+      // Replay the WebKit input-source transition captured on macOS.
+      // Other platforms commit the same text without this extra keydown.
+      const composition = (type, data) => el.dispatchEvent(new CompositionEvent(type, {
+        data, bubbles: true, composed: true,
+      }));
+      const prefix = el.value;
+      composition("compositionstart", "");
+      composition("compositionupdate", "gi");
+      el.value = prefix + "gi";
+      await new Promise(resolve => setTimeout(resolve, 0));
+      key("keydown", "CapsLock", 20, {});
+      if (/Mac/i.test(navigator.platform)) key("keydown", "Unidentified", 0, { isComposing: true });
+      el.value = prefix;
+      el.dispatchEvent(new InputEvent("input", {
+        inputType: "deleteCompositionText", isComposing: true, bubbles: true, composed: true,
+      }));
+      el.value = prefix + "gi";
+      el.dispatchEvent(new InputEvent("input", {
+        inputType: "insertFromComposition", data: "gi", isComposing: true, bubbles: true, composed: true,
+      }));
+      composition("compositionend", "gi");
+      key("keyup", "CapsLock", 20, {});
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      // WebKit can deliver the final beforeinput either side of compositionend.
+      // Chromium's constructor discards the WebKit-only inputType.
+      const finish = (data, endFirst = false) => {
+        const event = (type, cancelable = false) => Object.defineProperty(
+          new InputEvent(type, { data, isComposing: true, bubbles: true, composed: true, cancelable }),
+          "inputType", { value: "insertFromComposition" },
+        );
+        if (endFirst) composition("compositionend", data);
+        if (!el.dispatchEvent(event("beforeinput", true))) return;
+        el.value += data;
+        el.dispatchEvent(event("input"));
+        if (!endFirst) composition("compositionend", data);
+      };
+      for (const [text, endFirst] of [["中文", false], ["拼音", true]]) {
+        key("keydown", "Process", 229, {});
+        composition("compositionstart", "");
+        composition("compositionupdate", text);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        key("keydown", "Process", 229, { isComposing: true });
+        finish(text, endFirst);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        key("keyup", "Process", 229, {});
+      }
+
+      // Fast commit followed immediately by Enter before xterm's setTimeout(0):
+      // 1) Abbreviated preedit ("z") replaced by a longer candidate ("测试长词")
+      //    must not truncate to the stale _compositionPosition.end (length 1).
+      const beforeLong = el.value;
+      composition("compositionstart", "");
+      composition("compositionupdate", "z");
+      el.value = beforeLong + "z";
+      await new Promise(resolve => setTimeout(resolve, 0));
+      el.value = beforeLong + "测试长词";
+      composition("compositionend", "测试长词");
+      key("keydown", "Enter", 13, {});
+      key("keyup", "Enter", 13, {});
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      // 2) Rapid composition commit without waiting for compositionupdate's
+      //    setTimeout(0) followed immediately by Enter must not drop the word.
+      const beforeRapid = el.value;
+      composition("compositionstart", "");
+      composition("compositionupdate", "速打");
+      el.value = beforeRapid + "速打";
+      composition("compositionend", "速打");
+      key("keydown", "Enter", 13, {});
+      key("keyup", "Enter", 13, {});
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      // 3) Composition commit followed immediately (before setTimeout(0)) by
+      //    a direct 229 punctuation commit, and then a chained composition.
+      const beforePunct = el.value;
+      composition("compositionstart", "");
+      composition("compositionupdate", "连打");
+      el.value = beforePunct + "连打";
+      await new Promise(resolve => setTimeout(resolve, 0));
+      composition("compositionend", "连打");
+      key("keydown", "Process", 229, {});
+      commit("，");
+      key("keyup", "Process", 229, {});
+
+      // No timer tick before a new composition owns the textarea.
+      const beforeChain = el.value;
+      composition("compositionstart", "");
+      composition("compositionupdate", "第一");
+      el.value = beforeChain + "第一";
+      await new Promise(resolve => setTimeout(resolve, 0));
+      composition("compositionend", "第一");
+      key("keydown", "Process", 229, {});
+      composition("compositionstart", "");
+      composition("compositionupdate", "第二");
+      el.value += "第二";
+      composition("compositionend", "第二");
+      key("keydown", "Enter", 13, {});
+      key("keyup", "Enter", 13, {});
+      await new Promise(resolve => setTimeout(resolve, 0));
+      key("keyup", "Process", 229, {});
+
+      // A cancelled preedit sends no text, even right before another key.
+      const beforeCancel = el.value;
+      composition("compositionstart", "");
+      composition("compositionupdate", "qu");
+      el.value = beforeCancel + "qu";
+      el.value = beforeCancel;
+      composition("compositionend", "");
+
+      // 4) Composition commit followed immediately (before setTimeout(0)) by
+      //    Backspace must flush the committed word first, then emit DEL.
+      const beforeBs = el.value;
+      composition("compositionstart", "");
+      composition("compositionupdate", "回删");
+      el.value = beforeBs + "回删";
+      composition("compositionend", "回删");
+      key("keydown", "Backspace", 8, {});
+      key("keyup", "Backspace", 8, {});
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await page.keyboard.press("t");
+    await page.keyboard.press("Enter");
+    await page.locator(".xterm-rows").getByText(/INPUT_DONE/).waitFor();
+    assert.equal(inputs.join(""), "（）？gi中文拼音测试长词\r速打\r连打，第一第二\r回删\x7ft\r", platform);
+    assert.deepEqual(errors, []);
+    console.log(platform, "IME direct commits and ordinary input reached the shell once per key.");
+  } finally { await browser.close(); }
+}

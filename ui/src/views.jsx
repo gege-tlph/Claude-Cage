@@ -828,6 +828,9 @@ export function TerminalView({ session, visible, focused = true, stopping = fals
       },
     });
     terminal.attachCustomKeyEventHandler((event) => {
+      // macOS sends this key when the input source changes while composing. The
+      // compositionend after it sends the text; xterm would send it here too.
+      if (isMac && event.type === "keydown" && event.isComposing && event.key === "Unidentified" && event.keyCode === 0) return false;
       if (event.key === "Enter" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey &&
           !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
