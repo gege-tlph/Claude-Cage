@@ -200,6 +200,10 @@
 }
 .ferry-card .account-field { margin: 0; }
 .ferry-report-note { margin: 0; }
+/* Under a field: what it wants, or what is wrong with it, in the same place
+   and height, so the fields below stay where they are. */
+.ferry-card .ferry-field-state, .ferry-setup .ferry-field-state { margin: -2px 0 0; font-size: 13px; line-height: 20px; }
+.ferry-field-state.field-help { color: var(--muted); }
 /* One line, whatever the names and the language: the fields fill the rest. */
 .ferry-card .ferry-relay-line > span { flex: none; }
 .ferry-card .ferry-relay-line > .ferry-muted { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

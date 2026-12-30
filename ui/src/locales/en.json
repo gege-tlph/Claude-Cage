@@ -3502,6 +3502,7 @@
   "无同地区前置": "No relay in this region",
   "继续": "Continue",
   "Ferry 地址": "Ferry address",
+  "Ferry 平台地址请向公司管理员索取": "Ask the administrator of your company for the address of the Ferry platform",
   "Ferry 地址和前置订阅": "Ferry address and relay subscription",
   "Ferry 地址由公司的管理员提供，例如 https://ferry.example.com:8443。只有 Ferry 的订阅链接时，也可以粘贴在这里，Cage 会取出其中的地址。": "The administrator of your company gives you the Ferry address, for example https://ferry.example.com:8443. If you only have a Ferry subscription link, paste it here: Cage takes the address from it.",
   "配置步骤": "Setup steps",

@@ -628,7 +628,8 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
         readOnly={busy || run.current.done.has("ferry")} aria-invalid={!busy && (Boolean(form.server.trim()) && !serverValid || Boolean(error && run.current.serverRejected))}
         {...field("server")} onBlur={() => { if (serverValid && server !== form.server) setForm((current) => ({ ...current, server: ferryAddress(current.server) })); }} />
     </label>
-    {form.server.trim() && !serverValid && <p className="account-error ferry-field-state">{tr("需要 HTTPS 地址")}</p>}
+    {form.server.trim() && !serverValid ? <p className="account-error ferry-field-state">{tr("需要 HTTPS 地址")}</p>
+      : (page === "relay" || !form.server) && <p className="field-help ferry-field-state">{tr("Ferry 平台地址请向公司管理员索取")}</p>}
   </>;
   // The first run's pages are cards of one size; inline, they fill the card
   // of the proxy settings.

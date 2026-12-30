@@ -59,8 +59,13 @@ try {
   const address = card.getByLabel("Ferry 地址", { exact: true });
   assert.equal(await address.inputValue(), "");
   assert.equal(await address.evaluate((input) => input === document.activeElement), true, "the address is asked for first");
+  await card.getByText("Ferry 平台地址请向公司管理员索取").waitFor({ timeout });
+  // Within the card, which may still be coming in.
+  const place = () => card.getByLabel("前置订阅", { exact: true }).evaluate((input) => input.offsetTop);
+  const before = await place();
   await address.fill("http://ferry.example");
   await card.getByText("需要 HTTPS 地址").waitFor({ timeout });
+  assert.equal(await place(), before, "the relay link moved when the address was wrong");
   // Ferry's own subscription link does: its address stays.
   await address.fill("wrong.example/sub/token?f=cage");
   // An http:// link does not go silently: the button is off and says why.
