@@ -282,6 +282,18 @@ try {
   await page.getByRole("main", { name: "Codex", exact: true }).waitFor({ state: "detached" });
   await browserEvent({ tabs: [signIn], active: signIn.id, downloads: [], uploads: [], appFocus: true });
   await page.getByRole("main", { name: "Codex", exact: true }).waitFor();
+  // Also after its last page was closed, which leaves the browser put away.
+  const web = { id: "tab-web", title: "Web", url: "https://web.example.test/", kind: "web" };
+  await browserEvent({ tabs: [web], active: web.id, downloads: [], uploads: [], focus: true });
+  await page.getByRole("main", { name: "Codex", exact: true }).waitFor({ state: "detached" });
+  await browserEvent({ tabs: [], active: "", downloads: [], uploads: [] });
+  await page.waitForTimeout(500);
+  if (!await page.getByRole("main", { name: "Codex", exact: true }).count()) await page.getByRole("button", { name: /Codex/ }).first().click();
+  await page.getByRole("main", { name: "Codex", exact: true }).waitFor();
+  await browserEvent({ tabs: [signIn], active: signIn.id, downloads: [], uploads: [], focus: true });
+  await page.getByRole("main", { name: "Codex", exact: true }).waitFor({ state: "detached" });
+  await browserEvent({ tabs: [signIn], active: signIn.id, downloads: [], uploads: [], appFocus: true });
+  await page.getByRole("main", { name: "Codex", exact: true }).waitFor();
   // While the application runs, 导出 and 清除 both wait for it to be closed.
   app.running = true;
   await page.reload();

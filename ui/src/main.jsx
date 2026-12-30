@@ -2655,6 +2655,8 @@ function App() {
         browserDismissed.current = false;
         setManagementPage("");
       }
+      // A page an app opened is wanted, also after the browser was closed.
+      if (b.active && b.focus && appPageShown.current) browserDismissed.current = false;
       if (!browserDismissed.current && b.active && b.focus) {
         setDesktopOpen(false);
         setHome(false);
