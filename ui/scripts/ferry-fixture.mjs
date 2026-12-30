@@ -76,11 +76,11 @@ export function ferryBackend(page, state) {
     if (body) m.calls.push({ path, body });
     if (path === "/proxy" && !body) return route.fulfill({ json: proxyView() });
     if (path === "/ferry" && !body) return route.fulfill({ json: { ...m.ferry } });
-    if (path === "/proxy/local-configs") return route.fulfill({ json: { configs: m.locals.map(({ list, ...config }) => ({ ...config, nodes: list.length })) } });
+    if (path === "/proxy/local-configs") return route.fulfill({ json: { configs: m.locals.map(({ list, ...config }) => ({ file: `file-${config.id}`, relay_source: `relay-${config.id}`, ...config, nodes: list.length })) } });
     if (path === "/proxy/import-local") {
       const config = m.locals.find((item) => item.id === body.id);
       if (!config) return job(route, { error: "这份配置已经更新或不在原位置，请点击“重新检测”后再导入" });
-      const source = { id: body.relay ? `local-${m.jobs}` : `local-${config.client}`, name: `${config.client} · ${config.name}`, remote: config.refreshable, relay: Boolean(body.relay), host: config.refreshable ? "airport-l.example" : "", interval_hours: 0, nodes: config.list.map((node) => ({ ...node })) };
+      const source = { id: body.relay ? `relay-${config.id}` : `local-${config.client}`, name: `${config.client} · ${config.name}`, remote: config.refreshable, relay: Boolean(body.relay), host: config.refreshable ? "airport-l.example" : "", interval_hours: 0, nodes: config.list.map((node) => ({ ...node })) };
       m.sources = [...m.sources.filter((item) => item.id !== source.id), source];
       return job(route, { imported: source.id, error: m.checkFails ? "代理节点已保存，但外网未能恢复，请重新登录后点击“重新连网”。" : "" });
     }

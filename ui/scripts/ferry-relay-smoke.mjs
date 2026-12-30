@@ -9,8 +9,8 @@ const timeout = 15000;
 // As Ferry's console made it (its own sample).
 const CODE = "ferry1_eyJzIjoiaHR0cHM6Ly9mZXJyeS5leGFtcGxlOjg0NDMiLCJ1Ijoi5byg5LiJIOagt-S-iyIsInAiOiI2YzlqdjJ3dmoydTNjeSJ9";
 const encode = (value) => `ferry1_${Buffer.from(JSON.stringify(value)).toString("base64url")}`;
-const OWN = { id: "l1", client: "Clash Verge Rev", name: "机场", current: true, refreshable: true, list: [{ id: "c1", name: "🇭🇰 香港 C1", type: "trojan" }, { id: "c2", name: "🇯🇵 日本 C2", type: "trojan" }] };
-const SPARE = { id: "l2", client: "FlClash", name: "备用", current: false, refreshable: false, list: [{ id: "d1", name: "🇯🇵 日本 D1", type: "ss" }] };
+const OWN = { id: "l1", file: "f1", client: "Clash Verge Rev", name: "机场", current: true, refreshable: true, list: [{ id: "c1", name: "🇭🇰 香港 C1", type: "trojan" }, { id: "c2", name: "🇯🇵 日本 C2", type: "trojan" }] };
+const SPARE = { id: "l2", file: "f2", client: "FlClash", name: "备用", current: false, refreshable: false, list: [{ id: "d1", name: "🇯🇵 日本 D1", type: "ss" }] };
 
 // CAGE_RELAY_CASE runs the ones whose name has it.
 const scenario = async (name, locals, run) => {
@@ -94,7 +94,7 @@ await Promise.all([
     assert.equal(called(m, "/proxy/delete").some(({ id }) => id === mine.id), false, "the user's own import was deleted");
     assert.equal(m.sources.filter((source) => source.relay).length, 1, "the replaced 前置 stayed");
   }),
-  scenario("two of one name, and the language changed", [{ ...OWN, list: [{ id: "c1", name: "x", type: "ss" }] }, { ...OWN, id: "l3", current: false }], async ({ m, page, card, paste, relay, next }) => {
+  scenario("two of one name, and the language changed", [{ ...OWN, list: [{ id: "c1", name: "x", type: "ss" }] }, { ...OWN, id: "l3", file: "f3", current: false }], async ({ m, page, card, paste, relay, next }) => {
     m.deadRelays = new Set(["c1"]);
     await paste("Ferry 配置或地址", CODE);
     await relay.click();
@@ -110,6 +110,68 @@ await Promise.all([
     await next.click();
     await page.getByRole("heading", { name: "Chain ready" }).waitFor({ timeout });
     assert.deepEqual(called(m, "/proxy/import-local").map(({ id }) => id), ["l1", "l3"]);
+  }),
+  scenario("two of one name, the second updated", [OWN, { ...OWN, id: "l3", file: "f3" }], async ({ m, page, card, paste, relay, next }) => {
+    m.deadRelays = new Set(["c1", "c2"]);
+    await paste("Ferry 配置或地址", CODE);
+    await relay.click();
+    await page.getByRole("option", { name: /\(2\)$/ }).click();
+    await next.click();
+    await card.getByRole("alert").waitFor({ timeout });
+    m.locals = [{ ...OWN, id: "l1-new", list: [{ id: "x1", name: "别的机场", type: "ss" }] }, { ...OWN, id: "l3-new", file: "f3", list: [{ id: "y1", name: "选的机场", type: "ss" }] }];
+    await next.click();
+    await ready(page);
+    assert.deepEqual(called(m, "/proxy/import-local").map(({ id }) => id), ["l3", "l3-new"]);
+  }),
+  scenario("reopened after a wrong password: the one that worked", [OWN], async ({ m, page, card, paste, relay, next }) => {
+    m.deadRelays = new Set(["c1", "c2"]);
+    m.login = () => ({ status: 422, body: "Ferry 用户名或密码错误" });
+    await paste("Ferry 配置或地址", CODE);
+    await relay.click();
+    await page.getByRole("option", { name: /Clash Verge Rev/ }).click();
+    await next.click();
+    await card.getByRole("alert").waitFor({ timeout });
+    m.locals = [{ ...OWN, id: "l1-new", list: [{ id: "e1", name: "🇯🇵 日本 E1", type: "trojan" }, { id: "e2", name: "E2", type: "ss" }, { id: "e3", name: "E3", type: "ss" }] }];
+    await next.click();
+    await card.getByRole("alert").filter({ hasText: "用户名或密码错误" }).waitFor({ timeout });
+    m.login = () => undefined;
+    m.ferry.last_server = "https://ferry.example:8443"; // The backend keeps it.
+    await page.reload();
+    await page.getByRole("button", { name: "从 Ferry 配置" }).click();
+    await card.getByText(/3 个节点/).waitFor({ timeout });
+    await card.getByLabel("用户名", { exact: true }).fill("张三");
+    await card.locator("input[type=password]").fill("correct-horse");
+    await next.click();
+    await ready(page);
+    assert.deepEqual(m.sources.filter((source) => source.relay).map(({ id }) => id), ["relay-l1-new"], "the one that never worked stayed");
+  }),
+  scenario("the chain failed, then its software updated it", [OWN], async ({ m, page, card, paste, relay, next }) => {
+    m.pairWorks = (node) => node === "e1";
+    await paste("Ferry 配置或地址", CODE);
+    await relay.click();
+    await page.getByRole("option", { name: /Clash Verge Rev/ }).click();
+    await next.click();
+    await card.getByRole("button", { name: "修改" }).click({ timeout });
+    m.locals = [{ ...OWN, id: "l1-new", list: [{ id: "e1", name: "🇯🇵 日本 E1", type: "trojan" }] }];
+    await next.click();
+    await ready(page);
+    assert.equal(m.route[0], "e1");
+  }),
+  scenario("返回 after a failed 修改 goes on with the one connected", [], async ({ m, page, card, paste, relay, next }) => {
+    m.pairWorks = () => false;
+    await paste("Ferry 配置或地址", CODE);
+    await relay.fill("https://airport-a.example/sub/a");
+    await next.click();
+    await card.getByRole("button", { name: "修改" }).click({ timeout });
+    await relay.fill("https://typo.example/sub");
+    await next.click();
+    await card.getByRole("alert").filter({ hasText: "404" }).waitFor({ timeout });
+    await card.getByRole("button", { name: "返回", exact: true }).click();
+    m.pairWorks = () => true;
+    await card.getByRole("button", { name: "重试" }).click();
+    await ready(page);
+    assert.deepEqual(called(m, "/proxy/import").map(({ url }) => url), ["https://airport-a.example/sub/a", "https://typo.example/sub"]);
+    assert.equal(called(m, "/ferry/login").length, 1);
   }),
   scenario("another configuration, and one that is gone", [OWN, SPARE], async ({ m, page, card, paste, relay, next }) => {
     await paste("Ferry 配置或地址", CODE);

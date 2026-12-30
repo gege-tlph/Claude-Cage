@@ -415,9 +415,9 @@ func TestImportedFerryRelayIsTheRelaySubscription(t *testing.T) {
 	}
 	link := "https://airport.example.test/sub"
 	configs := []proxyimport.Config{
-		{ID: "file", SourceID: "s-file", Client: "FlClash", Name: "机场", Data: nodes("HK")},
-		{ID: "link", SourceID: "s-link", Client: "Clash Verge Rev", Name: "机场", Data: nodes("HK"), URL: link},
-		{ID: "lists", SourceID: "s-lists", Client: "Clash Verge Rev", Name: "转换", Data: nodes("HK"), URL: link, Providers: true},
+		{ID: "file", SourceID: "s-file", RelaySource: "relay-1", Client: "FlClash", Name: "机场", Data: nodes("HK")},
+		{ID: "link", SourceID: "s-link", RelaySource: "relay-2", Client: "Clash Verge Rev", Name: "机场", Data: nodes("HK"), URL: link},
+		{ID: "lists", SourceID: "s-lists", RelaySource: "relay-3", Client: "Clash Verge Rev", Name: "转换", Data: nodes("HK"), URL: link, Providers: true},
 	}
 	discoverProxyConfigs = func([]byte) ([]proxyimport.Config, error) { return configs, nil }
 	send := func(action, body string) (managedproxy.Store, managedproxy.Source) {
@@ -468,10 +468,15 @@ func TestImportedFerryRelayIsTheRelaySubscription(t *testing.T) {
 	if err := p.Save(s.profile); err != nil {
 		t.Fatal(err)
 	}
-	configs[0].Data = nodes("JP")
+	configs[0].Data, configs[0].RelaySource = nodes("JP"), "relay-4"
 	p, again := send("import-local", `{"id":"file","relay":true}`)
 	if again.ID == file.ID || again.Nodes[0].Name != "JP" || source(p, file.ID).Nodes[0].Name != "HK" {
 		t.Errorf("imported again: %+v", again)
+	}
+
+	count := len(p.Sources)
+	if p, _ = send("import-local", `{"id":"file","relay":true}`); len(p.Sources) != count {
+		t.Error("the same nodes became a second source")
 	}
 
 	// An update keeps the mark.
@@ -481,7 +486,7 @@ func TestImportedFerryRelayIsTheRelaySubscription(t *testing.T) {
 	}
 
 	// Node links, and what the interface is told.
-	count := len(p.Sources)
+	count = len(p.Sources)
 	p, typed := send("import", `{"name":"前置订阅","relay":true,"content":"ss://YWVzLTEyOC1nY206cA@one.example.test:443#A\nss://YWVzLTEyOC1nY206cA@two.example.test:443#B"}`)
 	if len(p.Sources) != count+1 || len(typed.Nodes) != 2 || !typed.IsRelaySubscription() {
 		t.Errorf("node links: %+v", typed)

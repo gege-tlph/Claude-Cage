@@ -206,6 +206,42 @@ try {
       assert.equal(m.calls.some(({ path }) => path === "/proxy/import"), false, `${way}: the link was imported`);
     }
   }
+  // With the environment, and so the core, stopped: a sign-in Ferry refuses
+  // leaves the saved chain and its 前置, whatever was tried; tries given up
+  // leave nothing once a chain is in; and 返回 after the sign-in goes to the
+  // steps, not to a second password.
+  if (wanted("given-up")) {
+    const spare = { id: "l1", file: "f1", client: "FlClash", name: "备用", current: true, refreshable: false, list: [{ id: "d1", name: "🇯🇵 日本 D1", type: "ss" }] };
+    const { m, card } = await setup();
+    m.running = false;
+    m.locals = [spare, { ...spare, id: "l2", file: "f2", name: "另一个", list: [{ id: "g1", name: "G1", type: "ss" }] }];
+    m.login = () => ({ status: 422, body: "Ferry 用户名或密码错误" });
+    for (const pick of [/备用/, /另一个/, /备用/]) {
+      const form = await signIn(card, "wrong-password");
+      await form.getByRole("button", { name: "更换", exact: true }).click();
+      await form.getByLabel("前置", { exact: true }).click();
+      await page.getByRole("option", { name: pick }).click();
+      await submit(form).click();
+      await form.getByRole("alert").filter({ hasText: "用户名或密码错误" }).waitFor({ timeout });
+      await form.getByRole("button", { name: "关闭", exact: true }).click();
+      assert.deepEqual(m.route, ["a2", "fj"], "the saved chain is gone");
+      assert.ok(m.sources.some(({ id }) => id === "relayA"), "the kept 前置 was deleted");
+      m.running = false;
+    }
+    assert.equal(m.sources.filter(({ id }) => id === "relay-l1").length, 1, "each try added a copy");
+    m.login = () => undefined;
+    m.pairWorks = () => false;
+    const form = await signIn(card, "correct-horse");
+    await form.getByText(/airport-a\.example/).waitFor({ timeout });
+    await submit(form).click();
+    await form.getByRole("button", { name: "修改" }).click({ timeout });
+    await form.getByRole("button", { name: "返回", exact: true }).click();
+    assert.equal(await form.locator("input[type=password]").count(), 0, "asked for the password again");
+    m.pairWorks = () => true;
+    await form.getByRole("button", { name: "重试" }).click();
+    await page.getByText("代理链已就绪").waitFor({ timeout });
+    assert.deepEqual(m.sources.map(({ id }) => id).sort(), ["ferry", "relayA"], "tries given up left their 前置");
+  }
   // English page: Ferry refuses the relay as its own link. The page knows by
   // the code, not the Chinese text, and goes back to the relay link (M1).
   if (wanted("english")) {

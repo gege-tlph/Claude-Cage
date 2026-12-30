@@ -21,11 +21,13 @@ test("this computer's proxy software: what can be imported, the one in use first
   assert.deepEqual(localRelays([config("run", "Clash Verge Rev", "当前生效配置", { current: true }), config("b", "Clash Verge Rev", "机场 B", { refreshable: true })]).map(({ id }) => id), ["run", "b"]);
 });
 
-test("a configuration its software rewrote meanwhile is found by its name", () => {
-  const picked = config("1", "Clash Party", "机场");
-  assert.equal(sameLocal([config("9", "FlClash", "机场"), config("2", "Clash Party", "机场")], picked).id, "2");
-  assert.equal(sameLocal([config("2", "Clash Party", "机场"), config("1", "Clash Party", "机场")], picked).id, "1");
-  assert.equal(sameLocal([config("2", "Clash Party", "别的")], picked), null);
+test("a configuration its software rewrote meanwhile is found by its file", () => {
+  const picked = config("1", "Clash Party", "机场", { file: "f1" });
+  const other = config("8", "Clash Party", "机场", { file: "f2" });
+  assert.equal(sameLocal([other, config("2", "Clash Party", "改名", { file: "f1" })], picked).id, "2");
+  assert.equal(sameLocal([other, { ...picked }], picked).id, "1");
+  assert.equal(sameLocal([other], picked), null, "another one of the same name was taken");
+  assert.equal(sameLocal([config("2", "Clash", "x")], config("1", "Clash", "x")), null);
 });
 
 test("each configuration has a name of its own in the field", () => {

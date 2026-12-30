@@ -30,7 +30,7 @@ func (s *Server) requireLocalConfigAccess(w http.ResponseWriter, r *http.Request
 }
 
 // localProxyConfig reads the configuration again. As the 前置 of the Ferry
-// steps it becomes a source of its own, as a typed link does: the user's own
+// steps it becomes a source of its own (Config.RelaySource): the user's own
 // import of it stays theirs, and a new list never meets a route that uses the
 // old one. It is updated daily from its link, unless the nodes come from
 // providers, which that link's answer lacks.
@@ -48,7 +48,7 @@ func (s *Server) localProxyConfig(id string, relay bool) (proxyInput, error) {
 		}
 		in := proxyInput{ID: config.SourceID, Name: config.Client + " · " + config.Name, URL: config.URL, Content: string(config.Data)}
 		if relay {
-			in.ID = ""
+			in.ID = config.RelaySource
 			if config.URL != "" && !config.Providers {
 				in.Interval = 24
 			}

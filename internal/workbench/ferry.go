@@ -964,6 +964,13 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, errFerryRelayIsFerry.Error(), http.StatusConflict)
 		return
 	}
+	// The page chains with the one it named, whichever the sign-in went
+	// through: one left over from a try before must not take its place.
+	if slices.ContainsFunc(p.Sources, func(src managedproxy.Source) bool {
+		return in.RelaySource != "" && src.ID == in.RelaySource && src.IsRelaySubscription()
+	}) {
+		relayID = in.RelaySource
+	}
 	if relayID != "" {
 		s.ferryRememberRelay(relayID)
 	}
@@ -1148,7 +1155,7 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 		held = *reply.SeatReused
 	}
 	if err != nil && reply.Session != "" {
-		if held {
+		if held && (state.Server == "" || ferryServerKey(state.Server) == ferryServerKey(server)) {
 			// Ferry gave this computer's own place a new session: the old one
 			// is gone. Signing it out would end the place its exits run on
 			// (audit 12-12 M1), so the new session is kept and nothing is

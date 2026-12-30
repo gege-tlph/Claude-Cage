@@ -17,9 +17,9 @@ export function localRelays(configs) {
 }
 
 // sameLocal finds a configuration again after its software rewrote it: the ID
-// is bound to the content.
+// is bound to the content, file to where it is kept. Two may share a name.
 export const sameLocal = (configs, picked) => configs.find((config) => config.id === picked.id)
-  || configs.find((config) => config.client === picked.client && config.name === picked.name) || null;
+  || configs.find((config) => config.file && config.file === picked.file) || null;
 
 // relayLabels names each of them for the field, no two alike.
 export function relayLabels(locals, tr) {

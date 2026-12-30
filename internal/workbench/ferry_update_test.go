@@ -563,6 +563,43 @@ func TestFerrySignInChecksTheRelayThePageWillUse(t *testing.T) {
 	}
 }
 
+// The relay the page chains with is the one recorded, not one left over from
+// a try before, imported later and used by nothing.
+func TestFerrySignInRecordsTheRelayThePageUses(t *testing.T) {
+	f := newSessionFerry(t)
+	s, _ := ferryChainProfile(t)
+	t.Cleanup(s.ferryEventsStop)
+	p, err := managedproxy.Load(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := []byte(`proxies: [{name: "HK 09", type: socks5, server: 192.0.2.30, port: 1}]`)
+	for _, id := range []string{"mine", "used", "left"} {
+		if err := p.Import("Clash · "+id, "", node, id, 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		p.Sources[len(p.Sources)-1].Relay = id != "mine"
+	}
+	// The route goes through a node of the user's own.
+	p.Chain, p.Selected = nil, ferryNodeID(t, p, "mine", "HK 09")
+	if err := p.Save(s.profile); err != nil {
+		t.Fatal(err)
+	}
+	for sent, want := range map[string]string{"used": "used", "mine": "left", "gone": "left", "": "left"} {
+		if _, err := s.ferryUpdateState(func(state *ferryState) bool { state.RelaySource = ""; return true }); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/ferry/login", strings.NewReader(`{"server":"`+f.URL+`","username":"张三","password":"correct horse","relay_source":"`+sent+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		s.ferryLogin(rec, req)
+		if got := loadFerryState(s.profile).RelaySource; got != want {
+			t.Errorf("sent %q: recorded %q, want %q (%d %s)", sent, got, want, rec.Code, rec.Body.String())
+		}
+		awaitJobIdle(t, &s.jobs)
+	}
+}
+
 // On Windows, ferry.json cannot be replaced while another read has it open
 // (the card's, the long poll's): the write waits for it instead of losing
 // the change (review 12-12: the long poll's next state was lost).

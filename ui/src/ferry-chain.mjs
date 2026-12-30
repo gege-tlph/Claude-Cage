@@ -235,7 +235,7 @@ export async function applyWorkingChain({ pairs, apply, probe, inEffect = async 
 export async function restoreFerryChain(api, runJob, { alive = () => true } = {}) {
   const [proxy, known] = await Promise.all([api("/proxy"), api("/ferry")]);
   const sources = proxy?.sources || [];
-  const relaySource = relaySourceOf(sources, known);
+  const relaySource = relaySourceOf(sources, known, routeNodes(proxy));
   const ferrySource = sources.find((source) => source.id && source.id === known?.source) || sources.find((source) => source.name === "Ferry" && source.remote) || null;
   if (!ferrySource) throw new Error("Ferry 账号没有可用出口");
   const relays = (relaySource?.nodes || []).filter((node) => !node.blocked_reason);
@@ -294,9 +294,13 @@ export async function restoreFerryChain(api, runJob, { alive = () => true } = {}
 // relaySourceOf is the relay subscription: the one ferry.json names
 // (known.relay_source, kept by ID so a renamed one is still found), else the
 // one with its name.
-export function relaySourceOf(sources, known) {
-  return (sources || []).find((source) => source.id && source.id === known?.relay_source && (source.remote || source.relay))
-    || (sources || []).find(isRelaySource) || null;
+// Without one, as the backend has it (ferryRelaySourceID): the one the route
+// (its node IDs) goes through, else the last one imported.
+export function relaySourceOf(sources, known, route = []) {
+  const all = sources || [];
+  return all.find((source) => source.id && source.id === known?.relay_source && (source.remote || source.relay))
+    || all.find((source) => isRelaySource(source) && source.nodes?.some((node) => route.includes(node.id)))
+    || all.filter(isRelaySource).at(-1) || null;
 }
 
 // ferrySkippedExits: the exits of the Ferry source its last import skipped

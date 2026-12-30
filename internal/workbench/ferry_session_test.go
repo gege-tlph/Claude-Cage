@@ -518,6 +518,20 @@ func TestFerrySignInWithoutExitsKeepsThisComputersPlace(t *testing.T) {
 	if f.logouts != 1 || loadFerryState(other.profile).Session != "session-2" {
 		t.Fatal("a place Ferry gave back was signed out")
 	}
+	// Signed in to another Ferry, that sign-in keeps its session: this one's
+	// is given back, not stored under the other's address.
+	away := &Server{profile: t.TempDir()}
+	t.Cleanup(away.ferryEventsStop)
+	if err := saveFerryState(away.profile, ferryState{Server: "https://other.example", User: "张三", Session: "session-of-other"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := away.ferrySignIn(context.Background(), f.URL, "张三", "correct horse"); err == nil {
+		t.Fatal("signed in without exits")
+	}
+	if got := loadFerryState(away.profile); f.logouts != 2 || got.Session != "session-of-other" || got.SessionEnded || got.Server != "https://other.example" {
+		t.Fatalf("%d sign-outs, %+v", f.logouts, got)
+	}
+	f.logouts = 1
 	f.seatReused = &fresh
 	held := &Server{profile: t.TempDir()}
 	if err := saveFerryState(held.profile, state); err != nil {

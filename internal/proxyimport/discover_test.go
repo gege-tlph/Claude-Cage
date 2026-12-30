@@ -1238,3 +1238,20 @@ func TestRemoteProvidersAreNamed(t *testing.T) {
 		}
 	}
 }
+
+// File stays when the client rewrites a configuration, RelaySource goes by
+// its nodes; File is keyed, RelaySource the same in every run.
+func TestConfigHandles(t *testing.T) {
+	sign := func(key, path, node string) Config {
+		c := Config{Client: "Clash", Name: "x", Data: []byte(node)}
+		signConfig(&c, path, []byte(key))
+		return c
+	}
+	first, rewritten, other, later := sign("k", "/a", "1"), sign("k", "/a", "2"), sign("k", "/b", "1"), sign("k2", "/a", "1")
+	if first.File == "" || first.File != rewritten.File || first.File == other.File || first.File == later.File {
+		t.Errorf("file: %s %s %s %s", first.File, rewritten.File, other.File, later.File)
+	}
+	if first.RelaySource == rewritten.RelaySource || first.RelaySource == other.RelaySource || first.RelaySource != later.RelaySource || first.RelaySource == first.SourceID {
+		t.Errorf("relay source: %s %s %s %s", first.RelaySource, rewritten.RelaySource, other.RelaySource, later.RelaySource)
+	}
+}

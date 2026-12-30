@@ -45,6 +45,11 @@ type Config struct {
 	// Providers: nodes come from proxy-providers, whose lists the link's own
 	// answer does not have.
 	Providers bool `json:"-"`
+	// File is the handle of the file alone: the same configuration after its
+	// client rewrote it. RelaySource is the source ID its nodes have as the
+	// 前置 of the Ferry steps: the same nodes, the same source.
+	File        string `json:"file"`
+	RelaySource string `json:"relay_source"`
 }
 
 // Layout selects how a client directory is read. Plain scans top-level
@@ -749,6 +754,11 @@ func signConfig(c *Config, identity string, key []byte, extra ...string) {
 		mac.Write([]byte{0})
 	}
 	c.ID = hex.EncodeToString(mac.Sum(nil))
+	mac.Reset()
+	mac.Write([]byte("file\x00" + identity))
+	c.File = hex.EncodeToString(mac.Sum(nil)[:12])
+	h = sha256.Sum256([]byte(c.SourceID + "\x00" + c.URL + "\x00" + string(c.Data)))
+	c.RelaySource = "relay-" + hex.EncodeToString(h[:12])
 }
 
 // isAgeEncrypted inspects only the public age format header; Cage never
