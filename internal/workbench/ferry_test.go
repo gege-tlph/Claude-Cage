@@ -180,11 +180,15 @@ func TestFerryLoginAPIImportsTheExitsWithoutShowingTheLink(t *testing.T) {
 // An update of the Ferry source that drops the exit in use moves the route to
 // Ferry's new exit and keeps the relay; any other route is left alone.
 func TestFerryUpdateMovesTheRouteToFerrysNewExit(t *testing.T) {
+	addresses := map[string]string{} // Every name is an exit of its own.
 	nodes := func(names ...string) []byte {
 		var b strings.Builder
 		b.WriteString("proxies:\n")
-		for i, name := range names {
-			b.WriteString("  - {name: \"" + name + "\", type: socks5, server: 192.0.2." + strconv.Itoa(10+i) + ", port: 1080}\n")
+		for _, name := range names {
+			if addresses[name] == "" {
+				addresses[name] = "192.0.2." + strconv.Itoa(10+len(addresses))
+			}
+			b.WriteString("  - {name: \"" + name + "\", type: socks5, server: " + addresses[name] + ", port: 1080}\n")
 		}
 		return []byte(b.String())
 	}

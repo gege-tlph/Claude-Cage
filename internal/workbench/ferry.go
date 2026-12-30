@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -229,8 +230,33 @@ func (s *Server) ferryFollowExit(p managedproxy.Store, index int, in proxyInput,
 	return next, true
 }
 
-// ferryNearestExit is Ferry's exit closest to one it dropped: same region,
-// then same protocol, then Ferry's order. "" when none is left.
+// ferryExitReplaced says an update of the Ferry source put another exit in
+// the place of old, the one in use before it: the route moved to another node
+// (ferryFollowExit), or the node kept its name, and so its ID, and has another
+// server or port now. New credentials alone are the same exit, and so is a node
+// that only has another name: an exit whose address changed by itself must not
+// be taken for a replaced one then.
+func ferryExitReplaced(old, now managedproxy.Node) bool {
+	// Compared as text: a saved config reads numbers back as float64, a
+	// downloaded one has them as int.
+	if now.ID != old.ID {
+		unnamed := func(n managedproxy.Node) string {
+			config := maps.Clone(n.Config)
+			delete(config, "name")
+			text, _ := json.Marshal(config)
+			return n.Type + string(text)
+		}
+		return unnamed(now) != unnamed(old)
+	}
+	endpoint := func(n managedproxy.Node) string {
+		return strings.ToLower(fmt.Sprint(n.Config["server"], " ", n.Config["port"]))
+	}
+	return endpoint(now) != endpoint(old)
+}
+
+// ferryNearestExit is Ferry's exit closest to one it dropped: that very exit
+// under another name, then the same region, then the same protocol, then
+// Ferry's order. "" when none is left.
 func ferryNearestExit(old managedproxy.Node, nodes []managedproxy.Node, blocked map[string]string, skip map[string]bool) string {
 	region := flagRegion(old.Name)
 	exit, best := "", -1
@@ -239,6 +265,9 @@ func ferryNearestExit(old managedproxy.Node, nodes []managedproxy.Node, blocked 
 			continue
 		}
 		score := 0
+		if !ferryExitReplaced(old, n) {
+			score += 4
+		}
 		if region != "" && flagRegion(n.Name) == region {
 			score += 2
 		}

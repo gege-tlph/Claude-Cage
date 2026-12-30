@@ -81,6 +81,14 @@ type Source struct {
 	// it out of what it saves, until the next update.
 	NodeDNSPolicy map[string][]string `json:"node_dns_policy,omitempty"`
 }
+
+// AwaitsBinding says rule, the environment's exit rule, is a static one that
+// still names the address of an exit Ferry replaced with the one in use.
+func (s Store) AwaitsBinding(rule exitpolicy.Policy) bool {
+	waiting, ok := s.ReplacedExits[s.Selected]
+	return ok && rule.Mode == "static" && rule.IP == waiting.IP
+}
+
 type Store struct {
 	Version      int                          `json:"version"`
 	Port         int                          `json:"port"`
@@ -91,6 +99,12 @@ type Store struct {
 	RouteHops    []RouteHop                   `json:"route_hops,omitempty"`
 	Sources      []Source                     `json:"sources"`
 	ExitPolicies map[string]exitpolicy.Policy `json:"exit_policies,omitempty"`
+	// ReplacedExits holds, by node, the static exit rule that still names the
+	// address of the exit Ferry replaced with that node, until the node is
+	// bound. It is the environment's: an account on the node goes by
+	// ExitPolicies. A version that does not know the field leaves it out of
+	// what it saves; the rule then holds the network closed, as before it.
+	ReplacedExits map[string]exitpolicy.Policy `json:"replaced_exits,omitempty"`
 	// GuestDNS and BootstrapDNS copy the Cage DNS settings when a route is
 	// applied, so a core restarted from this store keeps using them.
 	GuestDNS     []string `json:"guest_dns,omitempty"`

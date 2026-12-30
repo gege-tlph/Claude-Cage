@@ -40,6 +40,7 @@ var jobStages = []struct{ prefix, stage string }{
 	{messagePrefix("浏览器出口检测暂时未成功"), "检查出口"},
 	{messagePrefix("出口检测暂时超时，正在重试"), "检查出口"},
 	{messagePrefix("正在首次绑定此出口节点"), "绑定出口"},
+	{messagePrefix("正在绑定 Ferry 更换后的出口"), "绑定出口"},
 	{messagePrefix("正在核对静态 IP 或动态地区范围"), "检查出口"},
 	{messagePrefix("正在验证离线约束"), "检查网络"},
 	{messagePrefix("正在通过固定检测通道检查代理与 DNS"), "检查网络"},

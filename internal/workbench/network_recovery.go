@@ -408,6 +408,16 @@ func (s *Server) runNetworkRecovery(expected networkRecovery, recheck func() err
 	return s.finishNetworkRecovery(expected, err)
 }
 
+// recoveryTakesRule keeps an automatic recheck going when its check binds the
+// exit rule, which changes the configuration the recheck was scheduled for.
+func (s *Server) recoveryTakesRule(before, after cage.GateStatus) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.recovery.RunID == before.RunID && s.recovery.Configuration == before.Configuration {
+		s.recovery.Configuration = after.Configuration
+	}
+}
+
 func (s *Server) finishNetworkRecovery(expected networkRecovery, err error) error {
 	// A failed full check changes the gate epoch. Keep that exact epoch for the
 	// next attempt, while preserving user/configuration changes as cancellation.
@@ -423,6 +433,11 @@ func (s *Server) finishNetworkRecovery(expected networkRecovery, err error) erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	bound := expected
+	bound.Configuration = s.recovery.Configuration
+	if s.recovery == bound {
+		expected = bound // At most the check bound the exit rule (recoveryTakesRule).
+	}
 	if s.recovery != expected {
 		return err
 	}

@@ -676,9 +676,20 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if err != nil {
 		return err
 	}
-	loc, probeErr := probeEnvironmentLocation(ctx, cfg, s.locationOptions(preferences, cfg, syncTimezone && !s.vmRunning()))
+	located := cfg
+	replaced := !s.vmRunning() && s.exitAwaitsBinding(cfg)
+	if replaced {
+		located.ExitPolicy.IP = "" // The time zone goes by the new exit.
+	}
+	loc, probeErr := probeEnvironmentLocation(ctx, cfg, s.locationOptions(preferences, located, syncTimezone && !s.vmRunning()))
 	if s.operationContext().Err() != nil {
 		return s.operationContext().Err()
+	}
+	if replaced && probeErr == nil {
+		// Not bound here, the network check after the start says why.
+		if bound, _, err := s.rebindReplacedExit(ctx, cfg, loc); err == nil {
+			cfg = bound
+		}
 	}
 	if err := s.finishLocationProbe(ctx, observed, cfg, loc, probeErr); err != nil {
 		return err

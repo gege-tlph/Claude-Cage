@@ -1202,11 +1202,51 @@ func (s *Server) runSafetyCheck() (returned error) {
 	if err := s.warmColdRoute(ctx, client, previous, state); err != nil {
 		return err
 	}
+	// Another anchor changes the fingerprint. Revoke the first check and
+	// collect all evidence again under the bound configuration.
+	checkAgain := func() error {
+		s.safetyOp.Lock()
+		_, err := client.SyncProxyRevision(ctx)
+		if err == nil {
+			state, err = client.BeginCheck(ctx)
+		}
+		s.safetyOp.Unlock()
+		if err != nil {
+			return err
+		}
+		s.recoveryTakesRule(owned, state)
+		owned = state
+		s.publishGate(state)
+		return nil
+	}
+	s.mu.Lock()
+	prefs := s.preferences
+	s.mu.Unlock()
+	if s.exitAwaitsBinding(cfg) {
+		s.setMessage("正在绑定 Ferry 更换后的出口…")
+		loc, err := probeEnvironmentLocation(ctx, cfg, s.locationOptions(prefs, cfg, false))
+		s.mu.Lock()
+		s.safety.ExitIP = loc.IP
+		s.mu.Unlock()
+		bound, changed := cfg, false
+		if err == nil {
+			bound, changed, err = s.rebindReplacedExit(ctx, cfg, loc)
+		}
+		if err != nil {
+			// The update of the subscription that led here went through.
+			if f, ok := usererror.AsFailure(err); ok && f.Lead == "" {
+				f.Lead = "联网检查未通过"
+			}
+			return err
+		}
+		if cfg = bound; changed {
+			if err := checkAgain(); err != nil {
+				return err
+			}
+		}
+	}
 	if cfg.ExitPolicy.NeedsBinding() {
 		s.setMessage("正在首次绑定此出口节点的 IP 或地区…")
-		s.mu.Lock()
-		prefs := s.preferences
-		s.mu.Unlock()
 		loc, err := probeLocation(ctx, cfg, s.locationOptions(prefs, cfg, false))
 		if err != nil {
 			return err
@@ -1218,19 +1258,9 @@ func (s *Server) runSafetyCheck() (returned error) {
 		if err := s.saveExitPolicyConfig(cfg); err != nil {
 			return err
 		}
-		// Completing an empty anchor changes the fingerprint. Revoke the first
-		// check and collect all evidence again under the bound configuration.
-		s.safetyOp.Lock()
-		_, err = client.SyncProxyRevision(ctx)
-		if err == nil {
-			state, err = client.BeginCheck(ctx)
-		}
-		s.safetyOp.Unlock()
-		if err != nil {
+		if err := checkAgain(); err != nil {
 			return err
 		}
-		owned = state
-		s.publishGate(state)
 	}
 	// The UDP probe runs beside the checks below, so it adds no time of its
 	// own. A check that does not open the network ends it.

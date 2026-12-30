@@ -839,9 +839,13 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		}
 	}
 	prunedRelayNodes := 0
+	var ferryExit managedproxy.Node // the exit in use, when Ferry's source is updated
 	if action == "refresh" && index >= 0 && ferrySourceIndex(p, loadFerryState(s.profile)) == index {
 		// Accounts on a Ferry exit this update drops move with it.
 		sourceID, before := p.Sources[index].ID, slices.Clone(p.Sources[index].Nodes)
+		if i := slices.IndexFunc(before, func(n managedproxy.Node) bool { return n.ID == p.Selected }); i >= 0 {
+			ferryExit = before[i]
+		}
 		defer func() {
 			// The update can be applied although the network check after it
 			// failed. ferryFollowAccounts goes by the store on disk.
@@ -1061,6 +1065,9 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			}
 			s.proxySourceFailure(in.ID, err)
 			return err
+		}
+		if now, ok := p.Find(p.Selected); ok && ferryExit.ID != "" {
+			followExitPolicy(&p, ferryExit, now, cfg.ExitPolicy)
 		}
 		added := p.Sources[len(p.Sources)-1]
 		if index >= 0 && in.ID != "" {
