@@ -1134,7 +1134,12 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 		// No ID of its own to sign in with: never one shared with others.
 		return ferryLoginReply{}, &ferryError{http.StatusInternalServerError, "Ferry 登录未能保存：ferry.json 无法写入"}
 	}
-	reply, err := ferryPostLogin(ctx, client, login, username, password, state.Session, device, ferryDeviceName())
+	// The session is that Ferry's credential: never sent to another one.
+	session := state.Session
+	if ferryServerKey(state.Server) != ferryServerKey(server) {
+		session = ""
+	}
+	reply, err := ferryPostLogin(ctx, client, login, username, password, session, device, ferryDeviceName())
 	if unreachable := (*ferryUnreachable)(nil); errors.As(err, &unreachable) && unreachable.cause != nil {
 		// Name the 前置 the sign-in went through.
 		err = ferryReachFailure(unreachable.cause, unreachable.timedOut, s.ferryHopName())

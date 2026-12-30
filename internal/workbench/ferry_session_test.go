@@ -140,7 +140,7 @@ func TestFerryDeviceIsAStableHash(t *testing.T) {
 func TestFerrySignInKeepsTheSession(t *testing.T) {
 	f := newSessionFerry(t)
 	s := &Server{profile: t.TempDir()}
-	state := ferryState{Session: "session-1", SessionEnded: true}
+	state := ferryState{Server: f.URL, Session: "session-1", SessionEnded: true}
 	if err := saveFerryState(s.profile, state); err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +156,15 @@ func TestFerrySignInKeepsTheSession(t *testing.T) {
 	status := ferryStatusOf(t, s)
 	if status["signed_in"] != true || status["session_ended"] != false || status["device"] != s.ferryDevice() {
 		t.Fatalf("%v", status)
+	}
+
+	// Another Ferry does not get the session of this one.
+	other := newSessionFerry(t)
+	if _, err := s.ferrySignIn(context.Background(), other.URL, "张三", "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	if session, sent := other.login["session"]; sent && session != "" {
+		t.Fatalf("the other Ferry got %v", session)
 	}
 }
 
