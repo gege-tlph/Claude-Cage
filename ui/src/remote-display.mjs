@@ -93,7 +93,9 @@ export function displaySizeSync(resize, { onError = () => {}, onSuccess = () => 
   const schedule = (ms) => { clearTimeout(timer); timer = setTimeout(apply, ms); };
   async function apply() {
     timer = null;
-    if (disposed || busy || !desired || key(desired) === applied) return;
+    if (disposed || busy || !desired) return;
+    // Back at the size in use: an earlier failed change no longer matters.
+    if (key(desired) === applied) { onSuccess(); return; }
     const target = desired;
     let retryDelay;
     busy = true;
