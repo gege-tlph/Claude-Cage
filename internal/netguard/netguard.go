@@ -209,7 +209,7 @@ func (p *Policy) allows(network string, dst netip.AddrPort, interfaceAddrs func(
 
 // OffHost reports that a is not an address of this host. A direct grant uses
 // it so a LAN address of the host never exposes the host's own listeners.
-func OffHost(a netip.Addr) bool { return offHost(a.Unmap().WithZone(""), net.InterfaceAddrs) }
+func OffHost(a netip.Addr) bool { return offHost(a.Unmap().WithZone(""), host.InterfaceAddrs) }
 
 // Each new flow needs a current interface list. A public address can become
 // local between connections, and a failed lookup cannot establish isolation.
