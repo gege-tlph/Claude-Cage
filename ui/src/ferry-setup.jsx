@@ -5,7 +5,7 @@ import { CageLogo } from "./cage-logo.jsx";
 import { useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { translate } from "./message-catalog.mjs";
-import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chainFailure, chooseFerryManual, exclusiveFerryRun, ferryChainInUse, measureNearExits, orderedExits, pageLeft, relaySourceOf, routeIs, routeNodes, savedRoute } from "./ferry-chain.mjs";
+import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chainFailure, chooseFerryManual, exclusiveFerryRun, ferryChainInUse, measureNearExits, orderedExits, pageLeft, relaySourceOf, routeIs, routeNodes, savedRoute, usesSource } from "./ferry-chain.mjs";
 import { loadNodes, measureNodes, noWorkingNode } from "./node-delays.mjs";
 import { ferryAddress, ferryConfig, ferryOwnLink } from "./ferry-link.mjs";
 import { withHttps } from "./web-address.mjs";
@@ -289,7 +289,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     let live = true;
     Promise.all([api("/ferry").catch(() => ({})), api("/proxy").catch(() => ({}))]).then(([ferry, proxy]) => {
       if (!live) return;
-      const found = relaySourceOf(proxy?.sources, ferry, routeNodes(proxy));
+      const found = relaySourceOf(proxy, ferry);
       const relay = found?.nodes?.length ? found : null;
       setLoaded({ relay, deviceName: ferry?.device_name || "", server: ferry?.last_server || "" });
       setForm((current) => ({
@@ -346,14 +346,14 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // The route in use before the run first changes it: put back when the run
   // fails (a sign-in Ferry refused must not leave the user on a lone relay,
   // audit 12-12 H2), unless it did not carry the network (a Ferry chain whose
-  // exit the watcher found down). In the settings also when the core was
-  // stopped with the environment: the next start goes by it. The first run
-  // has none to keep then but a node of a try before.
+  // exit the watcher found down). Also when the core was stopped with the
+  // environment: the next start goes by it. The first run has none of the
+  // user's, only a node of a try before.
   const rememberRoute = (ctx, proxy) => {
     if (ctx.beforeTaken) return;
     ctx.beforeTaken = true;
     const deadExit = ferryChainInUse(proxy, known) && known?.exit_ok === false;
-    ctx.before = (proxy?.running || inline) && !deadExit ? savedRoute(proxy) : null;
+    ctx.before = inline && !deadExit ? savedRoute(proxy) : null;
   };
   const changeRoute = async (ctx, action, input) => {
     ctx.routeChanged = true;
@@ -382,12 +382,10 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     }
     const accounts = await api("/claude-accounts").catch((e) => (e?.status === 423 ? { accounts: [] } : null));
     if (!accounts) return;
-    const used = new Set([...routeNodes(proxy), ...(ctx.before?.input.node_ids || []), ctx.before?.input.node_id,
-      ...(ctx.before?.input.hops || []).flatMap((hop) => (hop?.relay ? hop.relay.node_ids || [] : [hop?.node_id])),
-      ...(accounts.accounts || []).flatMap((account) => [account.proxy_node_id, account.proxy_via_id])]);
+    const ofAccounts = new Set((accounts.accounts || []).flatMap((account) => [account.proxy_node_id, account.proxy_via_id]));
     for (const old of [...ctx.replaced]) {
       const source = proxy.sources.find((item) => item.id === old.id);
-      if (source?.nodes.some((node) => used.has(node.id))) continue;
+      if (source && (usesSource(proxy, source) || usesSource(ctx.before?.input, source) || source.nodes.some((node) => ofAccounts.has(node.id)))) continue;
       // Before the account exists the backend refuses a delete: it is tried
       // again once the chain is in.
       if (source && !(await proxyJob("delete", { id: old.id }).then(() => true, () => false))) continue;
@@ -473,7 +471,11 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       // Left while the nodes were tested: nothing more is applied.
       if (!alive.current) throw pageLeft();
       ctx.relayResults = measured.results;
-      if (!measured.best) throw new Error(noWorkingNode(measured.results.length, ids.length));
+      if (!measured.best) {
+        // Its airport may send others the next time (a plan renewed).
+        if (ctx.imported) delete ctx.imported[ctx.relayKey];
+        throw new Error(noWorkingNode(measured.results.length, ids.length));
+      }
       ctx.bestRelay = measured.best;
       // A lone node of a relay subscription being replaced gives way to the
       // new one's best, which has just been measured working.
@@ -515,6 +517,8 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
         if (relayIsFerry(e)) {
           // The relay link must change: its page, and its steps run again.
           ctx.relayRejected = true;
+          // Nor is it one to come back to (leaveRelay).
+          if (ctx.connected?.relaySource.id === ctx.relaySource?.id) ctx.connected = null;
           for (const key of ["relay", "connect", "chain"]) ctx.done.delete(key);
           ctx.relayKey = "";
         }
@@ -610,7 +614,9 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // One run at a time, also across mounts of the card (exclusiveFerryRun):
   // a run whose page was left stops before its next step or pair. A failed
   // run puts the route in use before it back (the chain step does its own).
-  const runSteps = async (keys) => {
+  // stops: it waits for the user then, who may close the card: the route
+  // before goes back meanwhile, and the sign-in takes the new 前置 again.
+  const runSteps = async (keys, stops = false) => {
     if (running) return false;
     const ctx = run.current;
     ctx.relayRejected = ctx.serverRejected = false;
@@ -633,6 +639,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
           if (failed !== "chain" || !ctx.chainSettled) await putBack(ctx);
           throw e;
         }
+        if (stops) await putBack(ctx);
         // Signed in, the exits imported and the account made: the password
         // is not needed again.
         if (ctx.done.has("exit") && (inline || ctx.done.has("account"))) setForm((current) => ({ ...current, password: "" }));
@@ -678,9 +685,10 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     if (running || !relayValid || !serverValid) return;
     const ctx = run.current;
     // A changed 前置 is imported, then measured and chained anew. So is a
-    // configuration of this computer's software, which may have updated it.
-    if (ctx.done.has("relay") && (localRelay || relayKey !== ctx.relayKey && (relayKey || keptRelay))) resetRelay();
-    if (!(await runSteps(RELAY_STEPS))) return;
+    // configuration of this computer's software, which may have updated it,
+    // and one without a working node.
+    if (ctx.done.has("relay") && (localRelay || !ctx.done.has("connect") || relayKey !== ctx.relayKey && (relayKey || keptRelay))) resetRelay();
+    if (!(await runSteps(RELAY_STEPS, !loginValid && !ctx.done.has("ferry")))) return;
     // Signed in already (a 修改 after the chain failed): on to the chain.
     if (ctx.done.has("ferry")) return toChain();
     setPage("login");
@@ -974,7 +982,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     </>,
     actions: <>
       {submit("重试")}
-      {!busy && error && (
+      {!busy && (
         <div className="ferry-links">
           <button type="button" className="text-button ferry-link" onClick={() => { setError(""); setPage("relay"); }}>{tr("修改")}</button>
           {!inline && accountMade && <button type="button" className="text-button ferry-link" onClick={() => { chooseFerryManual(true); onManual(); }}>{tr("手动配置")}</button>}

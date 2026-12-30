@@ -60,7 +60,7 @@ export function ferryBackend(page, state) {
     status, contentType: "text/plain; charset=utf-8", headers: recovery ? { "X-Cage-Recovery": recovery } : {}, body,
   });
   const proxyView = () => ({
-    sources: m.sources.map((source) => ({ ...source, nodes: source.nodes.map((node) => ({ ...node })) })),
+    sources: m.sources.map((source) => ({ ...source, relay: Boolean(source.relay || source.name === "前置订阅" && source.remote), nodes: source.nodes.map((node) => ({ ...node })) })),
     selected: m.route.at(-1) || "", route: [...m.route], route_hops: m.route.map((id) => ({ node_id: id })),
     running: m.running, active: true, core_available: true, port: 17896, state: "prepared", state_label: "待启动环境",
   });
@@ -138,12 +138,14 @@ export function ferryBackend(page, state) {
       return error ? refuse(route, 400, error) : route.fulfill({ json: { delay } });
     }
     if (path === "/ferry/login") {
+      Object.assign(m.ferry, { last_server: body.server, last_user: body.username });
       const answer = m.login(body);
       if (answer) return refuse(route, answer.status, answer.body, answer.recovery);
       const at = m.sources.findIndex((source) => source.id === "ferry");
       if (at >= 0) m.sources[at] = ferrySource();
       else m.sources.push(ferrySource());
-      Object.assign(m.ferry, { server: body.server, user: body.username, exits: [{ name: "🇯🇵 JP", region: "JP" }], source: "ferry", signed_in: true, session_ended: false });
+      Object.assign(m.ferry, { server: body.server, user: body.username, exits: [{ name: "🇯🇵 JP", region: "JP" }], source: "ferry", signed_in: true, session_ended: false,
+        relay_source: m.sources.some((source) => source.id && source.id === body.relay_source) ? body.relay_source : m.ferry.relay_source });
       const reply = { user: body.username, source: "Ferry", exits: m.ferry.exits };
       const id = `ferry-job-${++m.jobs}`;
       state.status = { ...state.status, job: { id, kind: "proxy", running: false, error: "" } };

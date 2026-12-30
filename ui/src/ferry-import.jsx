@@ -7,7 +7,7 @@ import { useAccount } from "./account";
 import { FerryMark, FerrySetup } from "./ferry-setup.jsx";
 import { FerryTelemetry } from "./ferry-telemetry.jsx";
 import { exitRegion } from "./relay-pick.mjs";
-import { exclusiveFerryRun, ferrySkippedExits, ferryUsageExpired, relaySourceOf, restoreFerryChain, routeNodes } from "./ferry-chain.mjs";
+import { exclusiveFerryRun, ferrySkippedExits, ferryUsageExpired, relaySourceOf, restoreFerryChain } from "./ferry-chain.mjs";
 import { useTranslation } from "./interface-language.mjs";
 import { runFerryJob } from "./failure-flows.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
@@ -54,7 +54,7 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
-  const relaySource = relaySourceOf(sources, known, routeNodes(proxy));
+  const relaySource = relaySourceOf(proxy, known);
   const ferrySource = sources.find((source) => source.id && source.id === known?.source) || sources.find((source) => source.name === "Ferry" && source.remote) || null;
   const exits = known?.exits || [];
   // proxy.route names an auto 前置 by its core group: read the saved hops.

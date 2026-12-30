@@ -235,7 +235,7 @@ export async function applyWorkingChain({ pairs, apply, probe, inEffect = async 
 export async function restoreFerryChain(api, runJob, { alive = () => true } = {}) {
   const [proxy, known] = await Promise.all([api("/proxy"), api("/ferry")]);
   const sources = proxy?.sources || [];
-  const relaySource = relaySourceOf(sources, known, routeNodes(proxy));
+  const relaySource = relaySourceOf(proxy, known);
   const ferrySource = sources.find((source) => source.id && source.id === known?.source) || sources.find((source) => source.name === "Ferry" && source.remote) || null;
   if (!ferrySource) throw new Error("Ferry 账号没有可用出口");
   const relays = (relaySource?.nodes || []).filter((node) => !node.blocked_reason);
@@ -291,16 +291,27 @@ export async function restoreFerryChain(api, runJob, { alive = () => true } = {}
   return chosen;
 }
 
-// relaySourceOf is the relay subscription: the one ferry.json names
-// (known.relay_source, kept by ID so a renamed one is still found), else the
-// one with its name.
-// Without one, as the backend has it (ferryRelaySourceID): the one the route
-// (its node IDs) goes through, else the last one imported.
-export function relaySourceOf(sources, known, route = []) {
-  const all = sources || [];
-  return all.find((source) => source.id && source.id === known?.relay_source && (source.remote || source.relay))
-    || all.find((source) => isRelaySource(source) && source.nodes?.some((node) => route.includes(node.id)))
-    || all.filter(isRelaySource).at(-1) || null;
+// usesSource: a route goes through a node of source, or an auto 前置 takes
+// all of it (its hop names the source, no nodes). route is GET /proxy's, or
+// the input of a saved one (savedRoute).
+export function usesSource(route, source) {
+  const hops = route?.route_hops?.length ? route.route_hops : route?.hops || [];
+  if (hops.some((hop) => hop?.relay?.source_id && hop.relay.source_id === source?.id)) return true;
+  const nodes = new Set([...routeNodes(route), ...routeNodes({ route_hops: route?.hops }), ...(route?.node_ids || []), route?.node_id].filter(Boolean));
+  return Boolean(source?.nodes?.some((node) => nodes.has(node.id)));
+}
+
+// relaySourceOf is the 前置 in use, for the pages to name and to chain with:
+// the one the applied Ferry chain goes through; else the one ferry.json
+// names (known.relay_source, kept by ID so a renamed one is still found);
+// else, as the backend has it (ferryRelaySourceID), the one the route goes
+// through, or the last one imported.
+export function relaySourceOf(proxy, known) {
+  const all = proxy?.sources || [];
+  const relays = all.filter((source) => isRelaySource(source) || source.id && source.id === known?.relay_source && (source.remote || source.relay));
+  const inRoute = relays.find((source) => usesSource(proxy, source));
+  return ferryChainInUse(proxy, known) && inRoute
+    || relays.find((source) => source.id && source.id === known?.relay_source) || inRoute || relays.at(-1) || null;
 }
 
 // ferrySkippedExits: the exits of the Ferry source its last import skipped
