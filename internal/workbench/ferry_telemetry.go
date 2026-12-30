@@ -526,20 +526,28 @@ func (s *Server) ferryTelemetryLook(now time.Time) {
 }
 
 // environmentLogins lists what the account cards say is signed in: Claude
-// Code in the account's directory, and Claude Desktop.
+// Code in the account's directory, and Claude Desktop, which can be signed in
+// as somebody else than the card.
 func environmentLogins(list claudeAccountList) []agentLogin {
 	var logins []agentLogin
 	for _, a := range list.Accounts {
-		add := func(app string) {
-			if login, ok := cleanAgentLogin(agentLogin{App: app, Email: a.Email, Org: a.Organization, Plan: a.Plan, OwnExit: a.ownNetwork()}); ok {
+		add := func(app, email, org, plan string) {
+			if login, ok := cleanAgentLogin(agentLogin{App: app, Email: email, Org: org, Plan: plan, OwnExit: a.ownNetwork()}); ok {
 				logins = append(logins, login)
 			}
 		}
 		if a.Status == "ready" && !a.CodeUnlinked {
-			add(appClaudeCode)
+			add(appClaudeCode, a.Email, a.Organization, a.Plan)
 		}
-		if a.DesktopStatus == "ready" {
-			add(appClaudeDesktop)
+		switch {
+		case a.DesktopStatus == "ready":
+			add(appClaudeDesktop, a.Email, a.Organization, a.Plan)
+		case a.DesktopStatus == "identity_conflict" && a.DesktopLogin != nil:
+			plan := a.DesktopLogin.Plan
+			if card := list.bySubject(claudeIdentityHash(a.DesktopLogin.Email, a.DesktopLogin.Organization)); card != nil {
+				plan = card.Plan
+			}
+			add(appClaudeDesktop, a.DesktopLogin.Email, a.DesktopLogin.Organization, plan)
 		}
 	}
 	return logins

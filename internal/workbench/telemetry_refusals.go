@@ -277,27 +277,38 @@ func telemetryName(name string, limit int) string {
 // history unless one keeps its own, so the directory alone often names none:
 // then the session Cage opened does, or the only account signed in when the
 // answer was refused (present). One address signed in to several organisations
-// is named without the organisation. When nothing names it, the event names no
-// account, and there is none at all unless every account signed in was the
-// organisation's.
+// is named without the organisation. A session opened before its card was
+// changed to another account is not the new account's: it is the one signed in
+// then. When nothing names it, the event names no account, and there is none at
+// all unless every account signed in was the organisation's.
 func refusedAccount(list claudeAccountList, sessions map[string]claudeSelection, source, session string, policy *ferryTelemetryPolicy, present []telemetryPresence) (agentLogin, bool) {
 	named := func(a *claudeAccount) (agentLogin, bool) {
 		login, ok := cleanAgentLogin(agentLogin{App: appClaudeCode, Email: a.Email, Org: a.Organization, Plan: a.Plan})
 		return login, ok && policy.lists(login.Email)
 	}
+	var selection claudeSelection
+	if session != "" {
+		selection = sessions[session]
+	}
+	earlier := func(a *claudeAccount) bool {
+		return a.Rebind != nil && a.subject() != selection.Subject && slices.Contains(a.Rebind.Subjects, selection.Subject)
+	}
 	if source != "default" {
 		for i := range list.Accounts {
-			if list.Accounts[i].guestID() == source {
-				return named(&list.Accounts[i])
+			if a := &list.Accounts[i]; a.guestID() == source && !earlier(a) {
+				return named(a)
 			}
 		}
 	}
-	if selection, ok := sessions[session]; ok && session != "" {
-		if a := list.bySubject(selection.Subject); a != nil {
-			return named(a)
-		}
-		if a := list.find(selection.ID); a != nil {
-			return named(a)
+	if a := list.bySubject(selection.Subject); a != nil {
+		return named(a)
+	}
+	if a := list.find(selection.ID); a != nil && !earlier(a) {
+		return named(a)
+	}
+	for _, p := range present {
+		if p.Email != "" && claudeIdentityHash(p.Email, p.Org) == selection.Subject && policy.lists(p.Email) {
+			return agentLogin{App: appClaudeCode, Email: p.Email, Org: p.Org, Plan: p.Plan}, true
 		}
 	}
 	login := agentLogin{App: appClaudeCode}

@@ -252,6 +252,7 @@ func (s *Server) claudePanelView(ctx context.Context) (claudePanel, claudeAccoun
 			a.DesktopImportFailure = cmp.Or(a.Rebind.Desktop.Failure, desktopImportUnknown)
 		}
 		a.Rebound, a.Rebind = a.Rebind != nil, nil
+		a.DesktopLogin = nil
 		a.UsageChecking = !a.CodeUnlinked && m.usageActive[claudeIdentityHash(a.Email, a.Organization)] != nil
 		a.Notices = notices[a.guestID()]
 		a.RoutePending = a.ProxyNodeID != "" && pending[a.route()]

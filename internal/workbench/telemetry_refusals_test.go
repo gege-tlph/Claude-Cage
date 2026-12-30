@@ -139,9 +139,14 @@ func TestRefusedAccount(t *testing.T) {
 	second := telemetryAccount("d", "work@a.com") // The same address in another organisation.
 	second.Organization, second.Plan = "org-2", "max"
 	list := func(accounts ...claudeAccount) claudeAccountList { return claudeAccountList{Accounts: accounts} }
+	// Changed to another account since the session was opened.
+	changed := func(card, before claudeAccount) claudeAccount {
+		card.Rebind = &claudeRebindHistory{GuestID: card.guestID(), Subjects: []string{before.subject()}}
+		return card
+	}
 	sessions := map[string]claudeSelection{
 		"s-dev":     {ID: other.ID, Subject: claudeIdentityHash(other.Email, other.Organization)},
-		"s-private": {ID: private.ID},
+		"s-private": {ID: private.ID, Subject: private.subject()},
 	}
 	for name, test := range map[string]struct {
 		list            claudeAccountList
@@ -161,9 +166,16 @@ func TestRefusedAccount(t *testing.T) {
 		"one address, two organisations":   {list(work, second), "default", "?", "work@a.com", "", true},
 		"two addresses, one of them twice": {list(work, other, second), "default", "?", "", "", true},
 		"one address twice and a private":  {list(work, second, private), "default", "?", "", "", false},
+		"a card that was private then":     {list(changed(work, private)), "default", "s-private", "", "", false},
+		"the same, its own directory":      {list(changed(work, private)), work.guestID(), "s-private", "", "", false},
+		"a card that was another then":     {list(changed(private, other)), "default", "s-dev", "dev@a.com", "org-1", true},
 	} {
 		q := newTelemetryQueue("x")
-		q.present(environmentLogins(test.list), nil, policy, true, time.Now())
+		then := test.list
+		if len(then.Accounts) == 1 && then.Accounts[0].Rebind != nil {
+			then = list(map[string]claudeAccount{"s-private": private, "s-dev": other}[test.session])
+		}
+		q.present(environmentLogins(then), nil, policy, true, time.Now())
 		login, ok := refusedAccount(test.list, sessions, test.source, test.session, policy, q.presentAt(refusedAt))
 		if ok != test.told || ok && (login.Email != test.email || login.Org != test.org || (login.Plan == "") != (test.org == "")) {
 			t.Errorf("%s: %+v %v", name, login, ok)

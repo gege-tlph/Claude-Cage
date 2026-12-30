@@ -216,7 +216,7 @@ func (list *claudeAccountList) deleteDesktop(id string) bool {
 		list.RestoredDefault = nil
 		if owner := list.desktopOwner("default"); owner != nil {
 			owner.DesktopInstanceID = ""
-			owner.DesktopStatus, owner.DesktopConflict = "", ""
+			owner.setDesktop("", "", nil)
 		}
 		delete(list.DesktopLabels, "default")
 		for old, target := range list.DesktopRedirects {
@@ -233,7 +233,7 @@ func (list *claudeAccountList) deleteDesktop(id string) bool {
 	// display (linux-account-desktop.sh deletes the Desktop's data only).
 	if owner := list.desktopOwner(id); owner != nil {
 		owner.DesktopInstanceID = ""
-		owner.DesktopStatus, owner.DesktopConflict = "", ""
+		owner.setDesktop("", "", nil)
 		if owner.BrowserProfile {
 			owner.BrowserInstanceID = id
 		}
@@ -560,7 +560,7 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 	owner := list.desktopOwner(id)
 	if !observation.LoggedIn {
 		if owner != nil && owner.DesktopStatus != "signed_out" {
-			owner.DesktopStatus, owner.DesktopConflict = "signed_out", ""
+			owner.setDesktop("signed_out", "", nil)
 			return true, id, false
 		}
 		return false, id, false
@@ -587,7 +587,7 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 	}
 	if owner != nil && claudeIdentityHash(owner.Email, owner.Organization) == subject {
 		if owner.DesktopStatus != "ready" || owner.DesktopConflict != "" {
-			owner.DesktopStatus, owner.DesktopConflict = "ready", ""
+			owner.setDesktop("ready", "", nil)
 			return true, id, false
 		}
 		return false, id, false
@@ -600,7 +600,8 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 				// Named like any other signed-in account.
 				owner.Label = owner.Email
 			}
-			owner.DesktopStatus, owner.DesktopConflict, owner.CodeUnlinked = "ready", "", true
+			owner.setDesktop("ready", "", nil)
+			owner.CodeUnlinked = true
 			list.undismissDefault(subject)
 			return true, id, false
 		}
@@ -611,8 +612,12 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 		if other != nil && other != owner {
 			conflict = other.ID
 		}
-		if owner.DesktopStatus != "identity_conflict" || owner.DesktopConflict != conflict {
-			owner.DesktopStatus, owner.DesktopConflict = "identity_conflict", conflict
+		login := claudeDesktopLogin{Email: observation.email(), Organization: strings.TrimSpace(observation.Organization)}
+		if known := owner.DesktopLogin; known != nil && claudeIdentityHash(known.Email, known.Organization) == subject {
+			login = *known
+		}
+		if owner.DesktopStatus != "identity_conflict" || owner.DesktopConflict != conflict || owner.DesktopLogin == nil || *owner.DesktopLogin != login {
+			owner.setDesktop("identity_conflict", conflict, &login)
 			return true, id, false
 		}
 		return false, id, false
@@ -622,7 +627,7 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 	}
 	if owner != nil {
 		owner.DesktopInstanceID = ""
-		owner.DesktopStatus, owner.DesktopConflict = "", ""
+		owner.setDesktop("", "", nil)
 	}
 	if list.PendingDesktop == id {
 		list.PendingDesktop = ""
@@ -651,7 +656,7 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 		return true, dest, true
 	}
 	target.DesktopInstanceID = id
-	target.DesktopStatus, target.DesktopConflict = "ready", ""
+	target.setDesktop("ready", "", nil)
 	// The default Desktop needs a new process to read the existing Code profile.
 	return true, id, owner != nil || target.ProxyNodeID != "" || existingCodeProfile
 }

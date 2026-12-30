@@ -133,6 +133,7 @@ func (s *Server) telemetryUse(ctx context.Context, now time.Time) {
 	if err != nil {
 		return
 	}
+	signedIn := slices.ContainsFunc(environmentLogins(accounts), func(login agentLogin) bool { return state.Telemetry.lists(login.Email) })
 	var listed []claudeAccount
 	for _, a := range accounts.Accounts {
 		if (a.Status == "ready" && !a.CodeUnlinked || a.DesktopStatus == "ready") && state.Telemetry.lists(cleanEmail(a.Email)) {
@@ -142,7 +143,7 @@ func (s *Server) telemetryUse(ctx context.Context, now time.Time) {
 	owner := ferryTelemetryOwner(state)
 	m.mu.Lock()
 	store := m.open(s.profile, owner)
-	if !m.on || store == nil || len(listed) == 0 && store.Shared == nil {
+	if !m.on || store == nil || !signedIn && store.Shared == nil {
 		m.mu.Unlock()
 		return
 	}

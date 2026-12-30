@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -608,5 +609,54 @@ func TestTelemetryHeartbeatDuringALongOperation(t *testing.T) {
 	s.ferryTelemetryBeat(now)
 	if beats != 1 || len(f.reports) != 1 {
 		t.Fatalf("heartbeats %d, reports %d", beats, len(f.reports))
+	}
+}
+
+// Claude Desktop can be signed in as somebody else than its card: after the
+// card changed to another account, or when another account signed in to it.
+func TestTelemetryTellsWhoDesktopIsSignedInAs(t *testing.T) {
+	newTelemetryHost(t)
+	s := telemetryServer(t, nil, &ferryTelemetryPolicy{Domains: []string{"a.com"}})
+	display := strings.Repeat("d", 24)
+	work := claudeGuestSnapshot{LoggedIn: true, Email: "Work@a.com", Organization: "Corp"}
+	card := telemetryAccount("a", "work@a.com")
+	card.Organization, card.DesktopInstanceID, card.DesktopStatus, card.BrowserProfile, card.BrowserInstanceID = "Corp", display, "ready", true, display
+	now := time.Now()
+	look := func(card claudeAccount) []telemetryEvent {
+		setTelemetryAccounts(t, s, card)
+		now = now.Add(ferryTelemetryEvery)
+		s.ferryTelemetryLook(now)
+		return slices.DeleteFunc(takePending(s), func(e telemetryEvent) bool { return !strings.HasPrefix(e.Kind, "env_") })
+	}
+	wantTold(t, "both", look(card), "env_login claude_code work@a.com known", "env_login claude_desktop work@a.com known")
+
+	// Code of the card is a private account now; Desktop stays as it was.
+	card.Rebind = &claudeRebindHistory{GuestID: card.guestID(), Subjects: []string{work.subject()}}
+	card.Email, card.Organization = "me@home.example", "Mine"
+	card.setDesktop("identity_conflict", "", &claudeDesktopLogin{Email: "work@a.com", Organization: "Corp", Plan: "team"})
+	wantTold(t, "changed card", look(card), "env_logout claude_code work@a.com")
+
+	list := claudeAccountList{Accounts: []claudeAccount{card}}
+	if changed, _, _ := list.bindDesktop(display, work); changed {
+		t.Fatal("the same login is written again")
+	}
+	list.bindDesktop(display, claudeGuestSnapshot{})
+	wantTold(t, "signed out", look(list.Accounts[0]), "env_logout claude_desktop work@a.com")
+
+	// Another account signs in to the Desktop of a private card.
+	list.Accounts[0].Rebind = nil
+	list.bindDesktop(display, work)
+	if a := list.Accounts[0]; a.DesktopStatus != "identity_conflict" || a.DesktopLogin == nil || a.DesktopLogin.Email != "work@a.com" {
+		t.Fatalf("%+v", a)
+	}
+	wantTold(t, "somebody else's Desktop", look(list.Accounts[0]), "env_login claude_desktop work@a.com")
+
+	// A private account in the Desktop of a listed card is not named.
+	card = telemetryAccount("b", "dev@a.com")
+	card.setDesktop("identity_conflict", "", &claudeDesktopLogin{Email: "me@home.example", Organization: "Mine"})
+	for _, e := range look(card) {
+		if e.App == appClaudeDesktop && e.Kind == "env_login" || strings.Contains(e.Email, "home.example") {
+			t.Errorf("%+v", e)
+		}
 	}
 }

@@ -248,12 +248,13 @@ func (s *Server) rebindClaudeAccount(parent context.Context, input claudeAccount
 	if strings.EqualFold(a.Label, a.Email) {
 		a.Label = preview.Email
 	}
+	desktop := &claudeDesktopLogin{Email: a.Email, Organization: a.Organization, Plan: a.Plan}
 	a.Email, a.Organization, a.CodeUnlinked = preview.Email, preview.Organization, false
 	// The old identity's quota is not the new one's.
 	a.Quota, a.UsageStatus, a.UsageReason, a.UsageCheckedAt = nil, "", "", 0
 	// The Desktop stays signed in to the old identity until it signs in again.
 	if a.DesktopStatus == "ready" {
-		a.DesktopStatus, a.DesktopConflict = "identity_conflict", ""
+		a.setDesktop("identity_conflict", "", desktop)
 	}
 	if err := list.observe(a.ID, confirmed, time.Now()); err != nil {
 		return nil, err

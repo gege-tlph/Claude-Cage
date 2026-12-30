@@ -23,6 +23,20 @@ import (
 var errNoClaudeAllocation = errors.New("暂无可分配的 Claude 账号。请在账号面板检查登录、参与状态和额度重置时间")
 var errClaudeNeedsLogin = errors.New("所选 Claude 账号需要重新登录")
 
+// claudeDesktopLogin is the identity a Desktop is signed in as.
+type claudeDesktopLogin struct {
+	Email        string `json:"email"`
+	Organization string `json:"organization,omitempty"`
+	// Plan is known only when the card was that account before.
+	Plan string `json:"plan,omitempty"`
+}
+
+// setDesktop records the state of the account's Desktop. login is given only
+// for one signed in as somebody else.
+func (a *claudeAccount) setDesktop(status, conflict string, login *claudeDesktopLogin) {
+	a.DesktopStatus, a.DesktopConflict, a.DesktopLogin = status, conflict, login
+}
+
 // A profile ID selects a guest CLI configuration directory. Only public status
 // fields enter this registry; the official CLI owns authentication in the VM.
 type claudeAccount struct {
@@ -42,8 +56,12 @@ type claudeAccount struct {
 	// DesktopConflict: with DesktopStatus identity_conflict, the account
 	// whose identity the Desktop signed in as, when it is another card's.
 	DesktopConflict string `json:"desktop_conflict,omitempty"`
-	CodeUnlinked    bool   `json:"code_unlinked,omitempty"`
-	ProxyNodeID     string `json:"proxy_node_id,omitempty"`
+	// DesktopLogin: with DesktopStatus identity_conflict, who the Desktop is
+	// signed in as, for the report to the organisation. Never sent to the
+	// panel.
+	DesktopLogin *claudeDesktopLogin `json:"desktop_login,omitempty"`
+	CodeUnlinked bool                `json:"code_unlinked,omitempty"`
+	ProxyNodeID  string              `json:"proxy_node_id,omitempty"`
 	// ProxyViaID is the 前置 the account chose for its exit (「需要前置」).
 	ProxyViaID              string       `json:"proxy_via_id,omitempty"`
 	DesktopDedicatedNetwork bool         `json:"desktop_dedicated_network,omitempty"`
