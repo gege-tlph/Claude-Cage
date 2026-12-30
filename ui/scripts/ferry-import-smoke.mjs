@@ -271,11 +271,36 @@ try {
   }
   // 退出 Ferry on a limited account asks in one sentence (R1).
   if (wanted("sign-out")) {
-    const { card } = await setup({ signedIn: true, maxDevices: 2 });
-    await card.getByRole("button", { name: "退出 Ferry", exact: true }).click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByText("Ferry 出口将停用，正在进行的连接将断开，请确认你的工作已保存。").waitFor({ timeout });
-    await dialog.getByRole("button", { name: "取消", exact: true }).click();
+    for (const [lang, button, cancel] of [["zh-CN", "退出 Ferry", "取消"], ["en", "Sign out of Ferry", "Cancel"]]) {
+      const { card } = await setup({ signedIn: true, maxDevices: 2, lang });
+      await card.getByRole("button", { name: button, exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      if (lang === "zh-CN") await dialog.getByText("Ferry 出口将停用，正在进行的连接将断开，请确认你的工作已保存。").waitFor({ timeout });
+      const before = page.viewportSize();
+      // The text keeps the title's distance from the border, however narrow
+      // the window: 820 by 558 is the app's smallest, 420 a browser page.
+      for (const [width, height] of [[1280, 900], [820, 558], [420, 640]]) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(300);
+        const inset = await dialog.evaluate((modal) => {
+          const box = modal.getBoundingClientRect(), title = modal.querySelector("h2").getBoundingClientRect();
+          const head = modal.querySelector(".modal-head").getBoundingClientRect(), foot = modal.querySelector(".modal-footer").getBoundingClientRect();
+          const rects = [...modal.querySelectorAll("p")].flatMap((text) => {
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            return [...range.getClientRects()];
+          });
+          return { left: Math.min(...rects.map((r) => r.left)) - box.left, title: title.left - box.left, right: box.right - Math.max(...rects.map((r) => r.right)),
+            top: Math.min(...rects.map((r) => r.top)) - head.bottom, bottom: foot.top - Math.max(...rects.map((r) => r.bottom)) };
+        });
+        const at = `${lang} ${width}: ${JSON.stringify(inset)}`;
+        assert.ok(Math.abs(inset.left - inset.title) <= 1 && inset.right >= 22 && inset.top >= 12 && inset.bottom >= 10, `the text is too near the border, ${at}`);
+        console.log(`sign-out dialog, ${at}`);
+        if (process.env.CAGE_SHOT_DIR) await page.screenshot({ path: `${process.env.CAGE_SHOT_DIR}/sign-out-${lang}-${width}.png` });
+      }
+      await page.setViewportSize(before);
+      await dialog.getByRole("button", { name: cancel, exact: true }).click();
+    }
   }
   // The route to put back is gone (its node removed meanwhile) when no pair
   // works: the best measured relay keeps the network, not the last failed

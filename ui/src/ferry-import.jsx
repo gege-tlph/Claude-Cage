@@ -208,7 +208,9 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
             <button type="button" className="ferry-confirm-ok" onClick={logout}>{tr("退出")}</button>
           </>}
         >
-          <p>{tr("Ferry 出口将停用，正在进行的连接将断开，请确认你的工作已保存。")}</p>
+          <div className="ferry-confirm">
+            <p>{tr("Ferry 出口将停用，正在进行的连接将断开，请确认你的工作已保存。")}</p>
+          </div>
         </Modal>
       )}
     </section>
