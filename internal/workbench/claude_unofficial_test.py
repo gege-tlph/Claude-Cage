@@ -283,7 +283,8 @@ class UnofficialTests(unittest.TestCase):
             finally:
                 unofficial.link = own
         self.assertEqual(sorted(processes), [70, 71])
-        self.assertEqual(found, {70: [("listen", 8317, False), ("claude",)], 71: []})
+        # In the order the folder of open files lists them, which differs.
+        self.assertEqual({pid: set(links) for pid, links in found.items()}, {70: {("listen", 8317, False), ("claude",)}, 71: set()})
         first, second = processes[70], processes[71]
         self.assertEqual((first["ppid"], first["start"], first["terminal"], first["base_url"], first["args"][:2]), (1, "22", False, "", ["x", "--port"]))
         self.assertEqual((second["terminal"], second["base_url"]), (True, "http://localhost:1"))
