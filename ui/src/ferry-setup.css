@@ -200,6 +200,10 @@
 }
 .ferry-card .account-field { margin: 0; }
 .ferry-report-note { margin: 0; }
+.ferry-paste { display: flex; align-items: center; gap: 12px; min-height: 34px; font-size: 13px; }
+.ferry-paste button { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 34px; padding: 0 12px; }
+.ferry-paste .account-error { margin: 0; }
+.ferry-paste-done { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Under a field: what it wants, or what is wrong with it, in the same place
    and height, so the fields below stay where they are. */
 .ferry-card .ferry-field-state, .ferry-setup .ferry-field-state { margin: -2px 0 0; font-size: 13px; line-height: 20px; }

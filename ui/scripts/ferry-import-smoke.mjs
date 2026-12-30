@@ -156,9 +156,7 @@ try {
     const form = await signIn(card, "correct-horse");
     await form.getByRole("button", { name: "更换", exact: true }).click();
     await form.getByLabel("前置订阅", { exact: true }).fill(LINK_B);
-    await submit(form).click();
-    await form.locator("input[type=password]").waitFor({ timeout });
-    await form.locator("input[type=password]").fill("correct-horse");
+    // The password was typed before: one click goes on through the sign-in.
     await submit(form).click();
     await page.getByText("代理链已就绪").waitFor({ timeout });
     assert.equal(m.calls.some((call) => ["/proxy/edit", "/proxy/refresh"].includes(call.path) && call.body.id === "relayA"), false, "the old relay was updated in place");
@@ -226,9 +224,7 @@ try {
     await submit(form).click();
     await form.getByLabel("前置订阅", { exact: true }).waitFor({ timeout });
     await form.getByLabel("前置订阅", { exact: true }).fill(LINK_B);
-    await submit(form).click();
-    await form.locator("input[type=password]").waitFor({ timeout });
-    await form.locator("input[type=password]").fill("correct-horse");
+    // The password was typed before: one click goes on through the sign-in.
     await submit(form).click();
     await page.getByText("代理链已就绪").waitFor({ timeout });
     assert.equal(m.calls.filter((call) => call.path === "/proxy/import").length, 1, "the corrected link was imported more than once");
@@ -243,9 +239,7 @@ try {
     const form = await signIn(card, "correct-horse");
     await form.getByRole("button", { name: "更换", exact: true }).click();
     await form.getByLabel("前置订阅", { exact: true }).fill(LINK_B);
-    await submit(form).click();
-    await form.locator("input[type=password]").waitFor({ timeout });
-    await form.locator("input[type=password]").fill("correct-horse");
+    // The password was typed before: one click goes on through the sign-in.
     await submit(form).click();
     await page.getByText("代理链已就绪").waitFor({ timeout });
     assert.deepEqual(m.route, ["b1", "fj"]);

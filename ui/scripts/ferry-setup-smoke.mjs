@@ -46,6 +46,7 @@ try {
   await page.getByRole("alert").filter({ hasText: "解析不了 Ferry 的域名" }).waitFor({ timeout });
   await page.getByRole("button", { name: "更换", exact: true }).click();
   assert.equal(await page.getByLabel("Ferry 地址", { exact: true }).inputValue(), "https://gone.example");
+  assert.equal(await page.getByText("Ferry 平台地址请向公司管理员索取").count(), 0, "an address used before needs no hint");
   assert.equal(await page.getByRole("alert").count(), 0, "the old failure stayed");
   // Afresh.
   m.sources.length = m.route.length = m.calls.length = 0;
@@ -95,19 +96,39 @@ try {
   assert.equal(await address.evaluate((input) => input === document.activeElement), true, "the wrong address has the focus");
   assert.equal(state.account.exists, false, "an account was made without Ferry");
   elsewhere = false;
-  await address.fill("ferry.example:8443");
+  // The administrator's setup code, pasted into any field, fills every one of
+  // them; one click then goes on through the sign-in.
+  const paste = (text) => address.evaluate((input, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text", text);
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, text);
+  const code = `ferry1_${Buffer.from(JSON.stringify({ s: "https://ferry.example:8443", u: "张三", p: "correct-horse" })).toString("base64url")}`;
+  await paste(code.slice(0, -5));
+  await card.getByText("配置不完整，请重新复制").waitFor({ timeout });
+  assert.equal(await address.inputValue(), "https://wrong.example", "a code cut short changed a field");
+  await paste(code);
+  assert.equal(await address.inputValue(), "https://ferry.example:8443");
+  await card.getByText("用户名和密码").waitFor({ timeout });
+  assert.equal(await next.innerText(), "登录");
+  const logins = m.calls.filter((call) => call.path === "/ferry/login").length;
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route("**/api/ferry/login", async (route) => { await held; await route.fallback(); });
   await next.click();
   // The page says where the password goes, and fits without a scroll bar.
   await card.getByText("ferry.example:8443", { exact: true }).waitFor({ timeout });
   assert.equal(await card.locator(".ferry-card-body").evaluate((body) => body.scrollHeight - body.clientHeight), 0, "the sign-in page does not fit");
   assert.equal(await card.locator("input[type=password]").inputValue(), "correct-horse");
-  await next.click();
+  release();
   // No pair of the first airport reaches the exit: it says which was last
   // and why, and the best relay alone keeps the network.
   const failure = card.getByRole("alert");
   await failure.filter({ hasText: "前置节点都连不上 Ferry 出口" }).waitFor({ timeout });
   assert.match(await failure.innerText(), /最后一次 .+ → 🇯🇵 JP：测速失败：连接节点或前置失败/);
   assert.equal(state.account.exists, true, "the account was not made");
+  const sent = m.calls.filter((call) => call.path === "/ferry/login").slice(logins);
+  assert.deepEqual(sent.map(({ body }) => [body.server, body.username, body.password]), [["https://ferry.example:8443", "张三", "correct-horse"]]);
   assert.equal(m.route.length, 1);
   // 修改: the second airport's link. It is imported as a source of its own
   // (an update in place was refused: the route is on the first airport's
