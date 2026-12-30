@@ -165,7 +165,9 @@ program=$(/usr/local/libexec/claude-desktop-program)
 # that gpu-names settled at this start of the environment, if any
 # (/etc/chromium.d/gl-version).
 mapfile -t gl_version < <(grep -sxE 'MESA_(GL|GLSL)_VERSION_OVERRIDE=[0-9.]+' /run/gpu-display/browser-gl.env)
-DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='*current-account*' /usr/local/libexec/input-session ${gl_version[@]+env "${gl_version[@]}"} /usr/bin/python3 -I /usr/local/bin/client_runtime.py "$program" "${scale_args[@]}" ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json" "${history_args[@]}") &
+# Desktop searches every log message for this. A leading * makes that search
+# quadratic, and a browser screenshot then stops the window for seconds.
+DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='current-account' /usr/local/libexec/input-session ${gl_version[@]+env "${gl_version[@]}"} /usr/bin/python3 -I /usr/local/bin/client_runtime.py "$program" "${scale_args[@]}" ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json" "${history_args[@]}") &
 app_pid=$!
 printf '%s\n' "$app_pid" > "$XDG_RUNTIME_DIR/app-pid"
 # The service becomes ready only after the application has opened a window,
