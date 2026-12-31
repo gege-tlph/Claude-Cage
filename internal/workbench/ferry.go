@@ -3,8 +3,10 @@ package workbench
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,8 +81,11 @@ func (s *Server) ferrySaveExits(input proxyInput, pauseVersion *uint64) error {
 	}
 	if i := ferryKnownSource(p, loadFerryState(s.profile), input); i >= 0 {
 		src := p.Sources[i]
+		if err := s.ferryParkAccounts(src); err != nil {
+			return err
+		}
 		if src.URL != input.URL {
-			if err := s.changeProxy("edit", proxyInput{ID: src.ID, Name: src.Name, URL: input.URL, Interval: src.Interval}, pauseVersion); err != nil {
+			if err := s.changeProxy("edit", proxyInput{ID: src.ID, Name: src.Name, URL: input.URL, Interval: src.Interval, viaFerry: true}, pauseVersion); err != nil {
 				return err
 			}
 		}
@@ -89,7 +94,7 @@ func (s *Server) ferrySaveExits(input proxyInput, pauseVersion *uint64) error {
 		s.ferryResumeStoppedExits(src.ID)
 		return err
 	}
-	input.viaFerry = true
+	input.viaFerry, input.KeepPause = true, true
 	err = s.changeProxy("import", input, pauseVersion)
 	// An import can fail after the store was saved (the network check after
 	// the apply): the source is there all the same, and recorded, or the
@@ -348,16 +353,18 @@ func (s *Server) ferryFollowAccounts(sourceID string, before []managedproxy.Node
 var errFerryExitStopped = errors.New("使用账号失败，原因是它的 Ferry 出口已停用。解决建议：登录 Ferry，或重新选择账号出口。")
 
 // ferryExitStopped says the account exit is a Ferry exit that stopped at a
-// sign-out and is gone from the store.
+// sign-out: this computer is still signed out, or the exit is gone from the
+// store.
 func (s *Server) ferryExitStopped(p managedproxy.Store, exit string) bool {
 	if exit == "" {
 		return false
 	}
-	if _, stopped := loadFerryState(s.profile).StoppedExits[exit]; !stopped {
+	state := loadFerryState(s.profile)
+	if _, stopped := state.StoppedExits[exit]; !stopped {
 		return false
 	}
 	_, found := p.Find(exit)
-	return !found
+	return !found || state.Cleanup
 }
 
 // ferryStoppedExit is a Ferry exit an account was on when this computer was
@@ -369,9 +376,10 @@ type ferryStoppedExit struct {
 }
 
 // ferryNoteStoppedExits records the Ferry exits of source that accounts use,
-// before a cleanup removes it. An error stops the cleanup, which is tried
-// again later: removing the source unrecorded would leave the accounts
-// without their reason and without the way back (review 12-12).
+// at a sign-out and before a cleanup removes the source. An error stops the
+// cleanup, which is tried again later: removing the source unrecorded would
+// leave the accounts without their reason and without the way back (review
+// 12-12).
 func (s *Server) ferryNoteStoppedExits(src managedproxy.Source) error {
 	m := &s.claudeAccounts
 	m.mu.Lock()
@@ -396,15 +404,82 @@ func (s *Server) ferryNoteStoppedExits(src managedproxy.Source) error {
 		return nil
 	}
 	_, err = s.ferryUpdateState(func(state *ferryState) bool {
-		if state.StoppedExits == nil {
-			state.StoppedExits = map[string]ferryStoppedExit{}
-		}
+		changed := false
 		for id, name := range used {
+			// One noted already keeps the user it was noted for.
+			if _, noted := state.StoppedExits[id]; noted {
+				continue
+			}
+			if state.StoppedExits == nil {
+				state.StoppedExits = map[string]ferryStoppedExit{}
+			}
 			state.StoppedExits[id] = ferryStoppedExit{Name: name, Server: state.Server, User: state.User}
+			changed = true
+		}
+		return changed
+	})
+	return err
+}
+
+// ferryParkAccounts keeps the accounts whose exit of src stopped at a sign-out
+// from going on to the exit of the same name of another Ferry or user, which
+// is about to take its place and its node ID: they get an ID no node has, and
+// their card goes on saying the exit stopped, until the user picks another or
+// the one they were on signs in again (ferryResumeStoppedExits).
+func (s *Server) ferryParkAccounts(src managedproxy.Source) error {
+	state := loadFerryState(s.profile)
+	parked := map[string]string{}
+	for id, e := range state.StoppedExits {
+		if !state.owns(e) && sourceHasNode(src, id) {
+			sum := sha256.Sum256([]byte("stopped\x00" + ferryServerKey(e.Server) + "\x00" + e.User + "\x00" + id))
+			parked[id] = hex.EncodeToString(sum[:12])
+		}
+	}
+	if len(parked) == 0 {
+		return nil
+	}
+	m := &s.claudeAccounts
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		return err
+	}
+	// The records first: an account on an ID without one has no way back.
+	if _, err := s.ferryUpdateState(func(state *ferryState) bool {
+		for id, to := range parked {
+			state.StoppedExits[to] = state.StoppedExits[id]
+		}
+		return true
+	}); err != nil {
+		return err
+	}
+	changed := false
+	for i := range list.Accounts {
+		if to := parked[list.Accounts[i].ProxyNodeID]; to != "" {
+			list.Accounts[i].ProxyNodeID, list.Accounts[i].ProxyViaID, changed = to, "", true
+		}
+	}
+	if to := parked[list.PendingProxyNode]; to != "" {
+		list.PendingProxyNode, list.PendingProxyVia, changed = to, "", true
+	}
+	if changed {
+		if err := s.saveClaudeAccounts(list); err != nil {
+			return err
+		}
+	}
+	_, err = s.ferryUpdateState(func(state *ferryState) bool {
+		for id := range parked {
+			delete(state.StoppedExits, id)
 		}
 		return true
 	})
 	return err
+}
+
+// owns: e was an exit of the Ferry and the user signed in to last.
+func (state ferryState) owns(e ferryStoppedExit) bool {
+	return ferryServerKey(e.Server) == ferryServerKey(state.Server) && strings.EqualFold(strings.TrimSpace(e.User), strings.TrimSpace(state.User))
 }
 
 // ferryNoteStopped records them for the cleanup. Tests replace it.
@@ -432,16 +507,14 @@ func (s *Server) ferryResumeStoppedExits(sourceID string) {
 		return
 	}
 	nodes, blocked := p.Sources[index].Nodes, p.BlockedNodes()
-	mine := func(e ferryStoppedExit) bool {
-		return ferryServerKey(e.Server) == ferryServerKey(state.Server) && strings.EqualFold(strings.TrimSpace(e.User), strings.TrimSpace(state.User))
-	}
 	resumed := map[string]bool{}
 	replace := func(id string) (string, bool) {
 		e, ok := stopped[id]
-		if !ok || !mine(e) {
+		if !ok || !state.owns(e) {
 			return "", false
 		}
 		if _, still := p.Find(id); still {
+			resumed[id] = true // The exit the account kept works again.
 			return "", false
 		}
 		for _, n := range nodes {
@@ -566,12 +639,22 @@ type ferryState struct {
 	// Events is Ferry's version of the account the long poll waits on
 	// (ferry_events.go), opaque.
 	Events string `json:"events,omitempty"`
-	// Revoked is when this computer was signed out of a limited account
-	// (ferry_revoke.go); Cleanup: the Ferry source is still to be removed and
-	// the route moved to the relay; Fallback names the node it moved to.
-	Revoked  int64  `json:"revoked,omitempty"`
-	Cleanup  bool   `json:"cleanup,omitempty"`
-	Fallback string `json:"fallback,omitempty"`
+	// Revoked is when this computer was signed out (ferry_revoke.go), and
+	// RevokedOwn that it was here, with 退出 Ferry. Cleanup: the Ferry source is
+	// still there. With the route at one of its exits it stays, the network
+	// held closed, for the next sign-in to go on from (ferry_use.go); else it
+	// is still to be removed. Fallback names the node a version before 0.3.7
+	// moved the route to.
+	Revoked    int64 `json:"revoked,omitempty"`
+	RevokedOwn bool  `json:"revoked_own,omitempty"`
+	// Untried is an exit of Ferry's a sign-in put on that has not answered yet:
+	// nobody's exit so far, so another of Ferry's may take its place.
+	Untried string `json:"untried,omitempty"`
+	// ExitSeen is the exit whose place last passed a check: where it was, when
+	// the organisation has replaced it since.
+	ExitSeen *ferryExitSeen `json:"exit_seen,omitempty"`
+	Cleanup  bool           `json:"cleanup,omitempty"`
+	Fallback string         `json:"fallback,omitempty"`
 	// SubscriptionOff: signed out, still on Ferry's shared exits, and Ferry no
 	// longer serves them (the account got a limit of computers, 2026-11-30):
 	// signing in again gives this computer its own.
@@ -706,11 +789,20 @@ func (s *Server) ferryStatus(w http.ResponseWriter, r *http.Request) {
 	if lastUser == "" {
 		lastUser = state.User
 	}
+	// Both files as they are now: the page asks right after a change.
+	use := s.syncFerryUse()
+	var moved *ferryExitMoved
+	untried := false
+	if p, err := managedproxy.Load(s.profile); err == nil {
+		moved = s.ferryMovedExit(p)
+		untried = state.Untried != "" && state.Untried == p.Selected
+	}
 	jsonReply(w, map[string]any{"server": state.Server, "user": state.User, "exits": exits, "source": state.Source, "relay_source": state.RelaySource,
 		"last_server": lastServer, "last_user": lastUser,
 		"signed_in": state.Session != "", "session_ended": state.SessionEnded, "account_off": state.AccountOff, "device": s.ferryDevice(),
 		"device_name": ferryDeviceName(), "max_devices": state.MaxDevices,
-		"revoked": state.Revoked != 0, "cleanup": state.Cleanup, "cleanup_wait": s.ferryCleanupWaits(state), "fallback": state.Fallback, "subscription_off": state.SubscriptionOff,
+		"managed": use.on, "held": use.held, "exit_moved": moved, "exit_untried": untried,
+		"revoked": state.Revoked != 0, "revoked_own": state.RevokedOwn, "cleanup": state.Cleanup, "fallback": state.Fallback, "subscription_off": state.SubscriptionOff,
 		"exit_ok": s.ferryExitState(), "telemetry": state.telemetryOn()})
 }
 
@@ -907,6 +999,9 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 		// RelaySource: the relay subscription the page will chain with,
 		// checked as well as the one the sign-in went through.
 		RelaySource string `json:"relay_source"`
+		// RelayNode: the 前置 the page measured. The sign-in goes through it,
+		// the route in use stays.
+		RelayNode string `json:"relay_node"`
 	}
 	if !readJSON(w, r, &in, 64<<10) {
 		return
@@ -917,6 +1012,10 @@ func (s *Server) ferryLogin(w http.ResponseWriter, r *http.Request) {
 	// session without its exits.
 	if s.busy() {
 		http.Error(w, errJobBusy.Error(), http.StatusConflict)
+		return
+	}
+	if err := s.ferryReachThrough(in.RelayNode); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	reply, err := s.ferrySignIn(r.Context(), in.Server, in.Username, in.Password)
@@ -1180,7 +1279,7 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 		// Signed in again after being signed out: the exits are this
 		// computer's again and the Ferry source, if still there, is updated
 		// in place instead of removed.
-		state.Revoked, state.Cleanup, state.Fallback, state.SubscriptionOff = 0, false, "", false
+		state.Revoked, state.RevokedOwn, state.Cleanup, state.Fallback, state.SubscriptionOff = 0, false, false, "", false
 		return true
 	}); err != nil {
 		// The session cannot be kept: the sign-in did not happen here. A
@@ -1192,6 +1291,9 @@ func (s *Server) ferrySignIn(ctx context.Context, server, username, password str
 		return ferryLoginReply{}, &ferryError{http.StatusInternalServerError, "Ferry 登录未能保存：ferry.json 无法写入"}
 	}
 	s.ferryRevokedAt.Store(0) // A page opened from now on has nothing to say.
+	// The network is not held any more, and still closed: the import of the
+	// exits ends with the check that opens it.
+	s.syncFerryUse()
 	s.ferryEventsSync()
 	s.companyPluginsSync()
 	return reply, nil
@@ -1399,7 +1501,12 @@ func (s *Server) ferryHopClient() (*http.Client, error) {
 		defer cancel()
 		return readRelayGroupActive(ctx, s.profile, group)
 	}
-	if cfg.ProxyURL, err = ferryHopEndpoint(p, cfg.ProxyURL, active); err != nil {
+	if via := s.ferryViaNode(p); via != "" {
+		cfg.ProxyURL, err = p.HopEndpoint(via)
+	} else {
+		cfg.ProxyURL, err = ferryHopEndpoint(p, cfg.ProxyURL, active)
+	}
+	if err != nil {
 		return nil, err
 	}
 	key := cfg.ProxyURL + "|" + strconv.FormatBool(cfg.TLSClientHelloSplit)
@@ -1473,11 +1580,10 @@ func (s *Server) ferryHopName() string {
 	if err != nil {
 		return ""
 	}
-	id, ok, err := p.RelayNode(func(group string) string {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		return readRelayGroupActive(ctx, s.profile, group)
-	})
+	id, ok := s.ferryViaNode(p), true
+	if id == "" {
+		id, ok, err = p.RelayNode(s.ferryActiveMember)
+	}
 	if err != nil || !ok {
 		return ""
 	}
@@ -1624,6 +1730,7 @@ func (s *Server) ferryWatchExit() {
 	// The long poll runs while there is a session (from the start, too), and
 	// a cleanup a job held up, or one pending since Cage last ran, goes now.
 	s.ferryEventsSync()
+	s.syncFerryUse()
 	s.ferryCleanupIfDue()
 	w := &s.ferryWatch
 	w.mu.Lock()
@@ -1680,6 +1787,7 @@ func (s *Server) ferryWatchOnce() time.Duration {
 	s.ferryNoteExit(exitName, probeErr == nil)
 	if probeErr == nil {
 		failed(0)
+		s.ferryExitWorks()
 		// Working again after the account expired: renewed. Update the
 		// subscription so its expiry, which the card shows, is current.
 		// A disabled user whose node has not cut them off yet keeps the old

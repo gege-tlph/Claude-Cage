@@ -149,7 +149,21 @@ func movedExitServer(t *testing.T, rule cage.ExitPolicy, nodes string) (*Server,
 		t.Fatal(err)
 	}
 	s.publishGate(state)
+	if _, err := s.ferryUpdateState(func(st *ferryState) bool { st.Session = "session-1"; return true }); err != nil {
+		t.Fatal(err)
+	}
+	s.syncFerryUse()
 	return s, id, starts
+}
+
+// notSignedIn: on Ferry's shared exits without its sign-in, any node is the
+// user's to choose.
+func notSignedIn(t *testing.T, s *Server) {
+	t.Helper()
+	if _, err := s.ferryUpdateState(func(st *ferryState) bool { st.Session = ""; return true }); err != nil {
+		t.Fatal(err)
+	}
+	s.syncFerryUse()
 }
 
 // exitRule is the rule in use, and whether it waits for a replaced exit.
@@ -257,6 +271,7 @@ func TestFerryReplacingTheExitLeavesTheStaticRuleWaiting(t *testing.T) {
 func TestWaitingStaticRuleOutlivesApplyingTheRouteAgain(t *testing.T) {
 	for _, node := range []string{anotherNode, anotherServer} {
 		s, id, _ := movedExitServer(t, staticRule, node)
+		notSignedIn(t, s)
 		runFerryUpdate(t, s, id, true)
 		p, _ := managedproxy.Load(s.profile)
 		exit, relay := p.Selected, p.Sources[1].Nodes[0].ID
@@ -289,7 +304,7 @@ func TestWaitingStaticRuleOutlivesApplyingTheRouteAgain(t *testing.T) {
 		now := old
 		now.ID, now.Name = "renamed", "renamed"
 		renamed := p
-		followExitPolicy(&renamed, old, now, staticRule)
+		followExitPolicy(&renamed, old, now, staticRule, true, "")
 		renamed.Selected = now.ID
 		if _, left := renamed.ReplacedExits[exit]; left || !renamed.AwaitsBinding(staticRule) {
 			t.Fatalf("renamed: %+v", renamed.ReplacedExits)
@@ -325,6 +340,7 @@ func TestRuleThatWaitedDoesNotReplaceALaterOne(t *testing.T) {
 	country := cage.ExitPolicy{Mode: "dynamic", Scope: "country", CountryCode: "US"}
 	for _, node := range []string{anotherNode, anotherServer} {
 		s, id, _ := movedExitServer(t, staticRule, node+", "+spareNode)
+		notSignedIn(t, s)
 		runFerryUpdate(t, s, id, true)
 		p, _ := managedproxy.Load(s.profile)
 		exit, relay, spare := p.Selected, p.Sources[1].Nodes[0].ID, ferryNodeID(t, p, id, "spare")
@@ -387,9 +403,9 @@ func TestStaticRuleIsBoundToAReplacedExitInTheSameCountryOnly(t *testing.T) {
 	}{
 		"the same country":                   {now: "US", asked: "US", ip: movedIP, bound: true},
 		"remembered":                         {now: "US", passed: "US", ip: movedIP, bound: true},
-		"another country":                    {now: "JP", asked: "US", ip: movedIP, waits: true, reason: "新出口在 JP，原来绑定的静态 IP 在 US"},
-		"another than remembered":            {now: "JP", passed: "US", by: "IP.SB", ip: movedIP, waits: true, reason: "新出口在 JP，原来绑定的静态 IP 在 US"},
-		"remembered elsewhere, confirmed":    {now: "JP", passed: "US", asked: "US", ip: movedIP, waits: true, reason: "新出口在 JP，原来绑定的静态 IP 在 US"},
+		"another country":                    {now: "JP", asked: "US", ip: movedIP, waits: true, reason: "公司的出口从 US 换到了 JP"},
+		"another than remembered":            {now: "JP", passed: "US", by: "IP.SB", ip: movedIP, waits: true, reason: "公司的出口从 US 换到了 JP"},
+		"remembered elsewhere, confirmed":    {now: "JP", passed: "US", asked: "US", ip: movedIP, waits: true, reason: "公司的出口从 US 换到了 JP"},
 		"the providers disagree":             {now: "SG", passed: "US", asked: "SG", ip: movedIP, waits: true, reason: "回答不一致"},
 		"the old one's country is not known": {now: "US", ip: movedIP, waits: true, reason: "查不到原来绑定的静态 IP"},
 		"the same address":                   {now: "US", ip: boundIP},
@@ -422,11 +438,16 @@ func TestStaticRuleIsBoundToAReplacedExitInTheSameCountryOnly(t *testing.T) {
 			if changed != test.bound || (err != nil) != (test.reason != "") || err != nil && !strings.Contains(err.Error(), test.reason) {
 				t.Fatalf("changed %v: %v", changed, err)
 			}
-			if _, refused := errors.AsType[exitRefused](err); refused != strings.Contains(test.reason, "新出口在") {
+			if _, refused := errors.AsType[exitRefused](err); refused != strings.Contains(test.reason, "换到了") {
 				t.Fatalf("final: %v", refused)
 			}
 			if f, ok := usererror.AsFailure(err); err != nil && (!ok || !slices.Contains(f.Tools, usererror.ToolSettingsNetwork)) {
 				t.Fatalf("no way out offered: %v", err)
+			}
+			// Nor without the card to accept it on.
+			p, _ := managedproxy.Load(s.profile)
+			if moved := s.ferryMovedExit(p); (moved != nil) != (err != nil) || moved != nil && moved.To != test.now {
+				t.Fatalf("the card asks for %+v", moved)
 			}
 			want := staticRule
 			if test.bound {
@@ -507,7 +528,7 @@ func TestCheckOfAReplacedExit(t *testing.T) {
 		bound  bool
 	}{
 		"not reached": {failed: usererror.Because("原因是访问出口检测服务超时", "换一个节点", nil), reason: "访问出口检测服务超时"},
-		"elsewhere":   {loc: Location{IP: movedIP, CountryCode: "JP", Source: "IP.SB"}, shown: movedIP, reason: "新出口在 JP"},
+		"elsewhere":   {loc: Location{IP: movedIP, CountryCode: "JP", Source: "IP.SB"}, shown: movedIP, reason: "公司的出口从 US 换到了 JP"},
 		"bound":       {loc: Location{IP: movedIP, CountryCode: "US", Source: "IP.SB"}, bound: true},
 	} {
 		t.Run(name, func(t *testing.T) {

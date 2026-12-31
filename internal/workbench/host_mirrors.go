@@ -188,7 +188,9 @@ func (s *Server) hostDebianMirrors(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	result := probeDebianMirrors(ctx, client, "trixie", debianGuestArch())
 	result.Preference = result.Recommended
-	result.Failure = s.mirrorFailure(result.Samples, started)
+	if result.Failure = s.mirrorFailure(result.Samples, started); result.Failure != nil {
+		s.ferryFailureTools(result.Failure)
+	}
 	sort.SliceStable(result.Samples, func(i, j int) bool { return result.Samples[i].BytesPerSecond > result.Samples[j].BytesPerSecond })
 	jsonReply(w, result)
 }

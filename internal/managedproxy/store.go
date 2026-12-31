@@ -94,13 +94,17 @@ func (s Store) AwaitsBinding(rule exitpolicy.Policy) bool {
 }
 
 type Store struct {
-	Version      int                          `json:"version"`
-	Port         int                          `json:"port"`
-	Auth         string                       `json:"auth"`
-	Revision     string                       `json:"revision"`
-	Selected     string                       `json:"selected"`
-	Chain        []string                     `json:"chain,omitempty"`
-	RouteHops    []RouteHop                   `json:"route_hops,omitempty"`
+	Version   int        `json:"version"`
+	Port      int        `json:"port"`
+	Auth      string     `json:"auth"`
+	Revision  string     `json:"revision"`
+	Selected  string     `json:"selected"`
+	Chain     []string   `json:"chain,omitempty"`
+	RouteHops []RouteHop `json:"route_hops,omitempty"`
+	// Connecting is the selected node while it is applied only for Ferry to be
+	// reached through it: it is no exit. Saved with the route, so that an apply
+	// that is rolled back takes it along.
+	Connecting   string                       `json:"connecting,omitempty"`
 	Sources      []Source                     `json:"sources"`
 	ExitPolicies map[string]exitpolicy.Policy `json:"exit_policies,omitempty"`
 	// ReplacedExits holds, by node, the static exit rule that still names the
@@ -109,6 +113,9 @@ type Store struct {
 	// ExitPolicies. A version that does not know the field leaves it out of
 	// what it saves; the rule then holds the network closed, as before it.
 	ReplacedExits map[string]exitpolicy.Policy `json:"replaced_exits,omitempty"`
+	// FollowedRule is the exit rule the next apply takes, after an update put
+	// another exit in the place of the one in use. Never saved.
+	FollowedRule *exitpolicy.Policy `json:"-"`
 	// GuestDNS and BootstrapDNS copy the Cage DNS settings when a route is
 	// applied, so a core restarted from this store keeps using them.
 	GuestDNS     []string `json:"guest_dns,omitempty"`

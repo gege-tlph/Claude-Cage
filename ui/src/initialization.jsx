@@ -98,6 +98,8 @@ function Initialization({ initial, onComplete }) {
   // to the install, skipping 网络代理. 从 Cage 配置 always shows that step.
   // 上一步 from the install still opens it.
   const [proxyWorks, setProxyWorks] = useState(false);
+  // What a failure's tool opens the 网络代理 step on: 登录 Ferry or 更换前置.
+  const [ferryAsked, setFerryAsked] = useState("");
   useEffect(() => {
     setProxyWorks(false);
     if (step !== "system" || needsProxySetup(null, status, proxy) || !proxy?.running) return;
@@ -351,6 +353,10 @@ function Initialization({ initial, onComplete }) {
   // subscription tool updates the subscription it names.
   const initializationTool = async (name, failure = installJob.failure) => {
     if (name === "settings:network" || name === "settings:dns") return setStep("proxy");
+    if (name === "settings:ferry" || name === "settings:ferry-relay") {
+      setFerryAsked(name);
+      return setStep("proxy");
+    }
     if (name === "stop") return stop();
     if (name === "restart" || needsRestart) return restart();
     if (name === "recheck") return checkNetwork();
@@ -396,7 +402,8 @@ function Initialization({ initial, onComplete }) {
               <GuestProfileOptions value={guestProfile} onChange={setGuestProfile} disabled={busy} system={choice?.guest_system} />
             </>}
           </>}
-          {step === "proxy" && <><ProxySettings initializing status={status} onTool={initializationTool} onConfirm={confirm} onDirty={setProxyDirty} onApplied={async () => { setProxy(await api("/proxy")); pollNow.current?.(); }} /><InitializationDNS status={status} disabled={busy} open={Boolean(installJob.error)} onDirty={setDNSDirty} /></>}
+          {step === "proxy" && <><ProxySettings initializing status={status} ferrySignIn={ferryAsked === "settings:ferry" ? 1 : 0} ferryRelay={ferryAsked === "settings:ferry-relay" ? 1 : 0}
+            onFerrySignInOpened={() => setFerryAsked("")} onFerryRelayOpened={() => setFerryAsked("")} onTool={initializationTool} onConfirm={confirm} onDirty={setProxyDirty} onApplied={async () => { setProxy(await api("/proxy")); pollNow.current?.(); }} /><InitializationDNS status={status} disabled={busy} open={Boolean(installJob.error)} onDirty={setDNSDirty} /></>}
           {step === "install" && mirrors && <section className="initialization-notice" aria-label={tr("Debian 软件源")}><h2>{tr("Debian 软件源")}</h2>
             <table className="mirror-samples"><tbody>{mirrors.samples.map(sample => <tr key={sample.id}><td>{tr(sample.name)}</td><td><code>{sample.host}</code></td><td>{sample.error ? <span className="mirror-error">{tr(sample.error)}</span> : formatSpeed(sample.bytes_per_second)}</td></tr>)}</tbody></table>
             {mirrors.failure && <FailureCard compact failure={mirrors.failure} hide={["settings:project", "settings:resources"]} labels={{ "settings:network": "网络代理", "settings:dns": "网络代理" }}

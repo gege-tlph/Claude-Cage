@@ -6,7 +6,7 @@ import { Modal, TerminalView } from "./views";
 import { api } from "./api";
 import { InlineSelect } from "./inline-select";
 import { AddAccountMenu, SchedulingMenu } from "./account-menus";
-import { DRAFT_CLOSE_RECOVERY, changeAccountRoute, ferryNode, nodeName, undoAccountDraft, viaChoices, viaForExit, viaUsable } from "./account-exit.mjs";
+import { DRAFT_CLOSE_RECOVERY, changeAccountRoute, exitChoices, ferryNode, nodeName, undoAccountDraft, viaChoices, viaForExit, viaUsable } from "./account-exit.mjs";
 import { nodeLabel } from "./proxy-route.mjs";
 import { waitForJob } from "./failure-flows.mjs";
 import { FailureCard } from "./failure-card";
@@ -381,7 +381,7 @@ function AccountNameForm({ profile, busy, perform, change }) {
 // 「不用前置」 in the 前置 list; "" there stands for 「未选择」.
 const noVia = "none";
 
-function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, profile, accounts, browserRunning, importedDesktop, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, rebind, reopenDesktop, cancelDraft, removeAccount, openAccountBrowser, openAccountDesktop, showSettings = false, onSettingsShown }) {
+function ProfileCard({ proxySources, ferryManaged, ferryVia, desktopNetwork, onFerrySignIn, profile, accounts, browserRunning, importedDesktop, environment, usageEnvironment, busy, active, defaultActive, perform, change, changeRoute, login, rebind, reopenDesktop, cancelDraft, removeAccount, openAccountBrowser, openAccountDesktop, showSettings = false, onSettingsShown }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const [renaming, setRenaming] = useState(false);
@@ -464,7 +464,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
     if (!profile.proxy_node_id) return profile.desktop_dedicated_network ? tr("已有手动网络") : "";
     const exit = nodeName(proxySources, profile.proxy_node_id);
     // A Ferry exit kept after this computer was signed out of Ferry.
-    if (!exit) return tr(profile.ferry_exit_off ? "Ferry 出口已停用" : "已绑定节点不可用");
+    if (profile.ferry_exit_off || !exit) return tr(profile.ferry_exit_off ? "Ferry 出口已停用" : "已绑定节点不可用");
     const via = boundFerry ? ferryVia : savedVia ? viaName || tr("前置节点不可用") : "";
     const route = via ? `${via} → ${exit}` : exit;
     return profile.route_pending ? tr("{0}（未应用）", route) : route;
@@ -551,7 +551,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
               {profile.desktop_dedicated_network && <option value="legacy" disabled>{tr("已有手动网络")}</option>}
               {Boolean(profile.proxy_node_id) && !boundNode &&
                 <option value={profile.proxy_node_id} disabled>{tr(profile.ferry_exit_off ? "Ferry 出口已停用" : "已绑定节点不可用")}</option>}
-              {proxySources.map(source => <optgroup label={source.name} key={source.id}>
+              {exitChoices(proxySources, ferryManaged, profile.proxy_node_id).map(source => <optgroup label={source.name} key={source.id}>
                 {source.nodes.map(node => <option value={node.id} key={node.id} disabled={Boolean(node.blocked_reason)}>{node.blocked_reason ? tr("{0}（需迁移）", node.name) : nodeLabel(node, tr)}</option>)}
               </optgroup>)}
             </InlineSelect>
@@ -575,7 +575,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
             </div>
           </div>}
           {applying ? <div className="claude-config-pending" role="status"><span>{tr("正在应用…")}</span></div>
-            : profile.ferry_exit_off && !boundNode && choosing === null ? <div className="claude-config-pending">
+            : profile.ferry_exit_off && choosing === null ? <div className="claude-config-pending">
               <span role="status">{tr("Ferry 出口已停用")}</span>
               {onFerrySignIn && <button type="button" disabled={busy} onClick={onFerrySignIn}>{tr("登录 Ferry")}</button>}
             </div>
@@ -665,7 +665,7 @@ function ProfileCard({ proxySources, ferryVia, desktopNetwork, onFerrySignIn, pr
   </article>;
 }
 
-export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, returnToLogin, cancelLogin, onConfirm, openAccountBrowser, openAccountDesktop, reopenImportedDesktop, runningDesktops, onLoginTab, onLoginFailure, onStatus, terminalVisible, onFerrySignIn, settingsOf = "", onSettingsShown }) {
+export function ClaudeAccountsPanel({ proxySources, ferryManaged = false, ferryVia = "", desktopNetwork, store, running, environmentBusy, tabs, login, enrollmentID, returnToLogin, cancelLogin, onConfirm, openAccountBrowser, openAccountDesktop, reopenImportedDesktop, runningDesktops, onLoginTab, onLoginFailure, onStatus, terminalVisible, onFerrySignIn, settingsOf = "", onSettingsShown }) {
   const tr = useTranslation();
   const masked = usePrivacyMask();
   const { accounts, detected, detectionStatus, detectionError, loginNotice, usageRunning, usageUnavailable, load, error } = store;
@@ -900,7 +900,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
     {menu?.kind === "scheduling" && <SchedulingMenu anchor={menu.anchor} onClose={closeMenu} scheduling={store.scheduling} busy={busy}
       accounts={(accounts || []).map(profile => ({ id: profile.id, caption: accountCaption(profile, masked) }))}
       onChange={(scheduling, order) => perform(() => load({ action: "scheduling", scheduling, ...(order ? { order } : {}) }))} />}
-    {menu?.kind === "add" && !addDisabled && <AddAccountMenu anchor={menu.anchor} onClose={closeMenu} proxySources={proxySources}
+    {menu?.kind === "add" && !addDisabled && <AddAccountMenu anchor={menu.anchor} onClose={closeMenu} proxySources={exitChoices(proxySources, ferryManaged)}
       ferryVia={ferryVia} node={node} onNode={(id) => { setNode(id); setVia(viaForExit(proxySources, id, via)); }} via={via} onVia={setVia} disabled={busy} onStart={startLogin}
       onBrowser={openAccountBrowser ? startBrowser : undefined} />}
     {enrollmentID && <div className="claude-add-profile"><span role="status">{tr("正在等待 Claude 授权…")}</span>
@@ -929,7 +929,7 @@ export function ClaudeAccountsPanel({ proxySources, ferryVia = "", desktopNetwor
         {detected && <DetectedProfile key={detected.identity} profile={detected} usageEnvironment={usageEnvironment} busy={busy || environmentBusy || !!environment}
           perform={perform} change={load}
           join={() => perform(joinDetected)} />}
-        {accounts?.map((profile) => <ProfileCard proxySources={proxySources} ferryVia={ferryVia} desktopNetwork={desktopNetwork} onFerrySignIn={onFerrySignIn} key={profile.id} profile={profile} environment={environment} usageEnvironment={usageEnvironment}
+        {accounts?.map((profile) => <ProfileCard proxySources={proxySources} ferryManaged={ferryManaged} ferryVia={ferryVia} desktopNetwork={desktopNetwork} onFerrySignIn={onFerrySignIn} key={profile.id} profile={profile} environment={environment} usageEnvironment={usageEnvironment}
           accounts={accounts} browserRunning={Boolean(browserOf(profile)?.browser_running)} openAccountBrowser={openAccountBrowser} openAccountDesktop={openAccountDesktop} rebind={rebind}
           reopenDesktop={reopenImportedDesktop && reopenDesktop} importedDesktop={profile.desktop_instance_id && runningDesktops?.get(profile.desktop_instance_id)?.imported_sessions > 0 && runningDesktops.get(profile.desktop_instance_id).account_id === profile.id ? runningDesktops.get(profile.desktop_instance_id) : null}
           busy={busy || environmentBusy || Boolean(enrollmentID)} perform={perform} change={load} changeRoute={changeRoute} login={login} cancelDraft={cancelDraft} removeAccount={removeAccount}

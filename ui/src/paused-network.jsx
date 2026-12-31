@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Globe2, Play, ShieldCheck } from "lucide-react";
+import { ArrowLeftRight, Globe2, LogIn, Play, ShieldCheck } from "lucide-react";
 import { ActionButton } from "./action-button";
 import { FailureCard } from "./failure-card";
 import { Fold } from "./fold";
@@ -20,6 +20,27 @@ export function ResumeButton({ phase, held = "", name = "恢复外网", icon = <
     title={held && phase === "idle" ? tr(held) : undefined} {...rest}>{tr(name)}</ActionButton>;
 }
 
+// FerryWays are the two ways on from a sign-out of Ferry, on every page that
+// names it: another 前置, which the sign-in goes through, and the sign-in,
+// which is the main one and stands last, where the page's main button is.
+// menu: the rows of the status bar's popup, the main one first with when it
+// happened.
+export function FerryWays({ ferry, note = "", menu = false, primary = false }) {
+  const tr = useTranslation();
+  if (menu) return <>
+    <button type="button" className="popup-menu-item status-resume" onClick={ferry.onSignIn}>
+      <LogIn size={14} /><span><span>{tr("登录 Ferry")}</span>{note && <small>{note}</small>}</span>
+    </button>
+    <button type="button" className="popup-menu-item" onClick={ferry.onChangeRelay}>
+      <ArrowLeftRight size={14} /><span>{tr("更换前置")}</span>
+    </button>
+  </>;
+  return <>
+    <button type="button" className={primary ? undefined : "ferry-way-quiet"} onClick={ferry.onChangeRelay}>{tr("更换前置")}</button>
+    <button type="button" className={primary ? "primary" : "ferry-way"} onClick={ferry.onSignIn}>{tr("登录 Ferry")}</button>
+  </>;
+}
+
 // The step the job is at, as it says it.
 function useStep(job) {
   const tr = useTranslation();
@@ -31,7 +52,9 @@ function useStep(job) {
 // state. Once the check has passed the row folds away; when it has not, the
 // failure card takes its place. The keyboard then goes on with the card's
 // main button.
-export function HomePaused({ open, phase, note, job, held, onResume }) {
+// ferry: signed out of Ferry, the row has its two ways on instead (label:
+// the state, where the card's own line names another, 环境已停止).
+export function HomePaused({ open, phase, note, job, held, onResume, ferry = null, label = "" }) {
   const tr = useTranslation();
   const step = useStep(job);
   const row = useRef(null);
@@ -39,6 +62,12 @@ export function HomePaused({ open, phase, note, job, held, onResume }) {
     if (!open && row.current?.contains(document.activeElement))
       row.current.closest(".start-project-box")?.querySelector(".start-project-row button")?.focus();
   }, [open]);
+  if (ferry) return <Fold open={open}>
+    <div className="home-paused" ref={row}>
+      <span className="home-paused-text" role="status">{label ? tr(label) : note}</span>
+      <span className="home-paused-ways"><FerryWays ferry={ferry} /></span>
+    </div>
+  </Fold>;
   const text = phase === "busy" ? step : phase === "done" ? tr("检查已通过") : note;
   return <Fold open={open}>
     <div className="home-paused" ref={row}>
@@ -61,7 +90,7 @@ const OPEN_AFTER_MS = 900;
 // under way goes on, and opens nothing.
 // checking: this page's check runs (network-resume.js); repairing: a repair
 // of the failure card has not ended.
-export function PausedPrompt({ anchor, url, status, network, checking, repairing, note, held, onResume, onTool, onClose, onOpen }) {
+export function PausedPrompt({ anchor, url, status, network, checking, repairing, note, held, ferry = null, onResume, onTool, onClose, onOpen }) {
   const tr = useTranslation();
   const step = useStep(status.job);
   const body = useRef(null);
@@ -103,10 +132,10 @@ export function PausedPrompt({ anchor, url, status, network, checking, repairing
   return <Modal title={state === "passed" ? "外网已放行" : state === "checking" ? "正在检查" : network.label} anchor={anchor} scrimClassName="paused-prompt" onClose={onClose}
     footer={failed ? null : <>
       <button type="button" onClick={onClose}>{tr("取消")}</button>
-      <ResumeButton className="primary" phase={busy ? "busy" : state === "passed" ? "done" : "idle"} held={held}
+      {ferry ? <FerryWays ferry={ferry} primary /> : <ResumeButton className="primary" phase={busy ? "busy" : state === "passed" ? "done" : "idle"} held={held}
         busy={state === "working" ? workingLabel(job) : undefined} {...rest}
         // Enter still held down from the address bar is not an answer.
-        onKeyDown={(event) => { if (event.repeat && event.key === "Enter") event.preventDefault(); }} onClick={() => resume().catch(() => {})} />
+        onKeyDown={(event) => { if (event.repeat && event.key === "Enter") event.preventDefault(); }} onClick={() => resume().catch(() => {})} />}
     </>}>
     <div className="modal-body" ref={body}>
       {card && <FailureCard failure={card} compact busy={Boolean(held)} onTool={(name) => name === "recheck" ? resume() : onTool(name)} />}

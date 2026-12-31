@@ -51,6 +51,7 @@ try {
   // Afresh.
   m.sources.length = m.route.length = m.calls.length = 0;
   m.running = false;
+  m.connecting = "";
   m.ferry.last_server = "";
   m.login = (body) => (elsewhere ? { status: 502, body: "无法登录 Ferry：这个地址不是 Ferry（HTTP 404）", recovery: "ferry-address" } : undefined);
   await page.reload();
@@ -80,9 +81,10 @@ try {
   // A link without its scheme goes as HTTPS (UI scan 12-14).
   await link.fill(LINK_A.replace("https://", ""));
   await next.click();
-  // The core was stopped: a relay node is applied to measure them.
+  // The core was stopped: a relay node is connected to measure them, no exit.
   await card.locator("input[type=password]").waitFor({ timeout });
   assert.deepEqual(routeCalls(m), ["a1"]);
+  assert.deepEqual([m.route, m.connecting], [[], "a1"]);
   assert.ok(m.calls.some((call) => call.path === "/proxy/import" && call.body.url === LINK_A), "the bare link was imported as HTTPS");
   assert.equal(await next.isDisabled(), true, "登录 with no password");
   await card.getByLabel("用户名", { exact: true }).fill("张三");
@@ -123,14 +125,15 @@ try {
   assert.equal(await card.locator("input[type=password]").inputValue(), "correct-horse");
   release();
   // No pair of the first airport reaches the exit: it says which was last
-  // and why, and the best relay alone keeps the network.
+  // and why, and the first pair stays, never a relay as the exit.
   const failure = card.getByRole("alert");
   await failure.filter({ hasText: "前置节点都连不上 Ferry 出口" }).waitFor({ timeout });
   assert.match(await failure.innerText(), /最后一次 .+ → 🇯🇵 JP：测速失败：连接节点或前置失败/);
   assert.equal(state.account.exists, true, "the account was not made");
   const sent = m.calls.filter((call) => call.path === "/ferry/login").slice(logins);
   assert.deepEqual(sent.map(({ body }) => [body.server, body.username, body.password]), [["https://ferry.example:8443", "张三", "correct-horse"]]);
-  assert.equal(m.route.length, 1);
+  assert.equal(m.route.length, 2);
+  assert.equal(m.route[1], "fj");
   // 修改: the second airport's link. It is imported as a source of its own
   // (an update in place was refused: the route is on the first airport's
   // node), the route moves to it, and the first airport goes.

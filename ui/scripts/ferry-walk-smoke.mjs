@@ -23,11 +23,12 @@ async function walk(seed) {
   const next = random(seed), any = (list) => list[Math.floor(next() * list.length)], chance = (p) => next() < p;
   const settings = seed % 3 !== 0; // every third is a first run
   const { browser, page, state, errors } = await createWorkbench({ viewport: { width: 1200, height: 900 } });
+  page.setDefaultTimeout(10000);
   const taken = [];
   try {
     // Jobs are polled and pages settle on timers: 20 times as fast.
     await page.addInitScript(() => { const real = window.setTimeout.bind(window); window.setTimeout = (f, ms, ...rest) => real(f, (ms || 0) / 20, ...rest); });
-    const { m, install } = ferryBackend(page, state);
+    const { m, install, tell } = ferryBackend(page, state);
     const relays = { "airport-a.example": "https://airport-a.example/sub/a", "airport-b.example": "https://airport-b.example/sub/b", "exits.example": FERRYS };
     m.links[FERRYS] = [{ id: "x1", name: "X1", type: "ss" }];
     let made = 0;
@@ -36,12 +37,21 @@ async function walk(seed) {
     const mine = { id: "mine", name: "自建", remote: false, relay: false, host: "", interval_hours: 0, nodes: [{ id: "own1", name: "🇺🇸 自建 VPS", type: "ss" }] };
     m.sources.push(structuredClone(mine));
     let stable = null; // the route the settings must keep
+    // The sign-in ends: the session runs out, or the computer is signed out,
+    // here or from elsewhere.
+    const end = () => {
+      const how = any(["ended", "own", "elsewhere"]);
+      Object.assign(m.ferry, { signed_in: false, session_ended: how === "ended", revoked: how !== "ended", revoked_own: how === "own", cleanup: how !== "ended" && m.route.at(-1) === "fj" });
+      tell();
+      return how;
+    };
     if (settings) {
       m.sources.push({ id: "relayA", name: "前置订阅", remote: true, host: "airport-a.example", interval_hours: 24, nodes: structuredClone(m.links[relays["airport-a.example"]]) });
       m.sources.push({ id: "ferry", name: "Ferry", remote: true, host: "ferry.example", interval_hours: 12, nodes: structuredClone(m.ferryNodes) });
       m.route = chance(0.8) ? ["a2", "fj"] : ["own1"];
       m.running = chance(0.6);
       Object.assign(m.ferry, { server: FERRY_SERVER, user: "张三", source: "ferry", relay_source: "relayA", exits: [{ name: "🇯🇵 JP", region: "JP" }], signed_in: false, session_ended: true });
+      end();
       stable = [...m.route];
     } else {
       m.ferry.last_server = m.ferry.last_user = "";
@@ -57,7 +67,6 @@ async function walk(seed) {
       if (settings) {
         await openSettings(page);
         await page.getByRole("button", { name: "网络与代理", exact: true }).click();
-        await page.getByRole("tab", { name: "外部导入", exact: true }).click();
         await box.waitFor();
       } else await page.getByRole("button", { name: /从 Ferry 配置|继续/ }).first().waitFor();
     };
@@ -104,10 +113,11 @@ async function walk(seed) {
     };
     const open = async (view) => {
       const name = view.names.find((text) => /^(登录 Ferry|从 Ferry 配置)$/.test(text));
-      if (name) { note(name); return click(name); }
+      // The card's own: the home behind the settings has one of that name, and
+      // it opens the card.
+      if (name) { note(name); return settings && await box.isVisible() ? box.getByRole("button", { name, exact: true }).click({ timeout: 5000 }) : click(name); }
       // Signed in: Ferry ends the session (a password reset), the card asks.
-      note("signed out");
-      Object.assign(m.ferry, { signed_in: false, session_ended: true });
+      note(`signed out: ${end()}`);
       await page.reload();
       await enter();
     };

@@ -163,7 +163,7 @@ func (in phoneSurfaceInput) valid(surface phoneSurface, op string) bool {
 
 func (s *Server) phoneSurfaceNetwork(ctx context.Context) bool {
 	s.mu.Lock()
-	blocked := !s.ready || s.closing || s.networkPaused || s.proxyNetworkLost
+	blocked := !s.ready || s.closing || s.networkHeldLocked() || s.proxyNetworkLost
 	s.mu.Unlock()
 	if blocked {
 		return false

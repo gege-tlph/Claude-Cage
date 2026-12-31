@@ -10,6 +10,15 @@ export function ferryNode(sources, id) {
   return Boolean(id) && sources.some((source) => source.ferry && source.nodes.some((node) => node.id === id));
 }
 
+// exitChoices are the exits an account may be put on: every node, or where Ferry
+// decides the environment's exit only Ferry's own. The one it has stays in the
+// list until it is changed.
+export function exitChoices(sources, managed, current = "") {
+  if (!managed) return sources;
+  return sources.map((source) => (source.ferry ? source : { ...source, nodes: source.nodes.filter((node) => current && node.id === current) }))
+    .filter((source) => source.nodes.length);
+}
+
 export function nodeName(sources, id) {
   for (const source of sources) {
     const found = source.nodes.find((node) => node.id === id);

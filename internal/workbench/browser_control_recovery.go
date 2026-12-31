@@ -41,7 +41,7 @@ func (s *Server) runManualSafetyCheck() error {
 	}
 	if interruption != nil && err != nil && !errors.Is(err, context.Canceled) {
 		s.mu.Lock()
-		if s.safety.interruption == interruption && !s.networkPaused && !s.closing {
+		if s.safety.interruption == interruption && !s.networkHeldLocked() && !s.closing {
 			message := usererror.Display("检查联网条件", err, "请重新检测。").Error()
 			s.recordInterruptionCheckLocked(interruption, diagnostics.Redact(message), time.Time{})
 		}

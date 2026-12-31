@@ -52,6 +52,10 @@ const (
 	// exits already imported, keeping the first pair that answers.
 	ToolFerryRestore = "ferry-restore"
 	ToolSettingsDNS  = "settings:dns"
+	// ToolFerrySignIn opens 网络与代理 with the Ferry sign-in, ToolFerryRelay
+	// with 更换前置.
+	ToolFerrySignIn = "settings:ferry"
+	ToolFerryRelay  = "settings:ferry-relay"
 	// Install (group 3): turn on the install TLS 1.2 mode, then continue.
 	ToolTLS12Retry = "tls12-retry"
 	// Claude Desktop (group 4).

@@ -1279,6 +1279,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     defaultControl,
     onActivePane,
     proxySources = [],
+    ferryOff = false,
     ferryVia = "",
     authorizeAccount,
     enrollmentID,
@@ -1337,9 +1338,11 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     const viaID = ferry ? "" : a.proxy_via_id || "";
     const viaOK = !viaID || viaUsable(proxySources, a.proxy_node_id, viaID);
     const via = ferry ? ferryVia : viaID ? (viaOK ? nodeName(proxySources, viaID) : tr("前置节点不可用")) : "";
-    const route = !a.proxy_node_id ? tr(a.dedicated ? "已有手动网络" : "跟随环境出口") : !exit ? tr("已绑定节点不可用") : via ? `${via} → ${exit}` : exit;
+    // Signed out of Ferry, its exits answer nobody (status.network_hold).
+    const stopped = ferry && ferryOff;
+    const route = !a.proxy_node_id ? tr(a.dedicated ? "已有手动网络" : "跟随环境出口") : stopped ? tr("Ferry 出口已停用") : !exit ? tr("已绑定节点不可用") : via ? `${via} → ${exit}` : exit;
     // A route that cannot be used opens nothing on another one.
-    const blocked = Boolean(a.proxy_node_id && (!node || node.blocked_reason || !viaOK));
+    const blocked = Boolean(a.proxy_node_id && (!node || node.blocked_reason || !viaOK || stopped));
     const run = model.busy || !ready || !canDesktopAction(availability);
     const enrolling = Boolean(enrollmentID && a.account_id) && enrollmentAccountID === a.account_id;
     // A sign-in runs in this browser: from the accounts page, or a terminal's

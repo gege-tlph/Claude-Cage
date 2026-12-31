@@ -265,7 +265,7 @@ func (s *Server) synchronizeEnvironment() error {
 		return err
 	}
 	s.mu.Lock()
-	paused, stopped := s.networkPaused, s.coreRestart.stopped
+	paused, stopped := s.networkHeldLocked(), s.coreRestart.stopped
 	s.mu.Unlock()
 	if paused {
 		return nil

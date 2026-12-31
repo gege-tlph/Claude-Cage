@@ -30,6 +30,7 @@ type hostCLIStatus struct {
 	Running       bool            `json:"vm_running"`
 	NetworkOpen   *bool           `json:"network_open"`
 	NetworkPaused bool            `json:"network_paused"`
+	NetworkHold   string          `json:"network_hold,omitempty"`
 	Job           Job             `json:"job"`
 	Terminals     *terminalCounts `json:"terminals,omitempty"`
 }
@@ -584,7 +585,9 @@ func HostCLIWithOptions(ctx context.Context, config, action string, args []strin
 		return 0, nil
 	}
 	if status.Running && status.NetworkOpen != nil && !*status.NetworkOpen && (action == "login" || !cliGlobal(args) && !cliSubcommand(args)) {
-		if status.NetworkPaused {
+		if status.NetworkHold != "" {
+			fmt.Fprintln(errOut, "Cage lite 已暂停联网，登录 Ferry 后恢复。")
+		} else if status.NetworkPaused {
 			fmt.Fprintln(errOut, "Cage lite 已暂停联网，可在工作台恢复。")
 		} else {
 			fmt.Fprintln(errOut, "Cage lite 外网尚未放行，请在工作台查看联网检查。")

@@ -5,8 +5,8 @@ import { CageLogo } from "./cage-logo.jsx";
 import { useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { translate } from "./message-catalog.mjs";
-import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chainFailure, chooseFerryManual, exclusiveFerryRun, ferryChainInUse, measureNearExits, orderedExits, pageLeft, relaySourceOf, routeIs, routeNodes, savedRoute, usesSource } from "./ferry-chain.mjs";
-import { loadNodes, measureNodes, noWorkingNode } from "./node-delays.mjs";
+import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chainFailure, chooseFerryManual, exclusiveFerryRun, exitsToStayAt, chainOf, ferryExitOf, ferrySourceOf, loginWays, measureNearExits, orderedExits, pageLeft, relaySourceOf, routeIs, routeNodes, savedRoute, settleRoute, startCore, usesSource } from "./ferry-chain.mjs";
+import { measureNodes, noWorkingNode } from "./node-delays.mjs";
 import { ferryAddress, ferryConfig, ferryOwnLink } from "./ferry-link.mjs";
 import { withHttps } from "./web-address.mjs";
 import { regionLabel } from "./proxy-region.mjs";
@@ -72,7 +72,7 @@ export const FERRY_HELP = {
     "登录成功后，用这个密码创建这台电脑上的 Cage 账户；之后两边的密码各改各的，互不影响。",
     "勾选「记住我」，以后在这台电脑上打开 Cage 不用再输入密码。",
     "公司可以开启「企业上报」：Cage 会把公司的 Claude 账号在哪里登录、额度读数、哪些回答被 Claude 安全机制拦截、环境里有没有反代等非官方程序在使用、出口 IP、电脑配置和操作失败的原因报给公司的 Ferry。",
-    "上报默认不包含对话内容、项目和文件。公司另外开启「会话标题」时，被拦截的会话会带上标题；另外开启「拦截原文」时，被严重拦截的那一次提问和回答会经加密连接上传，公司的管理员可以查看。每一条记录都可以在「网络与代理 → 外部导入」查看。",
+    "上报默认不包含对话内容、项目和文件。公司另外开启「会话标题」时，被拦截的会话会带上标题；另外开启「拦截原文」时，被严重拦截的那一次提问和回答会经加密连接上传，公司的管理员可以查看。每一条记录都可以在「设置 → 网络与代理」查看。",
     "公司也可以停用部分插件，插件页会显示「公司已停用」。",
   ]],
   welcome: ["保存恢复密钥", [
@@ -90,7 +90,7 @@ export const FERRY_HELP = {
   ]],
   devices: ["已登录的电脑", [
     "这个 Ferry 账号同时登录的电脑数有上限，现在已经登满，这台电脑不在其中。",
-    "注销其中一台后，这台电脑会自动登录。被注销的电脑立即断开 Ferry 出口，改用它的前置节点；之后可以在那台电脑上重新登录。",
+    "注销其中一台后，这台电脑会自动登录。被注销的电脑立即断开 Ferry 出口，外网暂停；之后可以在那台电脑上重新登录 Ferry。",
     "列表里的名称是各台电脑的计算机名。",
   ]],
 };
@@ -199,6 +199,9 @@ const STEPS = [
   ["exit", "导入出口"],
   ["account", "创建账户"],
   ["chain", "组成代理链"],
+  // 更换前置 while signed out: the exit answers nobody, so there is no chain to
+  // try; the new 前置 takes the old one's place for the sign-in to go through.
+  ["swap", "组成代理链"],
 ];
 // What a step's button says while it runs (literal, for the translations).
 const RUNNING = {
@@ -208,12 +211,14 @@ const RUNNING = {
   exit: "正在导入出口…",
   account: "正在创建账户…",
   chain: "正在组成代理链…",
+  swap: "正在组成代理链…",
   // A run whose page was left is finishing its job (exclusiveFerryRun).
   wait: "正在结束上一次操作…",
 };
 // The steps each page runs: the relay page checks the link for real, the
 // sign-in page signs in to Ferry and only then makes the account.
 const RELAY_STEPS = ["relay", "connect"];
+const CHANGE_STEPS = ["relay", "connect", "chain"];
 const LOGIN_STEPS = ["relay", "connect", "ferry", "exit", "account"];
 const STATE_ICON = { running: "busy", done: "done", failed: "fail" };
 export { RELAY_SOURCE } from "./ferry-chain.mjs";
@@ -255,9 +260,15 @@ const ferryUnreachable = (e) => e?.recovery === "ferry-unreachable";
 // credential), and the Ferry address and user name last typed come from
 // ferry.json (last_server, last_user). The password never is.
 // The Ferry source is updated in place.
-export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, onManual, onDone, inline = false, known = {}, relaySource = null }) {
+// title: what the inline card is called (登录 Ferry where the proxy is
+// Ferry's). change: 更换前置 alone, { exit, exits, source, held }: the 前置
+// field and no sign-in; the new one is chained to the exit in use, no other,
+// and until that chain works the old one stays. held: signed out, that exit
+// answers nobody: the new 前置 is only connected, for the sign-in to go
+// through.
+export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, onManual, onDone, inline = false, known = {}, relaySource = null, title = "", change = null }) {
   const tr = useTranslation();
-  const [page, setPage] = useState(relaySource ? "login" : "relay");
+  const [page, setPage] = useState(relaySource && !change ? "login" : "relay");
   const [form, setForm] = useState({ server: known.last_server || known.server || "", username: known.last_user || known.user || (inline ? account?.username || "" : ""), password: "", relay: "" });
   // The first run reads what it kept itself (the card passes it in): the
   // backend answers these before the account exists (firstRunRoute).
@@ -333,34 +344,33 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // Inline, an empty field keeps the relay subscription imported before.
   const relayLinkIsFerry = Boolean(relayLink) && ferryOwnLink(relayLink, server);
   const relayValid = Boolean(localRelay || relayNodes) || httpsAddress(relayLink) && !relayLinkIsFerry || Boolean(keptRelay) && !relayKey;
-  const stepList = inline ? STEPS.filter(([key]) => key !== "account") : STEPS;
+  const stepList = STEPS.filter(([key]) => (key !== "account" || !inline) && (key !== "swap" || change));
   const passwordShort = form.password.length > 0 && [...form.password].length < 8;
   const loginValid = Boolean(form.username.trim()) && [...form.username.trim()].length <= 40 && [...form.password].length >= 8;
   const firstRunAccount = !inline && !account?.exists;
 
   const mark = (key, state) => setStates((current) => ({ ...current, [key]: state }));
   const waitJob = (job) => runFerryJob(api, job, { tr });
-  const proxyJob = async (action, input) => waitJob(await api(`/proxy/${action}`, input));
+  // keep_pause: a pause the user made by hand is not these steps' to end.
+  const proxyJob = async (action, input) => waitJob(await api(`/proxy/${action}`, { ...input, keep_pause: true }));
   const aliveNow = () => alive.current;
 
   // The route in use before the run first changes it: put back when the run
   // fails (a sign-in Ferry refused must not leave the user on a lone relay,
-  // audit 12-12 H2), unless it did not carry the network (a Ferry chain whose
-  // exit the watcher found down). Also when the core was stopped with the
-  // environment: the next start goes by it. The first run has none of the
-  // user's, only a node of a try before.
+  // audit 12-12 H2), whether it carried the network or not: at Ferry's exit
+  // nothing else may take its place. The first run has none of the user's, only
+  // a node of a try before.
   const rememberRoute = (ctx, proxy) => {
     if (ctx.beforeTaken) return;
     ctx.beforeTaken = true;
-    const deadExit = ferryChainInUse(proxy, known) && known?.exit_ok === false;
-    ctx.before = inline && !deadExit ? savedRoute(proxy) : null;
+    ctx.before = inline ? savedRoute(proxy) : null;
   };
   const changeRoute = async (ctx, action, input) => {
     ctx.routeChanged = true;
     await proxyJob(action, input);
   };
   // True only when the route went back: a put-back that failed (its nodes
-  // gone meanwhile) leaves the caller to fall back (review 12-12 #2).
+  // gone meanwhile) leaves the caller to settle (review 12-12 #2).
   const putBack = async (ctx) => {
     if (!ctx.routeChanged || !ctx.before) return false;
     ctx.routeChanged = false;
@@ -387,8 +397,9 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       const source = proxy.sources.find((item) => item.id === old.id);
       if (source && (usesSource(proxy, source) || usesSource(ctx.before?.input, source) || source.nodes.some((node) => ofAccounts.has(node.id)))) continue;
       // Before the account exists the backend refuses a delete: it is tried
-      // again once the chain is in.
-      if (source && !(await proxyJob("delete", { id: old.id }).then(() => true, () => false))) continue;
+      // again once the chain is in. A subscription the user added as one of
+      // their own stays theirs.
+      if (source?.relay && !(await proxyJob("delete", { id: old.id }).then(() => true, () => false))) continue;
       ctx.replaced = ctx.replaced.filter((item) => item.id !== old.id);
     }
   };
@@ -445,6 +456,10 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       } else if (relayKey) {
         use(await add(relayKey, relayNodes ? { name: RELAY_SOURCE, content: relayNodes, relay: true }
           : { name: RELAY_SOURCE, url: relayLink, interval_hours: last?.interval_hours || 24, host_download: true }));
+      } else if (change) {
+        // 更换前置 with nothing filled in: the same subscription, downloaded
+        // anew beside the one in use.
+        use(await add(`again:${keptRelay.id}`, { name: RELAY_SOURCE, like: keptRelay.id, host_download: true }));
       } else {
         // An empty field: the one kept from before, whatever was tried since.
         const { sources } = await api("/proxy");
@@ -459,14 +474,11 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       if (!ids.length) throw new Error(tr("前置订阅没有可用节点"));
       const proxy = await api("/proxy");
       rememberRoute(ctx, proxy);
-      // Measuring needs the core. A running one has every source's nodes:
-      // the route in use stays, and Ferry is reached through its relay hop
-      // (audit 12-12 H2). A stopped one runs once a node is applied.
-      let works = true;
-      if (!proxy.running) {
-        ctx.routeChanged = true;
-        works = await loadNodes(api, proxyJob, ids[0]);
-      }
+      // Measuring needs the core. A running one has every source's nodes, and a
+      // stopped one starts on the route in use: it stays as it is (audit 12-12
+      // H2). Only without one a node is applied alone.
+      const ferrySource = ferrySourceOf(proxy, known);
+      if (!proxy.running) await startCore(api, proxyJob, { proxy, ids, ferrySource });
       const measured = await measureNodes(api, ids, { alive: aliveNow });
       // Left while the nodes were tested: nothing more is applied.
       if (!alive.current) throw pageLeft();
@@ -478,10 +490,13 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       }
       ctx.bestRelay = measured.best;
       // A lone node of a relay subscription being replaced gives way to the
-      // new one's best, which has just been measured working.
-      const onReplaced = proxy.running && routeNodes(proxy).length === 1
-        && ctx.replaced.some((old) => old.nodes?.some((node) => node.id === proxy.selected));
-      if (!proxy.running && (measured.best !== ids[0] || !works) || onReplaced) await changeRoute(ctx, "select", { node_id: measured.best });
+      // best, which has just been measured working. Not once Ferry gave exits:
+      // the chain comes next.
+      const alone = !ferrySource?.nodes.length && routeNodes(proxy).length < 2 && (proxy.connecting || proxy.selected);
+      if (alone && ctx.replaced.some((old) => old.nodes?.some((node) => node.id === alone))) {
+        if (proxy.connecting) await proxyJob("select", { node_id: measured.best, connect_only: true });
+        else await changeRoute(ctx, "select", { node_id: measured.best });
+      }
       ctx.connected = { relaySource: ctx.relaySource, relayKey: ctx.relayKey, relayChoice: ctx.relayChoice, relayResults: ctx.relayResults, bestRelay: ctx.bestRelay };
       await dropReplaced(ctx);
     },
@@ -489,27 +504,28 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       // The Ferry sign-in only: an account made before keeps its own password.
       const before = await api("/proxy");
       // The relay subscription the chain will use goes along: Ferry's link
-      // there is refused even when the sign-in goes through another relay.
-      const login = () => api("/ferry/login", { server, username: form.username.trim(), password: form.password, relay_source: ctx.relaySource?.id || "" });
-      // A route still on a relay subscription being replaced (Ferry refused
-      // it as its own link, say) signs in through the new relay instead:
-      // Ferry checks the relay the sign-in goes through (review 12-12 #3).
-      const onReplaced = routeNodes(before).some((id) => ctx.replaced.some((old) => old.nodes?.some((node) => node.id === id)));
-      if (onReplaced && ctx.bestRelay) await changeRoute(ctx, "select", { node_id: ctx.bestRelay });
+      // there is refused. The sign-in goes through the relay nodes just
+      // measured, the route in use stays as it is; the ones that reach the
+      // internet may still not reach Ferry, so another follows, and the
+      // route's own 前置 last.
+      const ways = loginWays(ctx.relayResults, ctx.bestRelay);
+      if (before.running && routeNodes(before).length > 1 && !ctx.replaced.length) ways.push("");
       let answer;
       try {
-        try {
-          answer = await login();
-        } catch (e) {
-          // Ferry not reached through the route in use: once more through
-          // the relay just measured. The route goes back if this fails too.
-          const proxy = await api("/proxy").catch(() => null);
-          const onBest = routeNodes(proxy).length === 1 && proxy?.selected === ctx.bestRelay;
-          if (!ferryUnreachable(e) || !ctx.bestRelay || onBest) throw e;
+        let unreachable = null;
+        for (const relay_node of ways) {
           if (!alive.current) throw pageLeft();
-          await changeRoute(ctx, "select", { node_id: ctx.bestRelay });
-          answer = await login();
+          try {
+            answer = await api("/ferry/login", { server, username: form.username.trim(), password: form.password, relay_source: ctx.relaySource?.id || "", relay_node });
+            ctx.loginRelay = relay_node;
+            break;
+          } catch (e) {
+            ctx.loginRelay = relay_node;
+            if (!ferryUnreachable(e)) throw e;
+            unreachable ||= e;
+          }
         }
+        if (!answer) throw unreachable;
       } catch (e) {
         setLoginFailed(e.status === 422);
         if (e.deviceLimit) setDevices(e.deviceLimit);
@@ -531,18 +547,22 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       ctx.ferryBefore = before;
     },
     exit: async (ctx) => {
-      try {
-        await waitJob(ctx.ferryJob);
-      } catch (e) {
-        // The failed job cannot be waited for again: retry signs in anew.
-        ctx.done.delete("ferry");
-        throw e;
-      }
+      ctx.importFailed = await waitJob(ctx.ferryJob).then(() => null, (e) => e);
       // The source ferry.json records (found by ID, so a renamed one too),
       // a new one, or the one imported before and now updated in place.
       const [after, recorded] = await Promise.all([api("/proxy"), api("/ferry").catch(() => ({}))]);
       ctx.ferrySource = after.sources.find((s) => s.id && s.id === recorded?.source)
         || newSource(ctx.ferryBefore, after) || after.sources.find((s) => s.name === FERRY_SOURCE && s.remote) || null;
+      if (ctx.importFailed) {
+        // The exits came, and then the check through the route in use failed,
+        // its 前置 dead, say: the chain step finds another.
+        const old = ctx.ferryBefore.sources.find((s) => s.id === ctx.ferrySource?.id);
+        if (!ctx.importFailed.jobEnded || !ctx.ferrySource?.nodes.length || old && old.updated_at === ctx.ferrySource.updated_at) {
+          // The failed job cannot be waited for again: retry signs in anew.
+          ctx.done.delete("ferry");
+          throw ctx.importFailed;
+        }
+      }
       if (!ctx.ferrySource?.nodes.length) throw new Error(tr("Ferry 账号没有可用出口"));
     },
     account: async () => {
@@ -565,21 +585,40 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       // Until settle ran, a failure here puts the route back as any other
       // step's does (runSteps; review 12-12 #5).
       ctx.chainSettled = false;
-      const exits = orderedExits(ctx.ferrySource.nodes, ctx.exits);
+      // An exit no pair has reached yet is nobody's: the others are tried too.
+      const [inUse, now] = await Promise.all([api("/proxy"), api("/ferry").catch(() => ({}))]);
+      const current = ferryExitOf(inUse, ctx.ferrySource);
+      const exits = exitsToStayAt(orderedExits(ctx.ferrySource.nodes, ctx.exits, current), now?.exit_untried ? null : current).filter(({ node }) => !change || node.id === change.exit.id);
       if (!exits.length) throw new Error(tr("Ferry 账号没有可用出口"));
+      const finish = ({ relay, exit, region }) => {
+        chooseFerryManual(false);
+        setSummary({ relay: relay.node.name, delay: relay.delay, sameRegion: relay.sameRegion, relayRegion: relay.region, exit: exit.name, region });
+      };
+      // Signed in again: the chain of before, when it carries the new sign-in,
+      // stays as it is.
+      if (!change && current && !ctx.importFailed && !ctx.replaced.length && routeNodes(inUse).length > 1) {
+        const answer = await api("/proxy/delay", { node_id: current.id }).catch(() => null);
+        if (answer?.delay > 0) {
+          Object.assign(ctx, { before: null, routeChanged: false });
+          await dropReplaced(ctx, true).catch(() => {});
+          const chain = chainOf(inUse, current, ctx.exits);
+          chain.relay.delay = ctx.relayResults.find((result) => result.node_id === chain.relay.node.id)?.delay;
+          return finish(chain);
+        }
+      }
       ctx.relayResults = await measureNearExits(api, { exits, candidates: ctx.relaySource.nodes, results: ctx.relayResults, alive: aliveNow });
       if (!alive.current) throw pageLeft();
       const pairs = chainCandidates({ exits, candidates: ctx.relaySource.nodes, results: ctx.relayResults });
       if (!pairs.length) throw new Error(tr("前置订阅没有可用节点"));
       // No pair works, or the page was left part way: the route in use
-      // before goes back when it carried the network (a working Ferry chain,
-      // audit 12-12 M3), else the best relay alone keeps it working. Its own
+      // before goes back, else the first pair stays (settleRoute). Its own
       // failure would hide why: no pair reached a Ferry exit.
       const settle = async () => {
         ctx.chainSettled = true;
-        if (!(await putBack(ctx))) await proxyJob("select", { node_id: pairs[0].relay.node.id }).catch(() => {});
+        ctx.routeChanged = false;
+        await settleRoute(proxyJob, ctx.before, [...works, ...pairs]);
       };
-      const failures = [];
+      const failures = [], works = [];
       ctx.routeChanged = true;
       let chosen;
       try {
@@ -590,6 +629,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
           inEffect: async (pair) => routeIs(await api("/proxy"), pair),
           alive: aliveNow,
           failures,
+          works,
         });
       } catch (e) {
         await settle();
@@ -603,9 +643,13 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       ctx.before = null;
       ctx.routeChanged = false;
       await dropReplaced(ctx, true).catch(() => {});
-      const { relay, exit, region } = chosen;
-      chooseFerryManual(false);
-      setSummary({ relay: relay.node.name, delay: relay.delay, sameRegion: relay.sameRegion, relayRegion: relay.region, exit: exit.name, region });
+      if (change) return;
+      finish(chosen);
+    },
+    swap: async (ctx) => {
+      await changeRoute(ctx, "route", { node_ids: [ctx.bestRelay, change.exit.id] });
+      Object.assign(ctx, { before: null, routeChanged: false });
+      await dropReplaced(ctx, true).catch(() => {});
     },
   };
 
@@ -695,6 +739,20 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     // The user name and the password came along (a setup code): straight on.
     if (loginValid) await submitLogin();
   };
+  // 更换前置: the new one, then its chain to the exit in use. One that did not
+  // work out goes again, and the next try downloads it anew.
+  const again = !relayKey && Boolean(change && keptRelay?.remote);
+  const submitChange = async () => {
+    if (running || !again && (!relayKey || !relayValid)) return;
+    const ctx = run.current;
+    resetRelay();
+    Object.assign(ctx, { ferrySource: change.source, exits: change.exits });
+    if (await runSteps(change.held ? [...RELAY_STEPS, "swap"] : CHANGE_STEPS)) return onDone();
+    const tried = Object.values(ctx.imported || {});
+    Object.assign(ctx, { imported: {}, relaySource: null, relayKey: "", connected: null, replaced: ctx.replaced.filter((source) => !tried.includes(source.id)) });
+    const proxy = await api("/proxy").catch(() => null);
+    for (const source of (proxy?.sources || []).filter((item) => tried.includes(item.id) && !usesSource(proxy, item))) await proxyJob("delete", { id: source.id }).catch(() => {});
+  };
   const submitLogin = async () => {
     if (running || !loginValid || !serverValid) return;
     if (!(await runSteps(LOGIN_STEPS))) {
@@ -707,7 +765,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // Signs a computer out from the dialog with this sign-in's user name and
   // password, then signs in again: on through the steps.
   const revokeDevice = async (id) => {
-    await api("/ferry/devices/revoke", { server, username: form.username.trim(), password: form.password, device_id: id });
+    await api("/ferry/devices/revoke", { server, username: form.username.trim(), password: form.password, device_id: id, relay_node: run.current.loginRelay || "" });
     setDevices(null);
     await submitLogin();
   };
@@ -777,10 +835,10 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // into the same field.
   const custom = tr("自定义");
   const relayField = () => <>
-    <label className="account-field">{tr("前置")}
+    <label className="account-field">{tr(change ? "新前置" : "前置")}
       <span className="ferry-relay" ref={relayBox} data-list={local.length > 0 || undefined}>
-        <InlineSelect editable listAll aria-label={tr("前置")} name="relay" type="text" spellCheck={false} autoCapitalize="off" readOnly={busy} disabled={busy} autoFocus={Boolean(form.server) && !run.current.serverRejected}
-          placeholder={keptRelay ? keptRelay.host || keptRelay.name : tr(local.length ? "填入订阅链接，或下拉导入" : "填入订阅链接")} aria-invalid={!relayValid && Boolean(form.relay.trim()) || Boolean(error && !busy && !run.current.serverRejected)}
+        <InlineSelect editable listAll aria-label={tr(change ? "新前置" : "前置")} name="relay" type="text" spellCheck={false} autoCapitalize="off" readOnly={busy} disabled={busy} autoFocus={Boolean(change || form.server) && !run.current.serverRejected}
+          placeholder={keptRelay && !change ? keptRelay.host || keptRelay.name : tr(local.length ? "填入订阅链接，或下拉导入" : "填入订阅链接")} aria-invalid={!relayValid && Boolean(form.relay.trim()) || Boolean(error && !busy && !run.current.serverRejected && (relayText || !change))}
           value={relayText} onValueChange={(value) => setRelay(value === custom ? "" : value, local.find(({ label }) => label === value)?.config)}>
           {local.map(({ label }) => <option key={label} value={label}>{label}</option>)}
           {local.length > 0 && <option value={custom}>{custom}</option>}
@@ -861,7 +919,8 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     return (
       <>
         {failed && <ul className="ferry-progress">{stepLine(failed)}</ul>}
-        <p className="account-error ferry-error" role="alert">{localizeBackendMessage(error, tr)}</p>
+        <p className="account-error ferry-error" role="alert">{localizeBackendMessage(error, tr)}
+          {change && <span className="ferry-change-kept">{tr("已保留原来的前置")}</span>}</p>
       </>
     );
   };
@@ -874,13 +933,13 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
 
   if (summary) {
     return frame({
-      label: inline ? "从 Ferry 导入" : "从 Ferry 配置",
+      label: title || (inline ? "从 Ferry 导入" : "从 Ferry 配置"),
       title: "代理链已就绪",
       help: "summary",
       body: (
         <dl className="ferry-summary">
           <dt>{tr("前置")}</dt>
-          <dd>{summary.relay}<span className="ferry-muted"> · {tr("{0} ms", summary.delay)}</span>{!summary.sameRegion && <span className="ferry-tag">{summary.relayRegion ? tr("无同地区前置 · 就近：{0}", regionLabel(summary.relayRegion)) : tr("无同地区前置")}</span>}</dd>
+          <dd>{summary.relay}{summary.delay > 0 && <span className="ferry-muted"> · {tr("{0} ms", summary.delay)}</span>}{!summary.sameRegion && <span className="ferry-tag">{summary.relayRegion ? tr("无同地区前置 · 就近：{0}", regionLabel(summary.relayRegion)) : tr("无同地区前置")}</span>}</dd>
           <dt>{tr("出口")}</dt>
           <dd>{summary.exit}{summary.region && <span className="ferry-muted"> · {regionLabel(summary.region)}</span>}</dd>
         </dl>
@@ -904,7 +963,28 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // From the sign-in page to the relay link and the Ferry address, until
   // Ferry has taken the sign-in.
   const changeButton = !run.current.done.has("ferry") && <button type="button" className="text-button" disabled={busy} onClick={() => { setError(""); setPage("relay"); }}>{tr("更换")}</button>;
-  const label = inline ? "从 Ferry 导入" : "从 Ferry 配置";
+  const label = title || (inline ? "从 Ferry 导入" : "从 Ferry 配置");
+
+  if (change) return frame({
+    label: "更换前置", title: "更换前置",
+    onSubmit: submitChange,
+    body: <>
+      <dl className="ferry-summary ferry-change-now">
+        <dt>{tr("当前前置")}</dt>
+        <dd>{change.relay}</dd>
+        <dt>{tr("出口")}</dt>
+        <dd>{change.exit.name}<span className="ferry-muted"> · {tr("不变")}</span></dd>
+      </dl>
+      {relayField()}
+    </>,
+    status: progress(CHANGE_STEPS),
+    actions: <div className="ferry-change-actions">
+      <button type="button" disabled={busy} onClick={onBack}>{tr("返回")}</button>
+      <button className="primary" disabled={busy || !again && (!relayKey || !relayValid)} aria-busy={busy || undefined}>
+        {busy && <StatusIcon state="busy" size={16} className="ferry-button-spin" />}{tr(busy ? RUNNING[running] : again ? "更新" : "更换")}
+      </button>
+    </div>,
+  });
 
   if (page === "relay") return frame({
     label, title: label, back, help: "relay",

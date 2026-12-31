@@ -127,6 +127,8 @@ func (s *Server) usageAvailability() error {
 		return errors.New("请先同步环境组件后再查询额度")
 	case s.closing || !s.ready:
 		return errors.New("请先启动环境后再查询额度")
+	case s.ferryUse.held:
+		return errors.New("外网已暂停，登录 Ferry 后可查询订阅额度")
 	case s.networkPaused:
 		return errors.New("网络已暂停，恢复连接后可查询订阅额度")
 	default:

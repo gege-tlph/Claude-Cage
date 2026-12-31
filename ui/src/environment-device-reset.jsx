@@ -607,7 +607,7 @@ export function EnvironmentDeviceReset({ status, onConfirm, onOpenProxy }) {
                   </div>
                 )}
               </div>
-              {!imported && <div className="device-reset-proxy-tip">
+              {!imported && !status?.ferry_managed && <div className="device-reset-proxy-tip">
                 <span>{tr("建议同时切换代理出口节点，避免新旧环境共用同一出口 IP。")}</span>
                 {onOpenProxy && (
                   <button type="button" onClick={onOpenProxy}>

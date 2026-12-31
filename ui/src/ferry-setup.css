@@ -322,3 +322,23 @@
 .ferry-company-send { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
 .settings-page .settings-content .ferry-company-send .check-line { display: inline-flex; align-items: center; gap: 6px; margin: 0 auto 0 0; font-weight: 400; }
 .settings-page .settings-content .ferry-company-send .check-line input { margin: 0; }
+
+/* Where the proxy is Ferry's, its card is the whole of it (ferry-import.jsx
+   managed): 不再使用 Ferry stands in the last line, away from the buttons. */
+.ferry-import-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.ferry-import-foot .text-button { flex: none; margin-block: -5px; padding: 5px 0; color: var(--muted); font-size: 13px; }
+.ferry-import-foot .text-button:hover:not(:disabled) { color: var(--danger); }
+.ferry-import-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
+.ferry-exit-choice { margin-block: -7px; }
+.ferry-import .ferry-exit-choice button.inline-select-trigger.inline-select-trigger { height: 28px; min-height: 0; padding: 0 8px; border-radius: 7px; font-size: 13px; }
+.ferry-change-kept { display: block; margin-top: 4px; color: var(--muted); }
+/* 更换前置: what is in use, the field, then 返回 and 更换 side by side. */
+.ferry-import .ferry-change-now { margin: 0; }
+.ferry-change-actions { display: grid; grid-template-columns: minmax(96px, auto) minmax(0, 1fr); gap: 8px; margin-top: 4px; }
+.ferry-change-actions button { height: 40px; border-radius: 9px; }
+.ferry-change-actions .ferry-button-spin { margin-right: 8px; vertical-align: -3px; }
+.ferry-change-actions .ferry-button-spin .status-icon-ring { stroke: currentColor; }
+/* The exit the company moved: what changed, and the way on at its end. */
+.ferry-exit-moved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.ferry-exit-moved-text { flex: 1 1 auto; }
+.ferry-import .ferry-exit-moved button { flex: none; min-height: 30px; padding: 0 12px; border-radius: 8px; font-size: 13px; }

@@ -1,5 +1,5 @@
 import React, { useContext, useState } from "react";
-import { AppWindow, ArrowDownToLine, Cpu, Download, ExternalLink, Globe2, ListChecks, Power, RefreshCw, RotateCcw, RotateCw, ShieldCheck, SlidersHorizontal, Wrench } from "lucide-react";
+import { AppWindow, ArrowDownToLine, ArrowLeftRight, Cpu, Download, ExternalLink, Globe2, ListChecks, LogIn, Power, RefreshCw, RotateCcw, RotateCw, ShieldCheck, SlidersHorizontal, Wrench } from "lucide-react";
 import { ActionButton, usePhase } from "./action-button";
 import { StatusIcon } from "./status-icon";
 import { native, nativeAvailable } from "./api";
@@ -40,6 +40,9 @@ const TOOLS = {
   // 更新环境工具 itself, as 设置 › 关于 runs it (failure-flows.mjs).
   "update-tools": { label: "更新环境工具", icon: <RefreshCw size={15} />, busy: "更新中", waits: true },
   "settings:network": { label: "网络与代理", icon: <Globe2 size={15} />, settings: true },
+  // 网络与代理 on the Ferry sign-in, and on 更换前置 (ferry-import.jsx).
+  "settings:ferry": { label: "登录 Ferry", icon: <LogIn size={15} />, settings: true },
+  "settings:ferry-relay": { label: "更换前置", icon: <ArrowLeftRight size={15} />, settings: true },
   "settings:dns": { label: "加密 DNS", icon: <SlidersHorizontal size={15} />, settings: true },
   // The account's card in Claude 账号管理, its 设置 open (main.jsx).
   "account-exit": { label: "账号出口", icon: <SlidersHorizontal size={15} />, settings: true },

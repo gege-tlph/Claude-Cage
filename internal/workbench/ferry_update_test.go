@@ -357,8 +357,7 @@ func TestFerrySignInRefusalsCarryACode(t *testing.T) {
 }
 
 // The relay subscription is recorded by ID at the sign-in: renamed, it is
-// still the fallback of a one-node Ferry route after a revoke (audit 12-12
-// I3), and GET /api/ferry names it for the card.
+// still the 前置 (audit 12-12 I3), and GET /api/ferry names it for the card.
 func TestFerryRelayIsKnownByIDAfterARename(t *testing.T) {
 	s, p := ferryChainProfile(t)
 	p.Sources[0].URL = "https://airport.example.net/link/x"
@@ -372,11 +371,8 @@ func TestFerryRelayIsKnownByIDAfterARename(t *testing.T) {
 	}
 	p.Sources[0].Name = "我的机场"
 	p.Chain = nil // the Ferry exit alone
-	if got := ferryFallbackNode(p, p.Sources[1], "relay", none); got != p.Sources[0].Nodes[0].ID {
-		t.Fatalf("renamed relay not used as the fallback: %q", got)
-	}
-	if got := ferryFallbackNode(p, p.Sources[1], "", none); got != "" {
-		t.Fatalf("without the ID: %q", got)
+	if got := ferryRelaySourceID(p, "relay", none); got != "relay" {
+		t.Fatalf("renamed: %q", got)
 	}
 }
 
@@ -470,34 +466,6 @@ func TestFerryStateHoldsTheLargestAcceptedAnswer(t *testing.T) {
 	}
 	if got, err := readFerryState(s.profile); err != nil || got.Session != "s1" || len(got.Exits) != ferryMaxExits {
 		t.Fatalf("read back: %v, session %q", err, got.Session)
-	}
-}
-
-// The relay recorded by ID is found wherever it sits among the sources: not
-// first, and last (review 12-12 #1: the reorder dropped it, so a revoke found
-// no fallback and the cleanup waited with the user offline).
-func TestFerryFallbackFindsTheRecordedRelayAnywhere(t *testing.T) {
-	none := func(string) string { return "" }
-	for _, order := range [][]string{{"ferry", "relay"}, {"ferry", "relay", "other"}, {"other", "ferry", "relay"}} {
-		p, err := managedproxy.Load(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, id := range order {
-			name, url, nodes := "我的机场", "https://airport.example/"+id, `proxies: [{name: "HK `+id+`", type: socks5, server: 192.0.2.10, port: 1}]`
-			if id == "ferry" {
-				name, url, nodes = ferrySourceName, ferryTestSub, `proxies: [{name: "🇯🇵 JP", type: socks5, server: 192.0.2.9, port: 1}]`
-			}
-			if err := p.Import(name, url, []byte(nodes), id, 24, ""); err != nil {
-				t.Fatal(err)
-			}
-		}
-		ferry := p.Sources[slices.Index(order, "ferry")]
-		relay := p.Sources[slices.Index(order, "relay")]
-		p.Selected = ferry.Nodes[0].ID
-		if got := ferryFallbackNode(p, ferry, "relay", none); got != relay.Nodes[0].ID {
-			t.Errorf("%v: fallback %q, want the recorded relay's node", order, got)
-		}
 	}
 }
 

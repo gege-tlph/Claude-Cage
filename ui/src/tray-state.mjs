@@ -67,7 +67,8 @@ const STARTING_JOBS = new Set(["start", "restart", "rebuild", "setup", "guest-in
 // install, update or opening leaves the environment as it is: its progress is
 // the Desktop page's (desktop-install-job.mjs). outage: the network closed by
 // itself (safety-state.mjs networkState); a recheck does not change that.
-export function environmentState(value, { disconnected = false, networkMode, outage = false } = {}) {
+// pause: what the network's pause is called.
+export function environmentState(value, { disconnected = false, networkMode, outage = false, pause = "外网已暂停" } = {}) {
   if (disconnected) return { environment: "error", status: "连接中断" };
   if (!value) return { environment: "unknown", status: "" };
   const running = Boolean(value.vm_running);
@@ -84,7 +85,7 @@ export function environmentState(value, { disconnected = false, networkMode, out
   if (value.ready) {
     // Resumed, before the status shows the check's job (network-pause.mjs).
     if (networkMode === "checking") return { environment: "busy", status: "检查中" };
-    return { environment: "running", status: networkMode === "open" ? "运行中" : networkMode === "paused" ? "外网已暂停" : "离线可用" };
+    return { environment: "running", status: networkMode === "open" ? "运行中" : networkMode === "paused" ? pause : "离线可用" };
   }
   if (running) return { environment: "running", status: value.environment_update_required ? "环境待更新" : "浏览器待恢复" };
   // Not running, but only a stop ends it (#508).

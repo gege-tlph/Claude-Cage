@@ -1,6 +1,7 @@
 package cage
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -22,7 +23,17 @@ const evidenceLimit = 60
 
 // causeEvidence is evidence that already names the cause, so it is the
 // reason itself: 「原因是出口位于中国大陆」, not 「原因是出口 IP 与地区未通过（出口位于中国大陆）」.
-var causeEvidence = []string{"出口位于", "出口命中", "出口超出", "出口已偏离", "经所选节点", exitpolicy.SourceConflictLead}
+var causeEvidence = []string{"出口位于", "出口命中", "出口超出", "出口已偏离", "经所选节点", movedExit, exitpolicy.SourceConflictLead}
+
+// movedExit begins the evidence of an exit Ferry moved to another country,
+// which the user accepts on the Ferry card (internal/workbench/ferry_use.go).
+const movedExit = "公司的出口从"
+
+// MovedExit is that evidence.
+func MovedExit(from, to string) string { return fmt.Sprintf("公司的出口从 %s 换到了 %s", from, to) }
+
+// AcceptMovedExit is its suggestion.
+const AcceptMovedExit = "在「网络与代理」确认新出口"
 
 func checkFailure(check SafetyCheck) *usererror.Failure {
 	state := "未通过"
@@ -71,6 +82,8 @@ func checkFailure(check SafetyCheck) *usererror.Failure {
 		next, tools = "换一个符合 IP 变化规则的节点", []string{usererror.ToolSettingsNetwork}
 		if strings.Contains(evidence, "中国大陆") {
 			next = "换一个境外节点"
+		} else if strings.HasPrefix(evidence, movedExit) {
+			next = AcceptMovedExit
 		}
 	case check.ID == "exit_consistency":
 		next = "重新检测"

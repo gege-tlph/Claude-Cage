@@ -171,13 +171,12 @@ func (s *Server) ferryTelemetryReport(client *http.Client) {
 }
 
 // ferryLogout is POST /api/ferry/logout: Ferry ends this computer's session,
-// and Cage forgets it. Without a limit of computers the exits are the
-// account's and stay, with the route; the sign-out is best effort (an
+// and Cage forgets it and holds the network closed, as when signed out from
+// elsewhere (ferryRevoked). Without a limit of computers it is best effort (an
 // offline computer's session ends after 30 days anyway). With a limit Ferry
-// stops this computer's exits and frees its place, so Cage cleans up as
-// when signed out from elsewhere (ferryRevoked), and only once Ferry has
-// answered: a sign-out that did not reach Ferry would leave the place taken
-// and the exits working, with nothing here to show for them.
+// frees this computer's place, so Cage goes by it only once Ferry has
+// answered: a sign-out that did not reach Ferry would leave the place taken,
+// with nothing here to show for it.
 func (s *Server) ferryLogout(w http.ResponseWriter, r *http.Request) {
 	state := loadFerryState(s.profile)
 	limited := state.MaxDevices > 0 && state.Session != ""
@@ -187,6 +186,7 @@ func (s *Server) ferryLogout(w http.ResponseWriter, r *http.Request) {
 	s.ferryEventsStop()
 	if state.Session != "" && state.Server != "" {
 		if endpoint, err := ferryEndpoint(state.Server, "cage/v1/logout"); err == nil {
+			s.ferryCoreUp(r.Context())
 			if client, err := ferryClientFor(s); err == nil {
 				// What the report still holds goes out first: Ferry
 				// takes none without the session.
@@ -204,33 +204,18 @@ func (s *Server) ferryLogout(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if limited {
-		if !reached {
-			s.ferryEventsSync() // Still signed in: listening again.
-			http.Error(w, failure, http.StatusBadGateway)
-			return
-		}
-		s.ferryRevokedAs(state.Session, false, true)
-		s.ferryTelemetryForget()
-		s.ferryStatus(w, r)
+	if limited && !reached {
+		s.ferryEventsSync() // Still signed in: listening again.
+		http.Error(w, failure, http.StatusBadGateway)
 		return
 	}
-	out := false
-	if _, err := s.ferryUpdateState(func(st *ferryState) bool {
-		// Signed in again meanwhile: that session stays. One a report heard
-		// had ended (this sign-out) is signed out as well, not 「失效」.
-		if st.Session != state.Session && st.Session != "" {
-			return false
-		}
-		out = true
-		st.Session, st.SessionEnded, st.AccountOff, st.Events = "", false, "", ""
-		return true
-	}); err != nil {
-		requestError(w, err)
-		return
-	}
-	if out {
+	// Signed in again meanwhile: that session stays.
+	if s.ferryRevokedAs(state.Session, false, true) {
 		s.ferryTelemetryForget()
+	} else if state.Session != "" && loadFerryState(s.profile).Session == state.Session {
+		s.ferryEventsSync()
+		http.Error(w, "退出 Ferry 未能保存：ferry.json 无法写入", http.StatusInternalServerError)
+		return
 	}
 	s.ferryEventsSync()
 	s.ferryStatus(w, r)
@@ -274,6 +259,7 @@ var ferryLogoutFree = []byte(`{"free":true}`)
 // same chain would not help, so the suggestion says so. Other failures (a
 // subscription, an install download, the IP rule) keep their own advice.
 func (s *Server) ferryFailureTools(f *usererror.Failure) {
+	s.ferryAdvice(f)
 	if !f.Route || f.Level == usererror.LevelInfo || slices.Contains(f.Tools, usererror.ToolFerryRestore) || !s.ferryRouteInUse() {
 		return
 	}

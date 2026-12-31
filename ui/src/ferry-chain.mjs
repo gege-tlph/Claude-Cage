@@ -1,6 +1,6 @@
-import { loadNodes, measureNodes, noWorkingNode } from "./node-delays.mjs";
+import { measureNodes, noWorkingNode } from "./node-delays.mjs";
 import { exitRegion, nearestFirst, pickRelay } from "./relay-pick.mjs";
-import { hopsFromProxy, routeBody } from "./relay-group.mjs";
+import { hopsFromProxy, isGroup, routeBody } from "./relay-group.mjs";
 import { translate } from "./message-catalog.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
@@ -36,6 +36,61 @@ export function orderedExits(nodes, exits = [], first = null) {
   for (const exit of exits || []) add(usable.find((node) => node.name === exit.name), exit);
   for (const node of usable) add(node);
   return out;
+}
+
+// exitsToStayAt: of those exits, the ones a route at one of them may go on to by
+// itself: that very exit, and the others on its server, which leave from the
+// same address over another protocol (site, from the backend). Any other exit is
+// a choice of the user's. current null: the route is at none of them, and all
+// are open to it.
+export function exitsToStayAt(exits, current) {
+  if (!current) return exits;
+  return exits.filter(({ node }) => node.id === current.id || Boolean(node.site) && node.site === current.site);
+}
+
+// ferrySourceOf is Ferry's source: the one ferry.json names (known.source), else
+// one named Ferry.
+export function ferrySourceOf(proxy, known) {
+  const sources = proxy?.sources || [];
+  return sources.find((source) => source.id && source.id === known?.source) || sources.find((source) => source.name === "Ferry" && source.remote) || null;
+}
+
+// loginWays are the relay nodes to reach Ferry through, one after the other: the
+// best measured, and the fastest besides it.
+export function loginWays(results, best) {
+  const other = (results || []).filter((result) => result.delay > 0 && result.node_id !== best).sort((a, b) => a.delay - b.delay)[0];
+  const ways = [best, other?.node_id].filter(Boolean);
+  return ways.length ? ways : [""];
+}
+
+// chainOf is the chain in use, relay → exit, as a search answers it
+// (applyWorkingChain).
+export function chainOf(proxy, exit, exits = []) {
+  const route = hopsFromProxy(proxy) || proxy?.route || [];
+  const hop = route[route.length - 2];
+  const node = isGroup(hop) ? null : (proxy?.sources || []).flatMap((source) => source.nodes || []).find((item) => item.id === hop);
+  const region = exitRegion((exits || []).find((item) => item.name === exit.name) || { name: exit.name });
+  const relayRegion = node ? exitRegion({ name: node.name }) : "";
+  return { relay: { node: node || { name: translate("自动前置") }, region: relayRegion, sameRegion: !node || relayRegion === region }, exit, region };
+}
+
+// ferryExitOf is Ferry's exit the applied route ends at, null for none.
+export const ferryExitOf = (proxy, ferrySource) => (ferrySource?.nodes || []).find((node) => node.id === proxy?.selected) || null;
+
+// startCore has the core run, which measuring nodes needs, on the route in use:
+// the environment's exit stays what it is. Without a route, through the first
+// relay node to a Ferry exit, else that node alone; alone is then its ID, and
+// works false when it does not. The job also checks the network with the
+// environment running, and a failed check leaves the core running.
+export async function startCore(api, runJob, { proxy, ids, ferrySource }) {
+  const exit = (ferrySource?.nodes || []).find((node) => !node.blocked_reason);
+  const applied = proxy.selected || proxy.connecting;
+  if (!applied && !exit) return runJob("select", { node_id: ids[0], connect_only: true });
+  try {
+    await (applied ? runJob("restart", {}) : runJob("route", { node_ids: [ids[0], exit.id] }));
+  } catch (error) {
+    if (!error?.jobEnded || !(await api("/proxy").catch(() => null))?.running) throw error;
+  }
 }
 
 // chainCandidates: the relay → exit pairs to try, round by round: each exit
@@ -180,7 +235,8 @@ export function routeIs(proxy, { relay, exit }) {
 // probed only when inEffect says the route is the pair's: a job refused
 // before applying, or rolled back, leaves the previous route, whose exit
 // may answer and would be taken for this pair.
-export async function applyWorkingChain({ pairs, apply, probe, inEffect = async () => true, compare = 3, alive = () => true, failures = [] }) {
+// works collects the pairs that answered, for a search that is left part way.
+export async function applyWorkingChain({ pairs, apply, probe, inEffect = async () => true, compare = 3, alive = () => true, failures = [], works = [] }) {
   // tryPair: the chain's delay through to the exit, or null. A page left
   // applies no more pairs.
   const tryPair = async (pair) => {
@@ -194,6 +250,7 @@ export async function applyWorkingChain({ pairs, apply, probe, inEffect = async 
     }
     try {
       const answer = await probe(pair);
+      works.push(pair);
       return Number.isFinite(answer?.delay) && answer.delay > 0 ? answer.delay : Infinity;
     } catch (e) {
       failures.push({ pair, error: e });
@@ -228,45 +285,38 @@ export async function applyWorkingChain({ pairs, apply, probe, inEffect = async 
 // restoreFerryChain builds the Ferry chain again from the relay subscription
 // and the Ferry exits already imported, with no password: the relay nodes are
 // measured, and each relay → exit pair is applied and tried through to the
-// exit, the exit in use first. runJob(action, input) runs a proxy job and
-// waits for it, throwing with jobEnded set when the job itself failed.
+// exit, for the exit in use alone when it is one of Ferry's (exitsToStayAt).
+// When none works the route before goes back, whether it worked or not: the
+// environment never goes out through a relay alone. runJob(action, input) runs
+// a proxy job and waits for it, throwing with jobEnded set when the job itself
+// failed.
 // alive false: the page was left, so a test still running ends and nothing
 // more is applied.
-export async function restoreFerryChain(api, runJob, { alive = () => true } = {}) {
+export async function restoreFerryChain(api, run, { alive = () => true } = {}) {
+  const runJob = (action, input) => run(action, { ...input, keep_pause: true });
   const [proxy, known] = await Promise.all([api("/proxy"), api("/ferry")]);
-  const sources = proxy?.sources || [];
   const relaySource = relaySourceOf(proxy, known);
-  const ferrySource = sources.find((source) => source.id && source.id === known?.source) || sources.find((source) => source.name === "Ferry" && source.remote) || null;
+  const ferrySource = ferrySourceOf(proxy, known);
   if (!ferrySource) throw new Error("Ferry 账号没有可用出口");
   const relays = (relaySource?.nodes || []).filter((node) => !node.blocked_reason);
   if (!relays.length) throw new Error("前置订阅没有可用节点");
-  const exitNode = ferrySource.nodes.find((node) => node.id === proxy.selected) || null;
-  const exits = orderedExits(ferrySource.nodes, known?.exits || [], exitNode);
+  const exitNode = ferryExitOf(proxy, ferrySource);
+  const exits = exitsToStayAt(orderedExits(ferrySource.nodes, known?.exits || [], exitNode), known?.exit_untried ? null : exitNode);
   if (!exits.length) throw new Error("Ferry 账号没有可用出口");
-  // A working Ferry chain (重新选择前置) is put back when no pair works, and
-  // its relay stays a candidate (audit 12-12 M3); otherwise the network goes
-  // on through the best relay alone, as before.
-  // So is the Ferry exit used alone once the watcher found it working: a
-  // lone relay would lose it. Not known to work, the relay keeps the network.
-  const exitAlone = Boolean(proxy.selected && ferrySource.nodes.some((node) => node.id === proxy.selected) && routeNodes(proxy).length === 1);
-  const working = ferryChainInUse(proxy, known) ? known?.exit_ok !== false : exitAlone && known?.exit_ok === true;
-  const before = working ? savedRoute(proxy) : null;
+  // The route in use goes back when no pair works, and the relay of a Ferry
+  // chain stays a candidate (audit 12-12 M3).
+  const before = savedRoute(proxy);
   const route = routeNodes(proxy);
-  const keep = working && route.length > 1 ? { relayId: route[route.length - 2], exitId: proxy.selected } : null;
+  const keep = exitNode && route.length > 1 ? { relayId: route[route.length - 2], exitId: proxy.selected } : null;
   const ids = nearestFirst(exitRegions(exits), relays).map((node) => node.id).slice(0, 300);
-  // Measuring needs the core: apply a relay node first when it is stopped.
-  if (!proxy.running) await loadNodes(api, runJob, ids[0]);
+  if (!proxy.running) await startCore(api, runJob, { proxy, ids, ferrySource });
   const measured = await measureNodes(api, ids, { alive });
   if (!alive()) throw pageLeft();
   const pairs = chainCandidates({ exits, candidates: relaySource.nodes, results: measured.results, keep });
   if (!pairs.length) throw new Error(noWorkingNode(measured.results.length, ids.length));
   const failures = [];
-  // The route before goes back; when that fails too (its nodes gone
-  // meanwhile), the best relay alone keeps the network (review 12-12 #5).
-  const settle = async () => {
-    if (before && (await runJob(before.action, before.input).then(() => true, () => false))) return;
-    await runJob("select", { node_id: pairs[0].relay.node.id }).catch(() => {});
-  };
+  const works = [];
+  const settle = () => settleRoute(runJob, before, [...works, ...pairs]);
   let chosen;
   try {
     chosen = await applyWorkingChain({
@@ -276,10 +326,11 @@ export async function restoreFerryChain(api, runJob, { alive = () => true } = {}
       inEffect: async (pair) => routeIs(await api("/proxy"), pair),
       alive,
       failures,
+      works,
     });
   } catch (e) {
     // Left part way: the route goes back to what it was, if it worked.
-    if (before && e?.name === "AbortError") await settle();
+    if ((before || works.length) && e?.name === "AbortError") await settle();
     throw e;
   }
   if (!chosen) {
@@ -291,13 +342,45 @@ export async function restoreFerryChain(api, runJob, { alive = () => true } = {}
   return chosen;
 }
 
+// takeFerryExit moves the applied route to another of Ferry's exits, the 前置 as
+// it is, and back when that one does not answer. runJob as restoreFerryChain's.
+export async function takeFerryExit(api, run, proxy, id) {
+  const runJob = (action, input) => run(action, { ...input, keep_pause: true });
+  const before = savedRoute(proxy);
+  const { hops, node_ids: nodes } = before.input;
+  const next = hops ? { hops: [...hops.slice(0, -1), { node_id: id }] } : { node_ids: [...(nodes || []).slice(0, -1), id] };
+  let failure = null;
+  try {
+    await runJob("route", next);
+  } catch (error) {
+    if (!error?.jobEnded) throw error;
+    failure = error;
+  }
+  try {
+    if ((await api("/proxy")).selected === id && (await api("/proxy/delay", { node_id: id })).delay > 0) return;
+  } catch (error) {
+    failure ||= error;
+  }
+  await runJob(before.action, before.input).catch(() => {});
+  throw failure || new Error(translate("出口没有回应"));
+}
+
+// settleRoute ends a search that found no pair: the route before goes back.
+// Without one, or when its nodes are gone meanwhile (review 12-12 #5) or Ferry's
+// exit has answered since (there is no way back then), the first pair stays, with the network closed: its relay reaches Ferry for another try.
+export async function settleRoute(runJob, before, pairs) {
+  if (before && (await runJob(before.action, before.input).then(() => true, () => false))) return true;
+  await runJob("route", { node_ids: [pairs[0].relay.node.id, pairs[0].exit.id] }).catch(() => {});
+  return false;
+}
+
 // usesSource: a route goes through a node of source, or an auto 前置 takes
 // all of it (its hop names the source, no nodes). route is GET /proxy's, or
 // the input of a saved one (savedRoute).
 export function usesSource(route, source) {
   const hops = route?.route_hops?.length ? route.route_hops : route?.hops || [];
   if (hops.some((hop) => hop?.relay?.source_id && hop.relay.source_id === source?.id)) return true;
-  const nodes = new Set([...routeNodes(route), ...routeNodes({ route_hops: route?.hops }), ...(route?.node_ids || []), route?.node_id].filter(Boolean));
+  const nodes = new Set([...routeNodes(route), ...routeNodes({ route_hops: route?.hops }), ...(route?.node_ids || []), route?.node_id, route?.connecting].filter(Boolean));
   return Boolean(source?.nodes?.some((node) => nodes.has(node.id)));
 }
 
@@ -330,13 +413,18 @@ export function ferrySkippedExits(ferrySource) {
 // nor on shared exits Ferry no longer serves. The Ferry source is the one
 // ferry.json names (known.source), else one named Ferry.
 export function ferryChainInUse(proxy, known) {
-  const sources = proxy?.sources || [];
-  const ferrySource = sources.find((source) => source.id && source.id === known?.source) || sources.find((source) => source.name === "Ferry" && source.remote);
+  const ferrySource = ferrySourceOf(proxy, known);
   if (!ferrySource || ferryUsageExpired(ferrySource.usage) || known?.account_off || known?.revoked || known?.subscription_off) return false;
   // proxy.route names an auto 前置 by its core group: read the saved hops.
   const route = hopsFromProxy(proxy) || proxy?.route || [];
   return Boolean(proxy?.selected && route.length > 1 && (ferrySource.nodes || []).some((node) => node.id === proxy.selected));
 }
+
+// onFerry: Ferry decides this computer's exit, so its proxy settings have no
+// nodes or subscriptions to choose from, only the 前置: signed in, or signed out
+// with the route still at Ferry's exit, until 不再使用 Ferry
+// (internal/workbench/ferry_use.go).
+export const onFerry = (known) => Boolean(known?.managed);
 
 // ferryStoppedPartWay: a 从 Ferry 配置 stopped part way — the relay
 // subscription it imports is there, and the route does not end at a node of

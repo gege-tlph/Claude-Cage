@@ -20,7 +20,7 @@ func firstRunRoute(r *http.Request) bool {
 	case "GET /api/status", "GET /api/proxy", "GET /api/ferry",
 		"POST /api/proxy/import", "POST /api/proxy/edit", "POST /api/proxy/refresh",
 		"GET /api/proxy/local-configs", "POST /api/proxy/import-local",
-		"POST /api/proxy/select", "POST /api/proxy/delay", "POST /api/ferry/login",
+		"POST /api/proxy/select", "POST /api/proxy/restart", "POST /api/proxy/delay", "POST /api/ferry/login",
 		"POST /api/ferry/devices/revoke":
 		return true
 	}

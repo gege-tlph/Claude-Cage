@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -265,16 +264,19 @@ func TestFerryRevokedForgetsTheSignInAndCleansUp(t *testing.T) {
 	if status := ferryStatusOf(t, s); status["revoked"] != true || status["signed_in"] != false || status["cleanup"] != true {
 		t.Fatalf("%v", status)
 	}
-	// 401 session_ended only ends the sign-in: the exits stay. So does 401
-	// revoked without a limit: the exits are the account's and still work.
-	for _, code := range []string{"session_ended", "revoked"} {
-		unlimited := saved
-		unlimited.MaxDevices = 0
-		_ = saveFerryState(s.profile, unlimited)
-		s.ferryTakeReport("session-1", http.StatusUnauthorized, ferryReport{Error: code}, true)
-		if got := loadFerryState(s.profile); got.Session != "" || !got.SessionEnded || got.Revoked != 0 || got.Cleanup || got.Source != "ferry" || len(got.Exits) != 1 || runs.Load() != 1 {
-			t.Fatalf("%s: %+v", code, got)
-		}
+	// 401 session_ended only ends the sign-in: the exits stay, whether the
+	// account has a limit or not. 401 revoked is a sign-out for both.
+	unlimited := saved
+	unlimited.MaxDevices = 0
+	_ = saveFerryState(s.profile, unlimited)
+	s.ferryTakeReport("session-1", http.StatusUnauthorized, ferryReport{Error: "session_ended"}, true)
+	if got := loadFerryState(s.profile); got.Session != "" || !got.SessionEnded || got.Revoked != 0 || got.Cleanup || got.Source != "ferry" || len(got.Exits) != 1 || runs.Load() != 1 {
+		t.Fatalf("%+v", got)
+	}
+	_ = saveFerryState(s.profile, unlimited)
+	s.ferryTakeReport("session-1", http.StatusUnauthorized, ferryReport{Error: "revoked"}, true)
+	if got := loadFerryState(s.profile); got.Session != "" || got.SessionEnded || got.Revoked == 0 || got.RevokedOwn || !got.Cleanup || runs.Load() != 2 {
+		t.Fatalf("%+v", got)
 	}
 	saved.Revoked, saved.Cleanup = 0, false
 	_ = saveFerryState(s.profile, saved)
@@ -284,7 +286,7 @@ func TestFerryRevokedForgetsTheSignInAndCleansUp(t *testing.T) {
 	}
 	s.ferryBeat.last = time.Time{}
 	s.ferryReportIfDue()
-	if got := loadFerryState(s.profile); got.Session != "" || !got.SessionEnded || got.Revoked != 0 || got.Cleanup || got.Source != "ferry" || len(got.Exits) != 1 || runs.Load() != 1 {
+	if got := loadFerryState(s.profile); got.Session != "" || !got.SessionEnded || got.Revoked != 0 || got.Cleanup || got.Source != "ferry" || len(got.Exits) != 1 || runs.Load() != 2 {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -332,138 +334,9 @@ func TestFerryReportFollowsANewSubscriptionLink(t *testing.T) {
 	}
 }
 
-// The fallback is the hop nearest the exit that is not Ferry's: the 前置 of a
-// chain, an auto 前置's node in use (else its first candidate), or for a
-// Ferry exit alone the relay subscription's first node. Without one the
-// cleanup waits for the user; a route without Ferry's nodes only loses the
-// source.
-func TestFerryFallbackNode(t *testing.T) {
-	nodes := []byte("proxies:\n  - {name: \"🇦🇺 悉尼 01\", type: socks5, server: 192.0.2.10, port: 1080}\n  - {name: \"🇯🇵 东京 01\", type: socks5, server: 192.0.2.11, port: 1080}\n")
-	exits := []byte("proxies:\n  - {name: \"🇦🇺 AU\", type: socks5, server: 192.0.2.20, port: 1080}\n")
-	p, _ := managedproxy.Load(t.TempDir())
-	if err := p.Import(ferryRelaySourceName, "", nodes, "relay", 0, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.Import(ferrySourceName, ferryTestSub, exits, "ferry", ferryRefreshHours, ""); err != nil {
-		t.Fatal(err)
-	}
-	sydney, tokyo := ferryNodeID(t, p, "relay", "🇦🇺 悉尼 01"), ferryNodeID(t, p, "relay", "🇯🇵 东京 01")
-	exit := ferryNodeID(t, p, "ferry", "🇦🇺 AU")
-	state := ferryState{Source: "ferry"}
-	none := func(string) string { return "" }
-
-	chain := p
-	chain.Chain, chain.Selected = []string{tokyo, exit}, exit
-	if plan := ferryCleanupPlan(chain, state, none); plan.node != tokyo || plan.wait || plan.index != 1 {
-		t.Fatalf("%+v", plan)
-	}
-	grouped := p
-	if err := grouped.SetRouteHops([]managedproxy.RouteHop{{Relay: &managedproxy.RelayGroup{Strategy: managedproxy.RelayStrategyFallback, SourceID: "relay"}}, {NodeID: exit}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := ferryCleanupPlan(grouped, state, func(string) string { return tokyo }); got.node != tokyo {
-		t.Fatalf("%+v", got)
-	}
-	if got := ferryCleanupPlan(grouped, state, none); got.node != sydney {
-		t.Fatalf("%+v", got)
-	}
-	alone := p
-	alone.Selected = exit
-	if got := ferryCleanupPlan(alone, state, none); got.node != sydney {
-		t.Fatalf("%+v", got)
-	}
-	// No relay subscription: nothing to fall back to.
-	bare := alone
-	bare.Sources = bare.Sources[1:]
-	if got := ferryCleanupPlan(bare, state, none); !got.wait || got.node != "" || got.index != 0 {
-		t.Fatalf("%+v", got)
-	}
-	// The card then asks for another proxy.
-	waiting := &Server{profile: t.TempDir()}
-	if err := bare.Save(waiting.profile); err != nil {
-		t.Fatal(err)
-	}
-	_ = saveFerryState(waiting.profile, ferryState{Source: "ferry", Revoked: 1, Cleanup: true})
-	if status := ferryStatusOf(t, waiting); status["cleanup_wait"] != true || status["revoked"] != true {
-		t.Fatalf("%v", status)
-	}
-	own := p
-	own.Selected = tokyo
-	if got := ferryCleanupPlan(own, state, none); got.node != "" || got.wait || got.index != 1 {
-		t.Fatalf("%+v", got)
-	}
-	if got := ferryCleanupPlan(own, ferryState{}, none); got.index != -1 || got.wait {
-		t.Fatalf("%+v", got)
-	}
-}
-
-// The cleanup moves the route to the relay alone — an ordinary node switch —
-// then removes the Ferry source and remembers the node it moved to; nothing
-// of Ferry's is left for the proxy settings, and a pending cleanup that a
-// sign-in cancelled does nothing.
-func TestFerryCleanupFallsBackToTheRelay(t *testing.T) {
-	s := testServer(t)
-	p, _ := managedproxy.Load(s.profile)
-	if err := p.Import(ferryRelaySourceName, "", []byte(`proxies: [{name: "🇦🇺 悉尼 01", type: socks5, server: 192.0.2.10, port: 1080}]`), "relay", 0, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.Import(ferrySourceName, ferryTestSub, []byte(`proxies: [{name: "🇦🇺 AU", type: socks5, server: 192.0.2.20, port: 1080}]`), "ferry", ferryRefreshHours, ""); err != nil {
-		t.Fatal(err)
-	}
-	relay, exit := ferryNodeID(t, p, "relay", "🇦🇺 悉尼 01"), ferryNodeID(t, p, "ferry", "🇦🇺 AU")
-	if err := p.Save(s.profile); err != nil {
-		t.Fatal(err)
-	}
-	oldValidate, oldStart := validateProxyCore, startProxyCore
-	t.Cleanup(func() { validateProxyCore, startProxyCore = oldValidate, oldStart })
-	validateProxyCore = func(_ context.Context, profile string, p managedproxy.Store) error {
-		_, err := p.Runtime(profile)
-		return err
-	}
-	startProxyCore = func(context.Context, string, managedproxy.Store) error { return nil }
-	if err := s.changeProxy("route", proxyInput{NodeIDs: []string{relay, exit}}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := saveFerryState(s.profile, ferryState{Server: "https://ferry.example.com", Session: "session-1", Source: "ferry", MaxDevices: 2, LastUser: "张三"}); err != nil {
-		t.Fatal(err)
-	}
-	if !s.ferryRevoked("session-1", true) {
-		t.Fatal("not applied")
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for (s.jobs.snapshot().Running || loadFerryState(s.profile).Cleanup) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if job := s.jobs.snapshot(); job.Error != "" || job.Kind != "proxy" {
-		t.Fatalf("%+v", job)
-	}
-	after, _ := managedproxy.Load(s.profile)
-	if after.Selected != relay || after.Chain != nil || after.RouteHops != nil || ferryKnownSource(after, ferryState{Source: "ferry"}, proxyInput{Name: ferrySourceName, URL: ferryTestSub}) >= 0 {
-		t.Fatalf("selected=%q chain=%q sources=%d", after.Selected, after.Chain, len(after.Sources))
-	}
-	got := loadFerryState(s.profile)
-	if got.Cleanup || got.Source != "" || got.Fallback != "🇦🇺 悉尼 01" || got.Revoked == 0 || got.LastUser != "张三" {
-		t.Fatalf("%+v", got)
-	}
-	if s.ferryRouteInUse() {
-		t.Fatal("恢复 Ferry 代理链 would still be offered")
-	}
-	// Signed in again before a cleanup ran: it does nothing.
-	if err := saveFerryState(s.profile, ferryState{Source: "relay"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.ferryCleanUp(); err != nil {
-		t.Fatal(err)
-	}
-	if again, _ := managedproxy.Load(s.profile); len(again.Sources) != len(after.Sources) {
-		t.Fatal("removed a source without a pending cleanup")
-	}
-}
-
-// 退出 Ferry on a limited account stops this computer's exits, so Cage
-// cleans up as when signed out from elsewhere — once Ferry has answered; a
-// sign-out that did not reach Ferry changes nothing. Without a limit the
-// exits stay.
+// 退出 Ferry is a sign-out as from elsewhere, for the user's own reason. On a
+// limited account only once Ferry has answered: one that did not reach Ferry
+// changes nothing. Without a limit it goes through all the same.
 func TestFerryLogoutOfALimitedAccount(t *testing.T) {
 	f := newLimitFerry(t)
 	runs := noCleanup(t)
@@ -483,27 +356,28 @@ func TestFerryLogoutOfALimitedAccount(t *testing.T) {
 	if w := request(s, "POST", "/api/ferry/logout", s.origin, "{}", true); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"revoked":true`) {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if got := loadFerryState(s.profile); got.Session != "" || !got.Cleanup || got.Exits != nil || runs.Load() != 1 || s.ferryRevokedAt.Load() != 0 {
+	if got := loadFerryState(s.profile); got.Session != "" || !got.Cleanup || !got.RevokedOwn || got.Exits != nil || runs.Load() != 1 || s.ferryRevokedAt.Load() != 0 {
 		t.Fatalf("%+v runs=%d", got, runs.Load())
 	}
 	// Ferry ends the session at the sign-out and wakes the long poll, whose
-	// news may come first: the sign-out still cleans up, and is no 「失效」.
-	for _, limit := range []int{2, 0} {
+	// news may come first: it still is the user's own sign-out, no 「失效」 and
+	// no 「已被注销」, and the page is not told of another.
+	for i, limit := range []int{2, 0, 2, 0} {
+		news := []string{"session_ended", "revoked"}[i/2]
 		raced := signedIn
 		raced.MaxDevices = limit
 		_ = saveFerryState(s.profile, raced)
 		f.mu.Lock()
 		f.onLogout = func() {
-			s.ferryTakeReport("session-1", http.StatusUnauthorized, ferryReport{Error: "session_ended"}, true)
+			s.ferryTakeReport("session-1", http.StatusUnauthorized, ferryReport{Error: news}, true)
 		}
 		f.mu.Unlock()
-		before := runs.Load()
 		if w := request(s, "POST", "/api/ferry/logout", s.origin, "{}", true); w.Code != http.StatusOK {
 			t.Fatal(w.Code, w.Body.String())
 		}
 		got := loadFerryState(s.profile)
-		if got.Session != "" || got.SessionEnded || got.Cleanup != (limit > 0) || limit > 0 && runs.Load() != before+1 {
-			t.Fatalf("limit %d: %+v", limit, got)
+		if got.Session != "" || got.SessionEnded || !got.Cleanup || !got.RevokedOwn || s.ferryRevokedAt.Load() != 0 {
+			t.Fatalf("limit %d, %s: %+v", limit, news, got)
 		}
 	}
 	f.mu.Lock()
@@ -515,7 +389,15 @@ func TestFerryLogoutOfALimitedAccount(t *testing.T) {
 	if w := request(s, "POST", "/api/ferry/logout", s.origin, "{}", true); w.Code != http.StatusOK {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if got := loadFerryState(s.profile); got.Session != "" || got.Cleanup || got.Source != "ferry" || len(got.Exits) != 1 || runs.Load() != 2 {
+	if got := loadFerryState(s.profile); got.Session != "" || !got.Cleanup || !got.RevokedOwn || got.Source != "ferry" || got.Exits != nil {
+		t.Fatalf("%+v", got)
+	}
+	// Nobody signed in: nothing to sign out of.
+	_ = saveFerryState(s.profile, ferryState{Source: "ferry", LastUser: "张三"})
+	if w := request(s, "POST", "/api/ferry/logout", s.origin, "{}", true); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if got := loadFerryState(s.profile); got.Cleanup || got.Revoked != 0 {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -677,10 +559,10 @@ func TestFerryCageOnlySubscription(t *testing.T) {
 	}
 }
 
-// Accounts on a Ferry exit keep it when this computer is signed out (not
-// moved to a relay in another region): using one says the
-// Ferry exit stopped, the account list marks it, and signing in again puts
-// it on Ferry's exit of the same name.
+// Accounts on a Ferry exit keep it when this computer is signed out: using one
+// says the Ferry exit stopped, the account list marks it, and signing in again
+// has it work again. With the exits back as another source it goes on to the
+// exit of the same name.
 func TestFerryRevokeKeepsAccountsOnTheirStoppedExit(t *testing.T) {
 	s := testServer(t)
 	p, _ := managedproxy.Load(s.profile)
@@ -714,10 +596,6 @@ func TestFerryRevokeKeepsAccountsOnTheirStoppedExit(t *testing.T) {
 	if !s.ferryRevoked("session-1", true) {
 		t.Fatal("not applied")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for (s.jobs.snapshot().Running || loadFerryState(s.profile).Cleanup) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
 	list, err := s.loadClaudeAccounts()
 	if err != nil || list.Accounts[0].ProxyNodeID != exit {
 		t.Fatalf("the account was moved off its Ferry exit: %+v %v", list.Accounts, err)
@@ -729,8 +607,25 @@ func TestFerryRevokeKeepsAccountsOnTheirStoppedExit(t *testing.T) {
 	if !s.ferryExitStopped(after, exit) {
 		t.Fatal("the account list does not mark the stopped Ferry exit")
 	}
+	signedOut := loadFerryState(s.profile)
 
-	// Signed in again: the exits come back as a new source.
+	// Signed in again, the source updated in place.
+	if _, err := s.ferryUpdateState(func(st *ferryState) bool { st.Session, st.Cleanup = "session-2", false; return true }); err != nil {
+		t.Fatal(err)
+	}
+	s.ferryResumeStoppedExits("ferry")
+	if list, _ = s.loadClaudeAccounts(); list.Accounts[0].ProxyNodeID != exit || len(loadFerryState(s.profile).StoppedExits) != 0 {
+		t.Fatalf("%+v %v", list.Accounts, loadFerryState(s.profile).StoppedExits)
+	}
+	if err := s.validateAccountNode(exit, ""); err != nil {
+		t.Fatalf("using the account again: %v", err)
+	}
+
+	// The same with the exits back as another source.
+	if err := saveFerryState(s.profile, signedOut); err != nil {
+		t.Fatal(err)
+	}
+	after.Sources = after.Sources[:1]
 	if err := after.Import(ferrySourceName, ferryTestSub, []byte(`proxies: [{name: "🇦🇺 AU", type: socks5, server: 192.0.2.21, port: 1080}]`), "ferry2", ferryRefreshHours, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -843,47 +738,5 @@ func TestFerryCleanupWaitsWhenTheStoppedExitsCannotBeRecorded(t *testing.T) {
 	}
 	if !loadFerryState(s.profile).Cleanup {
 		t.Fatal("the cleanup is no longer pending")
-	}
-}
-
-// A Ferry exit alone falls back to the relay subscription's first node that
-// answers a delay test, and to its first node when none does (audit 12-12 I5).
-func TestFerryFallbackIsMeasured(t *testing.T) {
-	nodes := []byte("proxies:\n  - {name: \"🇦🇺 悉尼 01\", type: socks5, server: 192.0.2.10, port: 1080}\n  - {name: \"🇯🇵 东京 01\", type: socks5, server: 192.0.2.11, port: 1080}\n")
-	exits := []byte("proxies:\n  - {name: \"🇦🇺 AU\", type: socks5, server: 192.0.2.20, port: 1080}\n")
-	p, _ := managedproxy.Load(t.TempDir())
-	if err := p.Import(ferryRelaySourceName, "", nodes, "relay", 0, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.Import(ferrySourceName, ferryTestSub, exits, "ferry", ferryRefreshHours, ""); err != nil {
-		t.Fatal(err)
-	}
-	sydney, tokyo := ferryNodeID(t, p, "relay", "🇦🇺 悉尼 01"), ferryNodeID(t, p, "relay", "🇯🇵 东京 01")
-	p.Selected = ferryNodeID(t, p, "ferry", "🇦🇺 AU")
-	plan := ferryCleanupPlan(p, ferryState{Source: "ferry"}, func(string) string { return "" })
-	if plan.node != sydney || !slices.Equal(plan.relays, []string{sydney, tokyo}) {
-		t.Fatalf("%+v", plan)
-	}
-	working := map[string]bool{tokyo: true}
-	previous := measureProxyDelay
-	t.Cleanup(func() { measureProxyDelay = previous })
-	measureProxyDelay = func(_ context.Context, _, id string) (int, string, error) {
-		if working[id] {
-			return 80, proxyDelayPrimaryURL, nil
-		}
-		return 0, "", errors.New("timeout")
-	}
-	s := &Server{profile: t.TempDir()}
-	if got := s.ferryMeasuredFallback(plan.relays); got != tokyo {
-		t.Fatalf("measured fallback %q, want the working 东京 node", got)
-	}
-	working = map[string]bool{}
-	if got := s.ferryMeasuredFallback(plan.relays); got != sydney {
-		t.Fatalf("none answers: %q, want the first node", got)
-	}
-	// A route with its own 前置 falls back to it, untested as before.
-	p.Chain = []string{tokyo, p.Selected}
-	if plan := ferryCleanupPlan(p, ferryState{Source: "ferry"}, func(string) string { return "" }); plan.node != tokyo || plan.relays != nil {
-		t.Fatalf("%+v", plan)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,9 +18,8 @@ import (
 
 // A Ferry account may be limited to a number of computers signed in at once
 // (max_devices): past the limit a sign-in asks to sign another computer out
-// first; a computer signed out while online disconnects at once, clears its
-// configuration and falls back to one node of its 前置. Each computer of a limited account has its own subscription
-// and exit credentials, so Ferry can stop one computer's exits alone.
+// first. Each computer of a limited account has its own subscription and exit
+// credentials, so Ferry can stop one computer's exits alone.
 //
 //   - A sign-in when every place is taken is refused with the computers signed
 //     in (409 device_limit, ferryDeviceLimit). The page lists them; one is
@@ -30,13 +28,13 @@ import (
 //   - A computer signed out — from that dialog on another computer, from the
 //     Ferry console, or here with 退出 Ferry — loses its exits at once. Cage
 //     hears of it within seconds (the long poll, ferry_events.go) or at the
-//     next report (401 revoked), and then cleans up after itself
-//     (ferryRevoked): the session and the exits are forgotten, the route moves
-//     to the relay alone so the network keeps working, the Ferry source is
-//     removed, and the card says 这台电脑已被注销. What was typed (last_server,
-//     last_user) and the device seed stay, so 登录 Ferry starts again from
-//     the relay already imported; nothing is left behind that choosing another
-//     proxy would trip over.
+//     next report (401 revoked), forgets the session and closes the network
+//     (ferryRevoked). The route stays at the exit and the source stays, so no
+//     other address takes its place, and the next sign-in goes on from there
+//     with the same exit, its rule and its 前置 (ferry_use.go). An account
+//     without a limit goes the same way, though its exits would still answer.
+//   - A computer whose route was not at a Ferry exit at the sign-out keeps its
+//     own route, and only the Ferry source is removed (ferryCleanUp).
 
 // ferryRevokeDevice is POST /api/ferry/devices/revoke: signs another computer
 // of the account out, from the dialog of a refused sign-in, with the user
@@ -48,6 +46,8 @@ func (s *Server) ferryRevokeDevice(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Password string `json:"password"`
 		DeviceID string `json:"device_id"`
+		// RelayNode: as the sign-in's.
+		RelayNode string `json:"relay_node"`
 	}
 	if !readJSON(w, r, &in, 64<<10) {
 		return
@@ -64,6 +64,10 @@ func (s *Server) ferryRevokeDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.DeviceID == "" || len(in.DeviceID) > 64 || !utf8.ValidString(in.DeviceID) || strings.ContainsFunc(in.DeviceID, unicode.IsControl) {
 		http.Error(w, "请选择要注销的电脑", http.StatusBadRequest)
+		return
+	}
+	if err := s.ferryReachThrough(in.RelayNode); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	client, err := ferryClientFor(s)
@@ -97,13 +101,13 @@ func (s *Server) ferryRevokeDevice(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, map[string]any{"ok": true})
 }
 
-// ferryRevoked: Ferry signed this computer out of a limited account (401
-// revoked), or the user did here (退出 Ferry, own). The answer is about the
-// session sent: one that a sign-in has replaced since is not this computer's
-// any more, and its news must not remove what the new sign-in brought. The
-// user's own sign-out also applies when that session ended meanwhile: Ferry
-// ends it at the sign-out and tells the long poll or a report at once, which
-// may come first. notify: the page says so once (not when the user signed out
+// ferryRevoked: Ferry signed this computer out (401 revoked), or the user did
+// here (退出 Ferry, own). The answer is about the session sent: one that a
+// sign-in has replaced since is not this computer's any more, and its news must
+// not undo what the new sign-in brought. The user's own sign-out also applies
+// when that session ended meanwhile: Ferry ends it at the sign-out and tells
+// the long poll or a report at once, which may come first; the reason is the
+// user's then too. notify: the page says so once (not when the user signed out
 // here). Reports whether it applied.
 func (s *Server) ferryRevoked(sent string, notify bool) bool {
 	return s.ferryRevokedAs(sent, notify, false)
@@ -112,25 +116,35 @@ func (s *Server) ferryRevoked(sent string, notify bool) bool {
 func (s *Server) ferryRevokedAs(sent string, notify, own bool) bool {
 	applied := false
 	if _, err := s.ferryUpdateState(func(st *ferryState) bool {
-		if sent == "" || st.Session != sent && !(own && st.Session == "") {
+		if own {
+			if st.Session != sent && st.Session != "" || st.Session == "" && !st.SessionEnded && !st.Cleanup {
+				return false
+			}
+		} else if sent == "" || st.Session != sent {
 			return false
 		}
 		st.Session, st.SessionEnded, st.AccountOff, st.ExitsRev, st.Events = "", false, "", "", ""
 		st.Exits = nil
-		st.Revoked, st.Cleanup, st.Fallback, st.SubscriptionOff = time.Now().Unix(), true, "", false
+		st.Revoked, st.RevokedOwn, st.Cleanup, st.Fallback, st.SubscriptionOff = time.Now().Unix(), own, true, "", false
 		applied = true
 		return true
 	}); err != nil {
 		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
+		return false // Still signed in here: the next answer of Ferry's says it again.
 	}
 	if !applied {
 		return false
 	}
+	s.mu.Lock()
+	s.ferryLeft = "" // Signed in again, there is no way back either.
+	s.mu.Unlock()
+	s.syncFerryUse()
 	if notify {
 		s.ferryRevokedAt.Store(time.Now().Unix())
 		diagnostics.Log("warn", "ferry", "Ferry signed this computer out")
 	} else {
-		diagnostics.Log("info", "ferry", "Signed out of a Ferry account limited to some computers")
+		s.ferryRevokedAt.Store(0)
+		diagnostics.Log("info", "ferry", "Signed out of Ferry")
 	}
 	s.ferryEventsSync()
 	s.ferryCleanupIfDue()
@@ -149,7 +163,7 @@ func (s *Server) ferryCageOnlyFailure(lead string, err error, p managedproxy.Sto
 	// (audit 12-12 I1).
 	if !errors.Is(err, managedproxy.ErrSubscriptionCageOnly) && index >= 0 && ferrySourceIndex(p, loadFerryState(s.profile)) == index {
 		if m := subscriptionHTTPStatus.FindStringSubmatch(err.Error()); m != nil && m[1] == "404" {
-			return usererror.Fail(lead, "原因是 Ferry 已不再提供这台电脑的订阅（HTTP 404）", "登录 Ferry", err, usererror.ToolSettingsNetwork).WithLevel(usererror.LevelWarn)
+			return usererror.Fail(lead, "原因是 Ferry 已不再提供这台电脑的订阅（HTTP 404）", "登录 Ferry", err, usererror.ToolFerrySignIn).WithLevel(usererror.LevelWarn)
 		}
 	}
 	// Signed in: this computer has its own link, which the long poll brings.
@@ -159,7 +173,7 @@ func (s *Server) ferryCageOnlyFailure(lead string, err error, p managedproxy.Sto
 	if index >= 0 {
 		id := p.Sources[index].ID
 		if _, err := s.ferryUpdateState(func(st *ferryState) bool {
-			if st.Source != id || st.Session != "" || st.SubscriptionOff {
+			if st.Source != id || st.Session != "" || st.Cleanup || st.SubscriptionOff {
 				return false
 			}
 			st.SubscriptionOff = true
@@ -168,11 +182,10 @@ func (s *Server) ferryCageOnlyFailure(lead string, err error, p managedproxy.Sto
 			diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
 		}
 	}
-	return usererror.Fail(lead, "原因是这个 Ferry 账号改为只能登录 Cage 后使用", "登录 Ferry", err, usererror.ToolSettingsNetwork)
+	return usererror.Fail(lead, "原因是这个 Ferry 账号改为只能登录 Cage 后使用", "登录 Ferry", err, usererror.ToolFerrySignIn)
 }
 
-// ferryCleanupState spaces out cleanups that failed: one that cannot apply
-// the relay node is tried again after a while, not every monitor round.
+// ferryCleanupState spaces out cleanups that failed.
 type ferryCleanupState struct {
 	mu       sync.Mutex
 	next     time.Time
@@ -194,7 +207,8 @@ var (
 // ferryCleanupIfDue starts the cleanup of a computer signed out when one is
 // pending and nothing else runs: right away from ferryRevoked, else from the
 // network monitor's rounds (a cleanup a running job held up, or one pending
-// since Cage last ran).
+// since Cage last ran). While the route is at one of Ferry's exits there is
+// none: the accounts on them are noted, and the source waits for the sign-in.
 func (s *Server) ferryCleanupIfDue() {
 	state := loadFerryState(s.profile)
 	if !state.Cleanup {
@@ -204,29 +218,25 @@ func (s *Server) ferryCleanupIfDue() {
 	c.mu.Lock()
 	wait := time.Now().Before(c.next)
 	c.mu.Unlock()
-	if wait || s.busy() {
+	if wait {
 		return
 	}
 	p, err := managedproxy.Load(s.profile)
 	if err != nil {
 		return
 	}
-	if plan := ferryCleanupPlan(p, state, s.relayActive); plan.wait {
-		return // Nothing to move the route to: the user chooses; then the source goes.
+	if ferryInRoute(p, state) {
+		if err := ferryNoteStopped(s, p.Sources[ferrySourceIndex(p, state)]); err != nil {
+			s.ferryCleanupNoted(err)
+		}
+		return
+	}
+	if s.busy() {
+		return
 	}
 	if err := ferryCleanupRun(s); err != nil {
 		return // Another job started meanwhile: the next round.
 	}
-}
-
-// ferryCleanupWaits: signed out, and the route still at the Ferry exits with
-// no relay to fall back to: the card asks for another proxy.
-func (s *Server) ferryCleanupWaits(state ferryState) bool {
-	if !state.Cleanup {
-		return false
-	}
-	p, err := managedproxy.Load(s.profile)
-	return err == nil && ferryCleanupPlan(p, state, func(string) string { return "" }).wait
 }
 
 // ferryCleanupNoted spaces out a failed cleanup, or resets after one that
@@ -244,155 +254,9 @@ func (s *Server) ferryCleanupNoted(err error) {
 	c.next = time.Now().Add(min(wait, ferryCleanupRetryMax))
 }
 
-// relayActive is the node an auto 前置 group uses now, as the core says, or "".
-func (s *Server) relayActive(group string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	return readRelayGroupActive(ctx, s.profile, group)
-}
-
-// ferryCleanup is what a cleanup does to the store: the Ferry source to
-// remove (index, -1 for none), the node to apply alone first when the route
-// uses that source, and wait when it does and there is none to apply.
-type ferryCleanup struct {
-	index int
-	node  string
-	wait  bool
-	// relays: the relay subscription's usable nodes in order, when the
-	// route has no hop of its own to fall back to; node is the first.
-	relays []string
-}
-
-func ferryCleanupPlan(p managedproxy.Store, state ferryState, active func(group string) string) ferryCleanup {
-	index := ferrySourceIndex(p, state)
-	// UsesSource leaves out a node used alone: deleting its source would
-	// leave no node at all, and stop the proxy.
-	if index < 0 || !p.UsesSource(p.Sources[index].ID) && !sourceHasNode(p.Sources[index], p.Selected) {
-		return ferryCleanup{index: index}
-	}
-	node, relays := ferryFallbackNodes(p, p.Sources[index], state.RelaySource, active)
-	if node == "" && len(relays) > 0 {
-		node = relays[0]
-	}
-	return ferryCleanup{index: index, node: node, wait: node == "", relays: relays}
-}
-
-// ferryFallbackNode is the node the route falls back to when Ferry's exits
-// stop: the hop nearest the exit that is not Ferry's — the 前置 before the
-// exit, for an auto 前置 the node it uses now (else its first candidate) —
-// or, for a route without one, the first node of the relay subscription
-// that can be an exit. "" when there is none.
-func ferryFallbackNode(p managedproxy.Store, ferry managedproxy.Source, relayID string, active func(group string) string) string {
-	node, relays := ferryFallbackNodes(p, ferry, relayID, active)
-	if node == "" && len(relays) > 0 {
-		node = relays[0]
-	}
-	return node
-}
-
-// ferryFallbackNodes is ferryFallbackNode's two answers: the route's own hop,
-// or else every usable node of the relay subscription, in order.
-func ferryFallbackNodes(p managedproxy.Store, ferry managedproxy.Source, relayID string, active func(group string) string) (string, []string) {
-	blocked := p.BlockedNodes()
-	usable := func(id string) bool {
-		if id == "" || blocked[id] != "" || sourceHasNode(ferry, id) {
-			return false
-		}
-		_, ok := p.Find(id)
-		return ok
-	}
-	if len(p.RouteHops) > 0 {
-		hops, err := p.ResolveRoute()
-		if err == nil {
-			for i := len(hops) - 1; i >= 0; i-- {
-				hop := hops[i]
-				if hop.Relay == nil {
-					if usable(hop.NodeID) {
-						return hop.NodeID, nil
-					}
-					continue
-				}
-				if id := active(hop.GroupName); usable(id) && slices.Contains(hop.Candidates, id) {
-					return id, nil
-				}
-				for _, id := range hop.Candidates {
-					if usable(id) {
-						return id, nil
-					}
-				}
-			}
-		}
-	} else {
-		route := p.Chain
-		if len(route) == 0 {
-			route = []string{p.Selected}
-		}
-		for i := len(route) - 1; i >= 0; i-- {
-			if usable(route[i]) {
-				return route[i], nil
-			}
-		}
-	}
-	// The relay subscription recorded at the sign-in first (found by ID
-	// after a rename), then any by its name.
-	relays := make([]managedproxy.Source, 0, len(p.Sources))
-	for _, recorded := range []bool{true, false} {
-		for _, src := range p.Sources {
-			if (relayID != "" && src.ID == relayID) == recorded {
-				relays = append(relays, src)
-			}
-		}
-	}
-	var nodes []string
-	for _, src := range relays {
-		if src.Name != ferryRelaySourceName && !src.Relay && (relayID == "" || src.ID != relayID) {
-			continue
-		}
-		for _, n := range src.Nodes {
-			if usable(n.ID) && !slices.Contains(nodes, n.ID) {
-				nodes = append(nodes, n.ID)
-			}
-		}
-	}
-	return "", nodes
-}
-
-// ferryMeasuredFallback is the first of the relay subscription's nodes that
-// answers a delay test through the core, a few tested at a time in their
-// order, or the first of them when none answers (the core stopped, this
-// computer offline): the route still leaves the stopped exits. It was the
-// first node, untested (Ferry audit 12-12 I5).
-func (s *Server) ferryMeasuredFallback(nodes []string) string {
-	const most = 12
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	tried := nodes[:min(len(nodes), most)]
-	for start := 0; start < len(tried) && ctx.Err() == nil; start += proxyDelayWorkers {
-		batch := tried[start:min(start+proxyDelayWorkers, len(tried))]
-		works := make([]bool, len(batch))
-		var wg sync.WaitGroup
-		for i, id := range batch {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				_, _, err := measureProxyDelay(ctx, s.profile, id)
-				works[i] = err == nil
-			}()
-		}
-		wg.Wait()
-		for i, id := range batch {
-			if works[i] {
-				return id
-			}
-		}
-	}
-	return nodes[0]
-}
-
-// ferryCleanUp is the cleanup job: the route moves to the fallback node
-// alone (an ordinary node switch, as choosing one in the proxy settings
-// does), then the Ferry source is removed. A step that fails leaves the
-// cleanup pending, tried again later; a sign-in meanwhile cancels it.
+// ferryCleanUp is the cleanup job: the Ferry source no route uses goes. A step
+// that fails leaves the cleanup pending, tried again later; a sign-in meanwhile
+// cancels it.
 func (s *Server) ferryCleanUp() (err error) {
 	defer func() { s.ferryCleanupNoted(err) }()
 	state := loadFerryState(s.profile)
@@ -403,29 +267,7 @@ func (s *Server) ferryCleanUp() (err error) {
 	if err != nil {
 		return err
 	}
-	plan := ferryCleanupPlan(p, state, s.relayActive)
-	if plan.wait {
-		return nil
-	}
-	if len(plan.relays) > 1 {
-		plan.node = s.ferryMeasuredFallback(plan.relays)
-	}
-	fallback := ""
-	if plan.node != "" {
-		if n, ok := p.Find(plan.node); ok {
-			fallback = n.Name
-		}
-		if err := s.changeProxy("select", proxyInput{NodeID: plan.node}, nil); err != nil {
-			return err
-		}
-		if p, err = managedproxy.Load(s.profile); err != nil {
-			return err
-		}
-	}
-	// Signed in again while the route moved (the sign-in waits for no job
-	// to run, but this one may have started first): the source is the new
-	// sign-in's.
-	if now := loadFerryState(s.profile); !now.Cleanup || now.Revoked != state.Revoked {
+	if ferryInRoute(p, state) {
 		return nil
 	}
 	if index := ferrySourceIndex(p, state); index >= 0 {
@@ -434,7 +276,12 @@ func (s *Server) ferryCleanUp() (err error) {
 		if err := ferryNoteStopped(s, p.Sources[index]); err != nil {
 			return err
 		}
-		if err := s.changeProxy("delete", proxyInput{ID: p.Sources[index].ID}, nil); err != nil {
+		// Signed in again meanwhile (the sign-in waits for no job to run, but
+		// this one may have started first): the source is the new sign-in's.
+		if now := loadFerryState(s.profile); !now.Cleanup || now.Revoked != state.Revoked {
+			return nil
+		}
+		if err := s.changeProxy("delete", proxyInput{ID: p.Sources[index].ID, leavingFerry: true}, nil); err != nil {
 			return err
 		}
 	}
@@ -443,15 +290,10 @@ func (s *Server) ferryCleanUp() (err error) {
 			return false // Signed in again meanwhile.
 		}
 		st.Cleanup, st.Source = false, ""
-		if fallback != "" {
-			st.Fallback = fallback
-		}
 		return true
 	}); err != nil {
 		return err
 	}
-	if fallback != "" {
-		diagnostics.Log("info", "ferry", "Ferry 出口已停用，代理改用前置节点")
-	}
+	s.syncFerryUse()
 	return nil
 }

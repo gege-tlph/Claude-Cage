@@ -57,9 +57,10 @@ type Server struct {
 	ferryHop               ferryHopCache
 	ferryCleanup           ferryCleanupState
 	ferryRevokedAt         atomic.Int64
-	ferryTelemetry         ferryTelemetryState // ferry_telemetry.go
-	companySyncing         atomic.Bool         // ferry_plugins.go
-	ferryTelemetryAt       atomic.Int64        // when it was turned on after the sign-in
+	ferryMoved             atomic.Pointer[ferryExitMoved] // ferry_use.go
+	ferryTelemetry         ferryTelemetryState            // ferry_telemetry.go
+	companySyncing         atomic.Bool                    // ferry_plugins.go
+	ferryTelemetryAt       atomic.Int64                   // when it was turned on after the sign-in
 	shellLoginWatch        shellLoginWatchState
 	guestReboot            guestRebootState // guest_reboot.go
 	desktopCatalogRevision atomic.Uint64
@@ -223,8 +224,17 @@ type Server struct {
 	monitorSafetyOp         sync.Mutex
 	safetyOp                sync.Mutex
 	networkPaused           bool
-	proxyNetworkLost        bool
-	proxyNetworkRetry       time.Time
+	// How this computer uses Ferry (ferry_use.go), under mu: a copy of what
+	// ferry.json and the node store say; the route a try of Ferry's exits began
+	// from (routeKey); and the node Ferry is reached through instead of the
+	// route's 前置.
+	ferryUse          ferryUse
+	ferryUseMu        sync.Mutex   // One reading of the two files at a time; before mu.
+	ferrySeen         atomic.Value // What ferryRememberExit kept last.
+	ferryLeft         string
+	ferryVia          string
+	proxyNetworkLost  bool
+	proxyNetworkRetry time.Time
 	// proxyNetworkFailures counts automatic rebinds that failed in a row.
 	proxyNetworkFailures int
 	// proxyNetworkFailedOn is the physical interface those rebinds were for.
@@ -384,6 +394,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		s.resumeAccountDataRemoval()
 		// Invalid intent keeps the gate paused and its error visible in status.
 		s.restoreNetworkIntent()
+		s.readFerryUse()
 		if s.preferences.Keyboard == "" {
 			s.preferences.Keyboard = defaultKeyboard()
 		}
@@ -410,6 +421,9 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		}
 		if s.networkPaused {
 			_ = s.closeProxyGate("网络保持暂停，请手动恢复后再联网")
+		}
+		if use := s.syncFerryUse(); use.held {
+			_ = s.closeProxyGate(ferryHeldReason(use)) // An environment found running.
 		}
 		if err := s.loadAgentAwake(); err != nil {
 			diagnostics.Log("warn", "agent-awake", err.Error())
@@ -643,6 +657,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/ferry/company/help", s.ferryHelpSend)
 	mux.HandleFunc("POST /api/ferry/login", s.ferryLogin)
 	mux.HandleFunc("POST /api/ferry/logout", s.ferryLogout)
+	mux.HandleFunc("POST /api/ferry/leave", s.ferryLeave)
+	mux.HandleFunc("POST /api/ferry/exit", s.ferryExitAccept)
 	mux.HandleFunc("POST /api/ferry/devices/revoke", s.ferryRevokeDevice)
 	mux.HandleFunc("POST /api/settings", s.saveSettings)
 	mux.HandleFunc("POST /api/restore", s.restore)
@@ -1010,7 +1026,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		running := s.vmRunning()
 		s.mu.Lock()
 		open := s.networkOpenLocked(time.Now())
-		state := hostCLIStatus{Ready: s.ready, Running: running, NetworkOpen: &open, NetworkPaused: s.networkPaused, Job: s.jobs.snapshot()}
+		state := hostCLIStatus{Ready: s.ready, Running: running, NetworkOpen: &open, NetworkPaused: s.networkPaused, NetworkHold: s.networkHoldLocked(), Job: s.jobs.snapshot()}
 		s.mu.Unlock()
 		counts := s.terminals.counts()
 		state.Terminals = &counts
@@ -1075,6 +1091,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.networkPaused && !s.networkPausedAt.IsZero() {
 		view["network_paused_at"] = s.networkPausedAt
+	}
+	// Ferry decides the exit; signed out of it, the network is held closed.
+	view["ferry_managed"], view["ferry_exit_moved"] = s.ferryUse.on, s.ferryMoved.Load() != nil && !s.ferryUse.held
+	if hold := s.networkHoldLocked(); hold != "" {
+		view["network_hold"], view["ferry_signed_out_at"] = hold, s.ferryUse.at
 	}
 	if untrackedBuild != nil {
 		view["untracked_base_build"] = untrackedBuild
@@ -1248,7 +1269,7 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(measuredIPHeader, loc.IP)
 			w.Header().Set(locationErrorHeader, lookup.Code)
 		}
-		requestError(w, err)
+		requestError(w, s.ferryFailed(err))
 		return
 	}
 	jsonReply(w, loc)

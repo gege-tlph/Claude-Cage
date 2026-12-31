@@ -316,17 +316,18 @@ func TestFerryExitStateIsAboutTheExitInUse(t *testing.T) {
 	}
 }
 
-// Signing out tells Ferry and forgets the session; the exits stay.
+// Signing out tells Ferry and forgets the session.
 func TestFerryLogoutForgetsTheSession(t *testing.T) {
 	f := newSessionFerry(t)
 	s := &Server{profile: t.TempDir()}
+	t.Cleanup(func() { awaitFerryCleanup(t, s) })
 	if err := saveFerryState(s.profile, ferryState{Server: f.URL, User: "张三", Session: "session-2", Exits: ferryTestExits}); err != nil {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
 	s.ferryLogout(rec, httptest.NewRequest(http.MethodPost, "/api/ferry/logout", nil))
 	got := loadFerryState(s.profile)
-	if rec.Code != http.StatusOK || f.logouts != 1 || f.bearer[0] != "Bearer session-2" || got.Session != "" || got.SessionEnded || len(got.Exits) != 1 {
+	if rec.Code != http.StatusOK || f.logouts != 1 || f.bearer[0] != "Bearer session-2" || got.Session != "" || got.SessionEnded || !got.RevokedOwn {
 		t.Fatalf("%d %d %v %+v", rec.Code, f.logouts, f.bearer, got)
 	}
 	// The person signs out: Ferry frees the place even right after a

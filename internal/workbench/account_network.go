@@ -633,6 +633,9 @@ func (s *Server) setLoginDraftNode(id, node string, asked *string) error {
 	if id == "" || list.PendingLogin != id {
 		return errors.New("新增账号授权已结束，请刷新")
 	}
+	if err := s.ferryAccountExit(node, list.PendingProxyNode); err != nil {
+		return err
+	}
 	via, err := s.nextAccountVia(node, list.PendingProxyVia, asked)
 	if err != nil {
 		return err
@@ -655,6 +658,9 @@ func (s *Server) checkLoginExit(node string, asked *string) error {
 	list, err := s.loadClaudeAccounts()
 	m.mu.Unlock()
 	if err != nil {
+		return err
+	}
+	if err := s.ferryAccountExit(node, list.PendingProxyNode); err != nil {
 		return err
 	}
 	via, err := s.nextAccountVia(node, list.PendingProxyVia, asked)
@@ -736,7 +742,7 @@ func (s *Server) validateAccountNode(exit, via string) error {
 	}
 	store.ViaRelaySources = s.ferryRelaySources(store)
 	err = store.CheckAccountRoute(exit, via)
-	if errors.Is(err, managedproxy.ErrAccountExitGone) && s.ferryExitStopped(store, exit) {
+	if (err == nil || errors.Is(err, managedproxy.ErrAccountExitGone)) && s.ferryExitStopped(store, exit) {
 		return errFerryExitStopped
 	}
 	return err
@@ -1256,6 +1262,9 @@ func (s *Server) setAccountNode(list *claudeAccountList, in claudeAccountInput) 
 		return false, errors.New("当前环境不支持账号出口")
 	}
 	node := *in.ProxyNodeID
+	if err := s.ferryAccountExit(node, a.ProxyNodeID); err != nil {
+		return false, err
+	}
 	via, err := s.nextAccountVia(node, a.ProxyViaID, in.ProxyViaID)
 	if err != nil {
 		return false, err

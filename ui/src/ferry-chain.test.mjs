@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chooseFerryManual, exclusiveFerryRun, ferryChainInUse, ferrySkippedExits, ferryStoppedPartWay, ferryUsageExpired, orderedExits, restoreFerryChain, routeIs, savedRoute } from "./ferry-chain.mjs";
+import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chooseFerryManual, exclusiveFerryRun, ferryChainInUse, ferrySkippedExits, ferryStoppedPartWay, ferryUsageExpired, orderedExits, restoreFerryChain, routeIs, savedRoute, startCore } from "./ferry-chain.mjs";
 
 // The customer's case (2026-11-29): Ferry lists its VLESS exit first, which
 // no paid airport node carries; the Shadowsocks exit works.
 const ferryNodes = [
-  { id: "vless", name: "🇦🇺 AU" },
-  { id: "ss", name: "🇦🇺 AU · SS" },
+  { id: "vless", name: "🇦🇺 AU", site: "au" },
+  { id: "ss", name: "🇦🇺 AU · SS", site: "au" },
   { id: "old", name: "🇯🇵 JP", blocked_reason: "已停用" },
 ];
 const ferryExits = [{ name: "🇦🇺 AU", region: "AU" }, { name: "🇦🇺 AU · SS", region: "AU" }];
@@ -172,11 +172,50 @@ test("restoreFerryChain keeps the first pair that answers, the exit in use first
   assert.deepEqual(jobs, ["route au vless", "route au ss"]);
   assert.equal(chosen.exit.id, "ss");
 
-  // Nothing answers: the best relay alone keeps the network, and it says so.
+  // Nothing answers: the route before stays, whatever it carried, and it says so.
   jobs.length = 0;
   const dead = async (path, body) => (path === "/proxy/delay" && ferryNodes.some((node) => node.id === body.node_id) ? Promise.reject(new Error("x")) : api(path, body));
   await assert.rejects(restoreFerryChain(severalAtOnce(dead), async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); }), /前置节点都连不上 Ferry 出口（试了 6 个组合）/);
-  assert.equal(jobs.at(-1), "select au");
+  assert.equal(jobs.at(-1), "select vless");
+
+  // An exit on another server leaves from another address: not tried by itself.
+  jobs.length = 0;
+  proxy.sources[1].nodes = [ferryNodes[0], { ...ferryNodes[1], site: "elsewhere" }];
+  await assert.rejects(restoreFerryChain(severalAtOnce(api), async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); }), /试了 3 个组合/);
+  assert.ok(jobs.every((job) => job.endsWith("vless")), jobs.join());
+  // One that never answered is nobody's exit: the others are tried too.
+  jobs.length = 0;
+  const parked = async (path, body) => (path === "/ferry" ? { ...(await api(path, body)), exit_untried: true } : api(path, body));
+  assert.equal((await restoreFerryChain(severalAtOnce(parked), async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); })).exit.id, "ss");
+  // Off Ferry's exits any of them will do.
+  jobs.length = 0;
+  proxy.selected = "own";
+  assert.equal((await restoreFerryChain(severalAtOnce(api), async (action, input) => { jobs.push([action, ...(input.node_ids || [input.node_id])].join(" ")); })).exit.id, "ss");
+});
+
+// Measuring needs a running core: it starts on the route in use, never on
+// another exit; without one, on Ferry's, else on a relay node alone.
+test("startCore leaves the environment's exit as it is", async () => {
+  const ferrySource = { nodes: [{ id: "gone", blocked_reason: "x" }, { id: "ss" }] };
+  const start = async (proxy, source, failure = null, running = true) => {
+    const jobs = [];
+    await startCore(async () => ({ running, selected: "au" }), async (action, input) => {
+      jobs.push([action, ...(input.node_ids || [input.node_id]), input.connect_only && "only to connect"].filter(Boolean).join(" "));
+      if (failure) throw Object.assign(new Error("外网尚未恢复"), failure);
+    }, { proxy, ids: ["au", "hk"], ferrySource: source });
+    return jobs.join();
+  };
+  assert.equal(await start({ selected: "vless" }, ferrySource), "restart");
+  assert.equal(await start({ selected: "" }, ferrySource), "route au ss");
+  // A 前置 connected before starts again as it was, before the account too.
+  assert.equal(await start({ selected: "", connecting: "au" }, ferrySource), "restart");
+  // No route at all: the node is only connected, it is no exit.
+  assert.equal(await start({ selected: "" }, null), "select au only to connect");
+  // The network check of the job failed, and the core runs: that is enough.
+  assert.equal(await start({ selected: "vless" }, ferrySource, { jobEnded: true }), "restart");
+  await assert.rejects(start({ selected: "" }, null, { jobEnded: true }), /外网尚未恢复/);
+  await assert.rejects(start({ selected: "vless" }, ferrySource, { jobEnded: true }, false), /外网尚未恢复/);
+  await assert.rejects(start({ selected: "vless" }, ferrySource, {}), /外网尚未恢复/);
 });
 
 test("restoreFerryChain applies nothing once its page was left", async () => {
@@ -200,6 +239,25 @@ test("restoreFerryChain applies nothing once its page was left", async () => {
   await assert.rejects(restoreFerryChain(severalAtOnce(api), async (action) => { jobs.push(action); }, { alive: () => alive }), { name: "AbortError" });
   assert.deepEqual(jobs, []);
   assert.ok(measured.length > 0 && measured.length <= 4);
+});
+
+// Left while other 前置 are compared: with no route before, the pair that
+// answered stays, not the one tried last.
+test("restoreFerryChain left part way keeps the pair that answered", async () => {
+  const far = [{ id: "hk", name: "🇭🇰 香港" }, { id: "sg", name: "🇸🇬 新加坡" }];
+  const proxy = { running: true, selected: "", sources: [{ id: "r", name: "前置订阅", remote: true, nodes: far }, { id: "f", name: "Ferry", remote: true, nodes: [ferryNodes[0]] }] };
+  let alive = true, tried = 0;
+  const jobs = [];
+  const api = async (path, body) => {
+    if (path === "/proxy") return proxy;
+    if (path === "/ferry") return { source: "f", exits: ferryExits };
+    if (body.node_id !== "vless") return { delay: 50 };
+    if (++tried === 1) return { delay: 300 };
+    alive = false;
+    throw Object.assign(new Error("测速失败"), { status: 400 });
+  };
+  await assert.rejects(restoreFerryChain(severalAtOnce(api), async (action, input) => { jobs.push(input.node_ids.join(">")); }, { alive: () => alive }), { name: "AbortError" });
+  assert.equal(jobs.at(-1), jobs[0], jobs.join());
 });
 
 test("a Ferry first run stopped part way: the relay imported, the route not at a Ferry exit", () => {
@@ -366,7 +424,7 @@ test("restoreFerryChain puts a working exit used alone back when no pair works",
 
 // The route to put back is gone meanwhile: the best relay alone keeps the
 // network (review 12-12 #5).
-test("restoreFerryChain falls back to the best relay when the put-back fails", async () => {
+test("restoreFerryChain ends on its first pair when the put-back fails", async () => {
   const proxy = {
     running: true, selected: "ss", route: ["ss"],
     sources: [
@@ -392,5 +450,5 @@ test("restoreFerryChain falls back to the best relay when the put-back fails", a
     if (job === "select ss") throw Object.assign(new Error("节点不存在"), { jobEnded: true });
   };
   await assert.rejects(restoreFerryChain(severalAtOnce(api), runJob), /前置节点都连不上 Ferry 出口/);
-  assert.deepEqual(jobs.slice(-2), ["select ss", "select au"]);
+  assert.deepEqual(jobs.slice(-2), ["select ss", "route au ss"]);
 });

@@ -43,7 +43,7 @@ try {
   assert.equal(await devices.locator("li").filter({ hasText: "ZHANG-PC" }).getByRole("button").count(), 0, "this computer offers 注销");
   await shot("company");
   await devices.getByRole("button", { name: "注销" }).click();
-  await page.getByRole("dialog").getByText("那台电脑会退出 Ferry，公司出口随之停用。").waitFor();
+  await page.getByRole("dialog").getByText("那台电脑将退出 Ferry，它的外网随之暂停。").waitFor();
   await page.getByRole("dialog").getByRole("button", { name: "注销" }).click();
   await page.waitForFunction(() => !document.querySelector(".ferry-company").textContent.includes("ZHANG-LAPTOP"));
   assert.deepEqual(sent.pop(), ["ferry/company/revoke", { id: "d2" }]);

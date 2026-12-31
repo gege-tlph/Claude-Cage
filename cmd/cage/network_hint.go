@@ -29,10 +29,11 @@ const networkCheckCommand = "cage agent call network.check --wait 5m"
 
 func networkHint(status json.RawMessage) string {
 	var view struct {
-		Ready         bool  `json:"ready"`
-		Running       bool  `json:"vm_running"`
-		NetworkPaused bool  `json:"network_paused"`
-		NetworkOpen   *bool `json:"network_open"`
+		Ready         bool   `json:"ready"`
+		Running       bool   `json:"vm_running"`
+		NetworkPaused bool   `json:"network_paused"`
+		NetworkHold   string `json:"network_hold"`
+		NetworkOpen   *bool  `json:"network_open"`
 		Safety        struct {
 			Gate *struct {
 				Mode string `json:"mode"`
@@ -43,6 +44,8 @@ func networkHint(status json.RawMessage) string {
 		return ""
 	}
 	switch {
+	case view.NetworkHold != "":
+		return "external networking is paused because this computer is signed out of Ferry, so guest connections are refused. Sign in to Ferry in Cage to resume it."
 	case view.NetworkPaused:
 		return "external networking is paused, so guest connections are refused. Run '" + networkCheckCommand + "' or check the network again in Cage to resume it."
 	case view.Safety.Gate != nil && view.Safety.Gate.Mode == "checking":

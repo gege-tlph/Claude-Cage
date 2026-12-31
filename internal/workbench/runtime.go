@@ -653,7 +653,7 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 			if gateErr == nil {
 				state, e := client.Status(context.Background())
 				if e == nil {
-					if state.Mode == cage.GateOpen && state.Report != nil && state.Report.Authorizes(state.RunID, cfg.Fingerprint(), time.Now()) == nil {
+					if !s.ferryHeld() && state.Mode == cage.GateOpen && state.Report != nil && state.Report.Authorizes(state.RunID, cfg.Fingerprint(), time.Now()) == nil {
 						s.publishGate(state)
 						return nil
 					}
@@ -665,6 +665,14 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 				return err
 			}
 		}
+	}
+	if held := s.ferryHeldFailure(""); held != nil {
+		// Signed out of Ferry its exit answers nobody: nothing to locate, and
+		// the network stays closed. An installation needs it.
+		if !s.environmentPrepared() || errors.Is(held, managedproxy.ErrNoNodeSelected) {
+			return held
+		}
+		return s.bootEnvironment(rebuild)
 	}
 	s.mu.Lock()
 	preferences := s.preferences

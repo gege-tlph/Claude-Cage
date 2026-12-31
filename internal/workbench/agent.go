@@ -368,6 +368,7 @@ type lockedAgentStatus struct {
 	Running       bool           `json:"vm_running"`
 	NetworkOpen   bool           `json:"network_open"`
 	NetworkPaused bool           `json:"network_paused"`
+	NetworkHold   string         `json:"network_hold,omitempty"`
 	Job           lockedAgentJob `json:"job"`
 }
 
@@ -405,7 +406,7 @@ func (s *Server) lockedAgentRead(w http.ResponseWriter, r *http.Request) bool {
 		running := s.vmRunning()
 		job := lockedJob(s.jobs.snapshot())
 		s.mu.Lock()
-		view := lockedAgentStatus{AccountLocked: true, Ready: s.ready, Running: running, NetworkOpen: s.networkOpenLocked(time.Now()), NetworkPaused: s.networkPaused, Job: job}
+		view := lockedAgentStatus{AccountLocked: true, Ready: s.ready, Running: running, NetworkOpen: s.networkOpenLocked(time.Now()), NetworkPaused: s.networkPaused, NetworkHold: s.networkHoldLocked(), Job: job}
 		s.mu.Unlock()
 		jsonReply(w, view)
 		return true

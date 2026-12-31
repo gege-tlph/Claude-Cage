@@ -11,8 +11,12 @@
   font-size: 0.9286rem;
 }
 /* One line: the check's steps differ in length, and the row keeps its height. */
-.home-paused-text { min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.home-paused-text { min-width: 0; padding-block: 2px; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
 .home-paused button.action-button { flex: none; min-height: 34px; padding: 0 14px; border-radius: 9px; font-size: 0.9286rem; }
+.home-paused-ways { display: flex; flex: none; align-items: center; gap: 6px; }
+.home-paused-ways button { flex: none; min-height: 34px; padding: 0 14px; border-radius: 9px; font-size: 0.9286rem; }
+.home-paused-ways .ferry-way-quiet { border-color: transparent; background: none; color: var(--muted); }
+.home-paused-ways .ferry-way-quiet:hover { background: var(--hover); color: var(--strong); }
 
 .paused-prompt .modal { width: min(27rem, calc(100vw - 16px)); }
 .paused-prompt .modal-body > p.paused-prompt-state { margin: 0 0 12px; color: var(--muted); overflow-wrap: anywhere; }

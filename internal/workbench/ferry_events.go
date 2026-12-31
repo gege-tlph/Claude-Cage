@@ -41,10 +41,10 @@ type ferryReport struct {
 // replaced it while the answer was on its way, or this answer ended it).
 // events: the answer is the long poll's, whose state it keeps.
 func (s *Server) ferryTakeReport(sent string, status int, answer ferryReport, events bool) bool {
-	// Signed out from elsewhere. Without a limit of computers the exits are
-	// the account's and keep working (Ferry ends the session only): that is
-	// an ended session, as before limits.
-	if status == http.StatusUnauthorized && answer.Error == "revoked" && loadFerryState(s.profile).MaxDevices > 0 {
+	// Signed out from elsewhere, on purpose. Without a limit of computers
+	// Ferry ends the session only and the exits go on working: the network is
+	// held all the same, as for an account with one.
+	if status == http.StatusUnauthorized && answer.Error == "revoked" {
 		s.ferryRevoked(sent, true)
 		return false
 	}
@@ -188,7 +188,7 @@ func (s *Server) ferryFollowSubURL(state ferryState, sub string) bool {
 // updates it. Tests replace it.
 var ferrySubURLUpdate = func(s *Server, src managedproxy.Source, sub string) bool {
 	_, err := s.submitJob("proxy-update", func() error {
-		if err := s.changeProxy("edit", proxyInput{ID: src.ID, Name: src.Name, URL: sub, Interval: src.Interval}, nil); err != nil {
+		if err := s.changeProxy("edit", proxyInput{ID: src.ID, Name: src.Name, URL: sub, Interval: src.Interval, viaFerry: true}, nil); err != nil {
 			return err
 		}
 		return s.changeProxy("refresh", proxyInput{ID: src.ID, viaFerry: true}, nil)

@@ -20,6 +20,7 @@ import { DeviceChecks } from "./device-checks";
 import { EnvironmentShield } from "./environment-shield";
 import { ActionButton } from "./action-button";
 import { checkedNetwork, checkNamed } from "./network-pause.mjs";
+import { FerryWays } from "./paused-network";
 import { dnsFailure, interruptionReason, networkDot, networkState, recheckLine, reportForSharing, stateCheck } from "./safety-state.mjs";
 import { openSettingsSection } from "./failure-flows.mjs";
 import { udpStateLabel, udpStateReason } from "./udp-state.mjs";
@@ -88,6 +89,7 @@ export function SafetyPanel({
   onPause,
   pausing = false,
   failed = "",
+  ferry = null,
 }) {
   const tr = useTranslation();
   const [error, setError] = useState(""),
@@ -150,11 +152,11 @@ export function SafetyPanel({
           )}
           {/* While the network is paused another operation is no check of it:
               the button waits for that one. */}
-          <ActionButton once className="primary" phase={busy && !network.paused || checkSending ? "busy" : resumePhase === "done" ? "done" : "idle"}
+          {network.ferry && ferry ? <FerryWays ferry={ferry} primary /> : <ActionButton once className="primary" phase={busy && !network.paused || checkSending ? "busy" : resumePhase === "done" ? "done" : "idle"}
             icon={network.paused || resumePhase !== "idle" ? <Play size={15} /> : <ShieldCheck size={15} />} busyLabel={tr("检查进行中")}
             disabled={busy && network.paused} title={busy && network.paused ? tr("另一个操作仍在进行") : undefined} onClick={run}>
             {tr(checkNamed(status, network).name)}
-          </ActionButton>
+          </ActionButton>}
         </>
       }
     >
@@ -182,14 +184,14 @@ export function SafetyPanel({
               </>
                 : network.paused && !busy ? <>
                   {pausedNote && <p>{pausedNote}</p>}
-                  {status.network_error && <p>{localizeBackendMessage(status.network_error, tr)}</p>}
+                  {status.network_error && !network.ferry && <p>{localizeBackendMessage(status.network_error, tr)}</p>}
                 </>
                   : summaryMessage && <p>{summaryMessage}</p>}
           </div>
           {dns ? <button className="text-button" onClick={checkDNS}>
             <SlidersHorizontal size={15} />
             {tr("检查加密 DNS")}
-          </button> : <button className="text-button" onClick={() => onSettings("network")}>
+          </button> : !network.ferry && !status.ferry_managed && <button className="text-button" onClick={() => onSettings("network")}>
             <Settings size={15} />
             {tr("出口规则")}
           </button>}

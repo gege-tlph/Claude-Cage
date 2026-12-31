@@ -27,7 +27,7 @@ func (s *Server) observeInterruptionLocked(old *cage.GateStatus, state cage.Gate
 	if incident != nil && incident.configuration != state.Configuration && s.reapplyingLocked() {
 		incident.configuration = state.Configuration
 	}
-	if s.networkPaused || s.closing || (incident != nil && (incident.runID != state.RunID || incident.configuration != state.Configuration)) {
+	if s.networkHeldLocked() || s.closing || (incident != nil && (incident.runID != state.RunID || incident.configuration != state.Configuration)) {
 		s.safety.interruption = nil
 		return ""
 	}
@@ -76,7 +76,7 @@ func (s *Server) recordInterruptionCheckLocked(incident *networkInterruption, me
 // supersede its timer between status polls.
 func (s *Server) interruptionStatusLocked(now time.Time) *networkInterruption {
 	gate := s.safety.Gate
-	if gate == nil || s.networkPaused || s.closing || gate.Mode == cage.GateOpen {
+	if gate == nil || s.networkHeldLocked() || s.closing || gate.Mode == cage.GateOpen {
 		return nil
 	}
 	recovery, next := s.networkRecoveryStatusLocked(now)

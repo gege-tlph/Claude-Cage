@@ -78,7 +78,7 @@ type ferryCompanyKept struct {
 }
 
 var (
-	errFerrySignedOut = usererror.Fail("连接 Ferry", "原因是这台电脑没有登录 Ferry", "登录 Ferry", nil, usererror.ToolSettingsNetwork)
+	errFerrySignedOut = usererror.Fail("连接 Ferry", "原因是这台电脑没有登录 Ferry", "登录 Ferry", nil, usererror.ToolFerrySignIn)
 	ferryDeviceID     = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 )
 

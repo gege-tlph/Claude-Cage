@@ -940,6 +940,7 @@ func (s *Server) transferNetwork(w http.ResponseWriter, r *http.Request) {
 	online := running && s.ready && s.networkOpenLocked(time.Now())
 	paused, reason := s.networkPaused, s.currentNetworkErrorLocked()
 	s.mu.Unlock()
+	held := s.ferryHeldFailure(action)
 	var reply struct {
 		Ready bool `json:"ready"`
 		// CanStart: the environment is stopped; the window may offer to start
@@ -952,6 +953,8 @@ func (s *Server) transferNetwork(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case setup.Required:
 		reply.Failure = usererror.Fail(action, "原因是环境还没有安装", "先完成安装和联网，再点「下一步：配置网络」", nil, usererror.ToolContinueInstall)
+	case held != nil && running && !job.Running:
+		reply.Failure = held
 	// A stopped environment has its network paused as well, by the stop itself:
 	// starting it ends that.
 	case paused && running && !job.Running:

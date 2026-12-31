@@ -346,7 +346,7 @@ func (e staticDraftPendingError) Unwrap() error { return e.error }
 
 func (s *Server) checkNetworkIfWanted() error {
 	s.mu.Lock()
-	paused := s.networkPaused
+	paused := s.networkHeldLocked()
 	s.mu.Unlock()
 	if paused {
 		return nil

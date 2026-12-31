@@ -153,7 +153,7 @@ func (s *Server) publishGate(state cage.GateStatus) {
 // guest has not yet observed the revocation.
 func (s *Server) networkOpenLocked(now time.Time) bool {
 	gate := s.safety.Gate
-	return !s.networkPaused && !s.proxyNetworkLost && gate != nil && gate.Mode == cage.GateOpen && gate.PolicyVerified &&
+	return !s.networkHeldLocked() && !s.proxyNetworkLost && gate != nil && gate.Mode == cage.GateOpen && gate.PolicyVerified &&
 		!gate.Fault && gate.Until.After(now) && gate.Report != nil && gate.Report.Authorizes(gate.RunID, gate.Configuration, now) == nil
 }
 
@@ -232,7 +232,7 @@ func (s *Server) finishLocationProbe(ctx context.Context, observed *cage.GateSta
 		return nil
 	}
 	s.mu.Lock()
-	paused := s.networkPaused || s.closing
+	paused := s.networkHeldLocked() || s.closing
 	s.mu.Unlock()
 	if paused {
 		return nil
@@ -316,6 +316,11 @@ func (s *Server) publishReport(report cage.SafetyReport) {
 }
 
 func (s *Server) safetyCheck(w http.ResponseWriter, r *http.Request) {
+	// Refused before the job, which would end a pause of the user's.
+	if f := s.ferryHeldFailure("恢复外网"); f != nil {
+		httpFailure(w, f, http.StatusConflict)
+		return
+	}
 	s.launchRequest(w, r, "safety", s.runManualSafetyCheck)
 }
 
@@ -1016,6 +1021,9 @@ func (s *Server) locationForIP(ctx context.Context, cfg cage.Config, ip string) 
 func (s *Server) checkExitPolicy(ctx context.Context, cfg cage.Config, ip string) (cage.CheckState, string) {
 	policy := cfg.ExitPolicy.Normalized()
 	if state, message := policy.Evaluate(ip, nil); state == cage.CheckFailed {
+		if message != exitpolicy.StaticIPMismatch {
+			s.ferryMoved.Store(nil) // Mainland China: nobody can accept that.
+		}
 		return state, message
 	}
 	loc, err := s.locationForIP(ctx, cfg, ip)
@@ -1023,6 +1031,9 @@ func (s *Server) checkExitPolicy(ctx context.Context, cfg cage.Config, ip string
 		return cage.CheckUnknown, "出口定位暂时不可用，无法确认非中国大陆出口"
 	}
 	state, message := s.checkExitLocation(policy, ip, loc)
+	if s.noteFerryExit(cfg, state, loc) && policy.Mode == "dynamic" {
+		message = cage.MovedExit(policy.CountryCode, loc.CountryCode)
+	}
 	s.mu.Lock()
 	s.recordLocationProbeLocked(loc, nil)
 	s.mu.Unlock()
@@ -1091,7 +1102,7 @@ func (s *Server) finishSafetyCheck(client *cage.GateClient, owned cage.GateStatu
 	s.safetyOp.Lock()
 	defer s.safetyOp.Unlock()
 	s.mu.Lock()
-	paused := s.networkPaused
+	paused := s.networkHeldLocked()
 	s.mu.Unlock()
 	if !granted && !paused {
 		reason := "联网检查尚未完成，还没有取得全部检测结果"
@@ -1134,7 +1145,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 	defer func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.networkPaused {
+		if s.networkHeldLocked() {
 			returned = context.Canceled
 			s.safety.Error = ""
 		}
@@ -1166,12 +1177,16 @@ func (s *Server) runSafetyCheck() (returned error) {
 	defer cancel()
 	s.safetyOp.Lock()
 	s.mu.Lock()
-	paused := s.networkPaused
+	paused, held := s.networkPaused, s.ferryUse.held || s.ferryUse.connecting
 	previous := s.safety.Gate
-	if !paused {
+	if !paused && !held {
 		s.checkCancel = cancel
 	}
 	s.mu.Unlock()
+	if held {
+		s.safetyOp.Unlock()
+		return context.Canceled
+	}
 	if paused {
 		s.safetyOp.Unlock()
 		return errors.New("外网已手动暂停；可重新检测以恢复联网")
@@ -1502,6 +1517,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 			observed, why := s.checkExitPolicy(ctx, cfg, ip)
 			if observed == cage.CheckFailed {
 				result, message = observed, why
+				s.noteMovedAddress(ctx, cfg, ip, why)
 				break
 			}
 			if observed == cage.CheckUnknown {
@@ -1533,7 +1549,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 	s.safetyOp.Lock()
 	defer s.safetyOp.Unlock()
 	s.mu.Lock()
-	paused = s.networkPaused
+	paused = s.networkHeldLocked()
 	s.mu.Unlock()
 	if paused || ctx.Err() != nil {
 		return errors.New("检测已取消")
@@ -1543,6 +1559,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 		return err
 	}
 	granted = true
+	s.ferryExitWorks()
 	// Counted before the open gate is published, so no status shows the
 	// network open while error-page tabs still wait for their reload.
 	s.beginBrowserTabReload()
@@ -1562,7 +1579,7 @@ func (s *Server) runSafetyCheck() (returned error) {
 func (s *Server) networkMonitorBlockedLocked() bool {
 	job := s.jobs.snapshot()
 	// Tool installs and updates renew their lease while they run (#897).
-	return s.closing || s.networkPaused || (job.Running && !installRenewsLease(job.Kind))
+	return s.closing || s.networkHeldLocked() || (job.Running && !installRenewsLease(job.Kind))
 }
 
 // installRenewsLease names the jobs that download software for minutes and
@@ -1590,7 +1607,7 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	defer s.recordMonitorTiming("safety", timing)
 	s.mu.Lock()
 	ready, busy, last := s.ready, s.networkMonitorBlockedLocked(), s.safety.VerifiedAt
-	paused, closing := s.networkPaused, s.closing
+	paused, closing := s.networkHeldLocked(), s.closing
 	s.mu.Unlock()
 	switch {
 	case closing:
@@ -1757,6 +1774,7 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	}
 	s.finishSafetyObservation(ctx, client, state, ip, issue, recoverable)
 	timing.stage("finish_observation")
+	s.noteMovedAddress(ctx, cfg, ip, issue)
 	if issue == "" {
 		s.ferryNoteExitIP(ip, time.Now())
 		s.followUDPRoute(ctx, client, cfg, ip, false)

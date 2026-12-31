@@ -146,6 +146,9 @@ func (s *Server) addAccountBrowser(ctx context.Context, input accountBrowserInpu
 	restart := false
 	if input.AccountID == "" && input.ProxyNodeID != "" {
 		// Checked before anything is saved, as for a sign-in on a new route.
+		if err := s.ferryAccountExit(input.ProxyNodeID, ""); err != nil {
+			return desktopEntry{}, false, err
+		}
 		via, err := s.nextAccountVia(input.ProxyNodeID, "", input.ProxyViaID)
 		if err != nil {
 			return desktopEntry{}, false, err

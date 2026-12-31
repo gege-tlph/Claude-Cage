@@ -50,6 +50,10 @@ func (s *Server) checkExitLocation(rule cage.ExitPolicy, ip string, loc Location
 		earlier = &known
 	}
 	state, message := rule.Recheck(ip, &observed, earlier)
+	if state == cage.CheckFailed && s.ferryExitStaysIn(rule, loc) {
+		country := cage.ExitPolicy{Mode: "dynamic", Scope: "country", CountryCode: rule.CountryCode}
+		state, message = country.Recheck(ip, &observed, earlier)
+	}
 	if state == cage.CheckPassed {
 		s.exitPlacements.Remember(observed)
 	}

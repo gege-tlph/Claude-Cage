@@ -40,11 +40,13 @@ export function FerryCompany({ onSection, onConfirm }) {
   };
   const text = (item) => (Array.isArray(item) ? tr(...item) : item);
   const revoke = async (device) => {
-    if (!await onConfirm({ title: tr("注销「{0}」？", device.name || tr("未命名电脑")), body: page?.company?.max_devices > 0 ? "那台电脑会退出 Ferry，公司出口随之停用。" : "那台电脑会退出 Ferry。", confirm: "注销" })) return;
+    if (!await onConfirm({ title: tr("注销「{0}」？", device.name || tr("未命名电脑")), body: "那台电脑将退出 Ferry，它的外网随之暂停。", confirm: "注销" })) return;
     await act(`revoke:${device.id}`, () => api("/ferry/company/revoke", { id: device.id }));
   };
   const company = page?.company;
   const exit = exitInUse(known, proxy);
+  // Only among the exits Ferry gives; with one there is nothing to change.
+  const several = (proxy?.sources || []).find((source) => source.id && source.id === known?.source)?.nodes.length > 1;
   const exitState = exit ? known?.exit_ok === false ? "fail" : known?.exit_ok ? "done" : "idle" : "warn";
   return (
     <div className="ferry-company">
@@ -66,7 +68,7 @@ export function FerryCompany({ onSection, onConfirm }) {
         <div className="settings-row">
           <div className="settings-row-copy"><strong>{tr("公司出口")}</strong></div>
           <div className="settings-row-control"><span className="ferry-company-value"><StatusIcon state={exitState} size={14} />{exit ? exit.name : tr("未使用 Ferry 出口")}</span>
-            <button type="button" onClick={() => onSection("network")}>{tr("更换")}</button></div>
+            {several && <button type="button" onClick={() => onSection("network")}>{tr("更换")}</button>}</div>
         </div>
         {known?.telemetry && <div className="settings-row">
           <div className="settings-row-copy"><strong>{tr("企业上报")}</strong></div>

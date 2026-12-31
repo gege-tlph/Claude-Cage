@@ -11,23 +11,37 @@ const { browser, page, state, errors } = await createWorkbench({ viewport: { wid
 const timeout = 20_000;
 // CAGE_FERRY_CASE runs one case by its name (wrong-password, unreachable,
 // silent, relay-change, english, leave, sign-out, put-back-fails,
-// relay-is-ferry, account-relay, report).
+// relay-is-ferry, account-relay, report, sign-in-again, dead-relay, held-relay,
+// relay-update, stop-using, moved-exit, exits, unreachable-out, first-sign-in,
+// no-route, untried, own-relay).
 const only = process.env.CAGE_FERRY_CASE || "";
 const ran = [];
 const wanted = (name) => (!only || only === name) && Boolean(ran.push(name));
 
 // A computer signed in before whose session ended (the password was reset):
 // the relay subscription, the Ferry exits and route as given.
-const setup = async ({ route = ["a2", "fj"], own = false, signedIn = false, maxDevices = 0, lang = "zh-CN" } = {}) => {
+const setup = async ({ route = ["a2", "fj"], own = false, signedIn = false, maxDevices = 0, lang = "zh-CN", out = "", exits = 1, never = false, prepare = () => {} } = {}) => {
   // Each setup's routes are registered after the last ones, so they win.
   const { m, install } = ferryBackend(page, state);
+  if (exits > 1) {
+    m.ferryNodes.push({ id: "fs", name: "🇸🇬 SG", type: "vless" });
+    m.ferryExits = [{ name: "🇯🇵 JP", region: "JP" }, { name: "🇸🇬 SG", region: "SG" }];
+  }
   m.sources.push({ id: "relayA", name: "前置订阅", remote: true, host: "airport-a.example", interval_hours: 24, nodes: m.links[LINK_A].map((n) => ({ ...n })) });
   m.sources.push({ id: "ferry", name: "Ferry", remote: true, host: "ferry.example", interval_hours: 12, nodes: m.ferryNodes.map((n) => ({ ...n })) });
   if (own) m.sources.push({ id: "own", name: "自建", remote: false, nodes: [{ id: "own1", name: "🇺🇸 自建 VPS", type: "ss" }] });
   m.route = route;
   m.running = true;
-  Object.assign(m.ferry, { server: FERRY_SERVER, user: "张三", source: "ferry", relay_source: "relayA", exits: [{ name: "🇯🇵 JP", region: "JP" }],
-    signed_in: signedIn, session_ended: !signedIn, max_devices: maxDevices });
+  Object.assign(m.ferry, { server: FERRY_SERVER, user: "张三", source: "ferry", relay_source: "relayA", exits: m.ferryExits || [{ name: "🇯🇵 JP", region: "JP" }],
+    signed_in: signedIn, session_ended: !signedIn && !out && !never, max_devices: maxDevices });
+  // out: signed out, here ("own") or from another computer.
+  if (out) Object.assign(m.ferry, { revoked: true, revoked_own: out === "own", cleanup: true, exits: [] });
+  // never: not on Ferry, the proxy is the user's own.
+  if (never) {
+    m.sources = m.sources.filter(({ id }) => id !== "ferry");
+    Object.assign(m.ferry, { server: "", user: "", source: "", exits: [] });
+  }
+  prepare(m);
   await install();
   await page.route("**/api/client/language", (r) => r.fulfill({ json: { language: lang, active: lang === "zh-CN" ? "zh-CN" : lang } }));
   state.status = { ...state.status, ready: true, vm_running: false, job: { running: false } };
@@ -35,9 +49,11 @@ const setup = async ({ route = ["a2", "fj"], own = false, signedIn = false, maxD
   const en = lang === "en";
   await openSettings(page, { lang });
   await page.getByRole("button", { name: en ? "Network and proxy" : "网络与代理", exact: true }).click();
-  await page.getByRole("tab", { name: en ? "Import" : "外部导入", exact: true }).click();
+  // On Ferry the card is all there is of the proxy: no nodes, no tabs.
   const card = page.locator(".ferry-import").first();
+  if (never) await page.getByRole("tab", { name: "外部导入", exact: true }).click();
   await card.waitFor({ timeout });
+  if (!never) assert.equal(await page.getByRole("tab").count(), 0, "the proxy settings show on Ferry");
   return { m, card };
 };
 const signIn = async (card, password) => {
@@ -69,7 +85,6 @@ try {
     await page.reload();
     await openSettings(page, {});
     await page.getByRole("button", { name: "网络与代理", exact: true }).click();
-    await page.getByRole("tab", { name: "外部导入", exact: true }).click();
     await card.getByText(/企业上报 · 已开启/).waitFor({ timeout });
     await card.getByRole("button", { name: "查看记录", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "企业上报" });
@@ -121,8 +136,8 @@ try {
     assert.equal(await form.locator("input[type=password]").getAttribute("aria-invalid"), "false");
     assert.deepEqual(m.route, ["a2", "fj"]);
   }
-  // Ferry not reached through the route in use: once more through the best
-  // relay, and when the password is wrong after all, the route goes back.
+  // Ferry not reached through the best relay: once more through the next, the
+  // route in use as it is.
   if (wanted("unreachable")) {
     const { m, card } = await setup({ route: ["own1"], own: true });
     let tries = 0;
@@ -132,9 +147,9 @@ try {
     const form = await signIn(card, "wrong-password");
     await submit(form).click();
     await form.getByRole("alert").filter({ hasText: "Ferry 用户名或密码错误" }).waitFor({ timeout });
-    assert.deepEqual(routeCalls(m), ["a1", "own1"], "the route in use was not put back");
+    assert.deepEqual(routeCalls(m), [], "the route in use changed for the sign-in");
     assert.deepEqual(m.route, ["own1"]);
-    assert.equal(tries, 2);
+    assert.deepEqual(m.calls.filter((call) => call.path === "/ferry/login").map(({ body }) => body.relay_node), ["a1", "a2"]);
   }
   // No silent buttons: a short password and an http:// link disable the
   // button and say why (M4).
@@ -264,7 +279,7 @@ try {
     for (const deadline = Date.now() + timeout; !routeCalls(m).includes("a2>fj"); await page.waitForTimeout(50)) {
       assert.ok(Date.now() < deadline, "the chain was not tried");
     }
-    await page.getByRole("tab", { name: "节点", exact: true }).click();
+    await page.getByRole("button", { name: "通用", exact: true }).click();
     await page.waitForTimeout(5000);
     assert.deepEqual(routeCalls(m), ["a2>fj", "own1"], "a pair was applied after the card was left");
     assert.deepEqual(m.route, ["own1"]);
@@ -275,7 +290,7 @@ try {
       const { card } = await setup({ signedIn: true, maxDevices: 2, lang });
       await card.getByRole("button", { name: button, exact: true }).click();
       const dialog = page.getByRole("dialog");
-      if (lang === "zh-CN") await dialog.getByText("Ferry 出口将停用，正在进行的连接将断开，请确认你的工作已保存。").waitFor({ timeout });
+      if (lang === "zh-CN") await dialog.getByText("退出后外网将暂停，重新登录 Ferry 后恢复。").waitFor({ timeout });
       const before = page.viewportSize();
       // The text keeps the title's distance from the border, however narrow
       // the window: 820 by 558 is the app's smallest, 420 a browser page.
@@ -303,8 +318,7 @@ try {
     }
   }
   // The route to put back is gone (its node removed meanwhile) when no pair
-  // works: the best measured relay keeps the network, not the last failed
-  // pair (review 12-12 #2).
+  // works: the first pair stays, never a relay as the exit.
   if (wanted("put-back-fails")) {
     const { m, card } = await setup({ route: ["own1"], own: true });
     m.pairWorks = () => false;
@@ -312,16 +326,15 @@ try {
     const form = await signIn(card, "correct-horse");
     await submit(form).click();
     await form.getByRole("alert").filter({ hasText: "前置节点都连不上 Ferry 出口" }).waitFor({ timeout });
-    assert.deepEqual(routeCalls(m).slice(-2), ["own1", "a2"], "no fallback after the put-back failed");
-    assert.deepEqual(m.route, ["a2"]);
+    assert.deepEqual(routeCalls(m).slice(-2), ["own1", "a2>fj"], "no pair stayed after the put-back failed");
+    assert.deepEqual(m.route, ["a2", "fj"]);
   }
   // Ferry refuses the relay as its own link; the corrected link is imported
   // once, the sign-in goes through it, and the wrong one goes (review 12-12
   // #3: it looped, importing a copy each time).
   if (wanted("relay-is-ferry")) {
     const { m, card } = await setup();
-    const wrong = m.sources.find((source) => source.id === "relayA");
-    m.login = () => (m.route.some((id) => wrong.nodes.some((node) => node.id === id))
+    m.login = (body) => (body.relay_source === "relayA"
       ? { status: 409, body: "前置订阅不能用 Ferry 的订阅链接", recovery: "ferry-relay-is-ferry" } : undefined);
     const form = await signIn(card, "correct-horse");
     await submit(form).click();
@@ -348,8 +361,187 @@ try {
     assert.deepEqual(m.route, ["b1", "fj"]);
     assert.equal(m.sources.some((source) => source.id === "relayA"), true, "the relay an account uses was removed");
   }
+  // Signed out and in again: the chain of before stays as it is, whoever signed
+  // the computer out, and with the core stopped too.
+  if (wanted("sign-in-again")) {
+    for (const [out, says, running] of [["own", "已退出 Ferry · 外网已暂停", true], ["elsewhere", "这台电脑已被注销 · 外网已暂停", false]]) {
+      const { m, card } = await setup({ out, prepare: (m) => { m.running = running; } });
+      await card.getByText(says).waitFor({ timeout });
+      assert.equal(await card.getByRole("button", { name: "退出 Ferry", exact: true }).count(), 0);
+      const form = await signIn(card, "correct-horse");
+      await submit(form).click();
+      await page.getByText("代理链已就绪").waitFor({ timeout });
+      assert.deepEqual(routeCalls(m), [], `${out}: the route changed`);
+      assert.deepEqual(m.route, ["a2", "fj"]);
+      assert.equal(m.calls.filter((call) => call.path === "/proxy/restart").length, running ? 0 : 1);
+      await page.getByRole("button", { name: "完成", exact: true }).click();
+      await card.getByRole("button", { name: "退出 Ferry", exact: true }).waitFor({ timeout });
+    }
+  }
+  // The first sign-in makes the proxy Ferry's part way: its page stays through
+  // the settings' own refresh, to the end.
+  if (wanted("first-sign-in")) {
+    const { m, card } = await setup({ route: ["own1"], own: true, never: true });
+    m.loginHold = 6000;
+    const form = await signIn(card, "correct-horse");
+    await submit(form).click();
+    await page.getByText("代理链已就绪").waitFor({ timeout });
+    assert.deepEqual(m.route, ["a2", "fj"]);
+    assert.ok(m.sources.some(({ id }) => id === "own"), "the user's own source went");
+    await page.getByRole("button", { name: "完成", exact: true }).click();
+    await card.getByRole("button", { name: "更换前置", exact: true }).waitFor({ timeout });
+    assert.equal(await page.getByRole("tab").count(), 0);
+  }
+  // No route in use: the 前置 is only connected, and a sign-in that fails
+  // leaves no exit nobody chose. When no exit answers, another airport may
+  // still carry another of them.
+  if (wanted("no-route")) {
+    const { m, card } = await setup({ route: [], never: true, exits: 2, prepare: (m) => { m.running = false; } });
+    m.login = () => ({ status: 422, body: "Ferry 用户名或密码错误" });
+    let form = await signIn(card, "wrong-password");
+    await submit(form).click();
+    await form.getByRole("alert").filter({ hasText: "用户名或密码错误" }).waitFor({ timeout });
+    assert.deepEqual([m.route, m.connecting], [[], "a1"]);
+    m.login = () => undefined;
+    m.pairWorks = (relay, exit) => relay.startsWith("b") && exit === "fs";
+    await form.locator("input[type=password]").fill("correct-horse");
+    await submit(form).click();
+    await form.getByRole("alert").filter({ hasText: "前置节点都连不上 Ferry 出口" }).waitFor({ timeout });
+    await form.getByRole("button", { name: "修改" }).click();
+    await form.getByLabel("前置", { exact: true }).fill(LINK_B);
+    await submit(form).click();
+    await page.getByText("代理链已就绪").waitFor({ timeout });
+    assert.equal(m.route[1], "fs", "only the exit put on first was tried");
+  }
+  // An exit that never answered: 不再使用 Ferry is there without signing out.
+  if (wanted("untried")) {
+    const { m, card } = await setup({ signedIn: true, prepare: (m) => { m.untried = "fj"; } });
+    await card.getByRole("button", { name: "不再使用 Ferry", exact: true }).waitFor({ timeout });
+    await card.getByRole("button", { name: "恢复", exact: true }).waitFor({ timeout });
+    m.untried = "";
+    await card.getByRole("button", { name: "不再使用 Ferry", exact: true }).waitFor({ state: "detached", timeout });
+  }
+  // A subscription the user added stays when another 前置 takes its place.
+  if (wanted("own-relay")) {
+    const { m, card } = await setup({ signedIn: true, prepare: (m) => {
+      Object.assign(m.sources.find(({ id }) => id === "relayA"), { name: "我的机场" });
+    } });
+    await card.getByRole("button", { name: "更换前置", exact: true }).click();
+    await page.locator('input[name="relay"]').fill(LINK_B);
+    await page.getByRole("button", { name: "更换", exact: true }).click();
+    await card.getByRole("button", { name: "退出 Ferry", exact: true }).waitFor({ timeout });
+    assert.deepEqual(m.route, ["b1", "fj"]);
+    assert.ok(m.sources.some(({ id }) => id === "relayA"), "the user's own subscription was deleted");
+  }
+  // Its 前置 is dead by then: another carries it to the same exit, though Ferry
+  // has a second one; with none, the route is as it was.
+  if (wanted("dead-relay")) {
+    const { m, card } = await setup({ out: "own", exits: 2 });
+    m.pairWorks = () => false;
+    const form = await signIn(card, "correct-horse");
+    await submit(form).click();
+    await form.getByRole("alert").filter({ hasText: "前置节点都连不上 Ferry 出口" }).waitFor({ timeout });
+    assert.ok(routeCalls(m).every((route) => route.endsWith(">fj")), routeCalls(m).join());
+    assert.deepEqual(m.route, ["a2", "fj"]);
+    m.pairWorks = (relay) => relay === "a1";
+    await form.getByRole("button", { name: "重试" }).click();
+    await page.getByText("代理链已就绪").waitFor({ timeout });
+    assert.deepEqual(m.route, ["a1", "fj"]);
+  }
+  // 更换前置 while signed out: the exit answers nobody, the new 前置 only takes
+  // the old one's place.
+  if (wanted("held-relay")) {
+    const { m, card } = await setup({ out: "own" });
+    m.pairWorks = () => false;
+    await card.getByRole("button", { name: "更换前置", exact: true }).click();
+    await page.locator('.ferry-import input[name="relay"], .ferry-setup input[name="relay"]').first().fill(LINK_B);
+    await page.getByRole("button", { name: "更换", exact: true }).click();
+    await card.getByRole("button", { name: "登录 Ferry", exact: true }).waitFor({ timeout });
+    assert.deepEqual(m.route, ["b1", "fj"]);
+    assert.deepEqual(m.sources.map(({ id }) => id).sort(), ["ferry", "src-3"], "the replaced 前置 stayed");
+  }
+  // 更换前置 with nothing filled in: the same subscription downloaded anew. One
+  // that fails leaves the old one and takes itself away.
+  if (wanted("relay-update")) {
+    const { m, card } = await setup({ signedIn: true });
+    await card.getByRole("button", { name: "更换前置", exact: true }).click();
+    const update = page.getByRole("button", { name: "更新", exact: true });
+    m.pairWorks = (relay) => !relay.endsWith("+");
+    await update.click();
+    await page.getByRole("alert").filter({ hasText: "已保留原来的前置" }).waitFor({ timeout });
+    assert.deepEqual(m.route, ["a2", "fj"]);
+    for (const deadline = Date.now() + timeout; m.sources.length > 2; await page.waitForTimeout(50)) assert.ok(Date.now() < deadline, "the failed download stayed");
+    m.pairWorks = () => true;
+    if (process.env.CAGE_SHOT_DIR) await page.screenshot({ path: path.join(process.env.CAGE_SHOT_DIR, "ferry-relay-update.png") });
+    await update.click();
+    await card.getByRole("button", { name: "退出 Ferry", exact: true }).waitFor({ timeout });
+    assert.deepEqual(m.route, ["a2+", "fj"]);
+    assert.equal(m.sources.some(({ id }) => id === "relayA"), false, "the replaced 前置 stayed");
+    assert.deepEqual(m.calls.filter((call) => call.path === "/proxy/import").map(({ body }) => body.like), ["relayA", "relayA"]);
+  }
+  // 不再使用 Ferry: only once signed out, and the nodes are there again.
+  if (wanted("stop-using")) {
+    const { m, card } = await setup({ signedIn: true, maxDevices: 2 });
+    assert.equal(await card.getByRole("button", { name: "不再使用 Ferry" }).count(), 0);
+    await card.getByRole("button", { name: "退出 Ferry", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "退出", exact: true }).click();
+    await card.getByText("已退出 Ferry · 外网已暂停").waitFor({ timeout });
+    assert.deepEqual(m.route, ["a2", "fj"], "signing out moved the exit");
+    await card.getByRole("button", { name: "不再使用 Ferry", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "不再使用", exact: true }).click();
+    const nodes = page.getByRole("tab", { name: "节点", exact: true });
+    await nodes.waitFor({ timeout });
+    assert.equal(await nodes.getAttribute("aria-selected"), "true");
+    assert.deepEqual(m.sources.map(({ id }) => id), ["relayA"]);
+    assert.deepEqual(m.route, []);
+  }
+  // Ferry out of reach for 退出 Ferry: this computer can still leave it.
+  if (wanted("unreachable-out")) {
+    const { m, card } = await setup({ signedIn: true, maxDevices: 2 });
+    m.logout = () => ({ status: 502, body: "退出 Ferry 失败，原因是无法连接 Ferry。解决建议：稍后重试。" });
+    await card.getByRole("button", { name: "退出 Ferry", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "退出", exact: true }).click();
+    await card.getByRole("alert").waitFor({ timeout });
+    await card.getByRole("button", { name: "不再使用 Ferry", exact: true }).waitFor({ timeout });
+  }
+  // The company moved the exit: the country is named, and nothing happens
+  // before the person takes it.
+  if (wanted("moved-exit")) {
+    for (const lang of ["zh-CN", "en"]) {
+      const { m, card } = await setup({ signedIn: true, lang, prepare: (m) => { m.ferry.exit_moved = { from: "US", to: "JP" }; } });
+      const row = card.locator(".ferry-exit-moved");
+      await row.getByText(lang === "en" ? /Exit moved from (the )?(US|United States) to Japan/ : /出口已从美国换到日本/).waitFor({ timeout });
+      if (process.env.CAGE_SHOT_DIR) await page.screenshot({ path: path.join(process.env.CAGE_SHOT_DIR, `ferry-moved-${lang}.png`) });
+      await row.getByRole("button").click();
+      const dialog = page.getByRole("dialog");
+      if (process.env.CAGE_SHOT_DIR) { await page.waitForTimeout(500); await page.screenshot({ path: path.join(process.env.CAGE_SHOT_DIR, `ferry-moved-ask-${lang}.png`) }); }
+      assert.equal(m.calls.some((call) => call.path === "/ferry/exit"), false, "taken without asking");
+      await dialog.locator(".ferry-confirm-ok").click();
+      await row.waitFor({ state: "detached", timeout });
+      assert.deepEqual(m.calls.find((call) => call.path === "/ferry/exit").body, { country: "JP" });
+    }
+  }
+  // Another of the company's exits: asked first, checked, and the one before
+  // comes back when it does not answer.
+  if (wanted("exits")) {
+    const { m, card } = await setup({ signedIn: true, exits: 2 });
+    const take = async () => {
+      await card.getByRole("combobox", { name: "Ferry 出口" }).click();
+      await page.getByRole("option", { name: "🇸🇬 SG" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "更换", exact: true }).click();
+    };
+    m.pairWorks = (relay, exit) => exit === "fj";
+    await take();
+    await card.getByRole("alert").waitFor({ timeout });
+    assert.deepEqual(routeCalls(m), ["a2>fs", "a2>fj"]);
+    m.pairWorks = () => true;
+    await take();
+    await page.waitForFunction(() => !document.querySelector(".ferry-import .account-error"), null, { timeout });
+    for (const deadline = Date.now() + timeout; m.route[1] !== "fs"; await page.waitForTimeout(50)) assert.ok(Date.now() < deadline, m.route.join());
+    assert.deepEqual(m.route, ["a2", "fs"]);
+  }
   assert.deepEqual(errors, []);
-  console.log(`PASS ferry import (${ran.join(", ")}):`, "wrong password keeps the route, unreachable retries through the relay and puts the route back, no silent buttons, relay link change, English relay-is-Ferry, leaving mid-chain, one-sentence sign-out");
+  console.log(`PASS ferry import (${ran.join(", ")})`);
 } catch (error) {
   await page.screenshot({ path: path.join(os.tmpdir(), "ferry-import-smoke-failure.png") }).catch(() => {});
   console.error(await page.locator("body").innerText().catch(() => ""));

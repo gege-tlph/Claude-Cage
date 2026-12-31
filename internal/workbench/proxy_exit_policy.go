@@ -1,8 +1,8 @@
 package workbench
 
 import (
+	"cmp"
 	"context"
-	"fmt"
 	"maps"
 	"strings"
 
@@ -14,7 +14,10 @@ import (
 
 // config.json owns the active policy; the node manager stores inactive policies
 // for restoration on selection. Always snapshot the latest active settings.
-func selectProxyExitPolicy(next *managedproxy.Store, previous managedproxy.Store, active cage.ExitPolicy, explicit bool) cage.ExitPolicy {
+// sameExit: both nodes are one exit of Ferry's, over two protocols
+// (ferrySameExit). It keeps its rule: a search that goes from one to the other
+// by itself would take the exit wherever it is.
+func selectProxyExitPolicy(next *managedproxy.Store, previous managedproxy.Store, active cage.ExitPolicy, explicit, sameExit bool) cage.ExitPolicy {
 	policies := make(map[string]cage.ExitPolicy, len(next.ExitPolicies)+1)
 	for id, policy := range next.ExitPolicies {
 		policies[id] = policy
@@ -32,6 +35,20 @@ func selectProxyExitPolicy(next *managedproxy.Store, previous managedproxy.Store
 		policies[left.Selected] = active
 	}
 	if !explicit {
+		if rule := next.FollowedRule; rule != nil {
+			policies[next.Selected] = *rule
+			return *rule
+		}
+		return active
+	}
+	if sameExit {
+		next.ReplacedExits = maps.Clone(next.ReplacedExits)
+		if rule, waits := next.ReplacedExits[previous.Selected]; waits {
+			next.ReplacedExits[next.Selected] = rule
+			return active
+		}
+		delete(next.ReplacedExits, next.Selected)
+		policies[next.Selected] = active
 		return active
 	}
 	waiting, waits := next.ReplacedExits[next.Selected]
@@ -58,7 +75,10 @@ func selectProxyExitPolicy(next *managedproxy.Store, previous managedproxy.Store
 // (ReplacedExits) until the exit is bound (rebindReplacedExit). Applying the
 // route again by hand finds it there: a retry must not bind the exit as one
 // chosen for the first time, in any country.
-func followExitPolicy(next *managedproxy.Store, old, now managedproxy.Node, active cage.ExitPolicy) {
+// Where Ferry decides the exit (managed), a dynamic rule stays with a replaced
+// one as a rule for its country: the organisation may move the exit within it.
+// country is where the old one was, for a rule that names none.
+func followExitPolicy(next *managedproxy.Store, old, now managedproxy.Node, active cage.ExitPolicy, managed bool, country string) {
 	set := func(rules *map[string]cage.ExitPolicy, rule cage.ExitPolicy) {
 		changed := maps.Clone(*rules)
 		if changed == nil {
@@ -69,8 +89,17 @@ func followExitPolicy(next *managedproxy.Store, old, now managedproxy.Node, acti
 		*rules = changed
 	}
 	if ferryExitReplaced(old, now) {
-		if rule := active.Normalized(); rule.Mode == "static" && rule.IP != "" {
+		rule := active.Normalized()
+		if rule.Scope != "any" {
+			country = cmp.Or(rule.CountryCode, country)
+		}
+		switch {
+		case rule.Mode == "static" && rule.IP != "":
 			set(&next.ReplacedExits, rule)
+		case managed && rule.Mode == "dynamic" && country != "":
+			rule = cage.ExitPolicy{Mode: "dynamic", Scope: "country", CountryCode: country}
+			set(&next.ExitPolicies, rule)
+			next.FollowedRule = &rule
 		}
 		return
 	}
@@ -83,6 +112,20 @@ func followExitPolicy(next *managedproxy.Store, old, now managedproxy.Node, acti
 	if rule, waits := next.ReplacedExits[old.ID]; waits {
 		set(&next.ReplacedExits, rule)
 	}
+}
+
+// exitCountry is where the exit in use was last seen, "" when not known: Ferry's
+// where it last passed a check (noteFerryExit), also before a restart.
+func (s *Server) exitCountry(node string) string {
+	if seen := loadFerryState(s.profile).ExitSeen; seen != nil && seen.Node == node {
+		return seen.Country
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.location == nil {
+		return ""
+	}
+	return s.location.CountryCode
 }
 
 // exitAwaitsBinding says cfg's static rule still names the address of an exit
@@ -151,7 +194,11 @@ func (s *Server) replacedExitElsewhere(ctx context.Context, cfg cage.Config, ip 
 		return nil
 	}
 	unknown := func(reason string, cause error) error {
-		return usererror.Because(reason, "重新检测；仍失败时在「IP 变化规则」里重新绑定", cause, usererror.ToolRecheck, usererror.ToolSettingsNetwork)
+		next := "重新检测；仍失败时在「IP 变化规则」里重新绑定"
+		if s.askFerryExit(cfg, "", loc.CountryCode) {
+			next = "重新检测；仍失败时在「网络与代理」确认新出口"
+		}
+		return usererror.Because(reason, next, cause, usererror.ToolRecheck, usererror.ToolSettingsNetwork)
 	}
 	if !remembered || old.Source != loc.Source {
 		s.mu.Lock()
@@ -173,9 +220,10 @@ func (s *Server) replacedExitElsewhere(ctx context.Context, cfg cage.Config, ip 
 	if here(old.CountryCode) || old.Source != loc.Source {
 		return unknown("原因是 Ferry 换了出口，定位服务对新旧出口所在国家或地区的回答不一致", nil)
 	}
-	return exitRefused{usererror.Because(
-		fmt.Sprintf("原因是 Ferry 换了出口，新出口在 %s，原来绑定的静态 IP 在 %s", loc.CountryCode, old.CountryCode),
-		"换一个出口，或在「IP 变化规则」里重新绑定", nil, usererror.ToolSettingsNetwork)}
+	if !s.askFerryExit(cfg, old.CountryCode, loc.CountryCode) {
+		return exitRefused{usererror.Because("原因是"+cage.MovedExit(old.CountryCode, loc.CountryCode), "换一个出口，或在「IP 变化规则」里重新绑定", nil, usererror.ToolSettingsNetwork)}
+	}
+	return ferryMovedFailure(old.CountryCode, loc.CountryCode)
 }
 
 // Save a user-confirmed or first-use binding with the applied final exit. If the

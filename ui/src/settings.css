@@ -415,6 +415,7 @@
   align-items: center;
   gap: 6px 10px;
 }
+.settings-page .settings-exit-paused { display: inline-flex; align-items: center; gap: 6px; }
 .settings-page .settings-exit-meta code {
   font-family: var(--code-font-family);
   font-size: 0.8571rem;

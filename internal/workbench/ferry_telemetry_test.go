@@ -470,6 +470,7 @@ func TestFerryLogoutSendsTheReportAndForgetsIt(t *testing.T) {
 	newTelemetryHost(t)
 	f := newSessionFerry(t)
 	s := telemetryServer(t, f, &ferryTelemetryPolicy{Domains: []string{"a.com"}})
+	t.Cleanup(func() { awaitFerryCleanup(t, s) })
 	setTelemetryAccounts(t, s, telemetryAccount("a", "work@a.com"))
 	s.ferryTelemetryLook(time.Now())
 	rec := httptest.NewRecorder()

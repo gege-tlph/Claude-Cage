@@ -89,7 +89,7 @@ func (s *Server) networkRecoveryMessageLocked(now time.Time) string {
 
 func (s *Server) networkRecoveryStatusLocked(now time.Time) (string, *time.Time) {
 	r := s.recovery
-	if r.RunID == "" || s.networkPaused || s.closing || s.safety.pauseVersion != r.PauseVersion || s.safety.Gate == nil || s.safety.Gate.RunID != r.RunID || s.safety.Gate.Configuration != r.Configuration || s.safety.Gate.Mode == cage.GateOpen {
+	if r.RunID == "" || s.networkHeldLocked() || s.closing || s.safety.pauseVersion != r.PauseVersion || s.safety.Gate == nil || s.safety.Gate.RunID != r.RunID || s.safety.Gate.Configuration != r.Configuration || s.safety.Gate.Mode == cage.GateOpen {
 		return "", nil
 	}
 	if s.safety.Gate.Mode == cage.GateClosed && s.safety.Gate.Epoch != r.Epoch {
@@ -157,7 +157,7 @@ func (s *Server) scheduleRecovery(state cage.GateStatus, staticMismatch bool) {
 func (s *Server) scheduleRecheck(state cage.GateStatus) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.networkPaused || s.closing || state.Mode != cage.GateClosed {
+	if s.networkHeldLocked() || s.closing || state.Mode != cage.GateClosed {
 		return
 	}
 	// A newer transition may already own the gate (a manual check reopened
@@ -199,7 +199,7 @@ func (s *Server) keepRecovery(r networkRecovery, state cage.GateStatus, configur
 	if s.recovery != r {
 		return false
 	}
-	if s.closing || !recoveryMatches(r, state, configuration, s.networkPaused, s.safety.pauseVersion) {
+	if s.closing || !recoveryMatches(r, state, configuration, s.networkHeldLocked(), s.safety.pauseVersion) {
 		s.recovery = networkRecovery{}
 		return false
 	}
@@ -211,7 +211,7 @@ func (s *Server) keepRecovery(r networkRecovery, state cage.GateStatus, configur
 func (s *Server) probeBoundExit(ctx context.Context, client *cage.GateClient, state cage.GateStatus, probe func(context.Context, cage.Config) (string, error)) {
 	s.mu.Lock()
 	r := s.recovery
-	paused, generation := s.networkPaused, s.safety.pauseVersion
+	paused, generation := s.networkHeldLocked(), s.safety.pauseVersion
 	blocked := !s.ready || s.networkMonitorBlockedLocked()
 	s.mu.Unlock()
 	if blocked || r.staticExit != waitForBoundIP || r.coreUnavailable || time.Now().Before(r.Next) {
@@ -240,7 +240,7 @@ func (s *Server) probeBoundExit(ctx context.Context, client *cage.GateClient, st
 	if s.recovery != r || !s.ready || s.networkMonitorBlockedLocked() {
 		return
 	}
-	if errors.Is(observationErr, cage.ErrObservationSuperseded) || readErr != nil || !recoveryMatches(r, state, current.Fingerprint(), s.networkPaused, s.safety.pauseVersion) {
+	if errors.Is(observationErr, cage.ErrObservationSuperseded) || readErr != nil || !recoveryMatches(r, state, current.Fingerprint(), s.networkHeldLocked(), s.safety.pauseVersion) {
 		s.recovery = networkRecovery{}
 		return
 	}
@@ -262,7 +262,7 @@ func (s *Server) probeBoundExit(ctx context.Context, client *cage.GateClient, st
 func (s *Server) recoverNetwork() {
 	s.mu.Lock()
 	r := s.recovery
-	closing, paused, ready, jobRunning := s.closing, s.networkPaused, s.ready, s.jobs.snapshot().Running
+	closing, paused, ready, jobRunning := s.closing, s.networkHeldLocked(), s.ready, s.jobs.snapshot().Running
 	s.mu.Unlock()
 	if r.RunID == "" {
 		return
@@ -383,7 +383,7 @@ func (s *Server) memoryPressureNow() bool {
 
 func (s *Server) runNetworkRecovery(expected networkRecovery, recheck func() error) error {
 	s.mu.Lock()
-	stopped := s.closing || s.networkPaused || s.safety.pauseVersion != expected.PauseVersion
+	stopped := s.closing || s.networkHeldLocked() || s.safety.pauseVersion != expected.PauseVersion
 	// An obsolete job may only drop its own retry. A later closure can have
 	// scheduled a newer one while this job waited in the queue.
 	if stopped && s.recovery == expected {
@@ -441,7 +441,7 @@ func (s *Server) finishNetworkRecovery(expected networkRecovery, err error) erro
 	if s.recovery != expected {
 		return err
 	}
-	if err == nil || s.closing || s.networkPaused || s.safety.pauseVersion != expected.PauseVersion || errors.Is(err, context.Canceled) || errors.Is(err, cage.ErrObservationSuperseded) {
+	if err == nil || s.closing || s.networkHeldLocked() || s.safety.pauseVersion != expected.PauseVersion || errors.Is(err, context.Canceled) || errors.Is(err, cage.ErrObservationSuperseded) {
 		s.recovery = networkRecovery{}
 		return err
 	}

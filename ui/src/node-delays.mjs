@@ -121,20 +121,3 @@ export async function measureNodes(api, ids, { settle = SETTLE_MS, limit = TEST_
   if (!best && failure) throw failure;
   return { results, best: best?.node_id || "", failure };
 }
-
-// loadNodes applies one node so that the core runs with the current nodes,
-// which is what measuring them needs; false when that node itself does not
-// work. With the environment running, the job also checks the network through
-// it, and a failed check leaves the core running with it applied: the other
-// nodes can be measured all the same.
-export async function loadNodes(api, runJob, id) {
-  try {
-    await runJob("select", { node_id: id });
-    return true;
-  } catch (error) {
-    if (!error?.jobEnded) throw error;
-    const proxy = await api("/proxy").catch(() => null);
-    if (!proxy?.running || proxy.selected !== id) throw error;
-    return false;
-  }
-}

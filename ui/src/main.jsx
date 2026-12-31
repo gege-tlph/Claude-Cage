@@ -704,7 +704,7 @@ function App() {
     try { seen = Number(sessionStorage.getItem(key)) || 0; } catch { /* Not kept: said again at most. */ }
     if (ferryRevoked <= seen) return;
     try { sessionStorage.setItem(key, String(ferryRevoked)); } catch { /* As above. */ }
-    setToast(tr("这台电脑已被 Ferry 注销"), "error");
+    setToast(tr(status.network_hold ? "这台电脑已被 Ferry 注销 · 外网已暂停" : "这台电脑已被 Ferry 注销"), "error");
   }, [ferryRevoked, tr]);
   // The organisation turned its report on after the sign-in, or for more
   // (internal/workbench/ferry_telemetry.go): said once too.
@@ -716,7 +716,7 @@ function App() {
     try { seen = Number(sessionStorage.getItem(key)) || 0; } catch { /* Not kept: said again at most. */ }
     if (ferryReport <= seen) return;
     try { sessionStorage.setItem(key, String(ferryReport)); } catch { /* As above. */ }
-    setToast(tr("公司已更新企业上报的内容，可在「网络与代理 → 外部导入」查看"));
+    setToast(tr("公司已更新企业上报的内容，可在「网络与代理」查看"));
   }, [ferryReport, tr]);
   const handleDefaultDesktopRemoved = useCallback(() => {
     setDefaultDesktopRunning(false);
@@ -894,12 +894,15 @@ function App() {
     confirm: (question) => confirm(question), refresh: readStatus, onSilence: (name, say) => silent(name, say)() });
   const resuming = networkResume.phase === "busy";
   const network = checkedNetwork(readNetwork, resuming);
-  const pausedSince = usePausedTime(network.pausedAt, settings?.clock_12_hour);
+  const pausedSince = usePausedTime(network.ferry ? network.ferry.at : network.pausedAt, settings?.clock_12_hour,
+    !network.ferry ? undefined : network.ferry.own ? "{0} 退出" : "{0} 被注销");
+  // Signed out of Ferry, the network waits for one of two things.
+  const ferryWays = network.ferry ? { onSignIn: () => openSettings("network:ferry"), onChangeRelay: () => openSettings("network:relay") } : null;
   // Why 恢复外网 waits, "" when it can be sent.
   const resumeHeld = canCheckNetwork(availability) ? "" : connectionError ? "工作台连接中断" : "另一个操作仍在进行";
   const resumeNetwork = () => networkResume.run().catch((error) => notify(error.message, "error"));
   // The sidebar, the start card and the tray name the same state.
-  const runtime = environmentState(status, { disconnected: Boolean(connectionError || fatal), networkMode: network.mode, outage: network.outage });
+  const runtime = environmentState(status, { disconnected: Boolean(connectionError || fatal), networkMode: network.mode, outage: network.outage, pause: network.label });
   const runtimeLabel = tr(runtime.status);
   // Home page greeting and recent sessions (home-greeting.jsx, 12-08).
   const [recentPrefs] = useRecentSessionPrefs();
@@ -1985,6 +1988,7 @@ function App() {
       }
       if (network.mode !== "open" && !isGuestLocalURL(url)) {
         setSafetyOpen(true);
+        if (network.ferry) return;
         notify("请先完成关键检查，再访问外部网站。", "info");
         return;
       }
@@ -2130,6 +2134,8 @@ function App() {
     // 保存并启动环境 (settings.jsx carryOn).
     if (name.startsWith("settings:")) setSettingsCarryOn(["start", "setup"].includes(status.job?.kind) && !status.vm_running ? "start" : "");
     if (name === "settings:network") return openSettings("network");
+    if (name === "settings:ferry") return openSettings("network:ferry");
+    if (name === "settings:ferry-relay") return openSettings("network:relay");
     if (name === "settings:dns") { openSettings("network"); return openSettingsSection("dns"); }
     if (name === "settings:project" || name === "settings:resources") return openSettings("project");
     if (name === "settings:about") return openSettings("about");
@@ -3651,7 +3657,7 @@ function App() {
                   }}
                   onConfirm={confirm} onInstall={async () => {
                     await action("/tailscale/install", {});
-                  }} /> : <ClaudeAccountsPanel proxySources={proxy?.sources || []} ferryVia={proxy?.account_via_auto ? tr("自动前置") : proxy?.account_via || ""} desktopNetwork={status.account_desktops_supported} store={claudeProfiles} tabs={tabs} onConfirm={confirm}
+                  }} /> : <ClaudeAccountsPanel proxySources={proxy?.sources || []} ferryManaged={Boolean(status.ferry_managed)} ferryVia={proxy?.account_via_auto ? tr("自动前置") : proxy?.account_via || ""} desktopNetwork={status.account_desktops_supported} store={claudeProfiles} tabs={tabs} onConfirm={confirm}
                   running={status.vm_running} environmentBusy={busy || storageRecovery}
                   login={authorizeAccount} enrollmentID={enrollmentID} cancelLogin={cancelAccountLogin}
                   returnToLogin={enrollmentWindow && (() => accountDesktops.act(enrollmentWindow, "focus"))}
@@ -3680,6 +3686,7 @@ function App() {
               onActivePane={setActiveDesktopPane}
               model={accountDesktops}
               proxySources={proxy?.sources || []}
+              ferryOff={Boolean(network.ferry)}
               ferryVia={proxy?.account_via_auto ? tr("自动前置") : proxy?.account_via || ""}
               authorizeAccount={authorizeAccount}
               enrollmentID={enrollmentID}
@@ -3948,7 +3955,7 @@ function App() {
                                 : tr("新建终端")}
                       </button>}
                     </div>
-                    <HomePaused open={Boolean(running && !connectionError && (network.paused || networkResume.phase !== "idle"))} phase={networkResume.phase}
+                    <HomePaused open={Boolean(!connectionError && (network.ferry || running && (network.paused || networkResume.phase !== "idle")))} ferry={ferryWays} label={running ? "" : network.ferry?.label} phase={networkResume.phase}
                       note={pausedSince.note} job={status.job} held={resumeHeld} onResume={resumeNetwork} />
                     {!busy && !running && !account?.guest_system && status.local_vm_storage && !isRemoteClient() && <GuestSystemPicker system={guestSystem} onChange={setGuestSystem} onSettings={() => openSettings("project")} refresh={status.job?.running ? "" : status.job?.id} />}
                     <HomeProgress key={homeVisit} job={status.job} updates={appUpdates} />
@@ -4019,7 +4026,7 @@ function App() {
             )}
           </main>
           <StatusBarHost overlay={settingsOpen}>
-          <StatusBar {...{ sidebarCollapsed, managementPage, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork, pageSays, runtime, homeVisible, stopPress, restartPress }} />
+          <StatusBar {...{ sidebarCollapsed, managementPage, appUpdates, setSafetyOpen, status, endedJob, network, running, privacyMask, settings, openSettings, proxy, busy, connectionError, windowVisible, toast, toastCount, mic, audio, pluginsAvailable, hostModeOn, hostModeUnasked, pluginPage, openHostMode, restartPending, askRestart, discardRestart, gpuAcceleration, turnOffGpuAcceleration, restartEnvironment, stop, availability, pausedSince, resumeHeld, resumeNetwork, ferryWays, pageSays, runtime, homeVisible, stopPress, restartPress }} />
           </StatusBarHost>
         </div>
         {floatingPages.map((page, index) => (
@@ -4257,7 +4264,7 @@ function App() {
         </Modal>
       )}
       {promptShown && <PausedPrompt key={pausedPrompt.url} anchor={pausedPrompt.anchor} url={pausedPrompt.url}
-        status={status} network={network} checking={resuming} repairing={promptRepairs > 0} note={pausedSince.note} held={resumeHeld}
+        status={status} network={network} checking={resuming} repairing={promptRepairs > 0} note={pausedSince.note} held={resumeHeld} ferry={ferryWays}
         onResume={networkResume.run} onTool={repairForPrompt} onClose={closePausedPrompt} onOpen={() => void openPausedAddress()} />}
       {safetyOpen && (
         <SafetyPanel
@@ -4266,6 +4273,7 @@ function App() {
               ? {
                   ...status,
                   network_paused: false,
+                  network_hold: "",
                   safety: {
                     ...status.safety,
                     gate: null,
@@ -4285,6 +4293,7 @@ function App() {
           onPause={pauseNetwork}
           pausing={pausePress.phase === "busy"}
           failed={safetyError}
+          ferry={ferryWays}
         />
       )}
       {dialogs}
@@ -4316,7 +4325,8 @@ function StatusBar(p) {
   const [items, setItem] = useStatusItems();
   // The latency test asks the settings page's rule (canTestLatency): the
   // running environment runs the core (audit C5).
-  const live = p.running && canTestLatency(p.availability, p.running);
+  // Signed out of Ferry, its exit answers nothing: no test of it.
+  const live = p.running && !p.ferryWays && canTestLatency(p.availability, p.running);
   const liveKey = `${p.proxy?.selected}:${p.proxy?.revision}:${p.running}:${p.busy}:${Boolean(p.connectionError)}`;
   // Speed only reads the core's counters, so it stays on while a job runs
   // (setup, Claude Desktop downloads); latency probes and waits for the job.
@@ -4347,13 +4357,13 @@ function StatusBar(p) {
   return <footer ref={bar} className="status-bar" onContextMenu={openMenu}>
     <NetworkChip label={tr(chip.label)} stopped={chip.stopped} healthy={networkHealthy(p.network, p.status.ready)} warning={p.network.warning}
       outage={p.network.outage ? { reason: outageReason(p.status, tr), line: recheckLine(p.status, p.network, { clock12Hour: p.settings.clock_12_hour, tr }) } : null}
-      paused={p.network.paused} pausedAt={p.pausedSince.time} resumeHeld={p.resumeHeld} onResume={p.resumeNetwork}
+      paused={p.network.paused} pausedAt={p.ferryWays ? p.pausedSince.note : p.pausedSince.time} resumeHeld={p.resumeHeld} onResume={p.resumeNetwork}
       place={place} exitLines={statusExitLines(p.status, p.privacyMask, tr)}
       timezone={p.settings.timezone} timezoneAuto={Boolean(p.settings.auto_timezone)}
       udpOpen={p.running && p.network.mode === "open" && !p.status.network_error && p.status.safety?.udp?.state === "open"}
       anthropic={p.running && p.network.mode === "open" && !p.status.network_error ? p.status.safety?.anthropic : undefined}
       speedEnabled={speedLive} rates={rates} latencyEnabled={live} latencySample={latencySample} onSafety={() => p.setSafetyOpen(true)}
-      onNetworkSettings={() => p.openSettings("network")} onRegionSettings={() => p.openSettings("region")} />
+      onNetworkSettings={() => p.openSettings("network")} onRegionSettings={() => p.openSettings("region")} ferry={p.ferryWays} />
     <PrivacyMaskButton on={p.privacyMask} onChange={setPrivacyMasked} />
     {/* A folded slot is not on screen: it does not keep the samplers going. */}
     {items.latency && <span className="status-slot" data-fold="2" data-fold-key="latency">{React.cloneElement(latency, { watch: !folded.includes("latency") })}</span>}

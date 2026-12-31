@@ -31,7 +31,7 @@ import { changesRegion, exitRegion, nearestFirst, pickRelay } from "./relay-pick
 import { ProxyYAMLInput } from "./proxy-yaml-input";
 import { LocalConfigImport, ProxyMigrationGuide } from "./local-config-import";
 import { FerryImport } from "./ferry-import.jsx";
-import { ferryStoppedPartWay } from "./ferry-chain.mjs";
+import { ferryStoppedPartWay, onFerry } from "./ferry-chain.mjs";
 import { getClientContext } from "./client-context.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import "./proxy.css";
@@ -119,7 +119,7 @@ const savedRouteOf = (proxy) => hopsFromProxy(proxy) || (proxy?.route?.length
 export const delayFailureLabel = (failure) =>
   ({ unloaded: "未加载", upstream: "连接失败", timeout: "连接超时" })[failure] || "不可用";
 
-export function ProxySettings({ status, availability = { job: status?.job, running: Boolean(status?.vm_running) }, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, applying = null, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened }) {
+export function ProxySettings({ status, availability = { job: status?.job, running: Boolean(status?.vm_running) }, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, applying = null, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened, ferryRelay = 0, onFerryRelayOpened, onManaged }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const masked = usePrivacyMask();
@@ -663,6 +663,25 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     // nothing by itself.
     onFerrySignInOpened?.();
   }, [ferrySignIn]);
+  // What Ferry says of this computer, read with the proxy: whose the proxy is
+  // comes before anything of it shows.
+  const [ferry, setFerry] = useState(null);
+  // The sign-in makes the proxy Ferry's part way: its page stays until it ends,
+  // or its steps would end with it.
+  const [ferryPage, setFerryPage] = useState(false);
+  const shown = useRef(false);
+  const managed = ferryPage ? shown.current : onFerry(ferry);
+  shown.current = managed;
+  useEffect(() => {
+    if (!proxy) return undefined;
+    let live = true;
+    api("/ferry").then((value) => { if (live) setFerry(value || {}); }, () => { if (live) setFerry((current) => current || {}); });
+    return () => { live = false; };
+  }, [proxy, status.ferry_revoked]);
+  useEffect(() => {
+    onManaged?.(managed);
+    if (managed) setRouteDraft(null); // No node of one's own can be applied.
+  }, [managed]);
   useEffect(() => {
     if (!proxy || tabChosen.current) return;
     tabChosen.current = true;
@@ -674,7 +693,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
       setFerryResume(true);
     }, () => {});
   }, [proxy]);
-  if (!proxy || wait)
+  if (!proxy || !ferry || wait)
     return <div className="proxy-loading" data-waiting={wait ? "" : undefined}>
       <PageWait wait={wait} error={readError} path="/proxy" failed="读取代理配置失败，原因是{0}"
         onRetry={() => reload().then(() => true, (e) => { if (alive.current) setReadError(e); return false; })} />
@@ -869,6 +888,17 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
     setMode(importMode);
     setManual(emptyManual);
   };
+  // Ferry decides the exit: no nodes, subscriptions or chain to choose here.
+  if (managed) return (
+    <div className="proxy-manager">
+      {renderExit?.(exitLabel)}
+      <FerryImport managed onPage={setFerryPage} proxy={proxy} busy={busy} resume={ferryResume} onResumed={() => setFerryResume(false)}
+        changeRelay={ferryRelay} onChangeRelay={onFerryRelayOpened} revokedAt={status.ferry_revoked}
+        onChanged={async () => { await reload(); await onApplied?.(); }}
+        onLeft={async () => { tabChosen.current = true; setTab("nodes"); await reload(); await onApplied?.(); }} />
+      {failureBlock("error-message")}
+    </div>
+  );
   return (
     <div className="proxy-manager">
       {renderExit && !needsMigration && renderExit(exitLabel)}
@@ -985,7 +1015,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         <div className="proxy-import-tab">
           {thisComputer && <LocalConfigImport busy={busy} onImport={id => updateSource("import-local", { id })}
             onAddSubscription={() => { tabChosen.current = true; openImport("url"); }} />}
-          <FerryImport proxy={proxy} busy={busy} resume={ferryResume} onResumed={() => setFerryResume(false)} revokedAt={status.ferry_revoked} onChanged={async () => { await reload(); await onApplied?.(); setTab("nodes"); }} />
+          <FerryImport onPage={setFerryPage} proxy={proxy} busy={busy} resume={ferryResume} onResumed={() => setFerryResume(false)} revokedAt={status.ferry_revoked} onChanged={async () => { await reload(); await onApplied?.(); setTab("nodes"); }} />
         </div>
       )}
       {tab === "nodes" && (

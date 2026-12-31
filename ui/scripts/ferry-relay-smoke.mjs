@@ -42,7 +42,11 @@ const scenario = async (name, locals, run) => {
   }
 };
 const ready = (page) => page.getByText("代理链已就绪").waitFor({ timeout });
-const called = (m, path) => m.calls.filter((call) => call.path === path).map(({ body }) => body);
+// Every proxy change of these pages leaves a pause made by hand alone.
+const called = (m, path) => m.calls.filter((call) => call.path === path).map(({ body: { keep_pause, ...body } }) => {
+  assert.equal(keep_pause, path.startsWith("/proxy/") ? true : undefined, path);
+  return body;
+});
 
 await Promise.all([
   scenario("the 前置 from this computer's proxy software", [SPARE, OWN], async ({ m, page, state, card, paste, relay, next }) => {

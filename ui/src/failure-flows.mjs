@@ -124,8 +124,10 @@ export const FERRY_LOCAL_ROUTE_REMOVED_CONFIRM = {
 };
 
 // routeRemoved: a job that kept the old configuration because the update
-// dropped a node of the applied route.
-export const routeRemoved = (job) => Boolean(job?.error) && job.recovery === "proxy-route-removed";
+// dropped a node of the applied route. Where Ferry decides the exit the route is
+// not given up for an update: the job's failure offers 更换前置 instead.
+export const routeRemoved = (job) => Boolean(job?.error) && job.recovery === "proxy-route-removed"
+  && !job.failure?.tools?.includes("settings:ferry-relay");
 
 // confirmRouteRemoved asks before applying an update that dropped a node of
 // the applied route (job: the failed update); ferry tells a Ferry chain,

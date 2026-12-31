@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strings"
 )
 
 func nodeUser(id string) string { return "node-" + id }
@@ -58,6 +59,24 @@ func (s Store) RelayEndpoint(active func(group string) string) (endpoint string,
 	}
 	endpoint, err = s.NodeEndpoint(id)
 	return endpoint, err == nil, err
+}
+
+// NodeSite tells which nodes are on the same server, without naming it: one
+// machine often serves an exit over two protocols, and both leave from the same
+// address.
+func (s Store) NodeSite(n Node) string {
+	mac := hmac.New(sha256.New, []byte(s.Auth))
+	mac.Write([]byte("site\x00" + strings.ToLower(fmt.Sprint(n.Config["server"]))))
+	return hex.EncodeToString(mac.Sum(nil)[:6])
+}
+
+// HopEndpoint is the core endpoint of one node as a 前置, whether the route goes
+// through it or not: the core has a user for every node it can dial.
+func (s Store) HopEndpoint(id string) (string, error) {
+	if endpoint, local := s.localRelayEndpoint(id); local {
+		return endpoint, nil
+	}
+	return s.NodeEndpoint(id)
 }
 
 // RelayNode is the node RelayEndpoint goes through: the hop before the

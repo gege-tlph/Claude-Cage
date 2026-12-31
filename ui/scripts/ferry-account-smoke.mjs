@@ -46,8 +46,28 @@ try {
   await page.waitForTimeout(1500);
   assert.equal(await page.locator(".ferry-setup input[type=password]").count(), 0, "the Ferry sign-in opened again");
   assert.equal(await page.getByRole("tab", { name: "节点", exact: true }).getAttribute("aria-selected"), "true");
+  // Signed out now, the exit still Ferry's: the account keeps its own, which
+  // names the state too, and may be put on Ferry's exits only.
+  const again = ferryBackend(page, state);
+  again.m.sources.push({ id: "relayA", name: "前置订阅", remote: true, host: "airport-a.example", interval_hours: 24, nodes: again.m.links[LINK_A].map((n) => ({ ...n })) },
+    { id: "ferry", name: "Ferry", ferry: true, remote: true, host: "ferry.example", interval_hours: 12, nodes: again.m.ferryNodes.map((n) => ({ ...n })) });
+  again.m.route = ["a1", "fj"];
+  again.m.running = true;
+  Object.assign(again.m.ferry, { server: FERRY_SERVER, user: "张三", source: "ferry", relay_source: "relayA", revoked: true, revoked_own: true, cleanup: true });
+  account.proxy_node_id = "fj";
+  await again.install();
+  await page.reload();
+  await page.getByRole("button", { name: "Claude 账号管理", exact: true }).click();
+  await card.getByText("Ferry 出口已停用").first().waitFor({ timeout });
+  await card.getByRole("button", { name: /设置|配置/ }).first().click();
+  await card.getByRole("combobox", { name: /的代理节点$/ }).click();
+  const names = await page.getByRole("option").allInnerTexts();
+  assert.ok(names.some((name) => /JP/.test(name)) && !names.some((name) => /香港|日本/.test(name)), names.join());
+  await page.keyboard.press("Escape");
+  await card.getByRole("button", { name: "登录 Ferry", exact: true }).click();
+  await form.locator("input[type=password]").waitFor({ timeout });
   assert.deepEqual(errors, []);
-  console.log("PASS ferry account: a stopped Ferry exit is named on the account card, and 登录 Ferry opens the Ferry sign-in");
+  console.log("PASS ferry account: a stopped Ferry exit is named on the account card, and 登录 Ferry opens the Ferry sign-in; on Ferry only its exits are offered");
 } catch (error) {
   await page.screenshot({ path: path.join(os.tmpdir(), "ferry-account-smoke-failure.png") }).catch(() => {});
   console.error(await page.locator("body").innerText().catch(() => ""));

@@ -58,6 +58,20 @@ type proxyInput struct {
 	// Action may repeat the operation named by the request path, which
 	// scripted callers tend to send (#763); a different value is rejected.
 	Action string `json:"action"`
+	// Like imports the subscription of a 前置 once more, as a source of its own:
+	// 更换前置 with nothing new filled in, whose link the page never sees. The
+	// one in use stays until the new one is shown to work.
+	Like string `json:"like"`
+	// KeepPause: a pause the user made by hand outlives this change, as the
+	// Ferry steps ask for: they change the route without being asked to resume.
+	KeepPause bool `json:"keep_pause"`
+	// ConnectOnly applies a 前置 with no route in use, only for the Ferry steps
+	// to measure the nodes and to sign in through it: it is no exit, and the
+	// network stays closed (ferryConnecting).
+	ConnectOnly bool `json:"connect_only"`
+	// leavingFerry deletes the Ferry source under the route that ends at it
+	// (ferryRemove).
+	leavingFerry bool
 	// viaFerry marks an import or update Cage makes for its Ferry sign-in:
 	// the subscription is fetched through the relay hop, like the sign-in,
 	// since this computer's network may not reach Ferry.
@@ -309,7 +323,7 @@ var (
 // lost uplink has its own recovery, which binds the core to the new one first.
 func (s *Server) recheckClosedNetwork(cfg cage.Config) error {
 	s.mu.Lock()
-	skip := s.networkPaused || s.closing || s.proxyNetworkLost
+	skip := s.networkHeldLocked() || s.closing || s.proxyNetworkLost
 	s.mu.Unlock()
 	if skip || !s.vmRunning() {
 		return nil
@@ -347,7 +361,7 @@ func (s *Server) recheckClosedNetwork(cfg cage.Config) error {
 		err = s.finishNetworkRecovery(pending, err)
 	}
 	s.mu.Lock()
-	paused := s.networkPaused
+	paused := s.networkHeldLocked()
 	s.mu.Unlock()
 	if paused && s.operationContext().Err() == nil {
 		return nil // Paused meanwhile: the update is saved, and the pause stays.
@@ -426,6 +440,9 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 			if p.LocalRelay(n.ID) {
 				node["relay"] = true
 			}
+			if slices.Contains(ferry, src.ID) {
+				node["site"] = p.NodeSite(n)
+			}
 			nodes = append(nodes, node)
 		}
 		host := ""
@@ -439,6 +456,11 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 	_, appliedErr := managedproxy.Applied(s.profile, cfg.ProxyURL, cfg.ProxyRevision)
 	active := appliedErr == nil
 	running := proxyCoreRunning(ctx, s.profile, p)
+	connecting := ""
+	if ferryConnecting(p) {
+		// No route is applied: the node is no exit.
+		connecting, active, p.Selected, p.Chain, p.RouteHops = p.Selected, false, "", nil, nil
+	}
 	if active && running {
 		// A node saved without a restart of the core: 待应用 until it starts.
 		if pending, err := p.Pending(s.profile); err == nil {
@@ -536,7 +558,7 @@ func (s *Server) proxyStatus(w http.ResponseWriter, r *http.Request) {
 	// proxy address, so a running one restarts (applyProxy). The interface asks
 	// first; a route applied behind the same address, also after the last one
 	// went with its source, keeps it running.
-	jsonReply(w, map[string]any{"restart_to_apply": cfg.ProxyURL != p.Endpoint(), "route": route, "route_hops": routeHops, "route_error": routeError, "sources": sources, "selected": p.Selected, "port": p.Port, "running": running, "active": active, "state": state, "state_label": label, "network_open": state == "ready", "core_available": coreErr == nil, "core_error": coreError, "version": version.Version, "revision": p.Revision, "bootstrap_dns": strings.Join(p.NodeResolvers(), "、"), "udp_blocked": !udpOpen, "ipv6_blocked": true, "local_relays": append([]int{}, p.LocalRelays...), "account_via": accountVia, "account_via_auto": accountViaAuto})
+	jsonReply(w, map[string]any{"restart_to_apply": cfg.ProxyURL != p.Endpoint(), "route": route, "route_hops": routeHops, "route_error": routeError, "sources": sources, "selected": p.Selected, "connecting": connecting, "port": p.Port, "running": running, "active": active, "state": state, "state_label": label, "network_open": state == "ready", "core_available": coreErr == nil, "core_error": coreError, "version": version.Version, "revision": p.Revision, "bootstrap_dns": strings.Join(p.NodeResolvers(), "、"), "udp_blocked": !udpOpen, "ipv6_blocked": true, "local_relays": append([]int{}, p.LocalRelays...), "account_via": accountVia, "account_via_auto": accountViaAuto})
 }
 func (s *Server) proxyMutation(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("action") == "import-local" && !s.requireLocalConfigAccess(w, r) {
@@ -599,6 +621,12 @@ func checkProxyInput(action string, in proxyInput) error {
 		}
 		if in.Interval < 0 || in.Interval > 168 {
 			return errors.New("更新间隔应为 0–168 小时，0 表示手动更新")
+		}
+		if in.Like != "" {
+			if in.URL != "" || in.Content != "" {
+				return errors.New("like 不能与 url 或 content 同时使用")
+			}
+			return nil
 		}
 		if in.URL == "" && strings.TrimSpace(in.Content) == "" {
 			return errors.New("缺少 content 或 url：content 填写整份 Clash/Mihomo 配置或节点分享链接文本，url 填写 HTTPS 订阅链接")
@@ -688,6 +716,9 @@ func checkProxyInput(action string, in proxyInput) error {
 			}
 		}
 	}
+	if in.ConnectOnly && action != "select" {
+		return errors.New("connect_only 只用于 proxy.select")
+	}
 	if (action == "select" || action == "restart" || action == "route") && in.Port != 0 && (in.Port < 1024 || in.Port > 65535) {
 		return errors.New("代理端口应为 1024–65535")
 	}
@@ -763,6 +794,12 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 	ctx := s.operationContext()
 	// Nobody asked for this change and waits for its result.
 	automatic := resumeVersion == nil
+	// resume is resumeVersion for the apply alone: the rest of this change is
+	// the user's all the same.
+	resume := resumeVersion
+	if in.KeepPause && s.pausedByHand() {
+		resume = nil
+	}
 	var localHandle string
 	ferryRelay := in.Relay
 	if action == "import-local" {
@@ -818,6 +855,13 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			if _, ok := p.Find(in.NodeID); !ok {
 				return errors.New("所选节点已不存在，请刷新列表")
 			}
+			if in.ConnectOnly {
+				if p.Selected != "" && !ferryConnecting(p) {
+					return errors.New("已有应用中的节点，不能只连接前置")
+				}
+				p.Selected, p.Chain, p.RouteHops, p.Connecting = in.NodeID, nil, nil, in.NodeID
+				return s.applyProxy(p, cfg, proxyApplyOptions{selectExit: true, checkAfterAttach: true, connectOnly: true})
+			}
 			// select 表示单节点出口：替换（而非改写）现有链，避免把所选节点
 			// 追加到已含该节点的链里造成重复；需要多跳请使用 route。
 			p.Selected = in.NodeID
@@ -833,7 +877,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		if automatic && action == "restart" {
 			return s.applyAutomatically(p, cfg)
 		}
-		return s.applyProxy(p, cfg, proxyApplyOptions{resumeVersion: resumeVersion, selectExit: action != "restart"})
+		return s.applyProxy(p, cfg, proxyApplyOptions{resumeVersion: resume, selectExit: action != "restart"})
 	}
 	_, oldRouteErr := p.Route()
 	migrating := errors.Is(oldRouteErr, managedproxy.ErrLocalProxyNode)
@@ -866,6 +910,13 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 	if action == "delete" {
 		if index < 0 {
 			return errors.New("订阅来源不存在")
+		}
+		if in.leavingFerry {
+			if state := loadFerryState(s.profile); ferryInRoute(p, state) || ferryConnecting(p) {
+				p.Selected, p.Chain, p.RouteHops = "", nil, nil
+			}
+		} else if state := loadFerryState(s.profile); ferrySourceIndex(p, state) == index && ferryUseOf(p, state).on {
+			return errFerryKeepsExit
 		}
 		if p.UsesSource(p.Sources[index].ID) {
 			if p.HasRelayGroups() {
@@ -935,6 +986,12 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		if strings.TrimSpace(in.Name) == "" || len(in.Name) > 100 || in.Interval < 0 || in.Interval > 168 {
 			return errors.New("名称或更新间隔无效")
 		}
+		if in.URL != "" && in.URL != p.Sources[index].URL && !in.viaFerry {
+			// Another subscription there would be another exit under Ferry's name.
+			if state := loadFerryState(s.profile); ferrySourceIndex(p, state) == index && ferryUseOf(p, state).on {
+				return errFerryKeepsExit
+			}
+		}
 		p.Sources[index].Name = strings.TrimSpace(in.Name)
 		p.Sources[index].Interval = in.Interval
 		if in.URL != "" {
@@ -988,6 +1045,13 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			}
 			in.Name, in.URL, in.Interval = src.Name, src.URL, src.Interval
 		} else {
+			if in.Like != "" {
+				like := slices.IndexFunc(p.Sources, func(src managedproxy.Source) bool { return src.ID == in.Like })
+				if like < 0 || p.Sources[like].URL == "" || ferrySourceIndex(p, loadFerryState(s.profile)) == like {
+					return errors.New("订阅来源不存在")
+				}
+				in.URL, in.Interval = p.Sources[like].URL, p.Sources[like].Interval
+			}
 			data = []byte(in.Content)
 			if action != "import-local" {
 				in.ID = ""
@@ -1073,7 +1137,7 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			return err
 		}
 		if now, ok := p.Find(p.Selected); ok && ferryExit.ID != "" {
-			followExitPolicy(&p, ferryExit, now, cfg.ExitPolicy)
+			followExitPolicy(&p, ferryExit, now, cfg.ExitPolicy, ferryUseOf(p, loadFerryState(s.profile)).on, s.exitCountry(ferryExit.ID))
 		}
 		at := len(p.Sources) - 1
 		if index >= 0 && in.ID != "" {
@@ -1126,8 +1190,22 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		return p.Save(s.profile)
 	}
 	if cfg.ProxyRevision != "" && cfg.ProxyRevision == p.Revision && cfg.ProxyURL == p.Endpoint() {
+		if p.Selected == "" && !in.leavingFerry {
+			// A confirmed update that drops the route would leave Ferry's exit.
+			saved, err := managedproxy.Load(s.profile)
+			if err != nil {
+				return err
+			}
+			if err := s.ferryKeepsExit(p, saved); err != nil {
+				return err
+			}
+		}
 		if p.Selected == "" {
-			if err = s.closeProxyGate("当前节点已被移除，请选择新节点"); err != nil {
+			reason := "当前节点已被移除，请选择新节点"
+			if in.leavingFerry {
+				reason = "已不再使用 Ferry，请选择新节点"
+			}
+			if err = s.closeProxyGate(reason); err != nil {
 				return err
 			}
 			if err = managedproxy.Stop(s.profile); err != nil {
@@ -1135,11 +1213,16 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 			}
 			return p.Save(s.profile)
 		}
+		if action == "delete" && !s.editChangesNodesInUse(p) {
+			// Nothing goes through its nodes: the core keeps running, and every
+			// connection through it. Its next start leaves them out.
+			return p.Save(s.profile)
+		}
 		if action == "edit-node" {
 			// Editing a node never ends a pause, as updating its source does
 			// not. A node nothing dials now is saved without restarting the
 			// core, so no connection through it is cut off.
-			resumeVersion = nil
+			resume = nil
 			if !s.editChangesNodesInUse(p) {
 				if err = p.Save(s.profile); err != nil {
 					return err
@@ -1188,6 +1271,12 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 					if err = p.Save(s.profile); err != nil {
 						return err
 					}
+					if p.FollowedRule != nil {
+						cfg.ExitPolicy = *p.FollowedRule
+						if err = writePrivate(s.configPath, cfg); err != nil {
+							return err
+						}
+					}
 					s.setMessage("订阅已更新，代理核心启动时应用")
 					return nil
 				}
@@ -1213,12 +1302,12 @@ func (s *Server) changeProxy(action string, in proxyInput, resumeVersion *uint64
 		if action == "refresh" {
 			// Updating a subscription never ends a pause, however early it
 			// was made. Without one, the full check below still follows.
-			resumeVersion = nil
+			resume = nil
 		}
 		if automatic {
 			err = s.applyAutomatically(p, cfg)
 		} else {
-			err = s.applyProxy(p, cfg, proxyApplyOptions{resumeVersion: resumeVersion})
+			err = s.applyProxy(p, cfg, proxyApplyOptions{resumeVersion: resume})
 		}
 		if err != nil {
 			return err
@@ -1278,6 +1367,8 @@ type proxyApplyOptions struct {
 	resumeVersion *uint64
 	// selectExit takes the exit policy the newly selected node carries.
 	selectExit bool
+	// connectOnly: the node is only there for Ferry to be reached through it.
+	connectOnly bool
 	// checkAfterAttach keeps the gate closed after the core restarts. The
 	// environment's start checks the network once its services answer.
 	checkAfterAttach bool
@@ -1348,6 +1439,18 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, opt proxyAppl
 	if err != nil {
 		return err
 	}
+	if !opt.connectOnly {
+		before := previous
+		if opt.selectExit {
+			if ferryConnecting(previous) {
+				before.Selected = "" // It was no exit to stay at.
+			}
+			p.Connecting = ""
+		}
+		if err := s.ferryKeepsExit(p, before); err != nil {
+			return err
+		}
+	}
 	s.setMessage("正在验证节点配置…")
 	// The core resolves with the same endpoints as guest DNS and the DNS check.
 	p.GuestDNS, p.BootstrapDNS = old.DNSEndpoints(), old.BootstrapEndpoints()
@@ -1386,7 +1489,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, opt proxyAppl
 	}()
 	p.Revision = managedproxy.Token()
 	cfg := old
-	cfg.ExitPolicy = selectProxyExitPolicy(&p, previous, old.ExitPolicy, opt.selectExit)
+	cfg.ExitPolicy = selectProxyExitPolicy(&p, previous, old.ExitPolicy, opt.selectExit, ferrySameExit(previous, p, loadFerryState(s.profile)))
 	if err := p.Save(s.profile); err != nil {
 		return err
 	}
@@ -1403,6 +1506,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, opt proxyAppl
 	s.mu.Lock()
 	s.coreRestart.stopped, s.coreRestart.armed = false, false
 	s.mu.Unlock()
+	s.ferryRouteApplied(p, previous)
 	s.jobs.execution().settingsSaved()
 	if opt.resumeVersion != nil {
 		if err := s.resumeNetworkIntentAt(*opt.resumeVersion); err != nil {
@@ -1412,7 +1516,7 @@ func (s *Server) applyProxy(p managedproxy.Store, old cage.Config, opt proxyAppl
 	s.mu.Lock()
 	// Only an explicit request may resume networking, and a later pause wins even
 	// when it arrived while subscription download or core startup was pending.
-	paused := s.networkPaused
+	paused := s.networkHeldLocked()
 	s.proxyNetworkLost = false
 	s.proxyNetworkRetry = time.Time{}
 	s.proxyNetworkFailures = 0
@@ -1586,6 +1690,9 @@ func (s *Server) proxyDelay(w http.ResponseWriter, r *http.Request) {
 			}
 			requestError(w, err)
 			return
+		}
+		if in.NodeID == p.Selected {
+			s.ferryExitWorks()
 		}
 		jsonReply(w, proxyDelayReply{Delay: delay, Target: delayTarget(target)})
 		return
@@ -1792,10 +1899,15 @@ func (s *Server) refreshProxySubscriptions() {
 		return
 	}
 	s.dropStaleRefreshes(p)
+	// Signed out, Ferry does not serve this computer's subscription.
+	signedOut := -1
+	if state := loadFerryState(s.profile); state.Cleanup {
+		signedOut = ferrySourceIndex(p, state)
+	}
 	// A source whose update is put off is not downloaded again meanwhile;
 	// the other sources are.
 	for i, src := range p.Sources {
-		if s.deferredProxyRefreshes[src.ID] == nil && src.URL != "" && src.Interval > 0 && time.Since(src.Updated) >= time.Duration(src.Interval)*time.Hour && time.Since(src.Attempted) > 15*time.Minute {
+		if i != signedOut && s.deferredProxyRefreshes[src.ID] == nil && src.URL != "" && src.Interval > 0 && time.Since(src.Updated) >= time.Duration(src.Interval)*time.Hour && time.Since(src.Attempted) > 15*time.Minute {
 			if _, err := p.Route(); errors.Is(err, managedproxy.ErrLocalProxyNode) {
 				return
 			}
@@ -1989,7 +2101,7 @@ func (s *Server) observeCoreForRecovery(ctx context.Context, configuration strin
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.networkPaused || s.closing || !s.ready || state.Report == nil ||
+	if s.networkHeldLocked() || s.closing || !s.ready || state.Report == nil ||
 		s.safety.pauseVersion != pauseVersion || s.recovery != existing ||
 		s.safety.Gate == nil || s.safety.Gate.RunID != state.RunID || s.safety.Gate.Epoch != state.Epoch {
 		return true

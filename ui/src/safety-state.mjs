@@ -112,6 +112,8 @@ export function welcomeNotice(status, busy, network, tr, { failure = null, clock
   if (!network.outage) return null;
   const first = status.network_interruption?.reason;
   const tools = failure ? promptTools(failure.tools) : ["recheck"];
+  // The company moved the exit: it is taken on the Ferry card.
+  if (status.ferry_exit_moved && !tools.includes("settings:network")) tools.unshift("settings:network");
   if (isSafetyCheckMessage(first) && !tools.includes("checklist")) tools[failure ? "push" : "unshift"]("checklist");
   return {
     level: "error", lead: network.label, ...(failure && { reason: failure.reason, subject: failure.subject, next: failure.next }),
@@ -122,11 +124,24 @@ export function welcomeNotice(status, busy, network, tr, { failure = null, clock
   };
 }
 
+// The pause that comes with being signed out of Ferry (status.network_hold,
+// internal/workbench/ferry_use.go): the exit is Ferry's, and nothing else may
+// take its place by itself. It ends with a sign-in, never with a check: no
+// 恢复外网 for it. own: signed out here (退出 Ferry), else from another computer
+// or by Ferry.
+export function ferryPause(status) {
+  if (!status?.network_hold) return null;
+  const own = status.network_hold === "ferry_signed_out";
+  return { own, label: own ? "已退出 Ferry · 外网已暂停" : "这台电脑已被注销 · 外网已暂停", at: status.ferry_signed_out_at || "" };
+}
+
 // The user's pause, which only the user ends (恢复外网), as opposed to a
 // closure of its own (外网已关闭). pausedAt is "" for one whose time is not
 // known. Stopping the environment records a pause too, without a time: while
 // the stop runs that one is no state to name.
 function networkPause(status) {
+  const ferry = ferryPause(status);
+  if (ferry) return { mode: "paused", label: ferry.label, paused: true, pausedAt: "", ferry };
   if (!status.network_paused) return null;
   const pausedAt = status.network_paused_at || "";
   if (!pausedAt && status.job?.running && status.job.kind === "stop") return null;
@@ -179,8 +194,10 @@ export function recheckResult(job) {
 }
 
 export function networkState(status, now = Date.now()) {
-  if (!status?.vm_running) return { mode: "stopped", label: "环境已停止" };
+  // Stopped, the pause is still there for the next start: the home card says it.
+  if (!status?.vm_running) return { mode: "stopped", label: "环境已停止", ...(ferryPause(status) && { ferry: ferryPause(status) }) };
   const gate = status.safety?.gate, pause = networkPause(status);
+  if (pause?.ferry) return pause;
   if (!gate) return pause || { mode: "unknown", label: "外网状态待确认" };
   const until = Date.parse(gate.until);
   // Guest DNS failing leaves the exit open, with a warning. The gate keeps

@@ -108,7 +108,7 @@ export function useNetworkResume({ status, network, confirm, refresh, onSilence 
 // usePausedTime is the pause's time in words (network-pause.mjs pausedTime)
 // and the line that says it, both "" when it is not known. They change at
 // midnight, also after the computer slept through it.
-export function usePausedTime(pausedAt, clock12Hour) {
+export function usePausedTime(pausedAt, clock12Hour, said = "{0} 手动暂停") {
   const tr = useTranslation();
   const [, setDay] = useState("");
   useEffect(() => {
@@ -129,5 +129,5 @@ export function usePausedTime(pausedAt, clock12Hour) {
     };
   }, [pausedAt]);
   const time = pausedTime(pausedAt, { language: activeInterfaceLanguage(), clock12Hour, tr });
-  return { time, note: time && tr("{0} 手动暂停", time) };
+  return { time, note: time && tr(said, time) };
 }

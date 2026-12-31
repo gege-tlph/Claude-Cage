@@ -44,7 +44,7 @@ import { AppearanceSettings } from "./appearance-settings";
 import { NotificationSettings } from "./notification-settings";
 import { ProxySettings } from "./proxy-settings";
 import { ExitPolicyFields } from "./exit-policy";
-import { canonicalExitPolicy } from "./safety-state.mjs";
+import { canonicalExitPolicy, ferryPause } from "./safety-state.mjs";
 import { AgentAwakeSettings } from "./agent-awake-settings";
 import { EnvironmentStorage } from "./environment-storage";
 import { EnvironmentCache } from "./environment-cache";
@@ -117,6 +117,11 @@ export function SettingsPanel({
   // stopped Ferry exit), once: 网络与代理 sets it back to 0 when it has
   // opened it, so coming back to the section later does not open it again.
   const [ferrySignIn, setFerrySignIn] = useState(() => (String(initialSection) === "network:ferry" ? 1 : 0));
+  // "network:relay" opens it on 更换前置 the same way.
+  const [ferryRelay, setFerryRelay] = useState(() => (String(initialSection) === "network:relay" ? 1 : 0));
+  // Ferry decides the proxy (ProxySettings says so once it knows): 高级 then
+  // leaves out what is about nodes and exits.
+  const [managed, setManaged] = useState(false);
   useEffect(() => { if (status?.storage_recovery?.required) setEnvTab("restore"); }, [status?.storage_recovery?.required]);
   // What this page, or one closed since, is applying (settings-apply.mjs): ←
   // and the other sections leave at once meanwhile, and the page opened again
@@ -366,6 +371,8 @@ export function SettingsPanel({
     }
     if (name === "settings:dns") return openDNS();
     if (name === "settings:network") return setSection("network");
+    if (name === "settings:ferry") return goToSection("network:ferry");
+    if (name === "settings:ferry-relay") return goToSection("network:relay");
     if (name === "ferry-restore") return restoreFerry(api);
     if (name === "settings:project" || name === "settings:resources") return setSection("project");
     if (name === "reapply") return reapplyNode(api);
@@ -537,6 +544,7 @@ export function SettingsPanel({
     if (id !== section && proxyDirty && !applying && !(await onConfirm({ title: "放弃尚未应用的代理修改？", body: "设置项修改将被丢弃，并还原为修改前的设置项。", confirm: "放弃修改" }))) return;
     // Only once the section is changing: a canceled one opens nothing later.
     if (id === "network" && tab === "ferry") setFerrySignIn((n) => n + 1);
+    if (id === "network" && tab === "relay") setFerryRelay((n) => n + 1);
     setSection(id);
   };
   // A link from the status bar while settings are open.
@@ -550,6 +558,8 @@ export function SettingsPanel({
     sidebar.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
   }, [section]);
   const currentLoc = probe || status.location;
+  // Signed out of Ferry: the exit in use is Ferry's, and nothing leaves by it.
+  const ferryOut = ferryPause(status);
   // The privacy mask (#804) also covers the exit shown here.
   const masked = usePrivacyMask();
   // 与出口国家不一致 is about the saved language: not shown while it or
@@ -673,6 +683,13 @@ export function SettingsPanel({
                   availability={availability}
                   ferrySignIn={ferrySignIn}
                   onFerrySignInOpened={() => setFerrySignIn(0)}
+                  ferryRelay={ferryRelay}
+                  onFerryRelayOpened={() => setFerryRelay(0)}
+                  onManaged={(on) => {
+                    setManaged(on);
+                    // The rule goes with the page's node choice: not shown, not saved.
+                    if (on) setDraft((previous) => (previous && previous.exit_policy !== current.exit_policy ? { ...previous, exit_policy: current.exit_policy } : previous));
+                  }}
                   onTool={settingsTool}
                   onDirty={setProxyDirty}
                   onPending={setProxyPending}
@@ -684,7 +701,7 @@ export function SettingsPanel({
                         <div className="settings-row-copy">
                           <strong>{nodeName ? <RouteText text={nodeName} /> : tr("当前出口")}</strong>
                           <small className="settings-exit-meta">
-                            {currentLoc ? (
+                            {ferryOut ? <span className="settings-exit-paused"><StatusIcon state="warn" size={14} />{tr("外网已暂停")}</span> : currentLoc ? (
                               <>
                                 {/* The mask hides the address only (12-08). */}
                                 <span>{`${currentLoc.country} · ${currentLoc.city}`}</span>
@@ -697,7 +714,7 @@ export function SettingsPanel({
                           </small>
                         </div>
                         <div className="settings-row-control">
-                          <ActionButton phase={exitProbe.phase} busyLabel={tr("检测中")} disabled={busy || !canProbeExit(availability)} onClick={() => exitProbe.run()}>
+                          <ActionButton phase={exitProbe.phase} busyLabel={tr("检测中")} disabled={busy || Boolean(ferryOut) || !canProbeExit(availability)} title={ferryOut ? tr(ferryOut.label) : undefined} onClick={() => exitProbe.run()}>
                             {tr("检测出口")}
                           </ActionButton>
                         </div>
@@ -722,11 +739,11 @@ export function SettingsPanel({
                   <summary>
                     <SlidersHorizontal size={15} />
                     <span>{tr("高级")}</span>
-                    <small>{tr("IP 变化规则、局域网直连、订阅下载、加密 DNS")}</small>
+                    <small>{tr(managed ? "局域网直连、加密 DNS" : "IP 变化规则、局域网直连、订阅下载、加密 DNS")}</small>
                     <ChevronDown size={15} className="settings-disclosure-chevron" />
                   </summary>
                   <div className="settings-disclosure-body settings-advanced-body">
-                    <section className="network-exit-policy" aria-label={tr("IP 变化规则")}>
+                    {!managed && <section className="network-exit-policy" aria-label={tr("IP 变化规则")}>
                       <ExitPolicyFields
                         value={draft.exit_policy}
                         onChange={(value) => update("exit_policy", value)}
@@ -734,7 +751,7 @@ export function SettingsPanel({
                             busy={busy}
                         probing={probing}
                       />
-                    </section>
+                    </section>}
                     <details className="settings-disclosure-card">
                       <summary>
                         <SlidersHorizontal size={15} />
@@ -754,7 +771,7 @@ export function SettingsPanel({
                         </label>
                       </div>
                     </details>
-                    <div className="settings-disclosure-card">
+                    {!managed && <div className="settings-disclosure-card">
                       <label className="settings-switch-row settings-disclosure-switch" title={tr("默认关闭：订阅经电脑本机网络直接下载，不经本机的代理软件。开启后经所选节点下载；还没应用节点时仍经本机网络。Ferry 的订阅始终经前置更新。")}>
                         <SlidersHorizontal size={15} aria-hidden="true" />
                         <span>{tr("经所选节点下载订阅")}</span>
@@ -765,7 +782,7 @@ export function SettingsPanel({
                           onChange={(e) => update("subscriptions_via_node", e.target.checked)}
                         />
                       </label>
-                    </div>
+                    </div>}
                     <div className="settings-disclosure-card">
                       <label className="settings-switch-row settings-disclosure-switch" title={[tr("默认开启。联网检查时同时检测 UDP：检测包经出口节点发出并收到回复后，环境同时使用 TCP 和 UDP，否则只使用 TCP。关闭后始终只使用 TCP。"), draft.udp_off ? "" : udpStateReason(status?.safety?.udp, tr)].filter(Boolean).join("\n")}>
                         <SlidersHorizontal size={15} aria-hidden="true" />

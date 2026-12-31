@@ -14,6 +14,7 @@ import { EnvironmentShield } from "./environment-shield";
 import { NetworkSpeed } from "./network-speed";
 import { NetworkLatency } from "./network-latency";
 import { PressIcon } from "./press-icon.jsx";
+import { FerryWays } from "./paused-network";
 import { anthropicLabel, anthropicReason } from "./anthropic-state.mjs";
 import "./status-parts.css";
 
@@ -58,10 +59,12 @@ function UDPMark() {
 // network whose line does not reach Anthropic, that takes the place's place.
 // paused: the user paused the network. No place then, and the popup starts
 // with 恢复外网 (onResume; resumeHeld: why it waits), the pause's time beside it.
+// ferry: it is paused because this computer was signed out of Ferry: the two
+// ways on from there (FerryWays) instead.
 // outage: the network closed by itself: { reason: { short, full }, line }, why in a
 // few words and when it is checked again, at the top of the popup. No place either; the bar's item
 // stays as it is until the network opens. stopped: there is no network.
-export function NetworkChip({ label, healthy, warning, paused, outage = null, stopped = false, pausedAt, resumeHeld, onResume, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings }) {
+export function NetworkChip({ label, healthy, warning, paused, outage = null, stopped = false, pausedAt, resumeHeld, onResume, place, anthropic, exitLines, timezone, timezoneAuto, udpOpen, speedEnabled, rates, latencyEnabled, latencySample, onSafety, onNetworkSettings, onRegionSettings, ferry = null }) {
   const tr = useTranslation();
   const [anchor, setAnchor] = useState(null);
   const close = (then) => () => { setAnchor(null); then(); };
@@ -79,7 +82,11 @@ export function NetworkChip({ label, healthy, warning, paused, outage = null, st
       <ChevronUp size={12} className="status-network-chevron" aria-hidden="true" />
     </button>
     {anchor && <PopupMenu anchor={anchor} role="dialog" label={tr("网络")} className="status-network-menu" align="center" onClose={() => setAnchor(null)}>
-      {paused && <>
+      {ferry && <>
+        <FerryWays menu note={pausedAt} ferry={{ onSignIn: close(ferry.onSignIn), onChangeRelay: close(ferry.onChangeRelay) }} />
+        <div className="status-menu-sep" />
+      </>}
+      {paused && !ferry && <>
         {/* The state it changes is the button's own: the focus goes back there. */}
         <button type="button" className="popup-menu-item status-resume" disabled={Boolean(resumeHeld)} title={resumeHeld ? tr(resumeHeld) : undefined}
           onClick={() => { anchor.focus(); setAnchor(null); onResume(); }}>

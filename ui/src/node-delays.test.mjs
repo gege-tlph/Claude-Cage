@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { measureNearExits } from "./ferry-chain.mjs";
-import { loadNodes, measureNodes, noWorkingNode, TEST_LIMIT_MS } from "./node-delays.mjs";
+import { measureNodes, noWorkingNode, TEST_LIMIT_MS } from "./node-delays.mjs";
 import { nearestFirst } from "./relay-pick.mjs";
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -205,21 +205,6 @@ test("nothing more starts after the page is left, and the request under way ends
   const { results, failure } = await left;
   assert.equal(slow.cancelled, 1);
   assert.deepEqual([results, failure], [[], null]);
-});
-
-test("loadNodes goes on past a first node that does not work", async () => {
-  const proxy = { running: true, selected: "first" };
-  const api = async () => proxy;
-  const failed = (props) => async () => { throw Object.assign(new Error("外网尚未恢复"), props); };
-  assert.equal(await loadNodes(api, async () => {}, "first"), true);
-  // Applied, but its network check failed.
-  assert.equal(await loadNodes(api, failed({ jobEnded: true }), "first"), false);
-  // Not applied, the core not running, or the job never ran: a real failure.
-  await assert.rejects(loadNodes(api, failed({ jobEnded: true }), "other"), /外网尚未恢复/);
-  proxy.running = false;
-  await assert.rejects(loadNodes(api, failed({ jobEnded: true }), "first"), /外网尚未恢复/);
-  proxy.running = true;
-  await assert.rejects(loadNodes(api, failed({}), "first"), /外网尚未恢复/);
 });
 
 test("nearestFirst: the exits' regions first, then the nearest, in turns", () => {

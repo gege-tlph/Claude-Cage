@@ -418,6 +418,7 @@ func environmentCheck(state json.RawMessage) (code, status, next string) {
 		} `json:"untracked_base_build"`
 		NetworkError  string `json:"network_error"`
 		NetworkPaused bool   `json:"network_paused"`
+		NetworkHold   string `json:"network_hold"`
 		NetworkOpen   *bool  `json:"network_open"`
 		Safety        struct {
 			Gate *struct {
@@ -439,6 +440,8 @@ func environmentCheck(state json.RawMessage) (code, status, next string) {
 		return "environment_update_required", "blocked", "environment.update"
 	case !view.Running || !view.Ready:
 		return "environment_not_ready", "blocked", "environment.start"
+	case view.NetworkHold != "":
+		return view.NetworkHold, "blocked", "ferry.login"
 	case view.NetworkError != "":
 		return "network_not_ready", "blocked", "inspect_network_policy"
 	case view.NetworkPaused:
