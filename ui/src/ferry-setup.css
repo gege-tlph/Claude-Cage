@@ -125,6 +125,7 @@
    it, which opens into the Ferry steps. */
 .ferry-import { position: relative; padding: 20px; border: 1px solid var(--line); border-radius: 12px; margin: 20px 0; }
 .ferry-import-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.ferry-import-heading .ferry-mark { margin-left: -2px; }
 .ferry-import-heading h4 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 16px; color: var(--strong); font-weight: 550; }
 .ferry-import-tools { display: flex; align-items: center; gap: 4px; }
 .ferry-import-state { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
@@ -241,6 +242,7 @@
 .ferry-progress li[data-state="failed"] { color: var(--danger); }
 .ferry-progress.ferry-steps { border: 0; padding: 0; gap: 9px; }
 .ferry-error { margin: 6px 0 0 24px; font-size: 13px; }
+.ferry-inline-form .ferry-progress + .ferry-error { margin-top: -8px; }
 .account-submit .ferry-button-spin { margin-right: 8px; }
 .account-submit .ferry-button-spin .status-icon-ring { stroke: currentColor; }
 
@@ -274,6 +276,9 @@
 .ferry-help-text { padding: 16px 22px 6px; font-size: 14px; line-height: 1.7; }
 .ferry-help-text p { margin: 0 0 10px; }
 .ferry-inline-form { display: flex; flex-direction: column; gap: 14px; max-width: 420px; margin-top: 16px; }
+/* The rows' distance is the form's gap alone. */
+.settings-page .settings-content .ferry-inline-form :is(.account-field, .ferry-report-note) { margin: 0; }
+.ferry-import-place { scroll-margin-block: 24px; }
 
 /* 「已登录的电脑」: a sign-in refused because the account's computers are all
    signed in. Each computer on a row: state circle, name and when last seen,
@@ -302,6 +307,8 @@
 .ferry-telemetry .ferry-device-text .ferry-muted { overflow-wrap: anywhere; }
 .ferry-telemetry-time { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .ferry-report-open { margin-left: 8px; }
+/* A link in a line of the card is of the line's own size and height. */
+.settings-page .ferry-import .ferry-import-state .text-button { min-height: 0; margin-block: -5px; padding: 5px 0; font-size: 13px; line-height: inherit; }
 .ferry-confirm-line { display: flex; align-items: center; gap: 8px; }
 .ferry-import-state .ferry-import-icon { margin-right: 6px; vertical-align: -2px; }
 
@@ -327,10 +334,12 @@
    managed): 不再使用 Ferry stands in the last line, away from the buttons. */
 .ferry-import-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .ferry-import-foot .text-button { flex: none; margin-block: -5px; padding: 5px 0; color: var(--muted); font-size: 13px; }
+.ferry-import-foot .text-button .spin { margin-right: 6px; vertical-align: -2px; }
 .ferry-import-foot .text-button:hover:not(:disabled) { color: var(--danger); }
-.ferry-import-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
+/* Under the heading's buttons with room for the list's own frame. */
+.ferry-import-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin-top: 15px; }
 .ferry-exit-choice { margin-block: -7px; }
-.ferry-import .ferry-exit-choice button.inline-select-trigger.inline-select-trigger { height: 28px; min-height: 0; padding: 0 8px; border-radius: 7px; font-size: 13px; }
+.ferry-import.ferry-import .ferry-exit-choice button.inline-select-trigger.inline-select-trigger { height: 28px; min-height: 0; padding: 0 8px; border-radius: 7px; font-size: 13px; }
 .ferry-change-kept { display: block; margin-top: 4px; color: var(--muted); }
 /* 更换前置: what is in use, the field, then 返回 and 更换 side by side. */
 .ferry-import .ferry-change-now { margin: 0; }
@@ -340,5 +349,6 @@
 .ferry-change-actions .ferry-button-spin .status-icon-ring { stroke: currentColor; }
 /* The exit the company moved: what changed, and the way on at its end. */
 .ferry-exit-moved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.ferry-exit-moved .ferry-import-icon { margin-right: -2px; }
 .ferry-exit-moved-text { flex: 1 1 auto; }
-.ferry-import .ferry-exit-moved button { flex: none; min-height: 30px; padding: 0 12px; border-radius: 8px; font-size: 13px; }
+.settings-page .ferry-import.ferry-import .ferry-exit-moved button.primary { display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: 30px; padding: 0 12px; border-radius: 8px; font-size: 13px; }

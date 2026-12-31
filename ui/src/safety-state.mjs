@@ -109,6 +109,9 @@ export function welcomeNotice(status, busy, network, tr, { failure = null, clock
     if (status.environment_update_required) return { level: "warn", lead: "环境组件需要更新", note, tools: ["settings:about"] };
     return note ? { level: "warn", lead: "浏览器连接暂时不可用", note, tools: [] } : null;
   }
+  // The company moved the exit, and the check that found it ended before Cage
+  // was opened: the gate still has its sentence.
+  if (!network.outage && status.ferry_exit_moved && network.mode === "closed") return failureFromText(status.safety?.gate?.reason, ["settings:network"]);
   if (!network.outage) return null;
   const first = status.network_interruption?.reason;
   const tools = failure ? promptTools(failure.tools) : ["recheck"];

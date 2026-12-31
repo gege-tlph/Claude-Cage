@@ -5,6 +5,14 @@
    (StatusBarHost), after the settings sidebar, which runs down to the
    bottom, and under the submit bar (sidebar-edge.mjs). */
 .settings-page .settings-main { margin-bottom: var(--status-bar-height, 0px); }
+/* A dialog of the settings lies over the bar too: the page goes above it, and
+   leaves out the bar's place, which shows through the scrim. */
+.settings-page:has(.modal-scrim) {
+  z-index: 21;
+  background:
+    linear-gradient(var(--paper) 0 0) 0 0 / 100% calc(100% - var(--status-bar-height, 0px)) no-repeat,
+    linear-gradient(var(--paper) 0 0) 0 0 / var(--settings-sidebar-edge, 0px) 100% no-repeat;
+}
 .status-bar-slot, .status-bar-host { display: contents; }
 .status-bar-slot.is-empty { display: block; flex: none; height: var(--status-bar-height, 0px); }
 .status-bar-host.is-overlay { display: block; position: fixed; left: var(--settings-sidebar-edge, 0px); right: 0; bottom: 0; z-index: 20; }

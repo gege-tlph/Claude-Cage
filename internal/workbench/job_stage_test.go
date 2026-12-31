@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 // Every progress message the workbench sets has a short stage for the status
@@ -65,6 +67,8 @@ func TestFinishedStage(t *testing.T) {
 		{Job{Kind: "start", Canceled: true}, "已取消"},
 		{Job{Kind: "start", Error: "x", Message: "启动环境失败"}, "启动环境失败"},
 		{Job{Kind: "start", Error: "x", Message: "环境已启动，联网检查未通过"}, "联网检查未通过"},
+		{Job{Kind: "proxy-update", Error: "x", Message: "更新订阅失败", Failure: &usererror.Failure{Lead: "联网检查未通过"}}, "联网检查未通过"},
+		{Job{Kind: "proxy-update", Error: "x", Message: "更新订阅失败", Failure: &usererror.Failure{Lead: "更新订阅失败"}}, "更新订阅失败"},
 	} {
 		if got := finishedStage(tc.job); got != tc.want {
 			t.Errorf("%+v: %q, want %q", tc.job, got, tc.want)

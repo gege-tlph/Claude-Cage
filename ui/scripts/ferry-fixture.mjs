@@ -27,6 +27,8 @@ export function ferryBackend(page, state) {
     sources: [],
     // An import is saved, and then the check through the route in use fails.
     checkFails: false,
+    // The check after a route and after a sign-in fails with these words.
+    checkError: "",
     // This computer's proxy software: configurations with their node list.
     locals: [],
     route: [],
@@ -74,6 +76,11 @@ export function ferryBackend(page, state) {
     m.connecting = "";
     m.untried = atFerry() && (!was || m.untried) ? route.at(-1) : "";
   };
+  const newID = () => {
+    let n = m.sources.length + 1;
+    while (m.sources.some((source) => source.id === `src-${n}`)) n++;
+    return `src-${n}`;
+  };
   const uses = (source) => source.nodes.some((node) => m.route.includes(node.id));
   const job = (route, { error = "", recovery = "", hold = 0, imported = "" } = {}) => {
     const id = `ferry-job-${++m.jobs}`;
@@ -113,20 +120,20 @@ export function ferryBackend(page, state) {
       return job(route, { imported: source.id, error: m.checkFails ? "代理节点已保存，但外网未能恢复，请重新登录后点击“重新连网”。" : "" });
     }
     if (path === "/proxy/import" && body.content) {
-      m.sources.push({ id: `src-${m.sources.length + 1}`, name: body.name, remote: false, relay: Boolean(body.relay), host: "", interval_hours: 0, nodes: body.content.split("\n").map((link, at) => ({ id: `n${at + 1}`, name: decodeURIComponent(link.split("#")[1] || link), type: "ss" })) });
+      m.sources.push({ id: newID(), name: body.name, remote: false, relay: Boolean(body.relay), host: "", interval_hours: 0, nodes: body.content.split("\n").map((link, at) => ({ id: `n${at + 1}`, name: decodeURIComponent(link.split("#")[1] || link), type: "ss" })) });
       return job(route);
     }
     if (path === "/proxy/import" && body.like) {
       const like = m.sources.find((item) => item.id === body.like);
       if (!like?.remote) return refuse(route, 400, "订阅来源不存在");
-      const id = `src-${m.sources.length + 1}`;
+      const id = newID();
       m.sources.push({ ...like, id, name: body.name, nodes: like.nodes.map((node) => ({ ...node, id: `${node.id}+` })) });
       return job(route, { imported: id });
     }
     if (path === "/proxy/import") {
       const nodes = m.links[body.url];
       if (!nodes) return job(route, { error: "导入订阅失败，原因是订阅服务器返回 HTTP 404。解决建议：到服务商处重新复制订阅地址。" });
-      m.sources.push({ id: `src-${m.sources.length + 1}`, name: body.name, remote: true, host: new URL(body.url).hostname, interval_hours: body.interval_hours || 24, nodes: nodes.map((node) => ({ ...node })) });
+      m.sources.push({ id: newID(), name: body.name, remote: true, host: new URL(body.url).hostname, interval_hours: body.interval_hours || 24, nodes: nodes.map((node) => ({ ...node })) });
       return job(route);
     }
     if (path === "/proxy/edit") return job(route);
@@ -172,7 +179,7 @@ export function ferryBackend(page, state) {
       if (keepsExit(next)) return refuse(route, 409, "更换代理失败，原因是正在使用 Ferry，出口由公司指定。");
       apply(next);
       m.running = true;
-      return job(route, { hold: m.routeHold });
+      return job(route, { hold: m.routeHold, error: m.checkError });
     }
     if (path === "/proxy/delay") {
       const measured = (id) => {
@@ -196,7 +203,7 @@ export function ferryBackend(page, state) {
       const answer = m.login(body);
       if (answer) return refuse(route, answer.status, answer.body, answer.recovery);
       const at = m.sources.findIndex((source) => source.id === "ferry");
-      if (at >= 0) m.sources[at] = ferrySource();
+      if (at >= 0) m.sources[at] = { ...ferrySource(), updated_at: new Date().toISOString() };
       else m.sources.push(ferrySource());
       Object.assign(m.ferry, { server: body.server, user: body.username, exits: m.ferryExits || [{ name: "🇯🇵 JP", region: "JP" }], source: "ferry", signed_in: true, session_ended: false,
         revoked: false, revoked_own: false, cleanup: false,
@@ -204,7 +211,7 @@ export function ferryBackend(page, state) {
       tell();
       const reply = { user: body.username, source: "Ferry", exits: m.ferry.exits };
       const id = `ferry-job-${++m.jobs}`;
-      const finish = () => { state.status = { ...state.status, job: { id, kind: "proxy", running: false, error: "" } }; };
+      const finish = () => { state.status = { ...state.status, job: { id, kind: "proxy", running: false, error: m.checkError } }; };
       if (m.loginHold) {
         state.status = { ...state.status, job: { id, kind: "proxy", running: true, message: "正在导入出口…" } };
         setTimeout(finish, m.loginHold);

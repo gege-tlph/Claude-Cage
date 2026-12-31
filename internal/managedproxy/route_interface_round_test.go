@@ -428,8 +428,25 @@ func TestChangesNodesInUseOnlyForNodesDialedNow(t *testing.T) {
 			t.Errorf("editing %s: changes the core %v (%v), want %v", name, changed, err, want)
 		}
 	}
+	// Without a node: the same, also when its server has resolvers of its own.
+	removed := func(name string) Store {
+		t.Helper()
+		next := clone()
+		for i := range next.Sources {
+			next.Sources[i].Nodes = slices.DeleteFunc(next.Sources[i].Nodes, func(n Node) bool { return n.ID == f.id[name] })
+		}
+		return next
+	}
+	for name, want := range map[string]bool{"accx": true, "via": true, "acct": true, "unused1": false, "unused2": false, "R": false} {
+		if changed, err := clone().ChangesNodesInUse(removed(name), scope); err != nil || changed != want {
+			t.Errorf("removing %s: changes the core %v (%v), want %v", name, changed, err, want)
+		}
+	}
 	// The same node once an account goes out through it.
 	scope.AccountRoutes = append(slices.Clone(scope.AccountRoutes), f.id["R"])
+	if changed, err := clone().ChangesNodesInUse(removed("R"), scope); err != nil || !changed {
+		t.Fatalf("an account's exit was removed without changing the core: %v %v", changed, err)
+	}
 	if changed, err := clone().ChangesNodesInUse(edited("R"), scope); err != nil || !changed {
 		t.Fatalf("an account's exit was edited without changing the core: %v %v", changed, err)
 	}

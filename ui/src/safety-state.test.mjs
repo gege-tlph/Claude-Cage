@@ -208,6 +208,11 @@ test("the home notice carries the sentence the welcome line leaves out", () => {
     { level: "error", lead: "外网已关闭", note: "首次关闭原因：内置代理已停止", tools: ["checklist", "recheck"] });
   assert.deepEqual(welcomeNotice({ vm_running: true, ready: true, network_interruption: {} }, false, { ...closed, outage: true }, tr),
     { level: "error", lead: "外网已关闭", note: "首次关闭原因未记录", tools: ["recheck"] });
+  const moved = { vm_running: true, ready: true, ferry_exit_moved: true, safety: { gate: { mode: "closed", reason: "联网检查未通过，原因是公司的出口从 JP 换到了 PH。解决建议：在「网络与代理」确认新出口。" } } };
+  assert.deepEqual(welcomeNotice(moved, false, closed, tr),
+    { level: "error", lead: "联网检查未通过", reason: "原因是公司的出口从 JP 换到了 PH", next: "在「网络与代理」确认新出口", tools: ["settings:network"] });
+  assert.equal(welcomeNotice({ ...moved, ferry_exit_moved: false }, false, closed, tr), null);
+  assert.equal(welcomeNotice(moved, false, open, tr), null);
   // Nothing while a job runs, when stopped, paused, open or unbroken.
   assert.equal(welcomeNotice({ vm_running: true, ready: false, environment_update_required: true }, true, open, tr), null);
   assert.equal(welcomeNotice({ vm_running: false, ready: false, environment_update_required: true }, false, open, tr), null);

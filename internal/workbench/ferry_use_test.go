@@ -950,8 +950,12 @@ func TestFerryExitMovesWithinItsCountry(t *testing.T) {
 	if state, why := at("JP", "Tokyo"); state != cage.CheckFailed || !strings.Contains(why, "从 US 换到了 JP") || s.ferryMoved.Load() == nil {
 		t.Fatal(state, why)
 	}
+	// Cage opened again asks the same: nothing checks a closed network by itself.
+	if kept := loadFerryState(s.profile).ExitMoved; kept == nil || *kept != *s.ferryMoved.Load() || kept.To != "JP" {
+		t.Fatalf("not kept: %+v", kept)
+	}
 	// Mainland China is nobody's to accept.
-	if state, _ := at("CN", "Shanghai"); state != cage.CheckFailed || s.ferryMoved.Load() != nil {
+	if state, _ := at("CN", "Shanghai"); state != cage.CheckFailed || s.ferryMoved.Load() != nil || loadFerryState(s.profile).ExitMoved != nil {
 		t.Fatal("the card goes on asking")
 	}
 }
@@ -966,7 +970,7 @@ func TestFerryTakeExitGoesByTheCheck(t *testing.T) {
 		if cached != "" {
 			s.locations[movedIP] = Location{IP: movedIP, CountryCode: cached, Source: "IP.SB", CheckedAt: time.Now()}
 		}
-		s.ferryMoved.Store(&ferryExitMoved{node: mustStore(t, s).Selected, From: "US", To: "CA"})
+		s.ferryMoved.Store(&ferryExitMoved{Node: mustStore(t, s).Selected, From: "US", To: "CA"})
 		probe, check := probeEnvironmentLocation, s.attachGuest
 		t.Cleanup(func() { probeEnvironmentLocation, s.attachGuest = probe, check })
 		probeEnvironmentLocation = func(context.Context, cage.Config, exitpolicy.LookupOptions) (Location, error) {

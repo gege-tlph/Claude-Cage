@@ -214,7 +214,8 @@
 }
 
 /* ── Form fields ─────────────────────────────────────────── */
-.settings-page .settings-content label:not(.check-line):not(.choice):not(.toggle-row):not(.settings-switch-row):not(.appearance-switch):not(.theme-swatch-chip) {
+/* The Ferry pages space their fields themselves (ferry-setup.css). */
+.settings-page .settings-content label:not(.check-line):not(.choice):not(.toggle-row):not(.settings-switch-row):not(.appearance-switch):not(.theme-swatch-chip):not(:where(.ferry-inline-form label)) {
   gap: 8px;
   margin-bottom: 20px;
   font-size: var(--s-sm);
@@ -473,6 +474,8 @@
   font-family: var(--code-font-family);
   color: var(--muted);
 }
+/* What 「高级」 holds is words; the cards in it say values. */
+.settings-page .settings-advanced > summary > small { font-family: inherit; }
 /* A switch among the folded cards of 「高级」 (经所选节点下载订阅): drawn like
    their summary row, the switch where they show a value and chevron
    (2026-11-30: a nested settings card stood out between them). */

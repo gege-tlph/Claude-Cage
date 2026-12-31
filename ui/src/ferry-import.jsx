@@ -36,13 +36,15 @@ async function proxyJob(action, input, tr) {
 // managed: the proxy is Ferry's (onFerry). The card is then all there is to
 // the proxy: the exit, the 前置 in use and 更换前置, the sign-in and, once
 // signed out, 不再使用 Ferry. changeRelay: opened by a link on 更换前置.
-export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed, revokedAt = 0, managed = false, changeRelay = 0, onChangeRelay, onLeft, onPage }) {
+export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed, revokedAt = 0, managed = false, changeRelay = 0, onChangeRelay, onLeft, onPage, onStatus }) {
   const tr = useTranslation();
   const { account } = useAccount();
   const [open, setOpen] = useState(false);
   const [changing, setChanging] = useState(false);
   const [known, setKnown] = useState(null);
-  const [working, setWorking] = useState(false);
+  // What the card is doing: its button turns (restore, exit, moved, logout, leave).
+  const [working, setWorking] = useState("");
+  const spin = (action) => working === action && <LoaderCircle size={14} className="spin" />;
   const [error, setError] = useState("");
   const [restored, setRestored] = useState(0);
   // Read again with every read of the proxy (a local file): the exit
@@ -116,7 +118,7 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
 
   const restore = async () => {
     if (working) return;
-    setWorking(true);
+    setWorking("restore");
     setError("");
     try {
       // The relay and exit pairs already imported, the exit in use first,
@@ -127,7 +129,7 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
     } catch (e) {
       if (e?.name !== "AbortError") setError(e.message);
     } finally {
-      setWorking(false);
+      setWorking("");
     }
   };
 
@@ -138,7 +140,7 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
   useEffect(() => {
     if (!open || !asked.current) return undefined;
     asked.current = false;
-    const timer = setTimeout(() => box.current?.scrollIntoView({ block: "center" }), 260);
+    const timer = setTimeout(() => box.current?.scrollIntoView({ block: "nearest" }), 260);
     return () => clearTimeout(timer);
   }, [open]);
   // The sign-in takes the card's place: the page moves to its height.
@@ -157,7 +159,7 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
   const relayName = [relayFrom, relayNode?.name].filter(Boolean).join(" · ");
   if (changing && known && exitNode) {
     return (
-      <div ref={box}>
+      <div ref={box} className="ferry-import-place">
         <FerrySetup
           inline
           known={known}
@@ -171,7 +173,7 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
   }
   if (signingIn) {
     return (
-      <div ref={box}>
+      <div ref={box} className="ferry-import-place">
         <FerrySetup
           inline
           account={account}
@@ -204,35 +206,37 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
   const logout = async () => {
     if (working) return;
     setConfirmLogout(false);
-    setWorking(true);
+    setWorking("logout");
     setError("");
     try {
       setKnown(await api("/ferry/logout", {}));
+      onStatus?.();
       await onChanged?.();
     } catch (e) {
       setLogoutFailed(true);
       setError(e.message);
     } finally {
-      setWorking(false);
+      setWorking("");
     }
   };
   const leave = async () => {
     if (working) return;
     setConfirmLeave(false);
-    setWorking(true);
+    setWorking("leave");
     setError("");
     try {
       await runFerryJob(api, await api("/ferry/leave", {}), { tr });
+      onStatus?.();
       await onLeft?.();
     } catch (e) {
       setError(e.message);
-      setWorking(false);
+      setWorking("");
     }
   };
   const takeExit = async () => {
     const { id } = exitAsked;
     setExitAsked(null);
-    setWorking(true);
+    setWorking("exit");
     setError("");
     try {
       await exclusiveFerryRun(() => takeFerryExit(api, (action, input) => proxyJob(action, input, tr), proxy, id));
@@ -241,12 +245,12 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
     } catch (e) {
       setError(e.message);
     } finally {
-      setWorking(false);
+      setWorking("");
     }
   };
   const takeMoved = async () => {
     setMovedAsked(false);
-    setWorking(true);
+    setWorking("moved");
     setError("");
     try {
       await runFerryJob(api, await api("/ferry/exit", { country: moved.to }), { tr });
@@ -255,18 +259,21 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
       setError(e.message);
     } finally {
       setRestored((n) => n + 1);
-      setWorking(false);
+      setWorking("");
     }
   };
   // Off Ferry's exit, 恢复 is the card's main button and stands last.
   const restoreButton = canRestore && (
     <button type="button" className={managed && !exitNode ? "primary" : undefined} disabled={busy || working} onClick={restore}>
-      {working && <LoaderCircle size={14} className="spin" />}{tr(exitNode && !exitDown && !exitAlone && !untried ? "重新选择前置" : "恢复")}
+      {spin("restore")}{tr(exitNode && !exitDown && !exitAlone && !untried ? "重新选择前置" : "恢复")}
     </button>
   );
   const title = managed ? "Ferry" : tr("从 Ferry 导入");
+  // The 前置's own mark, on its line where there is one.
+  const relayLine = managed && exitNode && relayName;
+  const regionTag = exitNode && !expired && !revoked && !sameRegion && <span className="ferry-tag">{tr("无同地区前置")}</span>;
   return (
-    <div ref={box}>
+    <div ref={box} className="ferry-import-place">
     <section className="ferry-import" aria-label={title}>
       <div className="ferry-import-heading">
         <h4><FerryMark size={20} />{title}</h4>
@@ -276,20 +283,21 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
           {managed && exitNode && <button type="button" disabled={busy || working} onClick={() => setChanging(true)}>{tr("更换前置")}</button>}
           {/* One button that also says whether this computer is signed in. */}
           {known?.signed_in && !held
-            ? <button type="button" disabled={busy || working} onClick={() => (exitNode ? setConfirmLogout(true) : logout())}>{tr("退出 Ferry")}</button>
+            ? <button type="button" disabled={busy || working} onClick={() => (exitNode ? setConfirmLogout(true) : logout())}>{spin("logout")}{tr("退出 Ferry")}</button>
             : <button type="button" className={held ? "primary" : undefined} disabled={busy || working || !known} onClick={() => setOpen(true)}>{tr("登录 Ferry")}</button>}
           {!exitNode && restoreButton}
         </div>
       </div>
       {state && (
         <p className={"ferry-import-state" + (choice ? " ferry-import-choice" : "")}>
-          {(revoked || subscriptionOff) && <StatusIcon state="warn" size={14} className="ferry-import-icon" />}
+          {(revoked || subscriptionOff || sessionEnded || expired) && <StatusIcon state="warn" size={14} className="ferry-import-icon" />}
           {choice ? <span>{state} ·</span> : state}
           {choice && <span className="ferry-exit-choice"><InlineSelect aria-label={tr("Ferry 出口")} value={exitNode.id} disabled={busy || working}
             onValueChange={(id) => { if (id !== exitNode.id) setExitAsked(choices.find((node) => node.id === id)); }}>
             {choices.map((node) => <option key={node.id} value={node.id}>{node.name}</option>)}
           </InlineSelect></span>}
-          {exitNode && !expired && !revoked && !sameRegion && <span className="ferry-tag">{tr("无同地区前置")}</span>}
+          {spin("exit")}
+          {!relayLine && regionTag}
           {fallback && <span className="ferry-muted"> · {tr("已改用前置 · {0}", fallback)}</span>}
           {skippedExits.length > 0 && (
             <span className="ferry-tag" title={skippedExits.map((issue) => `${issue.name}：${localizeBackendMessage(issue.reason, tr)}`).join("\n")}>
@@ -302,13 +310,13 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
         <p className="ferry-import-state ferry-exit-moved" role="status">
           <StatusIcon state="warn" size={14} className="ferry-import-icon" />
           <span className="ferry-exit-moved-text">{moved.from && moved.from !== moved.to ? tr("出口已从{0}换到{1}", country(moved.from), country(moved.to)) : tr("出口 IP 已更换 · {0}", country(moved.to))} · {tr("外网已关闭")}</span>
-          <button type="button" className="primary" disabled={busy || working} onClick={() => setMovedAsked(true)}>{tr("使用新出口")}</button>
+          <button type="button" className="primary" disabled={busy || working} onClick={() => setMovedAsked(true)}>{spin("moved")}{tr("使用新出口")}</button>
         </p>
       )}
-      {managed && exitNode && relayName && <p className="ferry-import-state ferry-muted">{tr("前置")} · {relayName}</p>}
+      {relayLine && <p className="ferry-import-state ferry-muted">{tr("前置")} · {relayName}{regionTag}</p>}
       {(known?.server || canLeave) && known?.device && (
         <p className="ferry-import-state ferry-muted ferry-import-foot"><span>{tr("本机 ID")} · <code>{known.device}</code></span>
-          {canLeave && <button type="button" className="text-button" disabled={busy || working} onClick={() => setConfirmLeave(true)}>{tr("不再使用 Ferry")}</button>}</p>
+          {canLeave && <button type="button" className="text-button" disabled={busy || working} onClick={() => setConfirmLeave(true)}>{spin("leave")}{tr("不再使用 Ferry")}</button>}</p>
       )}
       {known?.telemetry && (
         // The organisation asked for the report (ferry_telemetry.go).
@@ -376,7 +384,7 @@ export function FerryImport({ proxy, busy, onChanged, resume = false, onResumed,
           </>}
         >
           <div className="ferry-confirm">
-            <p>{tr("出口将从「{0}」换成「{1}」，出口 IP 将改变。", exitNode.name, exitAsked.name)}</p>
+            <p>{tr("出口将换成「{0}」，出口 IP 将改变。", exitAsked.name)}</p>
           </div>
         </Modal>
       )}

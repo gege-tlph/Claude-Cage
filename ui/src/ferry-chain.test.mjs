@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chooseFerryManual, exclusiveFerryRun, ferryChainInUse, ferrySkippedExits, ferryStoppedPartWay, ferryUsageExpired, orderedExits, restoreFerryChain, routeIs, savedRoute, startCore } from "./ferry-chain.mjs";
+import { RELAY_SOURCE, applyWorkingChain, chainCandidates, chooseFerryManual, exclusiveFerryRun, ferryChainInUse, ferrySkippedExits, ferryStoppedPartWay, ferryUsageExpired, orderedExits, restoreFerryChain, routeIs, savedRoute, startCore, takeFerryExit } from "./ferry-chain.mjs";
 
 // The customer's case (2026-11-29): Ferry lists its VLESS exit first, which
 // no paid airport node carries; the Shadowsocks exit works.
@@ -137,6 +137,19 @@ test("without a relay in the exit's region the fastest whole chain of the neares
     assert.equal(chosen.chainDelay, 260);
     // Each tried once, then the fastest applied again (Japan was the last on).
     assert.deepEqual(applied, ["sg", "hk", "jp", "hk"]);
+    // The network check fails after each, the last time too: the exit is in
+    // another country than before, which the person confirms on the card.
+    const checkFails = (works) => applyWorkingChain({
+      pairs,
+      apply: async ({ relay }) => { applied.push(relay.node.id); throw Object.assign(new Error("联网检查未通过"), { jobEnded: true }); },
+      probe: async ({ relay }) => { if (applied.length > 3 && !works) throw new Error("没有回应"); return { delay: chain[relay.node.id] }; },
+      inEffect: async ({ relay }) => relay.node.id === applied.at(-1),
+    });
+    applied.length = 0;
+    assert.equal((await checkFails(true)).relay.node.id, "hk");
+    assert.deepEqual(applied, ["sg", "hk", "jp", "hk"]);
+    applied.length = 0;
+    await assert.rejects(checkFails(false), /联网检查未通过/);
     // A relay in the exit's region is kept at once, as before.
     const same = chainCandidates({ exits, candidates: [...relays, { id: "au", name: "🇦🇺 悉尼 01" }], results: [...measured, { node_id: "au", delay: 150 }] });
     applied.length = 0;
@@ -451,4 +464,30 @@ test("restoreFerryChain ends on its first pair when the put-back fails", async (
   };
   await assert.rejects(restoreFerryChain(severalAtOnce(api), runJob), /前置节点都连不上 Ferry 出口/);
   assert.deepEqual(jobs.slice(-2), ["select ss", "route au ss"]);
+});
+
+test("takeFerryExit goes by the network check, else by two tests, and says what is back", async () => {
+  const take = async ({ open = false, delays = [], check = "" }) => {
+    const proxy = { selected: "ss", route: ["jp", "ss"], sources: [{ id: "f", nodes: ferryNodes }] };
+    const jobs = [];
+    const api = async (path) => {
+      if (path === "/status") return { network_open: open };
+      if (path === "/proxy") return proxy;
+      const delay = delays.shift();
+      if (delay) return { delay };
+      throw new Error("测速超时：5 秒内没有响应");
+    };
+    const run = async (action, input) => {
+      jobs.push(input.node_ids.join(">"));
+      proxy.selected = input.node_ids.at(-1);
+      if (check && proxy.selected === "vless") throw Object.assign(new Error(check), { jobEnded: true });
+    };
+    const error = await takeFerryExit(api, run, { ...proxy }, "vless").then(() => "", (e) => e.message);
+    return { jobs, error, left: delays.length };
+  };
+  // The job checked the network through it: no test of its own can undo that.
+  assert.deepEqual(await take({ open: true }), { jobs: ["jp>vless"], error: "", left: 0 });
+  assert.deepEqual(await take({ delays: [0, 90, 80] }), { jobs: ["jp>vless"], error: "", left: 1 });
+  assert.deepEqual(await take({ delays: [0, 0] }), { jobs: ["jp>vless", "jp>ss"], error: "更换 Ferry 出口失败，已换回「🇦🇺 AU · SS」：测速超时：5 秒内没有响应", left: 0 });
+  assert.equal((await take({ open: true, check: "联网检查未通过" })).error, "更换 Ferry 出口失败，已换回「🇦🇺 AU · SS」：联网检查未通过");
 });

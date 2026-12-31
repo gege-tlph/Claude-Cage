@@ -690,8 +690,8 @@ func (s Store) runtimeWithSocket(socketPath string) ([]byte, error) {
 // differently where something dials now: a proxy nodesInUse names for scope
 // (the environment's route with every 前置 candidate, the account routes in
 // use, each with the hops it dials through), or any part of the config
-// beside the proxies. A node nothing dials can change without restarting the
-// core; it takes effect at the core's next start.
+// beside the proxies. A node nothing dials can change, or go, without
+// restarting the core; that takes effect at the core's next start.
 func (s Store) ChangesNodesInUse(next Store, scope NodeScope) (bool, error) {
 	render := func(p Store) (map[string]any, map[string]any, error) {
 		data, err := p.runtimeWithSocket("")
@@ -729,7 +729,47 @@ func (s Store) ChangesNodesInUse(next Store, scope NodeScope) (bool, error) {
 	}
 	delete(before, "proxies")
 	delete(after, "proxies")
+	if !leaveRemovedNodes(before, after, used) {
+		return true, nil
+	}
 	return !reflect.DeepEqual(before, after), nil
+}
+
+// leaveRemovedNodes takes out of before, a rendered core config, what after no
+// longer has because nodes were removed: their access (a rule and its
+// password) and the resolvers of their servers. The core may keep these until
+// its next start. False when something in use dials through one.
+func leaveRemovedNodes(before, after map[string]any, used map[string]bool) bool {
+	rules, users := anyToStringSlice(after["rules"]), map[string]bool{}
+	kept := []any{}
+	for _, rule := range anyToStringSlice(before["rules"]) {
+		if parts := strings.Split(rule, ","); len(parts) == 3 && parts[0] == "IN-USER" && !slices.Contains(rules, rule) {
+			if used[parts[2]] {
+				return false
+			}
+			users[parts[1]] = true
+			continue
+		}
+		kept = append(kept, rule)
+	}
+	before["rules"] = kept
+	kept = []any{}
+	for _, access := range anyToStringSlice(before["authentication"]) {
+		if user, _, _ := strings.Cut(access, ":"); !users[user] {
+			kept = append(kept, access)
+		}
+	}
+	before["authentication"] = kept
+	const policy = "proxy-server-nameserver-policy"
+	dns, _ := before["dns"].(map[string]any)
+	next, _ := after["dns"].(map[string]any)
+	servers, _ := dns[policy].(map[string]any)
+	nextServers, _ := next[policy].(map[string]any)
+	maps.DeleteFunc(servers, func(name string, _ any) bool { _, ok := nextServers[name]; return !ok })
+	if len(servers) == 0 {
+		delete(dns, policy)
+	}
+	return true
 }
 
 // StartedProxiesFile, in Dir, records each proxy of the config the core was

@@ -3955,7 +3955,7 @@ function App() {
                                 : tr("新建终端")}
                       </button>}
                     </div>
-                    <HomePaused open={Boolean(!connectionError && (network.ferry || running && (network.paused || networkResume.phase !== "idle")))} ferry={ferryWays} label={running ? "" : network.ferry?.label} phase={networkResume.phase}
+                    <HomePaused open={Boolean(!connectionError && (network.ferry || running && (network.paused || networkResume.phase !== "idle")))} ferry={ferryWays} label={running && !homeStarting && !homeBusy ? "" : network.ferry?.label} phase={networkResume.phase}
                       note={pausedSince.note} job={status.job} held={resumeHeld} onResume={resumeNetwork} />
                     {!busy && !running && !account?.guest_system && status.local_vm_storage && !isRemoteClient() && <GuestSystemPicker system={guestSystem} onChange={setGuestSystem} onSettings={() => openSettings("project")} refresh={status.job?.running ? "" : status.job?.id} />}
                     <HomeProgress key={homeVisit} job={status.job} updates={appUpdates} />
@@ -4053,6 +4053,7 @@ function App() {
           sectionRequest={settingsRequest}
           onClose={() => { setSettingsOpen(false); setSettingsCarryOn(""); }}
           onSaved={refreshSettings}
+          onStatus={readStatus}
           onConfirm={confirm}
           appUpdates={appUpdates}
           carryOn={settingsCarryOn}

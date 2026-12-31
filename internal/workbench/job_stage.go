@@ -137,6 +137,8 @@ func stuckStep(job Job) string {
 	return job.Stage
 }
 
+const checkNotPassed = "联网检查未通过"
+
 // finishedStage is what the status bar shows once a job has ended: nothing
 // after success, the failure in short otherwise.
 func finishedStage(job Job) string {
@@ -145,8 +147,9 @@ func finishedStage(job Job) string {
 		return "已取消"
 	case job.Error == "":
 		return ""
-	case strings.Contains(job.Message, "联网检查未通过"):
-		return "联网检查未通过"
+	case strings.Contains(job.Message, checkNotPassed), job.Failure != nil && job.Failure.Lead == checkNotPassed:
+		// Not what the job was for: that is done.
+		return checkNotPassed
 	}
 	return jobNameBefore(job.Kind) + "失败"
 }

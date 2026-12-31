@@ -277,6 +277,8 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // localStorage, across profiles) does not hold for this one.
   useEffect(() => { if (!inline) chooseFerryManual(false); }, [inline]);
   const keptRelay = relaySource || loaded?.relay || null;
+  // 更换前置 names the one before until it is done.
+  const [relayBefore] = useState(change?.relay || "");
   // This computer's proxy software (null while it is looked for): only this
   // window may read it, and a computer without any has the link field.
   const [locals, setLocals] = useState(null);
@@ -431,7 +433,10 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
         await proxyJob("import", input).catch((e) => { failure = e; });
         const added = newSource(before, await api("/proxy"));
         if (failure && !savedAnyway(failure, added)) throw failure;
-        if (added) ctx.imported = { ...ctx.imported, [key]: added.id };
+        if (added) {
+          ctx.imported = { ...ctx.imported, [key]: added.id };
+          ctx.fresh = [...(ctx.fresh || []), added.id];
+        }
         return added;
       };
       if (localRelay) {
@@ -450,6 +455,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
         if (!source) {
           const failure = await proxyJob("import-local", { id: config.id, relay: true }).then(() => null, (e) => e);
           source = await imported();
+          if (source) ctx.fresh = [...(ctx.fresh || []), source.id];
           if (failure && !savedAnyway(failure, source)) throw failure;
         }
         use(source);
@@ -590,8 +596,12 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       const current = ferryExitOf(inUse, ctx.ferrySource);
       const exits = exitsToStayAt(orderedExits(ctx.ferrySource.nodes, ctx.exits, current), now?.exit_untried ? null : current).filter(({ node }) => !change || node.id === change.exit.id);
       if (!exits.length) throw new Error(tr("Ferry 账号没有可用出口"));
-      const finish = ({ relay, exit, region }) => {
+      const finish = async ({ relay, exit, region }) => {
         chooseFerryManual(false);
+        // The company moved the exit meanwhile: the network waits for the
+        // person's answer, on the card (toChain).
+        ctx.moved = Boolean(inline && (await api("/ferry").catch(() => null))?.exit_moved);
+        if (ctx.moved) return;
         setSummary({ relay: relay.node.name, delay: relay.delay, sameRegion: relay.sameRegion, relayRegion: relay.region, exit: exit.name, region });
       };
       // Signed in again: the chain of before, when it carries the new sign-in,
@@ -603,7 +613,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
           await dropReplaced(ctx, true).catch(() => {});
           const chain = chainOf(inUse, current, ctx.exits);
           chain.relay.delay = ctx.relayResults.find((result) => result.node_id === chain.relay.node.id)?.delay;
-          return finish(chain);
+          return await finish(chain);
         }
       }
       ctx.relayResults = await measureNearExits(api, { exits, candidates: ctx.relaySource.nodes, results: ctx.relayResults, alive: aliveNow });
@@ -644,7 +654,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       ctx.routeChanged = false;
       await dropReplaced(ctx, true).catch(() => {});
       if (change) return;
-      finish(chosen);
+      await finish(chosen);
     },
     swap: async (ctx) => {
       await changeRoute(ctx, "route", { node_ids: [ctx.bestRelay, change.exit.id] });
@@ -699,7 +709,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   const allSteps = stepList.map(([key]) => key);
   const toChain = async () => {
     setPage("run");
-    await runSteps(allSteps);
+    if (await runSteps(allSteps) && run.current.moved) onDone();
   };
   const resetRelay = () => {
     for (const key of ["relay", "connect", "chain"]) { run.current.done.delete(key); mark(key, undefined); }
@@ -748,8 +758,8 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     resetRelay();
     Object.assign(ctx, { ferrySource: change.source, exits: change.exits });
     if (await runSteps(change.held ? [...RELAY_STEPS, "swap"] : CHANGE_STEPS)) return onDone();
-    const tried = Object.values(ctx.imported || {});
-    Object.assign(ctx, { imported: {}, relaySource: null, relayKey: "", connected: null, replaced: ctx.replaced.filter((source) => !tried.includes(source.id)) });
+    const tried = ctx.fresh || [];
+    Object.assign(ctx, { imported: {}, fresh: [], relaySource: null, relayKey: "", connected: null, replaced: ctx.replaced.filter((source) => !tried.includes(source.id)) });
     const proxy = await api("/proxy").catch(() => null);
     for (const source of (proxy?.sources || []).filter((item) => tried.includes(item.id) && !usesSource(proxy, item))) await proxyJob("delete", { id: source.id }).catch(() => {});
   };
@@ -971,7 +981,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
     body: <>
       <dl className="ferry-summary ferry-change-now">
         <dt>{tr("当前前置")}</dt>
-        <dd>{change.relay}</dd>
+        <dd>{relayBefore}</dd>
         <dt>{tr("出口")}</dt>
         <dd>{change.exit.name}<span className="ferry-muted"> · {tr("不变")}</span></dd>
       </dl>
@@ -1055,7 +1065,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // The steps, the chain last.
   return frame({
     label, title: label, back, help: "run",
-    onSubmit: () => runSteps(allSteps),
+    onSubmit: toChain,
     body: <>
       <ul className="ferry-progress ferry-steps" aria-label={tr("配置步骤")}>{stepList.map(([key]) => stepLine(key))}</ul>
       {error && !busy && <p className="account-error ferry-error" role="alert">{localizeBackendMessage(error, tr)}</p>}

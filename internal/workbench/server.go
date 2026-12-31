@@ -422,6 +422,7 @@ func serve(configPath string, clientOnly bool, fullConfigPath string) (returned 
 		if s.networkPaused {
 			_ = s.closeProxyGate("网络保持暂停，请手动恢复后再联网")
 		}
+		s.ferryMoved.Store(loadFerryState(profile).ExitMoved)
 		if use := s.syncFerryUse(); use.held {
 			_ = s.closeProxyGate(ferryHeldReason(use)) // An environment found running.
 		}

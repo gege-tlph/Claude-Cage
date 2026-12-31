@@ -12,7 +12,7 @@ const timeout = 20_000;
 // CAGE_FERRY_CASE runs one case by its name (wrong-password, unreachable,
 // silent, relay-change, english, leave, sign-out, put-back-fails,
 // relay-is-ferry, account-relay, report, sign-in-again, dead-relay, held-relay,
-// relay-update, stop-using, moved-exit, exits, unreachable-out, first-sign-in,
+// relay-update, stop-using, moved-exit, moved-sign-in, exits, unreachable-out, first-sign-in,
 // no-route, untried, own-relay).
 const only = process.env.CAGE_FERRY_CASE || "";
 const ran = [];
@@ -292,6 +292,12 @@ try {
       const dialog = page.getByRole("dialog");
       if (lang === "zh-CN") await dialog.getByText("退出后外网将暂停，重新登录 Ferry 后恢复。").waitFor({ timeout });
       const before = page.viewportSize();
+      // The scrim lies over the status bar too, which is no part of the page.
+      const under = await page.evaluate(() => {
+        const bar = document.querySelector(".status-bar").getBoundingClientRect();
+        return document.elementFromPoint(bar.left + bar.width / 2, bar.top + bar.height / 2)?.className;
+      });
+      assert.match(String(under), /modal-scrim/, "the status bar stays above the dialog");
       // The text keeps the title's distance from the border, however narrow
       // the window: 820 by 558 is the app's smallest, 420 a browser page.
       for (const [width, height] of [[1280, 900], [820, 558], [420, 640]]) {
@@ -315,6 +321,12 @@ try {
       }
       await page.setViewportSize(before);
       await dialog.getByRole("button", { name: cancel, exact: true }).click();
+      // 公司 leaves the settings with the sign-in, on whichever page they are.
+      const company = page.locator(".settings-sidebar").getByRole("button", { name: lang === "en" ? "Company" : "公司", exact: true });
+      await company.waitFor({ timeout });
+      await card.getByRole("button", { name: button, exact: true }).click();
+      await dialog.getByRole("button", { name: lang === "en" ? "Sign out" : "退出", exact: true }).click();
+      await company.waitFor({ state: "detached", timeout });
     }
   }
   // The route to put back is gone (its node removed meanwhile) when no pair
@@ -478,6 +490,16 @@ try {
     assert.deepEqual(m.route, ["a2+", "fj"]);
     assert.equal(m.sources.some(({ id }) => id === "relayA"), false, "the replaced 前置 stayed");
     assert.deepEqual(m.calls.filter((call) => call.path === "/proxy/import").map(({ body }) => body.like), ["relayA", "relayA"]);
+    // Nor does a new one without a working node stay, tried twice.
+    m.deadRelays = new Set(["b1", "b2"]);
+    await card.getByRole("button", { name: "更换前置", exact: true }).click();
+    await page.locator('.ferry-setup input[name="relay"]').fill(LINK_B);
+    for (let times = 1; times < 3; times++) {
+      await page.getByRole("button", { name: "更换", exact: true }).click();
+      await page.getByRole("alert").filter({ hasText: "已保留原来的前置" }).waitFor({ timeout });
+      for (const deadline = Date.now() + timeout; m.sources.length > 2 || m.calls.filter((call) => call.path === "/proxy/import").length < 2 + times; await page.waitForTimeout(50)) assert.ok(Date.now() < deadline, "the 前置 without a working node stayed");
+    }
+    assert.deepEqual(m.route, ["a2+", "fj"]);
   }
   // 不再使用 Ferry: only once signed out, and the nodes are there again.
   if (wanted("stop-using")) {
@@ -520,6 +542,22 @@ try {
       await row.waitFor({ state: "detached", timeout });
       assert.deepEqual(m.calls.find((call) => call.path === "/ferry/exit").body, { country: "JP" });
     }
+  }
+  // Moved while this computer was signed out: the sign-in goes through, and the
+  // card asks. The check fails with each pair until then.
+  if (wanted("moved-sign-in")) {
+    const { m, card } = await setup({ out: "own" });
+    // Two relays away from the exit's region are compared, the first the faster.
+    m.sources.find(({ id }) => id === "relayA").nodes = [{ id: "a1", name: "🇭🇰 香港 A1", type: "trojan" }, { id: "a2", name: "🇸🇬 新加坡 A2", type: "trojan" }];
+    m.checkError = "联网检查未通过，原因是公司的出口从 US 换到了 JP。解决建议：在「网络与代理」确认新出口。";
+    m.login = () => { m.ferry.exit_moved = { from: "US", to: "JP" }; };
+    const form = await signIn(card, "correct-horse");
+    await submit(form).click();
+    await card.locator(".ferry-exit-moved").getByText(/出口已从美国换到日本/).waitFor({ timeout });
+    assert.equal(await page.locator(".ferry-setup").count(), 0, "the sign-in page stayed");
+    const tried = routeCalls(m);
+    assert.ok(tried.length === 3 && tried[0] === tried[2] && tried[1] !== tried[0], tried.join());
+    assert.equal(m.route.at(-1), "fj");
   }
   // Another of the company's exits: asked first, checked, and the one before
   // comes back when it does not answer.

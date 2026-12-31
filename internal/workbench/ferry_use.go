@@ -316,8 +316,8 @@ func (s *Server) ferryRouteApplied(p, previous managedproxy.Store) {
 		relay = hopSource(p)
 	}
 	s.mu.Unlock()
-	if moved := s.ferryMoved.Load(); moved != nil && moved.node != p.Selected {
-		s.ferryMoved.Store(nil)
+	if moved := s.ferryMoved.Load(); moved != nil && moved.Node != p.Selected {
+		s.setFerryMoved(nil)
 	}
 	if untried != state.Untried {
 		if _, err := s.ferryUpdateState(func(st *ferryState) bool { st.Untried = untried; return true }); err != nil {
@@ -517,7 +517,7 @@ func (s *Server) ferryRemove() error {
 	s.mu.Lock()
 	s.ferryLeft, s.ferryVia = "", ""
 	s.mu.Unlock()
-	s.ferryMoved.Store(nil)
+	s.setFerryMoved(nil)
 	s.syncFerryUse()
 	s.ferryEventsSync()
 	s.companyPluginsSync()
@@ -529,10 +529,28 @@ func (s *Server) ferryRemove() error {
 // organisation moved it to another country, or its address changed. The network
 // is closed until the person accepts it (ferryTakeExit).
 type ferryExitMoved struct {
-	node string
+	Node string `json:"node"`
 	// Countries by their two-letter codes, "" for not known.
 	From string `json:"from"`
 	To   string `json:"to"`
+}
+
+// setFerryMoved records it, nil for none, for the next start of Cage as well:
+// an environment left running keeps its network closed, and nothing checks it
+// again before the person answers.
+func (s *Server) setFerryMoved(moved *ferryExitMoved) {
+	if s.ferryMoved.Swap(moved) == nil && moved == nil {
+		return
+	}
+	if _, err := s.ferryUpdateState(func(st *ferryState) bool {
+		if moved == st.ExitMoved || moved != nil && st.ExitMoved != nil && *moved == *st.ExitMoved {
+			return false
+		}
+		st.ExitMoved = moved
+		return true
+	}); err != nil {
+		diagnostics.Log("warn", "ferry", "Ferry 状态未能保存："+err.Error())
+	}
 }
 
 // noteFerryExit records what a check found of the exit in use: allowed by the
@@ -542,13 +560,13 @@ func (s *Server) noteFerryExit(cfg cage.Config, state cage.CheckState, loc Locat
 		return false
 	}
 	if state == cage.CheckPassed {
-		s.ferryMoved.Store(nil)
+		s.setFerryMoved(nil)
 		s.ferryRememberExit(cfg, loc.CountryCode)
 		return false
 	}
 	observed := loc.exitLocation()
 	if allowed, _ := (cage.ExitPolicy{Scope: "any"}).Evaluate(loc.IP, &observed); allowed != cage.CheckPassed {
-		s.ferryMoved.Store(nil)
+		s.setFerryMoved(nil)
 		return false // Mainland China, or not known where: nobody can accept that.
 	}
 	return s.askFerryExit(cfg, s.exitRuleCountry(cfg.ExitPolicy), loc.CountryCode)
@@ -626,7 +644,7 @@ func (s *Server) askFerryExit(cfg cage.Config, from, to string) bool {
 	if node == "" {
 		return false
 	}
-	s.ferryMoved.Store(&ferryExitMoved{node: node, From: from, To: to})
+	s.setFerryMoved(&ferryExitMoved{Node: node, From: from, To: to})
 	return true
 }
 
@@ -643,7 +661,7 @@ func (s *Server) exitRuleCountry(rule cage.ExitPolicy) string {
 // ferryMovedExit is that record while the route still ends at its node.
 func (s *Server) ferryMovedExit(p managedproxy.Store) *ferryExitMoved {
 	moved := s.ferryMoved.Load()
-	if moved == nil || moved.node != p.Selected || loadFerryState(s.profile).Cleanup {
+	if moved == nil || moved.Node != p.Selected || loadFerryState(s.profile).Cleanup {
 		return nil
 	}
 	return moved
@@ -706,7 +724,7 @@ func (s *Server) ferryTakeExit(country string) error {
 	s.mu.Unlock()
 	if now := cfg.ExitPolicy.Normalized(); !now.NeedsBinding() && !p.AwaitsBinding(now) {
 		if state, _ := s.checkExitLocation(now, loc.IP, loc); state == cage.CheckPassed {
-			s.ferryMoved.Store(nil) // Back where the rule allows it.
+			s.setFerryMoved(nil) // Back where the rule allows it.
 			if !s.vmRunning() {
 				return nil
 			}
@@ -738,7 +756,7 @@ func (s *Server) ferryTakeExit(country string) error {
 		_ = writePrivate(s.configPath, old)
 		return err
 	}
-	s.ferryMoved.Store(nil)
+	s.setFerryMoved(nil)
 	if !s.vmRunning() {
 		return nil
 	}

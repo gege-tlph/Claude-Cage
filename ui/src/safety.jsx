@@ -134,9 +134,11 @@ export function SafetyPanel({
         ? ""
         : safety.error
           ? localizeBackendMessage(safety.error, tr)
-          : safety.gate?.reason
-            ? localizeBackendMessage(safety.gate.reason, tr)
-            : "";
+          : network.mode === "stopped"
+            ? tr(network.ferry?.label || "")
+            : safety.gate?.reason
+              ? localizeBackendMessage(safety.gate.reason, tr)
+              : "";
   return (
     <Modal
       title={tr("网络与隔离检查")}

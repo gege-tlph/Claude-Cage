@@ -44,7 +44,7 @@ import { AppearanceSettings } from "./appearance-settings";
 import { NotificationSettings } from "./notification-settings";
 import { ProxySettings } from "./proxy-settings";
 import { ExitPolicyFields } from "./exit-policy";
-import { canonicalExitPolicy, ferryPause } from "./safety-state.mjs";
+import { canonicalExitPolicy, ferryPause, networkState } from "./safety-state.mjs";
 import { AgentAwakeSettings } from "./agent-awake-settings";
 import { EnvironmentStorage } from "./environment-storage";
 import { EnvironmentCache } from "./environment-cache";
@@ -91,6 +91,7 @@ export function SettingsPanel({
   workspace = "",
   onClose,
   onSaved,
+  onStatus,
   onConfirm,
   initialSection = "keyboard",
   sectionRequest = 0,
@@ -534,7 +535,7 @@ export function SettingsPanel({
     let live = true;
     api("/ferry").then((known) => { if (live) setCompanyShown(Boolean(known?.signed_in)); }, () => {});
     return () => { live = false; };
-  }, [section, status?.ferry_revoked]);
+  }, [section, status?.ferry_revoked, status?.network_hold, status?.ferry_managed]);
   useEffect(() => { if (section === "company" && !companyShown) setSection("network"); }, [section, companyShown]);
   const contentRef = useRef();
   const goToSection = async (target) => {
@@ -560,6 +561,8 @@ export function SettingsPanel({
   const currentLoc = probe || status.location;
   // Signed out of Ferry: the exit in use is Ferry's, and nothing leaves by it.
   const ferryOut = ferryPause(status);
+  // A job that puts a route on checks its exit too.
+  const checkingExit = networkState(status).mode === "checking" || Boolean(status.job?.running && status.vm_running && ["proxy", "proxy-update", "safety"].includes(status.job.kind));
   // The privacy mask (#804) also covers the exit shown here.
   const masked = usePrivacyMask();
   // 与出口国家不一致 is about the saved language: not shown while it or
@@ -710,7 +713,7 @@ export function SettingsPanel({
                                 <span>{new Date(currentLoc.checked_at).toLocaleTimeString(document.documentElement.lang, { hour: "2-digit", minute: "2-digit" })}</span>
                                 {probe && <span className="settings-ok-pill"><Check size={12} />{tr("验证通过")}</span>}
                               </>
-                            ) : tr("尚未检查")}
+                            ) : tr(checkingExit ? "正在检查" : "尚未检查")}
                           </small>
                         </div>
                         <div className="settings-row-control">
@@ -724,6 +727,7 @@ export function SettingsPanel({
                   )}
                   status={status}
                   onConfirm={onConfirm}
+                  onStatus={onStatus}
                   onApplied={async () => {
                     setProbe(null);
                     setProbeFailure(null);

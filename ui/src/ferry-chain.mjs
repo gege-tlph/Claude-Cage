@@ -272,10 +272,16 @@ export async function applyWorkingChain({ pairs, apply, probe, inEffect = async 
       if (otherDelay !== null) answered.push({ pair: other, delay: otherDelay });
     }
     const best = answered.reduce((a, b) => (b.delay < a.delay ? b : a));
-    // The route now is the last one tried: the fastest goes back on.
+    // The route now is the last one tried: the fastest goes back on. As with
+    // any pair, a check that failed over a chain that works does not end it.
     if (best.pair !== lastTried) {
       if (!alive()) throw pageLeft();
-      await apply(best.pair);
+      try {
+        await apply(best.pair);
+      } catch (e) {
+        if (!e?.jobEnded || !(await inEffect(best.pair).catch(() => false))) throw e;
+        await probe(best.pair).catch(() => { throw e; });
+      }
     }
     return { ...best.pair, chainDelay: Number.isFinite(best.delay) ? best.delay : undefined };
   }
@@ -343,7 +349,7 @@ export async function restoreFerryChain(api, run, { alive = () => true } = {}) {
 }
 
 // takeFerryExit moves the applied route to another of Ferry's exits, the 前置 as
-// it is, and back when that one does not answer. runJob as restoreFerryChain's.
+// it is, and back when that one does not answer. run as restoreFerryChain's.
 export async function takeFerryExit(api, run, proxy, id) {
   const runJob = (action, input) => run(action, { ...input, keep_pause: true });
   const before = savedRoute(proxy);
@@ -352,17 +358,26 @@ export async function takeFerryExit(api, run, proxy, id) {
   let failure = null;
   try {
     await runJob("route", next);
+    // With the environment running, the job checked the network through it.
+    if ((await api("/status").catch(() => null))?.network_open) return;
   } catch (error) {
     if (!error?.jobEnded) throw error;
     failure = error;
   }
-  try {
-    if ((await api("/proxy")).selected === id && (await api("/proxy/delay", { node_id: id })).delay > 0) return;
-  } catch (error) {
-    failure ||= error;
+  // One test that got no answer says little: a second one follows.
+  for (let last = null, times = 0; times < 2; times++) {
+    try {
+      if ((await api("/proxy")).selected !== id) break;
+      if ((await api("/proxy/delay", { node_id: id })).delay > 0) return;
+    } catch (error) {
+      last = error;
+    }
+    if (times) failure ||= last;
   }
-  await runJob(before.action, before.input).catch(() => {});
-  throw failure || new Error(translate("出口没有回应"));
+  const back = await runJob(before.action, before.input).then(() => true, (error) => Boolean(error?.jobEnded));
+  const why = failure?.message ? localizeBackendMessage(failure.message, translate) : translate("出口没有回应");
+  const old = (proxy.sources || []).flatMap((source) => source.nodes || []).find((node) => node.id === proxy.selected)?.name || "";
+  throw new Error(back && old ? translate("更换 Ferry 出口失败，已换回「{0}」：{1}", old, why) : translate("更换 Ferry 出口失败：{0}", why));
 }
 
 // settleRoute ends a search that found no pair: the route before goes back.

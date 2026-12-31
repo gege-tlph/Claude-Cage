@@ -119,7 +119,7 @@ const savedRouteOf = (proxy) => hopsFromProxy(proxy) || (proxy?.route?.length
 export const delayFailureLabel = (failure) =>
   ({ unloaded: "未加载", upstream: "连接失败", timeout: "连接超时" })[failure] || "不可用";
 
-export function ProxySettings({ status, availability = { job: status?.job, running: Boolean(status?.vm_running) }, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, applying = null, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened, ferryRelay = 0, onFerryRelayOpened, onManaged }) {
+export function ProxySettings({ status, availability = { job: status?.job, running: Boolean(status?.vm_running) }, onApplied, onConfirm, onDirty, onTool, onPending, renderExit, applying = null, autoTimezone = false, initializing = false, ferrySignIn = 0, onFerrySignInOpened, ferryRelay = 0, onFerryRelayOpened, onManaged, onStatus }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const masked = usePrivacyMask();
@@ -892,7 +892,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
   if (managed) return (
     <div className="proxy-manager">
       {renderExit?.(exitLabel)}
-      <FerryImport managed onPage={setFerryPage} proxy={proxy} busy={busy} resume={ferryResume} onResumed={() => setFerryResume(false)}
+      <FerryImport managed onStatus={onStatus} onPage={setFerryPage} proxy={proxy} busy={busy} resume={ferryResume} onResumed={() => setFerryResume(false)}
         changeRelay={ferryRelay} onChangeRelay={onFerryRelayOpened} revokedAt={status.ferry_revoked}
         onChanged={async () => { await reload(); await onApplied?.(); }}
         onLeft={async () => { tabChosen.current = true; setTab("nodes"); await reload(); await onApplied?.(); }} />
@@ -1015,7 +1015,7 @@ export function ProxySettings({ status, availability = { job: status?.job, runni
         <div className="proxy-import-tab">
           {thisComputer && <LocalConfigImport busy={busy} onImport={id => updateSource("import-local", { id })}
             onAddSubscription={() => { tabChosen.current = true; openImport("url"); }} />}
-          <FerryImport onPage={setFerryPage} proxy={proxy} busy={busy} resume={ferryResume} onResumed={() => setFerryResume(false)} revokedAt={status.ferry_revoked} onChanged={async () => { await reload(); await onApplied?.(); setTab("nodes"); }} />
+          <FerryImport onStatus={onStatus} onPage={setFerryPage} proxy={proxy} busy={busy} resume={ferryResume} onResumed={() => setFerryResume(false)} revokedAt={status.ferry_revoked} onChanged={async () => { await reload(); await onApplied?.(); setTab("nodes"); }} />
         </div>
       )}
       {tab === "nodes" && (

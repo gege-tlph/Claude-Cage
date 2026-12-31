@@ -362,6 +362,26 @@ func TestEditNodeKeepsPauseAndRestartsOnlyForNodesInUse(t *testing.T) {
 			t.Fatalf("the core was restarted: %d starts, %d checks", *starts, *checks)
 		}
 	})
+	t.Run("source nothing dials removed, network open", func(t *testing.T) {
+		s, gate, starts, checks, node := setup(t, false)
+		before := gate.Status()
+		if w := request(s, "POST", "/api/proxy/delete", s.origin, `{"id":"remote"}`, true); w.Code != http.StatusOK {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if job := awaitJobIdle(t, &s.jobs); job.Error != "" {
+			t.Fatal(job.Error)
+		}
+		p, err := managedproxy.Load(s.profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := p.Find(node); ok || p.Revision != "test-revision" {
+			t.Fatalf("the source is still there (%v), or was applied: revision %q", ok, p.Revision)
+		}
+		if after := gate.Status(); after.Mode != cage.GateOpen || after.Epoch != before.Epoch || *starts != 0 || *checks != 0 {
+			t.Fatalf("removing a source nothing dials cut the network off: %+v, %d starts, %d checks", after, *starts, *checks)
+		}
+	})
 	t.Run("node of the route, paused", func(t *testing.T) {
 		s, gate, starts, checks, node := setup(t, true)
 		pauseProxyNetwork(t, s)

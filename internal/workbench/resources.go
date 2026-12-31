@@ -346,8 +346,12 @@ func (e staticDraftPendingError) Unwrap() error { return e.error }
 
 func (s *Server) checkNetworkIfWanted() error {
 	s.mu.Lock()
-	paused := s.networkHeldLocked()
+	paused, use := s.networkHeldLocked(), s.ferryUse
 	s.mu.Unlock()
+	if use.held {
+		// Closed already, for what was done last: a start, a stop.
+		_ = s.closeProxyGate(ferryHeldReason(use))
+	}
 	if paused {
 		return nil
 	}

@@ -653,8 +653,10 @@ type ferryState struct {
 	// ExitSeen is the exit whose place last passed a check: where it was, when
 	// the organisation has replaced it since.
 	ExitSeen *ferryExitSeen `json:"exit_seen,omitempty"`
-	Cleanup  bool           `json:"cleanup,omitempty"`
-	Fallback string         `json:"fallback,omitempty"`
+	// ExitMoved is the exit the person is still to accept where it is now.
+	ExitMoved *ferryExitMoved `json:"exit_moved,omitempty"`
+	Cleanup   bool            `json:"cleanup,omitempty"`
+	Fallback  string          `json:"fallback,omitempty"`
 	// SubscriptionOff: signed out, still on Ferry's shared exits, and Ferry no
 	// longer serves them (the account got a limit of computers, 2026-11-30):
 	// signing in again gives this computer its own.

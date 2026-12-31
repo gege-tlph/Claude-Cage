@@ -1022,7 +1022,7 @@ func (s *Server) checkExitPolicy(ctx context.Context, cfg cage.Config, ip string
 	policy := cfg.ExitPolicy.Normalized()
 	if state, message := policy.Evaluate(ip, nil); state == cage.CheckFailed {
 		if message != exitpolicy.StaticIPMismatch {
-			s.ferryMoved.Store(nil) // Mainland China: nobody can accept that.
+			s.setFerryMoved(nil) // Mainland China: nobody can accept that.
 		}
 		return state, message
 	}
