@@ -39,8 +39,8 @@ export function orderedExits(nodes, exits = [], first = null) {
 }
 
 // exitsToStayAt: of those exits, the ones a route at one of them may go on to by
-// itself: that very exit, and the others on its server, which leave from the
-// same address over another protocol (site, from the backend). Any other exit is
+// itself: that very exit, and the same one over another protocol, which leaves
+// from the same address (site, from the backend). Any other exit is
 // a choice of the user's. current null: the route is at none of them, and all
 // are open to it.
 export function exitsToStayAt(exits, current) {

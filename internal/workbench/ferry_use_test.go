@@ -750,16 +750,17 @@ func TestFerryKeepsTheRouteAnUpdateDrops(t *testing.T) {
 	}
 }
 
-// Nodes on one server leave from one address: the page may go from one to the
-// other by itself. Only Ferry's are told apart, and the server is not named.
+// One exit over two protocols leaves from one address: the page may go from one
+// to the other by itself, and to no other exit, on the same server neither. Only
+// Ferry's are told apart, and the server is not named.
 func TestFerryExitSites(t *testing.T) {
 	u := signedInServer(t, sameExit, 2)
 	p := u.store(t)
 	for i := range p.Sources {
 		if p.Sources[i].ID == loadFerryState(u.profile).Source {
-			for _, host := range []string{"192.0.2.1", "192.0.2.9"} {
+			for id, at := range map[string][2]string{"same": {"qa · SS", "192.0.2.1"}, "moved": {"qa · SS", "192.0.2.9"}, "neighbour": {"qb", "192.0.2.1"}} {
 				node := p.Sources[i].Nodes[0]
-				node.ID, node.Name, node.Config = "exit-"+host, "exit "+host, map[string]any{"name": "exit " + host, "type": "socks5", "server": host, "port": 9}
+				node.ID, node.Name, node.Config = id, at[0], map[string]any{"name": at[0], "type": "socks5", "server": at[1], "port": 9}
 				p.Sources[i].Nodes = append(p.Sources[i].Nodes, node)
 			}
 		}
@@ -786,7 +787,7 @@ func TestFerryExitSites(t *testing.T) {
 			sites[node.ID] = node.Site
 		}
 	}
-	if sites[u.exit] == "" || sites[u.exit] != sites["exit-192.0.2.1"] || sites[u.exit] == sites["exit-192.0.2.9"] {
+	if sites[u.exit] == "" || sites[u.exit] != sites["same"] || sites[u.exit] == sites["moved"] || sites[u.exit] == sites["neighbour"] {
 		t.Fatalf("%v", sites)
 	}
 }
@@ -814,7 +815,7 @@ func TestHopSource(t *testing.T) {
 
 // siblings are one exit of Ferry's over two protocols, at the server host.
 func siblings(host string) string {
-	return `{name: qa, type: socks5, server: ` + host + `, port: 1}, {name: qa-ss, type: socks5, server: ` + host + `, port: 2}`
+	return `{name: qa, type: socks5, server: ` + host + `, port: 1}, {name: "qa · SS", type: socks5, server: ` + host + `, port: 2}`
 }
 
 // A search that goes on to the exit's other protocol by itself takes its rule
@@ -829,7 +830,7 @@ func TestFerryExitKeepsItsRuleOverTwoProtocols(t *testing.T) {
 				t.Fatal(job.Error)
 			}
 			p, _ := managedproxy.Load(s.profile)
-			first, other, spare := p.Selected, ferryNodeID(t, p, id, "qa-ss"), ferryNodeID(t, p, id, "spare")
+			first, other, spare := p.Selected, ferryNodeID(t, p, id, "qa · SS"), ferryNodeID(t, p, id, "spare")
 			for _, node := range []string{other, first, other} {
 				if err := s.changeProxy("route", proxyInput{NodeIDs: []string{node}}, nil); err != nil {
 					t.Fatal(err)

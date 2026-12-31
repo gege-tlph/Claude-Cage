@@ -61,12 +61,12 @@ func (s Store) RelayEndpoint(active func(group string) string) (endpoint string,
 	return endpoint, err == nil, err
 }
 
-// NodeSite tells which nodes are on the same server, without naming it: one
-// machine often serves an exit over two protocols, and both leave from the same
-// address.
+// NodeSite tells which nodes of Ferry's are one exit over two protocols, without
+// naming the server: the same machine, and the same name but for the protocol
+// Ferry adds to it (「<name> · SS」). Two exits may stand behind one address.
 func (s Store) NodeSite(n Node) string {
 	mac := hmac.New(sha256.New, []byte(s.Auth))
-	mac.Write([]byte("site\x00" + strings.ToLower(fmt.Sprint(n.Config["server"]))))
+	mac.Write([]byte("site\x00" + strings.ToLower(fmt.Sprint(n.Config["server"])) + "\x00" + strings.TrimSuffix(n.Name, " · SS")))
 	return hex.EncodeToString(mac.Sum(nil)[:6])
 }
 
