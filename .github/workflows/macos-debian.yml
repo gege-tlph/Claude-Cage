@@ -1,0 +1,229 @@
+name: Cage lite macOS online and offline packages
+on:
+  workflow_dispatch:
+  push:
+    branches: [chenyl/macos]
+
+permissions:
+  contents: read
+
+jobs:
+  # Each architecture can upload its installers even if the other runner fails.
+  build_arm64:
+    runs-on: macos-15
+    timeout-minutes: 180
+    env: &arm64_env
+      ARCH: arm64
+      MACHINE: arm64
+    steps: &build_steps
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+      - name: Check source version and native runner
+        run: |
+          test "$(uname -m)" = "$MACHINE"
+          node scripts/check-version.mjs
+      - name: Install Intel runtime dependencies
+        if: env.ARCH == 'amd64'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_UPGRADE: '1'
+          UV_TOOL_BIN_DIR: ${{ runner.temp }}/intel-tools
+        run: |
+          set -euo pipefail
+          # Upgrading the runner's GLib pulls in a conflicting Homebrew Python.
+          for formula in glib gettext pcre2 libffi pixman pkgconf ninja; do
+            if [[ -z "$(brew list --formula --versions "$formula" 2>/dev/null)" ]]; then
+              brew install "$formula"
+            fi
+          done
+          if ! command -v meson >/dev/null; then
+            uv tool install meson==1.12.1
+            echo "$UV_TOOL_BIN_DIR" >> "$GITHUB_PATH"
+            export PATH="$UV_TOOL_BIN_DIR:$PATH"
+          fi
+          meson --version
+          ninja --version
+          pkg-config --version
+      - name: Prepare amd64 guest for the independent Linux cloud kit
+        if: env.ARCH == 'arm64'
+        run: make GOARCH=amd64 assets
+      - name: Build application
+        env:
+          CAGE_SIGNING_IDENTITY: '-'
+        run: bash scripts/build-app.sh
+      - name: Test image-only and full setup paths
+        run: |
+          go test ./internal/cli ./internal/offlinepack -run 'Test(CageSetup|SeedImage|SetupResumesFailedPackage|SetupRevisionFollowsTheDownloadSource|LeaveScript)'
+      - name: Package online installer and export guest setup
+        run: |
+          set -euo pipefail
+          version=$(cat VERSION)
+          stage=$(mktemp -d "$RUNNER_TEMP/online.XXXXXXXX")
+          ditto _output/Cage.app "$stage/Cage.app"
+          ln -s /Applications "$stage/Applications"
+          mkdir -p _output/dmg _output/guest
+          hdiutil create -quiet -fs HFS+ -srcfolder "$stage" -volname "Cage lite $version" -format UDZO "_output/dmg/Cage-lite-$version-macos-$ARCH-online.dmg"
+          _output/Cage.app/Contents/Resources/cage container-install-script tools > _output/guest/tools.sh
+          bash -n _output/guest/tools.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest-script-${{ env.ARCH }}
+          path: _output/guest/tools.sh
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cage-macos-${{ env.ARCH }}-online
+          path: _output/dmg/*.dmg
+          compression-level: 0
+          if-no-files-found: error
+
+  build_amd64:
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+    env: &amd64_env
+      ARCH: amd64
+      MACHINE: x86_64
+    steps: *build_steps
+
+  data_arm64:
+    needs: build_arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env: *arm64_env
+    steps: &data_steps
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: guest-script-${{ env.ARCH }}
+          path: guest
+      - name: Test offline data assembly
+        run: go test ./cmd/cage-offline-data -run TestAssemble
+      - name: Collect pinned packages and verify first install without a network
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-utils fdisk python3-yaml
+          bash scripts/ci-macos-offline.sh guest "$RUNNER_TEMP/data"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest-data-${{ env.ARCH }}
+          path: ${{ runner.temp }}/data/payload.tar
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  data_amd64:
+    needs: build_amd64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env: *amd64_env
+    steps: *data_steps
+
+  offline_arm64:
+    needs: data_arm64
+    runs-on: macos-15
+    timeout-minutes: 45
+    env: *arm64_env
+    steps: &offline_steps
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cage-macos-${{ env.ARCH }}-online
+          path: inputs
+      - uses: actions/download-artifact@v4
+        with:
+          name: guest-data-${{ env.ARCH }}
+          path: inputs
+      - name: Package offline installer using the verified guest data
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/mount"
+          tar -C "$RUNNER_TEMP" -xf inputs/payload.tar
+          # The extracted data is checked again by the packager. Free the runner's
+          # temporary archive before staging and compressing the large Intel DMG.
+          rm inputs/payload.tar
+          df -h "$RUNNER_TEMP"
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/mount" inputs/*.dmg
+          detach_input() {
+            for attempt in 1 2 3 4; do
+              if hdiutil detach "$RUNNER_TEMP/mount"; then return 0; fi
+              sleep "$attempt"
+            done
+            return 1
+          }
+          trap detach_input EXIT
+          bash scripts/package-macos-debian.sh "$RUNNER_TEMP/mount/Cage.app" _output/dmg "$RUNNER_TEMP/offline"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cage-macos-${{ env.ARCH }}-offline
+          path: _output/dmg/*.dmg
+          compression-level: 0
+          if-no-files-found: error
+
+  offline_amd64:
+    needs: data_amd64
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env: *amd64_env
+    steps: *offline_steps
+
+  verify_arm64:
+    needs: offline_arm64
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, os: 15 }
+          - { runner: xcode-27, os: 27 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env: *arm64_env
+    steps: &verify_steps
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cage-macos-${{ env.ARCH }}-*
+          path: dmg
+          merge-multiple: true
+      - name: Verify both DMGs and start the native workbench
+        env:
+          OS_MAJOR: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$MACHINE"
+          test "$(sw_vers -productVersion | cut -d. -f1)" = "$OS_MAJOR"
+          version=$(cat VERSION)
+          for variant in online offline; do
+            bash scripts/ci-verify-macos-dmg.sh "dmg/Cage-lite-$version-macos-$ARCH-$variant.dmg" "$variant" "$version" "$MACHINE"
+          done
+
+  verify_amd64:
+    needs: offline_amd64
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15-intel, os: 15 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env: *amd64_env
+    steps: *verify_steps

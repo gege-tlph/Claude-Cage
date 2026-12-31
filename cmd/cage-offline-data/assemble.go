@@ -7,10 +7,12 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"crypto/sha512"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"net/url"
@@ -33,6 +35,59 @@ import (
 const nodeSourceKeyURL = "https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key"
 
 const debianKeyring = "/usr/share/keyrings/debian-archive-keyring.gpg"
+
+//go:embed first-install.tsv
+var firstInstallPins string
+
+// The collector downloads the same pinned NodeSource and npm archives.
+func addFirstInstallTools(work, out, arch string) error {
+	dir := filepath.Join(work, "initial-tools")
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if arch != "amd64" && arch != "arm64" {
+		return fmt.Errorf("unsupported first-install architecture %q", arch)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(firstInstallPins), "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 5 {
+			return errors.New("invalid first-install pin")
+		}
+		platform, target, algorithm, digest, location := fields[0], fields[1], fields[2], fields[3], fields[4]
+		if platform != arch && platform != "all" {
+			continue
+		}
+		var sum hash.Hash
+		switch algorithm {
+		case "sha256":
+			sum = sha256.New()
+		case "sha512":
+			sum = sha512.New()
+		default:
+			return fmt.Errorf("unsupported first-install digest %s", algorithm)
+		}
+		name := path.Base(location)
+		src := filepath.Join(dir, name)
+		file, err := os.Open(src)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(sum, file)
+		file.Close()
+		if err != nil {
+			return err
+		}
+		if hex.EncodeToString(sum.Sum(nil)) != digest {
+			return fmt.Errorf("first-install tool checksum mismatch: %s", name)
+		}
+		if err := copyFile(src, filepath.Join(out, filepath.FromSlash(target))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // release is one captured InRelease: its list-file prefix (the source URI as
 // APT names list files) and suite, its fields and its index checksums.
@@ -569,6 +624,9 @@ func assemble(collected, imageEntry, version, toolVersions, out string, log io.W
 	}
 
 	// The manifest.
+	if err := addFirstInstallTools(work, out, arch); err != nil {
+		return err
+	}
 	m := offlinepack.Manifest{Format: offlinepack.Format, Version: version, Arch: arch, Image: image}
 	err = filepath.WalkDir(out, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {

@@ -518,7 +518,9 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		fmt.Fprintf(e.io.Stderr, "Error: Failed to check the installation files. Full log: %s\n", logPath)
 		return 1
 	}
-	if offline != nil {
+	// An image-only package seeds Lima's cache above. APT and tools still use the normal setup.
+	hasGuestPackages := offline != nil && len(offline.m.Files) != 0
+	if hasGuestPackages {
 		os.Setenv(offlinepack.InstallEnv, "1")
 		defer os.Unsetenv(offlinepack.InstallEnv)
 	}
@@ -583,7 +585,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 			return 1
 		}
 	}
-	if offline != nil && !windowed(func(w io.Writer) error { return offline.copyIn(ctx, b, building, w) }) {
+	if hasGuestPackages && !windowed(func(w io.Writer) error { return offline.copyIn(ctx, b, building, w) }) {
 		fmt.Fprintf(e.io.Stderr, "Error: Failed to copy the installation files. Full log: %s\n", logPath)
 		stopBase()
 		return 1
@@ -599,12 +601,12 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		choices := in.exports()
 		prelude := cageInstallEnv()
 		if prelude != "" {
-			if resume && offline == nil {
+			if resume && !hasGuestPackages {
 				// Its earlier part may have been installed from the full
 				// package. First: the preparation in the prelude uses APT.
 				prelude = offlinepack.LeaveScript + prelude
 			}
-			prelude += "\nsetup_revision=" + setupRevision(choices, offline != nil) + "\n"
+			prelude += "\nsetup_revision=" + setupRevision(choices, hasGuestPackages) + "\n"
 		}
 		code, err := b.Shell(ctx, building, vm.ShellOpts{Args: []string{"bash", "-l"},
 			Stdin: strings.NewReader(prelude + choices + agentvm.SetupScript), Stdout: w, Stderr: w})
