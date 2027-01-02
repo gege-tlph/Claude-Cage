@@ -1,29 +1,28 @@
 import Cocoa
 
-// The menu bar icon: the crab of the App's icon cut out of a solid square, of
-// 14 points like the icons beside it, in the menu bar's own ink. It is faint
-// while the environment is stopped. Every other state has a dot at the bottom
-// right, as in the Windows tray: yellow while busy, red on an error or with the
-// network closed by itself, blue for a newer release, orange for a question.
+// The menu bar icon: the crab of the App's icon, alone and plain enough for 18
+// points, in the menu bar's own ink. It is solid, and an outline while the
+// environment is stopped: as strong as the icons beside it, where a faint one
+// looks broken. Every other state has a dot at the bottom right, as in the
+// Windows tray: yellow while busy, red on an error or with the network closed
+// by itself, blue for a newer release, orange for a question.
 enum CageTrayIcon {
     static let dots: [TrayIcon: NSColor] = [
         .busy: NSColor(srgbRed: 1, green: 204 / 255, blue: 0, alpha: 1), .error: NSColor(srgbRed: 235 / 255, green: 62 / 255, blue: 50 / 255, alpha: 1),
         .update: NSColor(srgbRed: 40 / 255, green: 140 / 255, blue: 1, alpha: 1), .approval: CageDockMark.color,
     ]
-    static let plate = CGRect(x: 2, y: 2, width: 14, height: 14)
-    private typealias Boxes = [(x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat)]
-    // On the pixels of a screen with two to the point, and with one; both from
-    // the corner of the plate, in points.
-    private static let fine: (crab: Boxes, eyes: Boxes) = (
-        [(3, 3.5, 8, 5.5), (1.5, 5.5, 1.5, 2), (11, 5.5, 1.5, 2), (3.5, 9, 1, 1.5), (5, 9, 1, 1.5), (8, 9, 1, 1.5), (9.5, 9, 1, 1.5)], [(4.5, 4.5, 1, 2), (8.5, 4.5, 1, 2)])
-    private static let coarse: (crab: Boxes, eyes: Boxes) = (
-        [(3, 4, 8, 5), (2, 6, 1, 2), (11, 6, 1, 2), (3, 9, 1, 1), (5, 9, 1, 1), (8, 9, 1, 1), (10, 9, 1, 1)], [(4, 5, 1, 2), (9, 5, 1, 2)])
+    static let side: CGFloat = 18
+    // On the pixels of a screen with two to the point, and with one. claw: the
+    // lower edge of the claws; eyes: their upper edge and height; line: how
+    // thick the outline is.
+    private typealias Cut = (claw: CGFloat, eyes: (top: CGFloat, height: CGFloat), line: CGFloat)
+    private static let fine: Cut = (9.5, (5.5, 3.5), 1.5), coarse: Cut = (10, (5, 4), 1)
 
     static func image(_ state: TrayIcon) -> NSImage {
         let dot = dots[state]
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            draw(dot, ink: dot == nil ? NSColor.black.withAlphaComponent(state == .stopped ? 0.42 : 1) : .labelColor, in: context)
+            draw(dot, outline: state == .stopped, ink: dot == nil ? .black : .labelColor, in: context)
             return true
         }
         // macOS gives a template its ink. That would take the dot's colour, so
@@ -33,22 +32,41 @@ enum CageTrayIcon {
         return image
     }
 
-    private static func draw(_ dot: NSColor?, ink: NSColor, in context: CGContext) {
-        let shape = abs(context.userSpaceToDeviceSpaceTransform.a) < 2 ? coarse : fine
-        func rects(_ boxes: Boxes) -> [CGRect] { boxes.map { CGRect(x: plate.minX + $0.x, y: plate.minY + $0.y, width: $0.width, height: $0.height) } }
-        ink.setFill()
-        context.addPath(CGPath(roundedRect: plate, cornerWidth: 3.6, cornerHeight: 3.6, transform: nil))
-        context.fillPath()
-        rects(shape.crab).forEach(context.clear)
-        context.fill(rects(shape.eyes))
+    private static func draw(_ dot: NSColor?, outline: Bool, ink: NSColor, in context: CGContext) {
+        let cut = abs(context.userSpaceToDeviceSpaceTransform.a) < 2 ? coarse : fine
+        let crab = body(claw: cut.claw), eyes = [5, 11].map { CGRect(x: $0, y: cut.eyes.top, width: 2, height: cut.eyes.height) }
+        ink.set()
+        if outline {
+            // The inner half of a line twice as thick: the crab keeps its size.
+            context.saveGState()
+            context.addPath(crab); context.clip()
+            context.addPath(crab); context.setLineWidth(2 * cut.line); context.strokePath()
+            context.restoreGState()
+            context.fill(eyes)
+        } else {
+            context.addPath(crab); context.fillPath()
+            eyes.forEach(context.clear)
+        }
         guard let dot else { return }
-        // In a gap that keeps it apart from the square.
+        // In a gap that keeps it apart from the crab.
         func circle(_ radius: CGFloat) -> CGRect { CGRect(x: 15 - radius, y: 14.5 - radius, width: 2 * radius, height: 2 * radius) }
         context.setBlendMode(.clear)
         context.fillEllipse(in: circle(3.75))
         context.setBlendMode(.normal)
         dot.setFill()
         context.fillEllipse(in: circle(2.75))
+    }
+
+    // The left half from the top to the belly, and the same mirrored; every
+    // corner is round.
+    private static func body(claw: CGFloat) -> CGPath {
+        let left: [CGPoint] = [(2, 3), (2, 6), (0, 6), (0, claw), (2, claw), (2, 15), (5, 15), (5, 12)].map { CGPoint(x: $0.0, y: $0.1) }
+        let corners = left + left.reversed().map { CGPoint(x: side - $0.x, y: $0.y) }
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: side / 2, y: 3))
+        for (index, corner) in corners.enumerated() { path.addArc(tangent1End: corner, tangent2End: corners[(index + 1) % corners.count], radius: 1) }
+        path.closeSubpath()
+        return path
     }
 }
 

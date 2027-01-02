@@ -165,24 +165,26 @@ enum TrayMenuTests {
                     try check([bitmap.pixelsWide, bitmap.pixelsHigh], [side, side], "the size of " + what)
                     let dot = CageTrayIcon.dots[icon]
                     try check(image.isTemplate, dot == nil, "the menu bar's ink for " + what)
-                    // The square, the crab cut out of it, and an eye in the crab.
-                    let plate = pixel(9, 3), crab = pixel(9, 8), eye = pixel(6.5, 7.5)
-                    try check(crab[3], 0, "the crab of " + what)
-                    try check(eye, plate, "the eye of " + what)
-                    try check(plate[3] >= (icon == .stopped ? 90 : 200), true, "the square of " + what)
-                    try check(icon != .stopped || plate[3] < 130, true, "stopped is not fainter: " + what)
-                    // Inside the square's edge nothing is soft but the dot's gap.
-                    let levels = Set((4 * scale..<14 * scale).flatMap { y in (4 * scale..<(dot == nil ? 14 : 10) * scale).map { x in Int((bitmap.colorAt(x: x, y: y)!.alphaComponent * 255).rounded()) } })
+                    // The crab's back, its body and an eye: solid with open eyes, and
+                    // stopped the other way round, as strong as the others.
+                    let back = pixel(9, 3), crab = pixel(9, 8), eye = pixel(6, 7)
+                    try check(back[3] >= 200, true, "the back of " + what)
+                    try check(icon == .stopped ? eye : crab, back, "the ink of " + what)
+                    try check((icon == .stopped ? crab : eye)[3], 0, "the gaps of " + what)
+                    // Inside the crab's edge nothing is soft.
+                    let levels = Set((4 * scale..<10 * scale).flatMap { y in (4 * scale..<14 * scale).map { x in Int((bitmap.colorAt(x: x, y: y)!.alphaComponent * 255).rounded()) } })
                     try check(levels.count, 2, "soft edges in " + what)
                     if let dot {
-                        try check(plate[0...2].allSatisfy { abs($0 - ink) < 12 }, true, "the ink of " + what + ": \(plate)")
+                        try check(back[0...2].allSatisfy { abs($0 - ink) < 12 }, true, "the ink of " + what + ": \(back)")
                         let expected = [dot.redComponent, dot.greenComponent, dot.blueComponent, 1].map { Int(($0 * 255).rounded()) }
                         try check(zip(pixel(15, 14.5), expected).allSatisfy { abs($0 - $1) < 3 }, true, "the dot of " + what + ": \(pixel(15, 14.5))")
                         try check(colors.allSatisfy { other in zip(other, expected).map { abs($0 - $1) }.reduce(0, +) > 50 }, true, "the dot of " + what + " looks like another")
                         colors.append(expected)
                     }
-                    // Nothing is cut off at the edge.
-                    let edges = (0..<side).flatMap { [bitmap.colorAt(x: $0, y: 0)!, bitmap.colorAt(x: $0, y: side - 1)!, bitmap.colorAt(x: 0, y: $0)!, bitmap.colorAt(x: side - 1, y: $0)!] }
+                    // The claws take the whole width; nothing else comes to the edge.
+                    try check([pixel(0, 8)[3], pixel(17.5, 8)[3]], [back[3], back[3]], "the claws of " + what)
+                    let edges = (0..<side).flatMap { [bitmap.colorAt(x: $0, y: 0)!, bitmap.colorAt(x: $0, y: side - 1)!] }
+                        + (0..<side).filter { !(6 * scale..<10 * scale).contains($0) }.flatMap { [bitmap.colorAt(x: 0, y: $0)!, bitmap.colorAt(x: side - 1, y: $0)!] }
                     try check(edges.allSatisfy { $0.alphaComponent < 0.85 }, true, what + " reaches the edge")
                 }
             }
