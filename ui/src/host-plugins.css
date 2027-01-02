@@ -32,6 +32,7 @@
 .plugin-state.online { color: var(--success); }
 .plugin-state.online i, .plugin-state.problem i { opacity: 1; }
 .plugin-state.problem { color: var(--danger); }
+.plugin-state.blocked i { opacity: 1; background: var(--warning); }
 .plugin-state.waiting i { opacity: 1; background: var(--warning, #af7a22); animation: plugin-pulse 1.4s ease-in-out infinite; }
 @keyframes plugin-pulse { 50% { opacity: 0.35; } }
 
@@ -74,119 +75,50 @@
 /* It takes the focus when it opens; a ring around all of it says nothing. */
 .plugin-sidebar:focus { outline: none; }
 .plugin-sidebar-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: clip; padding: 4px 0 24px; mask-image: var(--sidebar-list-end); }
-.plugin-sidebar-section { margin-top: 4px; }
-.plugin-sidebar-heading { display: flex; align-items: center; padding: 0 8px 0 6px; height: 30px; }
-.plugin-sidebar-heading > button:first-child {
-  flex: 1;
-  min-width: 0;
-  justify-content: flex-start;
-  gap: 4px;
-  height: 28px;
-  min-height: 28px;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.8214rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-.plugin-sidebar-heading > button:first-child:hover:not(:disabled) { background: transparent; color: var(--strong); }
-.plugin-sidebar-heading em {
-  margin-left: 4px;
-  min-width: 18px;
-  padding: 1px 6px;
-  border-radius: 9px;
-  background: var(--hover);
-  color: var(--muted);
-  font-size: 0.7143rem;
-  font-style: normal;
-  font-weight: 600;
-  text-align: center;
-}
-.plugin-sidebar-heading .icon-button { width: 26px; height: 26px; min-height: 26px; color: var(--muted); }
-.plugin-sidebar-rows { display: grid; gap: 1px; padding: 2px 6px 6px; }
-.plugin-row { position: relative; border-radius: 8px; transition: background-color var(--duration-fast) var(--ease-out); }
-.plugin-row:hover { background: var(--hover); }
-.plugin-row.selected { background: var(--selected); }
-.plugin-row.selected::before {
+/* The places and the installed plugins are rows like the workbench's own
+   (.sidebar-link): one line, and the blue mark on the chosen one. */
+.plugin-sidebar-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 7px 8px 0; padding-top: 8px; border-top: 1px solid var(--line-subtle); }
+.plugin-row, .plugin-market-entry { position: relative; display: flex; align-items: center; min-height: 36px; border-radius: 8px; transition: background-color var(--duration-fast) var(--ease-out); }
+.plugin-row:hover, .plugin-market-entry:hover:not(:disabled) { background: var(--hover); }
+.plugin-row.selected, .plugin-market-entry.selected, .plugin-market-entry.selected:hover:not(:disabled) { background: var(--selected); }
+.plugin-row.selected::before, .plugin-market-entry.selected::before {
   content: "";
   position: absolute;
   inset-inline-start: 2px;
-  top: 10px;
-  bottom: 10px;
+  top: 8px;
+  bottom: 8px;
   width: 3px;
   border-radius: 999px;
   background: var(--accent);
 }
-.plugin-row.off .plugin-icon { filter: grayscale(1); opacity: 0.5; }
-.plugin-row.off .plugin-row-title strong, .plugin-row.off .plugin-row-description { opacity: 0.6; }
 .plugin-row-main {
   display: flex;
-  width: 100%;
-  align-items: flex-start;
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  align-items: center;
   justify-content: flex-start;
-  gap: 11px;
-  padding: 10px 10px 10px 8px;
+  gap: 10px;
+  padding: 7px 10px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--ink);
-  text-align: left;
-  white-space: normal;
+  text-align: start;
 }
 .plugin-row-main:hover:not(:disabled) { background: transparent; }
-.plugin-row-main .plugin-icon { margin-top: 1px; }
-.plugin-row-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.plugin-row-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.plugin-row-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--strong); font-size: 0.9643rem; font-weight: 600; }
-.plugin-row-title small { flex: none; color: var(--muted); font-size: 0.7857rem; }
-.plugin-row-description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 0.8571rem; line-height: 1.45; }
-.plugin-row-meta { display: flex; align-items: center; min-height: 20px; padding-right: 64px; color: var(--muted); font-size: 0.7857rem; }
-.plugin-row-meta .plugin-state { font-size: 0.7857rem; }
-.plugin-row-action {
-  position: absolute;
-  right: 10px;
-  bottom: 9px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  min-height: 22px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 5px;
-  background: var(--button);
-  color: var(--button-ink);
-  font-size: 0.7857rem;
-  font-weight: 600;
-}
-.plugin-row-action:hover:not(:disabled) { background: color-mix(in srgb, var(--button) 86%, var(--button-ink)); border: 0; }
+.plugin-row-main strong, .plugin-market-entry strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9286rem; font-weight: 400; }
+.plugin-row.selected strong, .plugin-market-entry.selected strong { color: var(--strong); font-weight: 560; }
+/* The edge keeps a dark icon visible on the dark sidebar once its color is gone. */
+.plugin-row.off .plugin-icon { filter: grayscale(1); opacity: 0.6; outline: 1px solid color-mix(in srgb, var(--muted) 45%, transparent); outline-offset: -1px; }
+.plugin-row.off strong { color: var(--muted); }
+/* After the name: a newer version waits on the plugin's page. */
+.plugin-row-update { flex: none; margin-inline-start: -4px; color: var(--muted); }
 .plugin-sidebar-hint { display: flex; align-items: center; gap: 7px; margin: 4px 16px 8px; color: var(--muted); font-size: 0.8571rem; line-height: 1.5; }
-.plugin-market-entry {
-  display: flex;
-  width: calc(100% - 12px);
-  margin: 4px 6px 6px;
-  padding: 9px 10px 9px 8px;
-  gap: 11px;
-  align-items: center;
-  justify-content: flex-start;
-  text-align: left;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink);
-  white-space: normal;
-}
-.plugin-market-entry:hover:not(:disabled) { background: var(--hover); }
-.plugin-market-entry.selected { background: var(--selected); }
-.plugin-market-entry-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 9px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); color: var(--strong); }
-.plugin-market-entry > span:nth-child(2) { flex: 1; min-width: 0; }
-.plugin-market-entry strong, .plugin-market-entry small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plugin-market-entry strong { color: var(--strong); font-size: 0.9643rem; font-weight: 600; }
-.plugin-market-entry small { margin-top: 2px; color: var(--muted); font-size: 0.8214rem; }
-.plugin-market-entry em { flex: none; min-width: 18px; padding: 1px 6px; border-radius: 9px; background: var(--button); color: var(--button-ink); font-size: 0.7143rem; font-style: normal; font-weight: 600; text-align: center; }
-.plugin-market-entry .trailing-icon { margin-left: 0; }
+.plugin-market-entry { width: calc(100% - 16px); margin: 0 8px 2px; gap: 10px; justify-content: flex-start; padding: 7px 10px; border: 0; background: transparent; color: var(--ink); text-align: start; }
+.plugin-market-entry > svg { flex: none; width: 22px; color: var(--muted); }
+.plugin-market-entry.selected > svg, .plugin-market-entry:hover > svg { color: var(--strong); }
+.plugin-market-entry em { flex: none; margin-inline-start: auto; min-width: 18px; padding: 1px 6px; border-radius: 9px; background: var(--button); color: var(--button-ink); font-size: 0.7143rem; font-style: normal; font-weight: 600; text-align: center; }
 .plugin-sidebar-error { flex: none; margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--danger); font-size: 0.8214rem; line-height: 1.5; }
 
 /* Workspace */
@@ -207,18 +139,55 @@
   font-weight: 500;
 }
 
-.plugin-page { width: 100%; max-width: 1080px; margin-inline: auto; padding: 36px 40px 48px; display: flex; flex-direction: column; gap: 24px; }
+/* A plugin's page is made like the settings (settings.css): one column as wide
+   as theirs, a large title, and cards of rows under their headings. */
+.plugin-page { box-sizing: border-box; width: 100%; padding: 12px max(40px, calc((100% - 760px) / 2)) 72px; display: flex; flex-direction: column; gap: 20px; }
 .plugin-page.off .plugin-hero .plugin-icon { filter: grayscale(1); opacity: 0.55; }
-.plugin-hero { display: flex; gap: 28px; align-items: flex-start; }
-.plugin-hero-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-.plugin-hero-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
-.plugin-hero-name h2 { margin: 0; color: var(--strong); font-size: 1.8571rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1.2; }
-.plugin-hero-name code { color: var(--muted); font-size: 0.8571rem; padding: 2px 7px; border-radius: 5px; background: var(--chrome); }
-.plugin-hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 0; color: var(--muted); font-size: 0.9286rem; }
-.plugin-hero-meta > * + *::before { content: ""; display: inline-block; width: 1px; height: 12px; margin: 0 12px; background: var(--line); vertical-align: -1px; }
-.plugin-hero-meta .plugin-state { font-size: 0.9286rem; }
-.plugin-hero-text > p { margin: 2px 0 0; max-width: 680px; color: var(--ink); font-size: 1.0714rem; line-height: 1.65; }
-.plugin-hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.plugin-hero { display: flex; gap: 18px; align-items: center; margin-bottom: 8px; }
+.plugin-hero-text { flex: 1; min-width: 0; }
+.plugin-hero h2 { margin: 0; color: var(--strong); font-size: 1.8571rem; font-weight: 650; letter-spacing: 0.01em; line-height: 1.3; overflow-wrap: anywhere; }
+.plugin-hero p { margin: 2px 0 0; color: var(--muted); line-height: 1.5; }
+.plugin-hero-actions { display: flex; flex: none; gap: 8px; }
+.plugin-panel .plugin-hero-actions .plugin-more { width: 36px; padding: 0; }
+/* The header above, while the large title is in sight (useLargeTitle). */
+.management-header, .management-header h1 { transition: border-color var(--duration-normal) var(--ease-out), opacity var(--duration-normal) var(--ease-out); }
+.management-page[data-title="large"] > .management-header { border-color: transparent; }
+.management-page[data-title="large"] > .management-header h1 { opacity: 0; }
+
+.plugin-part { min-width: 0; }
+.plugin-part > h3 { display: flex; align-items: center; gap: 10px; margin: 8px 0 12px; color: var(--strong); font-size: 1.0714rem; font-weight: 600; line-height: 1.4; }
+.plugin-part > h3 .plugin-state { font-weight: 400; }
+.plugin-lines { list-style: none; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); box-shadow: var(--shadow-xs); }
+.plugin-line { box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; margin: 0; padding: 9px 18px; color: var(--ink); }
+.plugin-lines > * + * { border-top: 1px solid var(--line-subtle); }
+.plugin-line > svg { flex: none; color: var(--muted); }
+.plugin-line strong { min-width: 0; color: var(--strong); font-weight: 560; overflow-wrap: anywhere; }
+.plugin-line > span { color: var(--muted); }
+.plugin-line > :last-child:not(strong):not(:first-child) { flex: none; margin-inline-start: auto; }
+.plugin-line-end { display: inline-flex; align-items: center; gap: 12px; }
+button.plugin-line { border-width: 0; border-radius: 0; background: transparent; box-shadow: none; justify-content: flex-start; text-align: start; }
+.plugin-lines > * + button.plugin-line { border-top-width: 1px; }
+label.plugin-line { cursor: var(--control-cursor, default); }
+label.plugin-line:hover, button.plugin-line:hover:not(:disabled) { background: color-mix(in srgb, var(--hover) 65%, transparent); }
+.plugin-line > button:not(.icon-button) { min-height: 34px; padding: 0 14px; font-size: 1rem; }
+/* As wide as the button it takes the place of, so the marks line up. */
+.plugin-allowed { display: inline-flex; justify-content: center; width: 28px; color: var(--success) !important; animation: plugin-allowed 260ms var(--ease-out); }
+.plugin-allowed svg { stroke-width: 2.4; }
+@keyframes plugin-allowed { from { opacity: 0; transform: scale(0.6); } }
+
+/* Two columns, as the settings' shortcuts. */
+.plugin-tool-list, .plugin-facts-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.plugin-tool-list > *, .plugin-facts-list > * { min-width: 0; padding: 11px 18px; }
+.plugin-lines:is(.plugin-tool-list, .plugin-facts-list) > :nth-child(2) { border-top: 0; }
+.plugin-lines:is(.plugin-tool-list, .plugin-facts-list) > :nth-child(even) { border-inline-start: 1px solid var(--line-subtle); }
+.plugin-lines:is(.plugin-tool-list, .plugin-facts-list) > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+.plugin-tool-list code { color: var(--strong); font-size: 0.9286rem; font-weight: 560; overflow-wrap: anywhere; }
+.plugin-tool-list p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin: 3px 0 0; overflow: hidden; color: var(--muted); font-size: 0.8571rem; line-height: 1.5; }
+.plugin-facts-list > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; box-sizing: border-box; }
+.plugin-facts-list dt { flex: none; color: var(--strong); }
+.plugin-facts-list dd { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; margin: 0; color: var(--muted); text-align: end; overflow-wrap: anywhere; user-select: text; }
+.plugin-facts-list .icon-button { flex: none; margin: -6px -7px -6px 0; }
+.plugin-facts-list code { font-size: 0.8571rem; }
 
 .plugin-banner { display: flex; gap: 12px; align-items: flex-start; margin: 0; padding: 14px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--chrome); color: var(--ink); line-height: 1.6; }
 .plugin-banner > svg { flex: none; margin-top: 2px; }
@@ -227,45 +196,7 @@
 .plugin-banner strong { display: block; color: var(--strong); }
 .plugin-banner p { margin: 4px 0 0; overflow-wrap: anywhere; font-size: 0.9286rem; }
 
-.plugin-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); }
-.plugin-tabs button {
-  position: relative;
-  height: 40px;
-  min-height: 40px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.9643rem;
-  font-weight: 500;
-}
-.plugin-tabs button:hover:not(:disabled) { background: transparent; color: var(--strong); }
-.plugin-tabs button[aria-selected="true"] { color: var(--strong); font-weight: 600; }
-.plugin-tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--picked-face, var(--strong)); }
-.plugin-tabs em { min-width: 20px; padding: 1px 7px; border-radius: 10px; background: var(--hover); color: var(--muted); font-size: 0.7857rem; font-style: normal; font-weight: 600; }
-
-.plugin-page-body { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 40px; align-items: start; }
-.plugin-page-main { min-width: 0; }
-.plugin-page-lead { margin: 0 0 14px; color: var(--muted); font-size: 0.9286rem; line-height: 1.6; }
-.plugin-tool-list, .plugin-permission-list, .plugin-folder-list, .plugin-facts { list-style: none; margin: 0; padding: 0; }
-.plugin-tool-list, .plugin-permission-list { display: grid; gap: 10px; }
-.plugin-tool-list li, .plugin-permission-list li { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
-.plugin-tool-icon, .plugin-permission-list li > span { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 8px; background: var(--chrome); color: var(--ink); }
-.plugin-tool-list li > div, .plugin-permission-list li > div { min-width: 0; }
-.plugin-tool-list code { color: var(--strong); font-size: 0.9643rem; font-weight: 600; overflow-wrap: anywhere; }
-.plugin-permission-list strong { color: var(--strong); font-size: 0.9643rem; }
-.plugin-tool-list p, .plugin-permission-list p { margin: 4px 0 0; color: var(--muted); font-size: 0.9286rem; line-height: 1.6; }
-
-.plugin-page-aside { display: flex; flex-direction: column; gap: 10px; padding-left: 24px; border-left: 1px solid var(--line); min-width: 0; }
-.plugin-page-aside h3 { margin: 0; color: var(--strong); font-size: 0.9286rem; font-weight: 600; }
-.plugin-page-aside h3:not(:first-child) { margin-top: 14px; }
-.plugin-page-aside dl { display: grid; gap: 10px; margin: 0; }
-.plugin-page-aside dl > div { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; align-items: baseline; font-size: 0.9286rem; line-height: 1.5; }
-.plugin-page-aside dt { color: var(--muted); }
-.plugin-page-aside dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
-.plugin-page-aside .plugin-copy-field { flex-direction: column; align-items: stretch; }
-.plugin-page-aside .plugin-copy-field button { height: 32px; min-height: 32px; }
+.plugin-folder-list, .plugin-facts { list-style: none; margin: 0; padding: 0; }
 
 .plugin-copy-field { display: flex; gap: 10px; align-items: center; min-width: 0; }
 .plugin-copy-field code { flex: 1; min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--chrome); color: var(--ink); font-size: 0.8571rem; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
@@ -294,13 +225,15 @@
 .plugin-panel .plugin-card-main { flex: 1; display: flex; align-items: flex-start; justify-content: flex-start; gap: 14px; padding: 18px 18px 12px; border: 0; border-radius: 12px 12px 0 0; background: transparent; color: var(--ink); text-align: left; white-space: normal; }
 .plugin-card-main:hover:not(:disabled) { background: transparent; }
 .plugin-card-text { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.plugin-row-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.plugin-row-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--strong); font-size: 0.9643rem; font-weight: 600; }
+.plugin-row-title small { flex: none; color: var(--muted); font-size: 0.7857rem; }
 .plugin-card-text .plugin-row-title strong { font-size: 1rem; }
 .plugin-byline-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .plugin-byline-row .plugin-byline { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-byline { min-width: 0; color: var(--muted); font-size: 0.8571rem; overflow-wrap: anywhere; }
 .plugin-downloads { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--muted); font-size: 0.8214rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .plugin-downloads svg { flex: none; opacity: 0.85; }
-.plugin-hero-meta .plugin-downloads { font-size: 0.9286rem; }
 .plugin-card-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--muted); font-size: 0.9286rem; line-height: 1.55; min-height: 3.1em; }
 .plugin-card-item footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px 14px 18px; }
 .plugin-card-permissions { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; color: var(--muted); font-size: 0.8214rem; white-space: nowrap; text-overflow: ellipsis; }
@@ -327,8 +260,6 @@
 .plugin-master-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--chrome); }
 .plugin-master-footer .plugin-state { font-size: 0.9643rem; }
 
-.plugin-enable { display: inline-flex; align-items: center; gap: 10px; height: 36px; padding: 0 14px 0 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 0.9286rem; font-weight: 500; cursor: pointer; user-select: none; }
-.plugin-enable.on { color: var(--strong); }
 .plugin-enable:has(input:disabled) { cursor: default; }
 /* Sizes: controls.css (one switch size everywhere, also for .small). */
 .plugin-switch { position: relative; flex: none; display: inline-flex; width: var(--switch-width); height: var(--switch-height); cursor: pointer; }
@@ -352,18 +283,21 @@
 .plugin-folder-list code { min-width: 0; color: var(--ink); font-size: 0.8571rem; overflow-wrap: anywhere; user-select: text; }
 
 @container (max-width: 760px) {
-  .plugin-page, .plugin-settings, .plugin-market { padding: 24px 20px 36px; }
+  .plugin-settings, .plugin-market { padding: 24px 20px 36px; }
+  .plugin-page { padding: 12px 20px 36px; }
   .plugin-market-head { grid-template-columns: minmax(0, 1fr); }
   .plugin-search.large { flex: 1; width: auto; }
   .plugin-panel > .plugin-banner { margin: 16px 20px 0; }
-  .plugin-hero { gap: 18px; }
-  .plugin-hero .plugin-icon { --plugin-icon-size: 64px !important; }
-  .plugin-page-body { grid-template-columns: minmax(0, 1fr); gap: 28px; }
-  .plugin-page-aside { padding: 20px 0 0; border-left: 0; border-top: 1px solid var(--line); }
   .plugin-facts { grid-auto-flow: row; }
 }
+@container (max-width: 560px) {
+  .plugin-tool-list, .plugin-facts-list { grid-template-columns: minmax(0, 1fr); }
+  .plugin-lines:is(.plugin-tool-list, .plugin-facts-list) > :nth-child(n) { border-inline-start: 0; }
+  .plugin-lines:is(.plugin-tool-list, .plugin-facts-list) > :nth-child(2) { border-top: 1px solid var(--line-subtle); }
+}
 @container (max-width: 460px) {
-  .plugin-hero { flex-direction: column; }
+  .plugin-hero { flex-wrap: wrap; }
+  .plugin-hero-text { flex-basis: 60%; }
   .plugin-master-row { flex-wrap: wrap; padding: 20px; }
   .plugin-master-footer { flex-wrap: wrap; padding: 12px 20px; }
 }
@@ -374,6 +308,8 @@
   .workspace-sidebar.sidebar-submenu { transition: none; }
   .plugin-state.waiting i { animation: none; }
   .plugin-switch span, .plugin-switch span::after, .plugin-master-icon, .plugin-card-item { transition: none; }
+  .plugin-allowed { animation: none; }
+  .management-header, .management-header h1 { transition: none; }
 }
 
 /* What a plugin is for: tools for Claude, or changes to the app. */
@@ -382,11 +318,6 @@
 .plugin-purpose { padding: 1px 8px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); font-size: 0.7857rem; line-height: 1.6; white-space: nowrap; }
 
 /* Whether the plugin's tools are asked about on each call. */
-.plugin-grants { margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
-.plugin-grants-head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
-.plugin-grants-head > div:first-child { min-width: 0; flex: 1 1 260px; }
-.plugin-grants strong { color: var(--strong); font-size: 0.9643rem; }
-.plugin-grants p { margin: 4px 0 0; color: var(--muted); font-size: 0.9286rem; line-height: 1.6; }
 .plugin-segmented { display: inline-flex; flex: none; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--chrome); }
 .plugin-segmented button { border: 0; border-radius: 6px; background: transparent; color: var(--muted); padding: 5px 12px; font-size: 0.8571rem; }
 .plugin-segmented button[aria-checked="true"] { background: var(--picked-face, var(--paper)); color: var(--strong); box-shadow: var(--picked-shadow, 0 1px 2px rgb(0 0 0 / 0.12)); }
@@ -399,6 +330,7 @@
 .plugin-grant-scope { min-width: 0; color: var(--muted); font-size: 0.8571rem; overflow-wrap: anywhere; }
 .plugin-grant-row.dead .plugin-grant-scope { color: var(--warning); }
 .plugin-grant-row > button { flex: none; padding: 3px 10px; font-size: 0.8571rem; }
+.plugin-lines > .plugin-grant-row { min-height: 54px; box-sizing: border-box; padding: 9px 18px; }
 p.plugin-grants-empty { margin-top: 10px; }
 
 /* Market sections and categories */
@@ -422,14 +354,13 @@ p.plugin-grants-empty { margin-top: 10px; }
   font-size: 0.8571rem;
 }
 .plugin-grant-add button { flex: none; padding: 3px 12px; font-size: 0.8571rem; }
-.plugin-config-form { display: flex; flex-direction: column; gap: 14px; }
-.plugin-config-form[hidden] { display: none; }
-.plugin-config-form .plugin-page-lead { margin-bottom: 0; }
-.plugin-setting { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
-.plugin-setting > label { display: flex; gap: 8px; align-items: baseline; }
-.plugin-setting > label strong { color: var(--strong); font-size: 0.9643rem; }
-.plugin-setting > label em { font-style: normal; color: var(--muted); font-size: 0.8125rem; }
-.plugin-setting > p { margin: 0; color: var(--muted); font-size: 0.9286rem; line-height: 1.6; overflow-wrap: anywhere; }
+.plugin-setting { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 20px; min-width: 0; min-height: 54px; box-sizing: border-box; padding: 9px 18px; }
+.plugin-setting-text { flex: 1 1 200px; min-width: 0; }
+.plugin-setting > :nth-child(2):not(.plugin-switch) { flex: 0 1 280px; min-width: 0; }
+.plugin-setting-text > label { display: flex; gap: 8px; align-items: baseline; }
+.plugin-setting-text strong { color: var(--strong); font-weight: 560; }
+.plugin-setting-text em { font-style: normal; color: var(--muted); font-size: 0.8125rem; }
+.plugin-setting-text > p { margin: 2px 0 0; color: var(--muted); font-size: 0.8571rem; line-height: 1.6; overflow-wrap: anywhere; }
 .plugin-setting input[type="text"], .plugin-setting input[type="password"], .plugin-setting .inline-select-trigger {
   width: 100%;
   min-width: 0;
@@ -443,11 +374,11 @@ p.plugin-grants-empty { margin-top: 10px; }
   font-size: 0.8571rem;
 }
 .plugin-setting .inline-select-trigger { min-height: 32px; justify-content: space-between; }
-.plugin-setting > .plugin-switch { align-self: flex-start; }
 .plugin-setting-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .plugin-setting-row input { flex: 1; }
 .plugin-setting-row button { flex: none; padding: 3px 12px; font-size: 0.8571rem; }
-.plugin-settings-actions { display: flex; justify-content: flex-end; }
+.plugin-settings-actions { display: flex; justify-content: flex-end; padding: 10px 18px; }
+.plugin-config-form > .error-message { margin: 0; padding: 10px 18px; }
 
 /* Remote sync & client reverse bridge */
 .plugin-card-head-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }

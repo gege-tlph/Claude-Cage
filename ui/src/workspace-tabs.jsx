@@ -1,4 +1,5 @@
 import { shortcut } from "./platform.mjs";
+import { rememberDragRelease, reorderedTap } from "./reordered-tap.mjs";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -229,6 +230,8 @@ export function WorkspaceTabs({
     // A terminal or a session row only moves here; a page is shown once dropped.
     if ((tab.kind !== "terminal" && !allowed(tab).select) || event.button !== 0 ||
         !event.isPrimary || event.target.closest(".tab-close, .terminal-row-actions, .session-owner")) return;
+    const button = event.target.closest("button");
+    if (reorderedTap(event, button)) return;
     const items = [...list.current.querySelectorAll(":scope > [data-tab-id]")].map((node) => ({
       id: node.dataset.tabId,
       left: node.offsetLeft,
@@ -240,7 +243,7 @@ export function WorkspaceTabs({
       id: tab.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
       items, group, order: items.map(item => item.id), moved: false,
     };
-    (event.target.closest("button") || event.currentTarget).setPointerCapture(event.pointerId);
+    (button || event.currentTarget).setPointerCapture(event.pointerId);
   };
   const moveDrag = (event) => {
     const current = pointer.current;
@@ -449,6 +452,7 @@ export function WorkspaceTabs({
                 : undefined
             }
             onPointerDown={(event) => startDrag(event, tab)}
+            onPointerUpCapture={rememberDragRelease}
             // The middle button closes a page's tab, as × does; pressed, it
             // would start the browser's own scrolling.
             onMouseDown={(event) => { if (event.button === 1 && (horizontal || vertical)) event.preventDefault(); }}

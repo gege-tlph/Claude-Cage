@@ -11,6 +11,67 @@ enum ShellTests {
         try startupSplash()
         try hostRefresh()
         try sessionEnd()
+        try permissionGuide()
+    }
+
+    // The guide for the permissions of macOS that host plugins need.
+    static func permissionGuide() throws {
+        try expect(CagePermission.parse(["screen", "files", "input"]) == [.input, .screen] && CagePermission.parse(nil).isEmpty && CagePermission.parse(["commands"]).isEmpty, "only known permissions, Accessibility first")
+        try expect(CagePermission.input.pane.absoluteString.hasSuffix("?Privacy_Accessibility") && CagePermission.screen.pane.absoluteString.hasSuffix("?Privacy_ScreenCapture"), "the panes of System Settings")
+        try expect(CageGuideSteps([.input, .screen], allowed: [.input: true, .screen: true]) == nil && CageGuideSteps([], allowed: [:]) == nil, "nothing to ask, no guide")
+        try expect(CageGuideSteps([.screen, .input], allowed: [.input: true])?.all == [.screen], "what is allowed already is left out")
+        guard var steps = CageGuideSteps([.screen, .input], allowed: [:]) else { throw CageUpdateError("TEST FAILED: two steps") }
+        try expect(steps.now == .input && !steps.isLast && !steps.heard([.input: false]) && !steps.heard([.screen: true]), "waits for the step shown")
+        try expect(steps.heard([.input: true, .screen: false]) && steps.done && !steps.heard([.input: true, .screen: false]), "each step ends once")
+        try expect(steps.next([.input: true, .screen: false]) && steps.now == .screen && steps.isLast && !steps.done, "then the screen")
+        try expect(steps.heard([.input: true, .screen: true]) && !steps.next([.input: true, .screen: true]) && steps.now == .screen, "and the end")
+        // Allowed out of turn: the guide does not open a pane with nothing to do.
+        var both = CageGuideSteps([.input, .screen], allowed: [:])!
+        try expect(both.heard([.input: true, .screen: true]) && !both.next([.input: true, .screen: true]), "both at once")
+
+        let suite = "cage-shell-test-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let quit = Date(timeIntervalSince1970: 1_798_894_381)
+        CageGuideReturn.keep(nil, in: defaults, at: quit)
+        try expect(CageGuideReturn.take(from: defaults, at: quit) == nil, "a quit without a guide")
+        CageGuideReturn.keep("desktop-control", in: defaults, at: quit)
+        try expect(CageGuideReturn.take(from: defaults, at: quit.addingTimeInterval(3)) == "desktop-control" && CageGuideReturn.take(from: defaults, at: quit.addingTimeInterval(4)) == nil, "back to the plugin, once")
+        for late in [601, -5] as [TimeInterval] { CageGuideReturn.keep("x", in: defaults, at: quit); try expect(CageGuideReturn.take(from: defaults, at: quit.addingTimeInterval(late)) == nil, "a start \(late) s later is another one") }
+
+        // What is seen of System Settings, and what becomes of the card.
+        let begun = Date(timeIntervalSinceReferenceDate: 0), window = NSRect(x: 0, y: 0, width: 700, height: 500)
+        var watch = CageGuideWatch(begun)
+        func look(_ at: TimeInterval, runs: Bool = true, window there: NSRect? = window, inUse: Bool = true) -> CageGuideWatch.Doing { watch.look(begun.addingTimeInterval(at), runs: runs, window: there, inUse: inUse) }
+        try expect(look(1, runs: false) == .hide && look(29, runs: false) == .hide && look(31, runs: false) == .end, "System Settings that never opens")
+        watch = CageGuideWatch(begun)
+        try expect(look(3) == .show(window) && look(3.1, window: nil) == .wait && look(3.3) == .show(window), "a window missing for a moment")
+        try expect(look(5, inUse: false) == .wait && look(5.3, inUse: false) == .wait && look(5.5, inUse: false) == .hide && look(900, inUse: false) == .hide && look(901) == .show(window), "another App in front, for however long")
+        try expect(look(1000, runs: false) == .hide && look(1059, runs: false) == .hide && look(1059.5) == .comeBack && look(1060) == .show(window), "closed and opened again")
+        try expect(look(1100, runs: false) == .hide && look(1161, runs: false) == .end, "closed for good")
+        watch = CageGuideWatch(begun); _ = look(1); _ = look(2, runs: false); watch.opens(begun.addingTimeInterval(50))
+        try expect(look(70, runs: false) == .hide && look(129, runs: false) == .hide, "asked for again while it is closed")
+
+        let big = (number: 1, frame: NSRect(x: 0, y: 0, width: 723, height: 592)), question = (number: 2, frame: NSRect(x: 0, y: 0, width: 900, height: 700)), small = (number: 3, frame: NSRect(x: 0, y: 0, width: 260, height: 180))
+        func pick(_ windows: [(number: Int, frame: NSRect)], known: Int?, there: Bool = false) -> Int? { CageGuidePlace.pick(windows, known: known) { _ in there }?.number }
+        try expect(pick([question, big], known: 1) == 1 && pick([small, big], known: nil) == 1 && pick([small], known: nil) == nil, "which window the card stands on")
+        try expect(pick([question], known: 1, there: true) == nil && pick([question], known: 1) == 2, "its window is in the Dock, or gone")
+        var spot = NSPoint(x: 900, y: 90), steps60 = 0
+        let goal = NSPoint(x: 201, y: 333)
+        while spot != goal && steps60 < 60 { let next = CageGuidePlace.step(from: spot, to: goal); try expect(next != spot, "the card stops at \(spot), short of \(goal)"); spot = next; steps60 += 1 }
+        try expect(spot == goal && (5...20).contains(steps60), "the card takes \(steps60) steps")
+
+        let process = CagePermissionGuide.settingsProcess
+        try expect(process(7, nil, { _ in false }) == 7 && process(8, 7, { _ in true }) == 8, "System Settings as macOS lists it")
+        try expect(process(nil, 7, { $0 == 7 }) == 7, "a list without it although it runs")
+        try expect(process(nil, 7, { _ in false }) == nil && process(nil, nil, { _ in true }) == nil, "System Settings has ended")
+
+        let screen = NSRect(x: 0, y: 80, width: 1440, height: 790), size = CageGuidePlace.size
+        try expect(CageGuidePlace.origin(settings: NSRect(x: 300, y: 300, width: 715, height: 500), screen: screen) == NSPoint(x: 539, y: 185), "on the lower edge, by the right side")
+        for settings in [NSRect(x: 300, y: 80, width: 715, height: 790), NSRect(x: -500, y: 300, width: 715, height: 500), NSRect(x: 1200, y: -300, width: 715, height: 500)] {
+            try expect(screen.contains(NSRect(origin: CageGuidePlace.origin(settings: settings, screen: screen), size: size)), "wholly on the screen beside \(settings)")
+        }
+        try expect(CageGuidePlace.flipped(CGRect(x: 10, y: 30, width: 700, height: 500), firstScreenHeight: 900) == NSRect(x: 10, y: 370, width: 700, height: 500), "measured from the bottom")
+        print("PASS: permission guide steps and place")
     }
 
     static func sessionEnd() throws {
@@ -27,7 +88,9 @@ enum ShellTests {
         for other in [nil, quit(nil), quit(AEEventID(kAEQuitAll)), quit(AEEventID(kAEShutDown), id: AEEventID(kAEOpenApplication))] {
             try expect(!CageBackend.endsSession(other), "\(String(describing: other)) ends the session")
         }
-        print("PASS: a quit at logout, restart and shutdown")
+        try expect(CageBackend.quitSender(quit(nil)) == nil && CageBackend.quitSender(nil) == nil, "a quit that nobody sent")
+        try expect(CageBackend.reopens("com.apple.settings.PrivacySecurity.extension") && !CageBackend.reopens("com.apple.dock") && !CageBackend.reopens("com.apple.loginwindow") && !CageBackend.reopens(nil), "only System Settings reopens the App")
+        print("PASS: a quit at logout, restart and shutdown, and for a permission")
     }
 
     // As HostRefresh.cs: the page gets a whole rate, or null for none.

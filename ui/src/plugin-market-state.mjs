@@ -32,3 +32,10 @@ export function marketKept(fetched, tr, locale) {
   const time = fetched ? new Date(fetched) : null;
   return time && !Number.isNaN(time.getTime()) ? tr("（保留 {0} 的列表）", time.toLocaleString(locale)) : tr("（还没有列表）");
 }
+
+// marketOffer is a market entry as the pages use it, where source says which
+// list it came from. The entry's own source, the open source project it is
+// built on, becomes upstream.
+export function marketOffer(item, downloads = 0) {
+  return { ...item, ...(downloads > 0 ? { downloads } : {}), upstream: item.source, source: "market" };
+}

@@ -75,13 +75,14 @@ final class CageTray: NSObject, NSMenuDelegate {
     let menu = NSMenu()
     private let header = NSMenuItem()
     private let versionLabel = NSTextField(labelWithString: ""), statusLabel = NSTextField(labelWithString: "")
-    private let openItem = CageTray.row(#selector(openWindow))
-    private let environmentItem = CageTray.row(#selector(changeEnvironment))
-    private let updateItem = CageTray.row(#selector(showUpdate))
-    private let completeItem = CageTray.row(#selector(completeUpdate))
-    private let aboutItem = CageTray.row(#selector(showAbout))
-    private let reloadItem = CageTray.row(#selector(reload))
-    private let quitItem = CageTray.row(#selector(quit))
+    private let openItem = CageTray.row(#selector(openWindow), "macwindow")
+    private let environmentItem = CageTray.row(#selector(changeEnvironment), "power")
+    private let updateItem = CageTray.row(#selector(showUpdate), checkSymbol)
+    private let completeItem = CageTray.row(#selector(completeUpdate), checkSymbol)
+    private let aboutItem = CageTray.row(#selector(showAbout), "info.circle")
+    private let reloadItem = CageTray.row(#selector(reload), "arrow.clockwise")
+    private let quitItem = CageTray.row(#selector(quit), "rectangle.portrait.and.arrow.right")
+    private static let checkSymbol = "arrow.triangle.2.circlepath", newSymbol = "arrow.down.to.line"
 
     private var state = TrayState()
     // The newer release the App's updater knows of (nil: none), and whether
@@ -190,6 +191,9 @@ final class CageTray: NSObject, NSMenuDelegate {
 
         offeredUpdate = state.update(newerRelease: newerRelease != nil)
         updateItem.title = newerRelease.map { CageLanguage.format("有新版本 {0}", $0) } ?? CageLanguage.text("检查更新")
+        updateItem.image = Self.symbol(newerRelease == nil ? Self.checkSymbol : Self.newSymbol)
+        updateItem.setAccessibilityTitle(updateItem.title)
+        updateItem.attributedTitle = newerRelease == nil ? nil : Self.dotted(updateItem.title)
         completeItem.title = CageLanguage.text("完成待安装更新…")
         completeItem.isHidden = !controllerNeedsUpdate
         aboutItem.title = CageLanguage.text("关于")
@@ -218,7 +222,24 @@ final class CageTray: NSObject, NSMenuDelegate {
     @objc private func reload() { actions.reload() }
     @objc private func quit() { actions.quit() }
 
-    private static func row(_ action: Selector) -> NSMenuItem { NSMenuItem(title: "", action: action, keyEquivalent: "") }
+    // The system's symbols for what the Windows menu draws (TrayMenuIcons).
+    private static func row(_ action: Selector, _ symbol: String) -> NSMenuItem {
+        let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+        item.image = Self.symbol(symbol)
+        return item
+    }
+    // With a blue dot after it, as the menu bar icon has for a newer release.
+    // A badge of AppKit's is a grey plate.
+    private static func dotted(_ title: String) -> NSAttributedString {
+        let font = NSFont.menuFont(ofSize: 0), side: CGFloat = 7
+        let dot = NSTextAttachment()
+        dot.image = NSImage(size: NSSize(width: side, height: side), flipped: false) { CageTrayIcon.dots[.update]!.setFill(); NSBezierPath(ovalIn: $0).fill(); return true }
+        dot.bounds = NSRect(x: 0, y: (font.capHeight - side) / 2, width: side, height: side)
+        let text = NSMutableAttributedString(string: title + "  ", attributes: [.font: font])
+        text.append(NSAttributedString(attachment: dot))
+        return text
+    }
+    private static func symbol(_ name: String) -> NSImage? { NSImage(systemSymbolName: name, accessibilityDescription: nil) }
 
     // Name, version and state, as the menus of the system's own icons begin. A
     // view, because AppKit greys the text of an item that is not a command.

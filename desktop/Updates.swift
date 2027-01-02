@@ -442,8 +442,11 @@ enum CageUpdateFiles {
     }
     // What an installation adds beside the downloaded App: the previous App, the
     // helper and its plan.
+    // The copy of CageUpdateInstaller that runs. The Dock calls a program
+    // without a bundle by the name of its file.
+    static let helperName = "Cage lite"
     static func removePreparation(_ directory: URL) {
-        for name in ["previous", "install.json", "CageUpdateInstaller"] {
+        for name in ["previous", "install.json", helperName, "CageUpdateInstaller"] {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
     }
@@ -890,7 +893,12 @@ final class CageAppUpdater {
             failure(CageUpdateError("无法保存启动确认，稍后会恢复旧版", next: "检查磁盘空间后重试更新").updateFailure(""))
         }
     }
-    private func change(_ values: [String: Any]) {
+    // How far the installation has come, for the Dock icon; nil while none runs.
+    // The App does the first two of the four steps that the update window
+    // names, and its helper the others (UpdateInstaller.swift).
+    private(set) var progress: Double?
+    private func change(_ values: [String: Any], progress: Double? = nil) {
+        if let phase = values["phase"] as? String { self.progress = phase == "installing" ? progress ?? 0 : nil }
         if values["phase"] as? String == "current" {
             state.removeValue(forKey: "latestVersion")
             state["officialUpgrade"] = false
@@ -1057,7 +1065,7 @@ final class CageAppUpdater {
                 } catch { rejected = true; throw error }
                 // The helper compares these with its own resolved location.
                 let root = self.root.resolvingSymlinksInPath(), directory = prepared.directory(in: root)
-                let helper = directory.appendingPathComponent("CageUpdateInstaller")
+                let helper = directory.appendingPathComponent(CageUpdateFiles.helperName)
                 let planURL = directory.appendingPathComponent("install.json")
                 try CageUpdateFiles.step("安装程序准备失败") {
                     CageUpdateFiles.removePreparation(directory)
@@ -1135,7 +1143,7 @@ final class CageAppUpdater {
         finish(false)
     }
     private func prepareEnvironment(_ operation: Int) {
-        change(["phase": "installing", "message": "正在确认环境已停止"])
+        change(["phase": "installing", "message": "正在确认环境已停止"], progress: 0.25)
         validate { task in
             let answer = Result { try CageUpdateFiles.handOff(self.cage, timeout: 180, validation: task) }
             DispatchQueue.main.async {
@@ -1147,7 +1155,7 @@ final class CageAppUpdater {
                         try CageUpdateFiles.step("安装程序已退出") { try input.write(contentsOf: Data("COMMIT\n".utf8)); try input.close() }
                     } catch { self.stopInstallation(error, reconnect: true); return }
                     self.installationCommitted = true
-                    self.change(["phase": "installing", "message": "正在安装并重启 Cage lite"])
+                    self.change(["phase": "installing", "message": "正在安装并重启 Cage lite"], progress: 0.5)
                     self.startDeadline?.cancel()
                     let finish = self.atStart; self.atStart = nil
                     finish?(true)

@@ -19,6 +19,7 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
     private var ended = false
     // Held while the window shows the update in progress (CageUpdateHandoff).
     private var startsLock: CageUpdateLock?
+    private var dock = false
 
     static func main() {
         CageProfile.pinEnvironment()
@@ -93,7 +94,7 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
                 // NSRunningApplication.isTerminated does not refresh reliably in
                 // an accessory helper without KVO; reparenting is kernel-atomic.
                 guard CageUpdateFiles.waitForParentExit(self.plan.parentPID, timeout: 90) else { throw CageUpdateError("Cage lite 90 秒内没有退出", next: "重新启动 Cage lite 后重试更新") }
-                DispatchQueue.main.async { self.window?.raise() }
+                DispatchQueue.main.async { self.inDock(true); self.window?.raise() }
                 try self.replace()
                 DispatchQueue.main.async { self.openInstalled() }
             } catch {
@@ -137,6 +138,8 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
         configuration.environment = environment
         NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: plan.target), configuration: configuration) { app, error in
             guard error == nil, let app else { self.recover(CageUpdateError("\(self.plan.version) 无法启动", raw: error?.localizedDescription ?? "")); return }
+            // The new version's own icon is there now.
+            DispatchQueue.main.async { self.inDock(false) }
             let monitor = CageUpdateProcessMonitor(pid: app.processIdentifier)
             let acknowledgement = URL(fileURLWithPath: self.plan.resultPath).deletingLastPathComponent().appendingPathComponent("launch-\(token).json")
             DispatchQueue.global(qos: .utility).async {
@@ -191,9 +194,11 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
     }
     private func succeed() {
         record(success: true, message: "Cage lite 已更新至 \(plan.version)")
-        DispatchQueue.main.async { self.endProgress(); self.window?.hide() }
         try? FileManager.default.removeItem(at: directory)
-        exitHelper()
+        DispatchQueue.main.async {
+            self.endProgress()
+            if let window = self.window { window.hide { self.exitHelper() } } else { self.exitHelper() }
+        }
     }
 
     // An App that can be opened is in place. The window keeps the result and
@@ -216,7 +221,7 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
                 // By then it may have been opened another way.
                 self.openApp(result, message, newInstance: false)
             }
-            window.raise()
+            self.showResult()
         }
     }
     // No App known to work is in place. The backup is, unless it changed too.
@@ -234,7 +239,7 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
             window.fail(result, detail: message, note: note, button: backup == nil ? CageLanguage.text("确定") : CageLanguage.text("在访达中显示备份")) {
                 if let backup { NSWorkspace.shared.activateFileViewerSelecting([backup]) } else { self.exitHelper() }
             }
-            window.raise()
+            self.showResult()
         }
     }
     private func openApp(_ result: String, _ message: String, newInstance: Bool) {
@@ -263,7 +268,9 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
                 // The appearance chosen in the App, as Cage.swift applies it.
                 let mode = UserDefaults(suiteName: cageUpdateBundleID)?.dictionary(forKey: "cage.windowAppearance")?["mode"] as? String ?? "system"
                 NSApp.appearance = mode == "system" ? nil : NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
-                let window = CageUpdateWindow(versions: versions, icon: NSWorkspace.shared.icon(forFile: target.path)) { self.exitHelper() }
+                let icon = NSWorkspace.shared.icon(forFile: target.path)
+                NSApp.applicationIconImage = icon
+                let window = CageUpdateWindow(versions: versions, icon: icon) { self.exitHelper() }
                 self.window = window
                 window.show(self.step)
                 self.startsLock = CageUpdateLock(CageProfile.updates)
@@ -276,10 +283,31 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
         }
     }
     private func show(_ step: CageUpdateStep) {
-        DispatchQueue.main.async { self.step = step; self.window?.show(step) }
+        DispatchQueue.main.async {
+            self.step = step; self.window?.show(step)
+            if self.dock { CageDockMark.show(progress: step.progress) }
+        }
+    }
+    // The App's icon leaves the Dock with the App, while its update goes on:
+    // this helper keeps one there, with the progress. Without a window there
+    // would be nothing behind it.
+    private func inDock(_ shown: Bool) {
+        guard shown != dock, window != nil else { return }
+        dock = shown
+        CageDockMark.show(progress: shown ? step.progress : nil)
+        NSApp.setActivationPolicy(shown ? .regular : .accessory)
     }
     // From here a start of the App runs as usual.
     private func endProgress() { ended = true; startsLock = nil }
+    // The result waits in the window: an icon to find it by, without the
+    // progress, that bounces once if another App is in front.
+    private func showResult() {
+        // One that still runs has its own icon.
+        if !NSWorkspace.shared.runningApplications.contains(where: { $0.bundleURL?.resolvingSymlinksInPath().path == plan.target }) { inDock(true) }
+        CageDockMark.show(progress: nil)
+        window?.raise()
+        NSApp.requestUserAttention(.informationalRequest)
+    }
 
     private func record(success: Bool, message: String, recovery: String = "") {
         var result: [String: Any] = ["success": success, "message": message, "version": plan.version]

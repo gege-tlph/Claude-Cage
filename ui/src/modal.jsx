@@ -1,3 +1,4 @@
+import { rememberDragRelease, reorderedTap } from "./reordered-tap.mjs";
 import { anchoredLeft, regionOf } from "./place-under.mjs";
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { X } from "lucide-react";
@@ -92,7 +93,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
     return () => window.removeEventListener("resize", fit);
   }, [movable]);
   const drag = (event) => {
-    if (event.button !== 0 || event.target.closest("button, input, select, textarea, a")) return;
+    if (event.button !== 0 || event.target.closest("button, input, select, textarea, a") || reorderedTap(event)) return;
     event.preventDefault();
     const head = event.currentTarget;
     const start = { x: event.clientX - offset.current.x, y: event.clientY - offset.current.y };
@@ -223,6 +224,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
         <header
           className="modal-head"
           onPointerDown={movable ? drag : undefined}
+          onPointerUpCapture={movable ? rememberDragRelease : undefined}
           onDoubleClick={movable ? (e) => { if (!e.target.closest("button")) { offset.current = { x: 0, y: 0 }; panel.current.style.translate = ""; } } : undefined}
         >
           <h2>{icon}{tr(title)}</h2>

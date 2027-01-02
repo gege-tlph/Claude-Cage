@@ -51,6 +51,8 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     private var controllerNeedsUpdate = false { didSet { tray?.controllerNeedsUpdate = controllerNeedsUpdate } }
     private var appUpdater: CageAppUpdater!
     private var tray: CageTray!
+    private var permissionGuide: CagePermissionGuide!
+    private var guidedPlugin: String?
     // Until the first workbench page (or an error) the window shows the
     // startup splash page rather than the status text.
     private var starting = true
@@ -62,6 +64,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
 
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
+        CagePermission.answerScreenQuestion(args)
         if args == ["--confirm-codex-network"] {
             let data = FileHandle.standardInput.readDataToEndOfFile()
             guard data.count <= 131072,
@@ -192,8 +195,13 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         // Opaque until the page asks for the backdrop, like the splash.
         applyAppearance(appearance.merging(["translucent": false]) { $1 })
         makeTray()
+        permissionGuide = CagePermissionGuide(app: Bundle.main.bundleURL, icon: NSApp.applicationIconImage) { [weak self] allowed in
+            let state = allowed.map { "\($0.key.rawValue):\($0.value)" }.joined(separator: ",")
+            self?.webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('cage-host-permissions',{detail:{\(state)}}));", completionHandler: nil)
+        }
         appUpdater = CageAppUpdater(bundleURL: Bundle.main.bundleURL, onChange: { [weak self] state in
             self?.tray.updateChanged(state)
+            CageDockMark.show(progress: self?.appUpdater?.progress)
             if state["phase"] as? String == "failed" { CageDiagnostics.record("App update failed: " + (state["message"] as? String ?? "unknown error")) }
             guard let data = try? JSONSerialization.data(withJSONObject: state), let json = String(data: data, encoding: .utf8) else { return }
             self?.webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('cage-app-update',{detail:\(json)}));", completionHandler: nil)
@@ -404,6 +412,13 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         // By default WebKit suspends the page about eight minutes after its
         // window closes. The menu bar icon and the notifications come from it.
         config.preferences.inactiveSchedulingPolicy = .none
+        // Nor slowed down: macOS soon gives the process of a page that nobody
+        // sees so little time that what it does once a second comes a quarter
+        // of a minute late, and the menu bar icon with it. It stops drawing all
+        // the same (WorkbenchView.cs has the like for Windows). WebKit has the
+        // setting for its own use only, so one without it is left as it is.
+        let suppression = "pageVisibilityBasedProcessSuppressionEnabled"
+        if config.preferences.responds(to: NSSelectorFromString("_setPageVisibilityBasedProcessSuppressionEnabled:")) { config.preferences.setValue(false, forKey: suppression) }
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "cage")
         config.userContentController.addUserScript(Self.pageScript)
         let fresh = WKWebView(frame: .zero, configuration: config)
@@ -993,6 +1008,21 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         case "trayState":
             tray.pageSays(body)
             replyHandler(true, nil)
+        case "hostPermissions":
+            // What macOS lets this App, and so the plugins on this computer, do;
+            // "guide" goes to System Settings with the user (PermissionGuide.swift).
+            switch body["operation"] as? String {
+            case "status":
+                CagePermission.status { allowed in replyHandler(Dictionary(uniqueKeysWithValues: allowed.map { ($0.key.rawValue, $0.value) }), nil) }
+            case "guide":
+                guidedPlugin = body["plugin"] as? String
+                permissionGuide.start(CagePermission.parse(body["needs"]))
+                replyHandler(true, nil)
+            // After macOS opened the App again for a permission: the plugin it
+            // was for, once.
+            case "return": replyHandler(CageGuideReturn.take() ?? "", nil)
+            default: replyHandler(nil, "系统权限操作无效")
+            }
         case "openNotificationSettings":
             if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
                 replyHandler(NSWorkspace.shared.open(url), nil)
@@ -1192,7 +1222,9 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) { appUpdater?.cancelForTermination() }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let endsSession = CageBackend.endsSession(NSAppleEventManager.shared().currentAppleEvent)
+        let event = NSAppleEventManager.shared().currentAppleEvent, endsSession = CageBackend.endsSession(event)
+        // No wish to stop anything, so nothing is asked; an environment goes on.
+        if CageBackend.reopens(CageBackend.quitSender(event)) { allowQuit = true; CageGuideReturn.keep(guidedPlugin) }
         // The first start of a new version: quitting before it is confirmed would
         // bring the previous one back. A start that failed, or the end of the
         // session, does not wait.

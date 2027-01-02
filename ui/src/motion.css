@@ -42,8 +42,6 @@
 .proxy-tabs { --slide-face: var(--selected); --slide-shadow: none; }
 .theme-editor-tabs { --slide-face: color-mix(in srgb, var(--accent) 16%, transparent); --slide-shadow: none; }
 .token-segments { --slide-face: color-mix(in srgb, var(--chrome) 90%, var(--paper)); --slide-shadow: none; }
-/* An underline on the row's bottom line. */
-.plugin-tabs { --slide-top: calc(100% - 1px); --slide-inset: 10px; --slide-height: 2px; --slide-radius: 2px; --slide-face: var(--strong); --slide-shadow: none; --slide-layer: 1; }
 
 /* <details> opens and closes by its height. data-instant opens one at once,
    for code that scrolls to it in the same step. */
@@ -58,6 +56,17 @@ details::details-content {
 details[open]::details-content { height: auto; opacity: 1; }
 details > * { interpolate-size: numeric-only; } /* it is inherited */
 details[data-instant]::details-content { transition: none; }
+/* Without interpolate-size, in the web view of macOS, the two heights are
+   lengths that details-motion.mjs measures. */
+@supports not (interpolate-size: allow-keywords) {
+  /* Closed already, its content still shows until the end. */
+  details[data-moving]::details-content { height: var(--details-height); content-visibility: visible; }
+  details[data-measure]::details-content { transition: none; }
+  /* Nor is there overflow-clip-margin: at rest nothing is cut, focus rings
+     at the edge included. */
+  details[open]:not([data-moving])::details-content { overflow: visible; }
+  details[data-measure="open"]::details-content { opacity: 0; }
+}
 
 /* Fold (fold.jsx): the same for content that React mounts and unmounts. */
 .fold { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; min-width: 0; }

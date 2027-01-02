@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import CoreServices
 
 /// Asks the bundled backend for the workbench's address (`cage desktop --json`).
@@ -32,6 +32,22 @@ enum CageBackend {
         guard let event, event.eventClass == kCoreEventClass, event.eventID == kAEQuitApplication,
               let reason = event.attributeDescriptor(forKeyword: kAEQuitReason) ?? event.paramDescriptor(forKeyword: kAEQuitReason) else { return false }
         return [kAELogOut, kAEReallyLogOut, kAERestart, kAEShowRestartDialog, kAEShutDown, kAEShowShutdownDialog].contains { reason.typeCodeValue == OSType($0) || reason.enumCodeValue == OSType($0) }
+    }
+
+    // Who asks to quit, for a request that came as an Apple event: the App's
+    // identifier, or the name of its program.
+    static func quitSender(_ event: NSAppleEventDescriptor?) -> String? {
+        guard let event, event.eventClass == kCoreEventClass, event.eventID == kAEQuitApplication,
+              let pid = event.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value, pid > 0 else { return nil }
+        var path = [CChar](repeating: 0, count: 4096)
+        return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+            ?? (proc_pidpath(pid, &path, UInt32(path.count)) > 0 ? URL(fileURLWithPath: String(cString: path)).lastPathComponent : nil)
+    }
+
+    // System Settings quits and reopens an App that was just allowed to see the
+    // screen, when the user says so there.
+    static func reopens(_ sender: String?) -> Bool {
+        ["com.apple.settings.PrivacySecurity.extension", "SecurityPrivacyExtension", "com.apple.systempreferences"].contains(sender)
     }
 
     static func desktop(_ executable: URL?, options: [String] = [], deadline: TimeInterval? = nil) -> Result<Entry, Failure> {

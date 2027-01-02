@@ -637,6 +637,7 @@ extension UpdatesTests {
             try expect(message(updater) == "更新失败，原因是环境仍在运行。解决建议：在工作台停止环境后重试更新。", message(updater))
             try expect(reconnects == 0, "the workbench was restarted while its backend runs")
             try set(environment, #"{"status":"error","message":"后台无法连接，但仍有环境进程。请恢复工作台连接并保存停止后再更新。"}"#)
+            try expect(updater.progress == nil, "a failed installation stays on the Dock icon")
             try ask(updater, "install")
             try expect(phase(updater) == "ready", "a retry does not offer the download again")
             try ask(updater, "complete")
@@ -653,8 +654,10 @@ extension UpdatesTests {
             var taken: Bool?
             updater.installAtStart { taken = $0 }
             try expect(updater.installing && taken == nil, "the backend could start during the installation")
+            try expect(updater.progress == 0, "the Dock icon as an installation begins: \(String(describing: updater.progress))")
             try wait(for: "the installer to take over") { taken != nil }
             try expect(taken == true && quits == 1 && updater.installing, "the installer did not take over: \(reports)")
+            try expect(updater.progress == 0.5 && CageUpdateStep.install.progress == 0.5 && CageUpdateStep.stopEnvironment.progress == 0.25, "the helper does not go on where the App stops")
             try wait(for: "the commit") { (try? String(contentsOf: committed, encoding: .utf8)) == "COMMIT\n" }
             try expect(called() == ["prepare-update --json", "helper", "prepare-update --json"], "unexpected steps: \(called())")
             let plan = try JSONDecoder().decode(CageUpdatePlan.self, from: Data(contentsOf: first.directory(in: updates).appendingPathComponent("install.json")))
@@ -720,7 +723,7 @@ extension UpdatesTests {
             try expect(updater.prepareForTermination { terminated = true }, "quitting did not wait for the helper")
             try wait(for: "the end of the helper") { terminated }
             previous = nil
-            try expect(went == nil && kept() != nil && !manager.fileExists(atPath: first.directory(in: updates).appendingPathComponent("CageUpdateInstaller").path), "quitting during an installation at start: \(String(describing: went))")
+            try expect(went == nil && kept() != nil && !manager.fileExists(atPath: first.directory(in: updates).appendingPathComponent(CageUpdateFiles.helperName).path), "quitting during an installation at start: \(String(describing: went))")
             try set(helperAnswer, ready)
 
             // The helper's own start of the new version leaves everything alone.

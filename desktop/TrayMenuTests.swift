@@ -46,11 +46,13 @@ enum TrayMenuTests {
     // is in brackets, a hidden one is left out.
     private static func open(_ tray: CageTray) -> [String] {
         tray.menuNeedsUpdate(tray.menu)
-        return tray.menu.items.filter { !$0.isHidden }.map { $0.isSeparatorItem ? "-" : $0.isEnabled ? $0.title : "(\($0.title))" }
+        return tray.menu.items.filter { !$0.isHidden }.map { $0.isSeparatorItem ? "-" : $0.isEnabled ? words($0) : "(\(words($0)))" }
     }
+    // Without the dot of a newer release, as VoiceOver reads it.
+    private static func words(_ item: NSMenuItem) -> String { item.attributedTitle == nil ? item.title : item.accessibilityTitle() ?? "" }
     private static func choose(_ title: String, in tray: CageTray) throws -> [String] {
         calls = []
-        let index = tray.menu.indexOfItem(withTitle: title)
+        let index = tray.menu.items.firstIndex { words($0) == title } ?? -1
         try check(index >= 0, true, "no row " + title)
         tray.menu.performActionForItem(at: index)
         return calls
@@ -67,6 +69,18 @@ enum TrayMenuTests {
         }
         try check(open(shown("error", "连接中断")),
                   ["(Cage lite 0.3.4 · 连接中断)", "-", "打开 Cage lite", "-", "检查更新"] + usual, "a lost connection")
+
+        // Each command has its icon; a newer release another one, and the blue dot.
+        let tray = shown("running", "运行中")
+        func update() -> NSMenuItem { _ = open(tray); return tray.menu.items.first { $0.title.hasPrefix("检查更新") || $0.title.hasPrefix("有新版本") }! }
+        let checking = update().image?.tiffRepresentation
+        try check(tray.menu.items.filter { !$0.isSeparatorItem && $0.view == nil && $0.image == nil }.map(\.title), [], "rows without an icon")
+        try check(update().attributedTitle == nil, true, "a dot with no newer release")
+        tray.updateChanged(["phase": "available", "latestVersion": "0.3.5"])
+        try check(update().attributedTitle?.containsAttachments, true, "no dot for a newer release")
+        try check(update().image?.tiffRepresentation != checking, true, "the icon of a newer release")
+        tray.updateChanged(["phase": "current", "latestVersion": "0.3.4"])
+        try check(update().attributedTitle == nil, true, "a dot that stays")
 
         // Without the workbench: nothing to start or stop, and no 关于.
         let without = ["(关于)", "重新加载界面", "-", "退出 Cage lite…"]
@@ -199,6 +213,26 @@ enum TrayMenuTests {
         try check(dock, [true, false, true, false], "the Dock icon after the page left")
     }
 
+    // How far an update is: a bar low on the icon, also beside the dot.
+    private static func bar(_ icon: NSImage) throws {
+        func row(_ progress: Double?, dot: Bool = false) -> (filled: Int, rim: Bool, dot: Bool) {
+            let view = CageDockMark(icon: icon, dot: dot, progress: progress)
+            let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 128, pixelsHigh: 128, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap); view.draw(view.bounds)
+            NSGraphicsContext.restoreGraphicsState()
+            let middle = 127 - Int(128 * 0.2025)
+            return ((0..<128).filter { let c = bitmap.colorAt(x: $0, y: middle)!; return c.blueComponent > 0.9 && c.redComponent < 0.3 }.count,
+                    bitmap.colorAt(x: 64, y: middle - 5)!.redComponent > 0.5, bitmap.colorAt(x: 107, y: 20)!.redComponent > 0.9)
+        }
+        try check(row(nil).filled == 0 && !row(nil).rim, true, "a bar without an update")
+        let steps = [0, 0.25, 0.5, 0.75, 1].map { row($0).filled }
+        try check(steps[0] > 4 && steps[0] < 12 && zip(steps, steps.dropFirst()).allSatisfy { $1 - $0 > 8 } && steps[4] > 76, true, "the bar grows with each step: \(steps)")
+        try check(row(2).filled == steps[4] && row(-1).filled == steps[0], true, "the bar stays in its rim")
+        let both = row(0.5, dot: true)
+        try check(both.filled == steps[2] && both.rim && both.dot, true, "the bar and the dot together")
+    }
+
     // The dot is the one of Windows, whole, and apart from the icon.
     private static func dockMark() throws {
         let icon = NSImage(size: NSSize(width: 128, height: 128), flipped: false) { NSColor.black.setFill(); $0.fill(); return true }
@@ -217,6 +251,7 @@ enum TrayMenuTests {
         try check(pixel(107, 20), [255, 149, 0, 255], "the dot")
         try check(pixel(107, 20 + 19)[3], 0, "the gap around the dot")
         try check(pixel(64, 64), [0, 0, 0, 255], "the icon under the mark")
+        try bar(icon)
         let edges = (0..<128).flatMap { [pixel($0, 0), pixel(127, $0)] }
         try check(edges.contains { $0[0] > 0 && $0[3] > 0 }, false, "the dot is cut off at the edge")
     }

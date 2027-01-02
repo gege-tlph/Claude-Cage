@@ -45,7 +45,7 @@ try {
   const toggle = page.getByRole("switch", { name: "启用 自己的插件" });
   await toggle.waitFor();
   assert.equal(await toggle.isDisabled(), true);
-  await page.locator(".plugin-banner", { hasText: "公司已停用" }).waitFor();
+  await page.locator(".plugin-enable", { hasText: "公司已停用" }).waitFor();
   await shot("company-off-installed");
   await page.locator(".plugin-row").filter({ hasText: "常用插件" }).locator(".plugin-row-main").click();
   assert.equal(await page.getByRole("switch", { name: "启用 常用插件" }).isDisabled(), false);

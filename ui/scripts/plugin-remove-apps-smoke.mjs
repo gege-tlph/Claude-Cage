@@ -33,7 +33,8 @@ const { page, browser } = await createWorkbench({
 });
 await page.getByRole("button", { name: "插件", exact: true }).first().click();
 await page.getByRole("complementary", { name: "插件", exact: true }).getByRole("button", { name: /Codex/ }).first().click();
-await page.getByRole("button", { name: "卸载", exact: true }).first().click();
+await page.locator(".plugin-hero").getByRole("button", { name: "更多", exact: true }).click();
+await page.getByRole("menuitem", { name: "卸载", exact: true }).click();
 const dialog = page.getByRole("dialog");
 await dialog.getByRole("checkbox", { name: "删除应用数据" }).check();
 // Unticking the application holds the data checks unticked.

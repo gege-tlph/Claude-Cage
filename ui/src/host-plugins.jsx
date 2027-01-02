@@ -1,8 +1,8 @@
 import { InlineSelect } from "./inline-select";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Blocks, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Clock, Copy, Download, FileCode2, Folder, FolderOpen, Globe2,
-  DatabaseZap, Keyboard, LoaderCircle, Monitor, PanelLeft, Power, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, SquareTerminal, Store, Trash2, TriangleAlert, Wrench,
+  Blocks, Check, ChevronLeft, ChevronRight, CircleAlert, CircleArrowUp, Clock, Copy, Download, Ellipsis, FileCode2, Folder, FolderOpen, Globe2,
+  DatabaseZap, Keyboard, LoaderCircle, Monitor, PanelLeft, Power, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, SquareTerminal, Store, Trash2, TriangleAlert,
 } from "lucide-react";
 import { api, writeClipboard } from "./api";
 import { appDataChecks, desktopAppPath } from "./plugin-desktop-app-state.mjs";
@@ -12,15 +12,19 @@ import { sameState } from "./workspace-state.mjs";
 import "./host-plugins.css";
 // The desktop applications' rows look like the Claude Desktop instances'.
 import "./claude-desktop.css";
+// 卸载 in the menu of a plugin's page looks like an application's.
+import "./app-manage-menu.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { entryDownloadCount, formatDownloadCount, formatMarketAuthor, localizedPluginText } from "./plugin-i18n.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
-import { marketAnswer, marketKept, marketQuery, marketRequestFailed } from "./plugin-market-state.mjs";
+import { marketAnswer, marketKept, marketOffer, marketQuery, marketRequestFailed } from "./plugin-market-state.mjs";
 import { appOpening } from "./app-page-failure.mjs";
 import { closedFailure, useClosedFailures } from "./closed-failures.js";
 import { DesktopRowStatus, rowState } from "./desktop-row-status";
-import { Fold } from "./fold";
 import { useListMotion } from "./list-motion.mjs";
+import { pluginUsable } from "./plugin-row-state.mjs";
+import { PopupMenu } from "./popup-menu";
+import { guideSystemPermissions, missingSystemPermissions, neededSystemPermissions, needsNewStart, systemPermissionNames, useSystemPermissions } from "./host-permissions.mjs";
 import { alwaysAsks, grantList, grantRevoke, grantScope, pluginGrants } from "./host-grants.mjs";
 import { mayAsk } from "./plugin-calls.mjs";
 import { useTypingBack } from "./typing-focus.js";
@@ -49,8 +53,6 @@ const toolNotes = {
 };
 const knownIcons = { commands: SquareTerminal, clock: Clock };
 const sources = { builtin: "内置", default: "默认预装", local: "手动安装", catalog: "随应用附带", market: "插件市场" };
-const runtimeNames = { uv: "uv", uvx: "uv", npx: "Node.js (npx)", node: "Node.js", python3: "Python 3", python: "Python", powershell: "PowerShell" };
-const platformNames = { darwin: "macOS", windows: "Windows", linux: "Linux" };
 
 function missingProgramGuide(program) {
   const base = (program || "").replace(/\.exe$/i, "").toLowerCase();
@@ -383,7 +385,7 @@ export function pluginEntries(model) {
   for (const item of model.market?.entries || []) {
     const bundled = offers.get(item.name);
     const downloads = entryDownloadCount(item.name, item.downloads, stats);
-    const next = downloads > 0 ? { ...item, downloads, source: "market" } : { ...item, source: "market" };
+    const next = marketOffer(item, downloads);
     if (!bundled || item.update || !bundled.supported) offers.set(item.name, next);
   }
   const installed = view.plugins.map(plugin => {
@@ -593,41 +595,42 @@ export function HostPluginsNav({ open, onOpen }) {
   );
 }
 
-function SidebarSection({ title, count, open, onToggle, action, children }) {
+// What the plugin's own page can update to: a newer one in the market, or the
+// version this app comes with.
+const updateFor = ({ plugin, offer }) => !plugin ? ""
+  : offer ? installableOffer(offer) ? offer.version : ""
+  : plugin.company_off ? "" : plugin.default_update || "";
+
+// PluginRow opens the plugin's page. The sign after the name says that a newer
+// version waits there; it is no button, so a row only ever does one thing.
+function PluginRow({ entry, view, selected, onSelect }) {
+  const tr = useTranslation();
+  const info = entryInfo(entry, view);
+  const label = translate(info.state.label);
+  const update = updateFor(entry);
   return (
-    <section className="plugin-sidebar-section">
-      <div className="plugin-sidebar-heading">
-        <button type="button" aria-expanded={open} onClick={onToggle}>
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}<span>{title}</span>
-          {count !== undefined && <em>{count}</em>}
-        </button>
-        {action}
-      </div>
-      <Fold open={open}><div className="plugin-sidebar-rows">{children}</div></Fold>
-    </section>
+    <div className={`plugin-row ${selected ? "selected" : ""} ${pluginUsable(info.state, Boolean(entry.plugin?.needs_settings)) ? "" : "off"}`}>
+      <button type="button" className="plugin-row-main" aria-current={selected ? "page" : undefined} onClick={onSelect}
+        title={`${info.title}${info.version ? ` ${info.version}` : ""} · ${label}${update ? ` · ${tr("可更新到 {0}", update)}` : ""}\n${info.text}`}>
+        <PluginIcon name={entry.name} src={entry.icon} builtIn={entry.source === "builtin"} size={22} />
+        <strong>{info.title}</strong>
+        {update && <CircleArrowUp className="plugin-row-update" size={14} aria-hidden="true" />}
+        <span className="sr-only">{label}{update ? ` · ${tr("可更新到 {0}", update)}` : ""}</span>
+      </button>
+    </div>
   );
 }
 
-function PluginRow({ entry, view, selected, busy, onSelect, onInstall }) {
-  const tr = useTranslation();
-  const info = entryInfo(entry, view);
-  const action = installableOffer(entry.offer) && (entry.plugin ? "更新" : "安装");
-  const installing = busy === `install:${entry.name}`;
+// PluginPlace is a page of the sidebar that is no plugin: its name, and a
+// number when something waits there. What else there is to say (note) goes to
+// the pointer and to screen readers.
+function PluginPlace({ icon: Icon, title, note = "", count = 0, selected, onOpen }) {
   return (
-    <div className={`plugin-row ${selected ? "selected" : ""} ${entry.plugin?.enabled === false ? "off" : ""}`}>
-      <button type="button" className="plugin-row-main" aria-current={selected ? "page" : undefined} onClick={onSelect}
-        title={`${info.title}${info.version ? ` ${info.version}` : ""}\n${info.text}`}>
-        <PluginIcon name={entry.name} src={entry.icon} builtIn={entry.source === "builtin"} />
-        <span className="plugin-row-text">
-          <span className="plugin-row-title"><strong>{info.title}</strong>{info.version && <small>{info.version}</small>}</span>
-          <span className="plugin-row-description">{info.text}</span>
-          <span className="plugin-row-meta">{entry.plugin || !info.item.supported || info.item.company_off ? <StateChip state={info.state} /> : <span>{translate(sources[entry.source])}</span>}</span>
-        </span>
-      </button>
-      {action && <button type="button" className="plugin-row-action" disabled={Boolean(busy)} onClick={onInstall}>
-        {installing ? <LoaderCircle size={12} className="spin" /> : null}{installing ? (entry.plugin ? tr("正在更新") : tr("正在安装")) : tr(action)}
-      </button>}
-    </div>
+    <button type="button" className={`plugin-market-entry ${selected ? "selected" : ""}`} aria-current={selected ? "page" : undefined} title={note || undefined} onClick={onOpen}>
+      <Icon size={17} aria-hidden="true" /><strong>{title}</strong>
+      {note && <small className="sr-only">{note}</small>}
+      {count > 0 && <em aria-hidden="true">{count}</em>}
+    </button>
   );
 }
 
@@ -650,13 +653,12 @@ const matches = (entry, query) => {
   ].some(text => text.toLowerCase().includes(needle));
 };
 
-export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onConfirm }) {
+export function HostPluginsSidebar({ visible, model, page, onPage, onBack }) {
   const tr = useTranslation();
   const { view, error, busy, market, drafts } = model;
   const sidebar = useRef(null);
   const list = useRef(null);
   const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(true);
   const { installed, available } = useMemo(() => pluginEntries(model), [model]);
   const shown = installed.filter(entry => matches(entry, query));
   const updates = installed.filter(entry => installableOffer(entry.offer)).length;
@@ -672,7 +674,6 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
   useLayoutEffect(() => {
     if (!visible) return;
     setQuery("");
-    setOpen(true);
     list.current.scrollTop = 0;
     sidebar.current?.focus({ preventScroll: true });
   }, [visible]);
@@ -707,36 +708,22 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
       </div>
       <label className="plugin-search">
         <Search size={15} aria-hidden="true" />
-        <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={tr("搜索已安装的插件")} aria-label={tr("搜索已安装的插件")} />
+        <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={tr("搜索")} aria-label={tr("搜索已安装的插件")} />
       </label>
       <div className="plugin-sidebar-body" ref={list}>
-        <button type="button" className={`plugin-market-entry ${inMarket ? "selected" : ""}`} aria-current={inMarket ? "page" : undefined}
-          onClick={() => onPage({ kind: "market" })}>
-          <span className="plugin-market-entry-icon"><Store size={18} /></span>
-          <span><strong>{tr("插件市场")}</strong><small>{market.loading && !market.loaded ? tr("正在读取…") : market.error ? tr("暂时无法读取") : updates ? tr("{0} 个可更新 · {1} 个可安装", (updates), (installable)) : installable ? tr("{0} 个可安装", (installable)) : ""}</small></span>
-          {updates > 0 && <em aria-hidden="true">{updates}</em>}
-          <ChevronRight size={15} className="trailing-icon" />
-        </button>
-        <button type="button" className={`plugin-market-entry ${inSettings ? "selected" : ""}`} aria-current={inSettings ? "page" : undefined}
-          onClick={() => onPage({ kind: "settings" })}>
-          <span className="plugin-market-entry-icon"><Settings size={18} /></span>
-          <span><strong>{tr("插件设置")}</strong><small>{grantCount ? tr("{0} 项始终允许", grantCount) : ""}</small></span>
-          <ChevronRight size={15} className="trailing-icon" />
-        </button>
-        <button type="button" className={`plugin-market-entry ${inDrafts ? "selected" : ""}`} aria-current={inDrafts ? "page" : undefined}
-          onClick={() => onPage({ kind: "drafts" })}>
-          <span className="plugin-market-entry-icon"><FileCode2 size={18} /></span>
-          <span><strong>{tr("待审核草稿")}</strong><small>{draftCount ? tr("{0} 个自定义插件待审核", draftCount) : ""}</small></span>
-          {draftCount > 0 && <em aria-hidden="true">{draftCount}</em>}
-          <ChevronRight size={15} className="trailing-icon" />
-        </button>
+        <PluginPlace icon={Store} title={tr("插件市场")} count={updates} selected={inMarket} onOpen={() => onPage({ kind: "market" })}
+          note={market.loading && !market.loaded ? tr("正在读取…") : market.error ? tr("暂时无法读取") : updates ? tr("{0} 个可更新 · {1} 个可安装", (updates), (installable)) : installable ? tr("{0} 个可安装", (installable)) : ""} />
+        <PluginPlace icon={Settings} title={tr("插件设置")} selected={inSettings} onOpen={() => onPage({ kind: "settings" })}
+          note={grantCount ? tr("{0} 项始终允许", grantCount) : ""} />
+        <PluginPlace icon={FileCode2} title={tr("待审核草稿")} count={draftCount} selected={inDrafts} onOpen={() => onPage({ kind: "drafts" })}
+          note={draftCount ? tr("{0} 个自定义插件待审核", draftCount) : ""} />
         {!view && <p className="plugin-sidebar-hint" role={error ? "alert" : "status"}>{error || tr("正在读取插件…")}</p>}
-        {view && <SidebarSection title={tr("已安装")} count={installed.length} open={open} onToggle={() => setOpen(value => !value)}>
-          {shown.map(entry => <PluginRow key={entry.name} entry={entry} view={view} busy={busy}
+        {view && <div className="plugin-sidebar-rows" role="group" aria-label={tr("已安装")}>
+          {shown.map(entry => <PluginRow key={entry.name} entry={entry} view={view}
             selected={page?.kind === "plugin" && page.name === entry.name}
-            onSelect={() => onPage({ kind: "plugin", name: entry.name })} onInstall={() => installPlugin(model, entry, onConfirm)} />)}
+            onSelect={() => onPage({ kind: "plugin", name: entry.name })} />)}
           {!shown.length && <p className="plugin-sidebar-hint">{query ? tr("没有匹配的插件") : tr("还没有安装插件")}</p>}
-        </SidebarSection>}
+        </div>}
       </div>
       {error && view && <p className="plugin-sidebar-error" role="alert">{tr(error)}</p>}
     </aside>
@@ -904,7 +891,7 @@ function GrantRow({ grant, name, where, busy, onRevoke }) {
   );
 }
 
-// Grants shows whether the plugin's tools are asked about on each call or
+// Grants: rows that show whether the plugin's tools are asked about on each call or
 // allowed for good, from the list the plugin settings show. The same
 // grant covers calls from Claude and from the plugin's own pages. Host mode
 // grants computer-wide commands and local file access; a project's grant from
@@ -926,34 +913,20 @@ function Grants({ model, plugin, onConfirm }) {
   };
   // Inside the environment and declaring nothing: its tools are never asked
   // about, so there is nothing to choose.
-  if (!hostMode && plugin.kind === "guest" && !(plugin.permissions || []).length) {
-    return (
-      <section className="plugin-grants" aria-label={tr("授权")}>
-        <div className="plugin-grants-head">
-          <div>
-            <strong>{tr("授权")}</strong>
-            <p>{tr("无需确认")}</p>
-          </div>
-        </div>
-      </section>
-    );
-  }
-  return (
-    <section className="plugin-grants" aria-label={tr("授权")}>
-      <div className="plugin-grants-head">
-        <div><strong>{tr("授权")}</strong></div>
-        <div className="plugin-segmented picked-slide" role="radiogroup" aria-label={tr("调用工具时")}>
-          <button type="button" role="radio" aria-checked={!inForce} disabled={Boolean(busy)} onClick={() => inForce && setAlways(false)}>{tr("每次询问")}</button>
-          <button type="button" role="radio" aria-checked={inForce} disabled={Boolean(busy)} onClick={() => !inForce && setAlways(true)}>{tr("始终允许")}</button>
-        </div>
-      </div>
-      {others.length > 0 && <ul className="plugin-grant-list">
-        {others.map(grant => <GrantRow key={grant.key || `${grant.kind}:${grant.name}`} grant={grant} name={grantName(view, grant)}
-          where={isRemoteClient() ? "远程主机" : "这台电脑"} busy={Boolean(busy)}
-          onRevoke={() => change(grantRevoke(grant), key)} />)}
-      </ul>}
-    </section>
-  );
+  if (!hostMode && plugin.kind === "guest" && !(plugin.permissions || []).length)
+    return <li className="plugin-line"><strong>{tr("调用工具时")}</strong><span>{tr("无需确认")}</span></li>;
+  return <>
+    <li className="plugin-line">
+      <strong>{tr("调用工具时")}</strong>
+      <span className="plugin-segmented picked-slide" role="radiogroup" aria-label={tr("调用工具时")}>
+        <button type="button" role="radio" aria-checked={!inForce} disabled={Boolean(busy)} onClick={() => inForce && setAlways(false)}>{tr("每次询问")}</button>
+        <button type="button" role="radio" aria-checked={inForce} disabled={Boolean(busy)} onClick={() => !inForce && setAlways(true)}>{tr("始终允许")}</button>
+      </span>
+    </li>
+    {others.map(grant => <GrantRow key={grant.key || `${grant.kind}:${grant.name}`} grant={grant} name={grantName(view, grant)}
+      where={isRemoteClient() ? "远程主机" : "这台电脑"} busy={Boolean(busy)}
+      onRevoke={() => change(grantRevoke(grant), key)} />)}
+  </>;
 }
 
 function GrantRows({ grants, name, where, busy, onRevoke }) {
@@ -997,7 +970,7 @@ function GrantsCard({ model }) {
 // PluginSettings is the form for the values a plugin asks the user for. The
 // app never sends a secret back: one that is set shows as such and can only
 // be replaced or cleared.
-function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
+function PluginSettings({ model, plugin, onConfirm }) {
   const tr = useTranslation();
   const { busy, change, unsavedSettings } = model;
   const settings = plugin.settings || [];
@@ -1047,13 +1020,15 @@ function PluginSettings({ model, plugin, onConfirm, hidden = false }) {
   };
   const set = (id, value) => setValues(previous => ({ ...previous, [id]: value }));
   return (
-    <form className="plugin-config-form" hidden={hidden} onSubmit={save} aria-label={tr("设置")}>
+    <form className="plugin-config-form plugin-lines" onSubmit={save} aria-label={tr("设置")}>
       {settings.map(item => {
         const id = `plugin-setting-${plugin.name}-${item.id}`, clearing = cleared.includes(item.id);
         const value = values[item.id] || "";
         return <div key={item.id} className="plugin-setting">
-          <label htmlFor={id}><strong>{item.title}</strong>{item.required && <em>{tr("必填")}</em>}</label>
-          {item.description && <p>{item.description}</p>}
+          <div className="plugin-setting-text">
+            <label htmlFor={id}><strong>{item.title}</strong>{item.required && <em>{tr("必填")}</em>}</label>
+            {item.description && <p>{item.description}</p>}
+          </div>
           {item.type === "secret" ? <div className="plugin-setting-row">
             <input id={id} type="password" autoComplete="new-password" spellCheck={false} maxLength={8192} disabled={Boolean(busy)}
               value={secrets[item.id] || ""} placeholder={item.set && !clearing ? tr("已设置，留空保持不变") : tr("未设置")}
@@ -1093,12 +1068,50 @@ async function appsData(plugin, apps) {
     { data_bytes: 0, records_bytes: 0 });
 }
 
+// While the page shows a plugin's own large title, the header above keeps its
+// name back and has no rule; both come when the title is scrolled away.
+function useLargeTitle(title, shown) {
+  useLayoutEffect(() => {
+    const page = title.current?.closest(".management-page"), root = page?.querySelector(".management-content");
+    if (!root) return undefined;
+    page.dataset.title = "large";
+    const seen = new IntersectionObserver(entries => { page.dataset.title = entries.at(-1).isIntersecting ? "large" : "small"; }, { root });
+    seen.observe(title.current);
+    return () => { seen.disconnect(); delete page.dataset.title; };
+  }, [shown]);
+}
+
+function PagePart({ title, note, children }) {
+  return <section className="plugin-part" aria-label={title}><h3>{title}{note}</h3>{children}</section>;
+}
+
+// A value too long to show, copied; shown to be copied by hand when that fails.
+function CopyButton({ value, label }) {
+  const tr = useTranslation();
+  const [copied, setCopied] = useState(null);
+  const copy = async () => {
+    try { await writeClipboard(value); setCopied(true); } catch { setCopied(false); }
+  };
+  if (copied === false) return <code title={tr("复制失败，请手动选中复制")}>{value}</code>;
+  return <button type="button" className="icon-button" onClick={copy} aria-label={label} title={`${copied ? tr("已复制") : label}\n${value}`}>{copied ? <Check size={15} /> : <Copy size={15} />}</button>;
+}
+
 function Detail({ model, name, status, onConfirm, onPage }) {
   const tr = useTranslation();
   const { view, busy, change } = model;
-  const [tab, setTab] = useState(() => view?.plugins?.find(item => item.name === name)?.needs_settings ? "settings" : "tools");
+  const [menu, setMenu] = useState(null);
+  const title = useRef(null);
   const { installed, available } = pluginEntries(model);
   const entry = [...installed, ...available].find(item => item.name === name);
+  const guarded = neededSystemPermissions(entry?.plugin, view?.platform);
+  const allowedBySystem = useSystemPermissions(guarded);
+  const notAllowed = missingSystemPermissions(guarded, allowedBySystem);
+  const allowedBefore = useRef(null);
+  useLargeTitle(title, Boolean(entry));
+  useEffect(() => {
+    if (entry?.plugin?.loaded && needsNewStart(allowedBefore.current, allowedBySystem)) void change({ reload: true }, "reload");
+    allowedBefore.current = allowedBySystem;
+  }, [allowedBySystem]);
   if (!entry) return (
     <div className="plugin-empty">
       <Blocks size={28} />
@@ -1113,9 +1126,8 @@ function Detail({ model, name, status, onConfirm, onPage }) {
   const added = contributions(plugin || offer);
   // The open-source project and requirements the market says the plugin has.
   const listing = offer || entry.listing;
-  const upstream = listing?.source;
-  const runtimeLabel = listing?.runtime ? runtimeNames[listing.runtime] || listing.runtime : "";
-  const platformList = listing?.platforms?.length ? listing.platforms.map(p => platformNames[p] || p).join(tr("、")) : "";
+  const upstream = listing?.upstream;
+  const item = plugin || offer;
   const separator = view.directory.includes("\\") ? "\\" : "/";
   const installing = busy === `install:${name}`, removing = busy === `remove:${name}`, switching = busy === `switch:${name}`;
   const on = plugin?.enabled !== false;
@@ -1157,127 +1169,108 @@ function Detail({ model, name, status, onConfirm, onPage }) {
     })) return;
     await change({ restore_default: name, replace: true }, `restore:${name}`);
   };
+  // Only what someone looks for here: the rest is in the plugin's own folder.
+  const facts = [
+    info.version && { label: tr("版本"), value: info.version },
+    { label: tr("来源"), value: [translate(sources[entry.source]), (entry.listing || offer?.source === "market") && marketByline(listing)].filter(Boolean).join(" · ") },
+    item.kind && { label: tr("运行位置"), value: item.kind === "guest" ? (isRemoteClient() ? tr("远程环境") : tr("环境")) : (isRemoteClient() ? tr("远程主机") : tr("这台电脑")) },
+    plugin ? !plugin.built_in && { label: tr("文件夹"), copy: `${view.directory}${separator}${name}`, copyLabel: tr("复制插件位置") }
+      : offer?.bytes > 0 && { label: tr("大小"), value: size(offer.bytes) },
+    !plugin && listing?.downloads > 0 && { label: tr("下载次数"), value: listing.downloads.toLocaleString(activeInterfaceLanguage() || undefined) },
+    // Its address is to copy: the app opens no address a list names.
+    upstream?.project && { label: tr("上游项目"), value: [[upstream.project, upstream.version].filter(Boolean).join(" "), upstream.license].filter(Boolean).join(" · "), copy: upstream.url, copyLabel: tr("复制项目地址") },
+  ].filter(fact => fact && (fact.value || fact.copy));
   return (
     <article className={`plugin-page ${plugin && !on ? "off" : ""}`}>
       {!plugin && <button type="button" className="plugin-breadcrumb" onClick={() => onPage({ kind: "market" })}><ChevronLeft size={14} />{tr("插件市场")}</button>}
       <header className="plugin-hero">
-        <PluginIcon name={name} src={entry.icon} builtIn={entry.source === "builtin"} size={96} />
+        <PluginIcon name={name} src={entry.icon} builtIn={entry.source === "builtin"} size={64} />
         <div className="plugin-hero-text">
-          <div className="plugin-hero-name"><h2>{info.title}</h2><code>{name}</code></div>
-          <div className="plugin-hero-meta">
-            <span>{translate(sources[entry.source])}</span>
-            {entry.listing ? <span className="plugin-byline">{tr("市场署名：{0}", marketByline(entry.listing))}</span>
-              : offer?.source === "market" && <span className="plugin-byline">{marketByline(offer)}</span>}
-            {info.version && <span>{tr("版本") + " "}{info.version}</span>}
-            {listing?.downloads > 0 && <span className="plugin-downloads"
-              title={`${tr("下载次数")} ${listing.downloads.toLocaleString(activeInterfaceLanguage() || undefined)}`}
-              aria-label={`${tr("下载次数")} ${listing.downloads.toLocaleString(activeInterfaceLanguage() || undefined)}`}>
-              <Download size={13} aria-hidden="true" />{formatDownloadCount(listing.downloads, activeInterfaceLanguage())}
-            </span>}
-            {!plugin && offer?.bytes > 0 && <span>{size(offer.bytes)}</span>}
-            {plugin && <StateChip state={info.state} />}
-            <PurposeTags item={plugin || offer} />
-          </div>
-          <p>{pluginText(plugin || offer, listing)}</p>
-          <div className="plugin-hero-actions">
-            {plugin && <label className={`plugin-enable ${on ? "on" : ""}`}>
-              <span className="plugin-switch small">
-                <input role="switch" type="checkbox" checked={on} disabled={Boolean(busy) || Boolean(plugin.company_off)} aria-label={tr("启用 {0}", (info.title))}
-                  onChange={() => switchPlugin(!on)} />
-                <span aria-hidden="true" />
-              </span>
-              {switching ? on ? tr("正在停用…") : tr("正在启用…") : on ? tr("已启用") : plugin.company_off ? tr("公司已停用") : tr("已停用")}
-            </label>}
-            {!plugin && <button type="button" className="primary" disabled={Boolean(busy) || !offer.supported || Boolean(offer.company_off)} onClick={() => installPlugin(model, entry, onConfirm)}>
-              {installing ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{offer.company_off ? tr("公司已停用") : !offer.supported ? unsupportedLabel(offer) : installing ? tr("正在安装…") : tr("安装")}
-            </button>}
-            {plugin && offer && !offer.company_off && <button type="button" className="primary" disabled={Boolean(busy) || !offer.supported} onClick={() => installPlugin(model, entry, onConfirm)}>
-              {installing ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{!offer.supported ? unsupportedLabel(offer) : installing ? tr("正在更新…") : tr("更新到 {0}", (offer.version))}
-            </button>}
-            {plugin && !offer && plugin.default_update && !plugin.company_off && <button type="button" className="primary" disabled={Boolean(busy)} onClick={updateDefault}>
-              {busy === `restore:${name}` ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{busy === `restore:${name}` ? tr("正在更新…") : tr("更新到 {0}", plugin.default_update)}
-            </button>}
-            {plugin && !plugin.built_in && <button type="button" disabled={Boolean(busy)} onClick={remove}>
-              {removing ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}{removing ? tr("正在卸载…") : tr("卸载")}
-            </button>}
-            {plugin && !plugin.standalone && !view.enabled && view.available && <button type="button" onClick={() => onPage({ kind: "settings" })}><Settings size={15} />{tr("开启主机工具")}</button>}
-          </div>
+          <h2 ref={title}>{info.title}</h2>
+          <p>{pluginText(item, listing)}</p>
+        </div>
+        <div className="plugin-hero-actions">
+          {!plugin && <button type="button" className="primary" disabled={Boolean(busy) || !offer.supported || Boolean(offer.company_off)} onClick={() => installPlugin(model, entry, onConfirm)}>
+            {installing ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{offer.company_off ? tr("公司已停用") : !offer.supported ? unsupportedLabel(offer) : installing ? tr("正在安装…") : tr("安装")}
+          </button>}
+          {plugin && offer && !offer.company_off && <button type="button" className="primary" disabled={Boolean(busy) || !offer.supported} title={offer.supported ? tr("更新到 {0}", (offer.version)) : undefined} onClick={() => installPlugin(model, entry, onConfirm)}>
+            {installing ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{!offer.supported ? unsupportedLabel(offer) : installing ? tr("正在更新…") : tr("更新")}
+          </button>}
+          {plugin && !offer && plugin.default_update && !plugin.company_off && <button type="button" className="primary" disabled={Boolean(busy)} title={tr("更新到 {0}", plugin.default_update)} onClick={updateDefault}>
+            {busy === `restore:${name}` ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{busy === `restore:${name}` ? tr("正在更新…") : tr("更新")}
+          </button>}
+          {plugin && !plugin.built_in && <button type="button" className="plugin-more" disabled={Boolean(busy)} aria-label={removing ? tr("正在卸载…") : tr("更多")} title={tr("更多")}
+            aria-haspopup="menu" aria-expanded={Boolean(menu)} onClick={event => setMenu(menu ? null : event.currentTarget)}>
+            {removing ? <LoaderCircle size={16} className="spin" /> : <Ellipsis size={16} />}
+          </button>}
         </div>
       </header>
-      {plugin && !on && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
-        <strong>{plugin.built_in && name === "commands" ? tr("主机模式已停用") : plugin.company_off ? tr("公司已停用") : tr("插件已停用")}</strong>
-      </div></div>}
-      {plugin && on && plugin.needs_settings && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
-        <strong>{tr("插件需要配置")}</strong>
-      </div>{tab !== "settings" && <button type="button" onClick={() => setTab("settings")}>{tr("填写设置")}</button>}</div>}
+      {menu && <PopupMenu anchor={menu} label={tr("更多")} onClose={() => setMenu(null)} className="app-manage-menu">
+        <button type="button" role="menuitem" className="popup-menu-item" disabled={!view.enabled && !plugin.standalone} onClick={() => { setMenu(null); void model.change({ reload: true }, "reload"); }}><RefreshCw size={15} aria-hidden="true" /><span>{tr("重新加载插件")}</span></button>
+        <div className="popup-menu-separator" role="separator" />
+        <button type="button" role="menuitem" className="popup-menu-item app-manage-danger" onClick={() => { setMenu(null); void remove(); }}><Trash2 size={15} aria-hidden="true" /><span>{tr("卸载")}</span></button>
+      </PopupMenu>}
       {plugin?.problem && !plugin.needs_settings && <div className="plugin-banner problem" role="alert"><TriangleAlert size={17} /><div>
         <strong>{plugin.missing_program ? tr("需要本机安装 {0}", plugin.missing_program) : tr("插件无法加载")}</strong>
         <p>{plugin.missing_program ? missingProgramGuide(plugin.missing_program) : localizeBackendMessage(plugin.problem, tr)}</p>
       </div></div>}
       {offer?.problem && <div className="plugin-banner problem" role="status"><TriangleAlert size={17} /><div><strong>{plugin ? tr("暂时无法更新") : tr("暂时无法安装")}</strong><p>{localizeBackendMessage(offer.problem, tr)}</p></div></div>}
-      <nav className="plugin-tabs picked-slide" role="tablist" aria-label={tr("{0} 的内容", (info.title))}>
-        <button type="button" role="tab" aria-selected={tab === "tools"} onClick={() => setTab("tools")}>{tr("工具")}<em>{tools.length}</em></button>
-        <button type="button" role="tab" aria-selected={tab === "permissions"} onClick={() => setTab("permissions")}>{plugin ? tr("授权与权限") : tr("权限")}<em>{declared.length}</em></button>
-        {plugin?.settings?.length > 0 && <button type="button" role="tab" aria-selected={tab === "settings"} onClick={() => setTab("settings")}>{tr("设置")}<em>{plugin.settings.length}</em></button>}
-        {added.length > 0 && <button type="button" role="tab" aria-selected={tab === "contributions"} onClick={() => setTab("contributions")}>{tr("功能")}<em>{added.length}</em></button>}
-      </nav>
-      <div className="plugin-page-body">
-        <div className="plugin-page-main" role="tabpanel">
-          {plugin?.settings?.length > 0 && (
-            <PluginSettings key={`${plugin.name}:${model.settingsSaved}`} model={model} plugin={plugin} onConfirm={onConfirm} hidden={tab !== "settings"} />
-          )}
-          {tab === "settings" && plugin?.settings?.length ? null
-          : tab === "contributions" && added.length ? <>
-            <ul className="plugin-permission-list">
-              {added.map(({ key, icon: Icon, title }) => <li key={key}><span><Icon size={17} /></span><div><strong>{title}</strong></div></li>)}
-            </ul>
-          </> : tab !== "permissions" ? tools.length ? <ul className="plugin-tool-list">
-            {tools.map(tool => <li key={tool.name}>
-              <span className="plugin-tool-icon"><Wrench size={15} /></span>
-              <div><code>{tool.name}</code><p>{toolNotes[tool.name] ? tr(toolNotes[tool.name]) : tool.description || tr("没有说明")}</p></div>
-            </li>)}
-          </ul> : <div className="plugin-empty compact">
-            <Wrench size={22} />
-          </div> : <>
-            {plugin && <Grants model={model} plugin={plugin} onConfirm={onConfirm} />}
-            {declared.length ? <ul className="plugin-permission-list">
-              {declared.map(key => {
-                const known = permissions[key] || { title: key, text: "插件声明的其他权限。", icon: ShieldCheck };
-                const Icon = known.icon;
-                return <li key={key}><span><Icon size={17} /></span><div><strong>{tr(known.title)}</strong></div></li>;
-              })}
-            </ul> : <div className="plugin-empty compact"><ShieldCheck size={22} /><p>{tr("未声明任何权限")}</p></div>}
-          </>}
-        </div>
-        <aside className="plugin-page-aside" aria-label={tr("插件信息")}>
-          <h3>{tr("信息")}</h3>
-          <dl>
-            <div><dt>{tr("标识符")}</dt><dd><code>{name}</code></dd></div>
-            {info.version && <div><dt>{tr("版本")}</dt><dd>{info.version}</dd></div>}
-            <div><dt>{tr("来源")}</dt><dd>{translate(sources[entry.source])}</dd></div>
-            {(plugin || offer).kind && <div><dt>{tr("运行位置")}</dt><dd>{(plugin || offer).kind === "guest" ? (isRemoteClient() ? tr("远程环境") : tr("环境")) : (isRemoteClient() ? tr("远程主机") : tr("这台电脑"))}</dd></div>}
-            {runtimeLabel && <div><dt>{tr("运行环境")}</dt><dd>{runtimeLabel}</dd></div>}
-            {platformList && <div><dt>{tr("支持系统")}</dt><dd>{platformList}</dd></div>}
-            <div><dt>{tr("状态")}</dt><dd>{plugin || offer.company_off ? tr(info.state.label) : offer.supported ? tr("未安装") : unsupportedLabel(offer)}</dd></div>
-            {listing?.downloads > 0 && <div><dt>{tr("下载次数")}</dt><dd>{listing.downloads.toLocaleString(activeInterfaceLanguage() || undefined)}</dd></div>}
-            {!plugin && offer?.bytes > 0 && <div><dt>{tr("大小")}</dt><dd>{size(offer.bytes)}</dd></div>}
-          </dl>
-          {upstream && <>
-            <h3>{tr("上游项目")}</h3>
-            <dl>
-              <div><dt>{tr("项目")}</dt><dd>{upstream.project}</dd></div>
-              {upstream.version && <div><dt>{tr("版本")}</dt><dd>{upstream.version}</dd></div>}
-              {upstream.license && <div><dt>{tr("许可证")}</dt><dd>{upstream.license}</dd></div>}
-            </dl>
-            {/* Shown as text to copy: the app opens no address a list names. */}
-            {upstream.url && <CopyField value={upstream.url} label={tr("复制项目地址")} />}
-          </>}
-          {plugin && !plugin.built_in && <>
-            <h3>{tr("位置")}</h3>
-            <CopyField value={`${view.directory}${separator}${name}`} label={tr("复制插件位置")} />
-          </>}
-        </aside>
-      </div>
+      {plugin && <div className="plugin-lines">
+        <label className="plugin-line plugin-enable">
+          <strong>{tr("启用")}</strong>
+          <span className="plugin-line-end">
+            {(switching || plugin.company_off || !plugin.supported && !plugin.problem) && <span role="status">{switching ? on ? tr("正在停用…") : tr("正在启用…") : plugin.company_off ? tr("公司已停用") : unsupportedLabel(plugin)}</span>}
+            <span className="plugin-switch">
+              <input role="switch" type="checkbox" checked={on} disabled={Boolean(busy) || Boolean(plugin.company_off)} aria-label={tr("启用 {0}", (info.title))}
+                onChange={() => switchPlugin(!on)} />
+              <span aria-hidden="true" />
+            </span>
+          </span>
+        </label>
+        {!plugin.standalone && !view.enabled && view.available && <button type="button" className="plugin-line" onClick={() => onPage({ kind: "settings" })}>
+          <strong>{tr("开启主机工具")}</strong><ChevronRight size={16} aria-hidden="true" />
+        </button>}
+      </div>}
+      {plugin?.settings?.length > 0 && <PagePart title={tr("设置")} note={plugin.needs_settings && <StateChip state={{ tone: "blocked", label: "需要配置" }} />}>
+        <PluginSettings key={`${plugin.name}:${model.settingsSaved}`} model={model} plugin={plugin} onConfirm={onConfirm} />
+      </PagePart>}
+      <PagePart title={tr("权限")}>
+        <ul className="plugin-lines">
+          {plugin && <Grants model={model} plugin={plugin} onConfirm={onConfirm} />}
+          {declared.map(key => {
+            const known = permissions[key] || { title: key, text: "插件声明的其他权限。", icon: ShieldCheck };
+            const Icon = known.icon;
+            // What macOS says of it, where it has a say; on from here, the
+            // guide also asks for what comes after in its own order.
+            const system = guarded.includes(key) ? allowedBySystem?.[key] : undefined;
+            return <li key={key} className="plugin-line" title={tr(known.text)}>
+              <Icon size={18} aria-hidden="true" /><strong>{tr(known.title)}</strong>
+              {system === true && <span className="plugin-allowed" role="img" aria-label={tr("macOS 已允许")} title={tr("macOS 已允许")}><Check size={18} aria-hidden="true" /></span>}
+              {system === false && <button type="button" aria-label={`${tr("去允许")} ${tr(systemPermissionNames[key])}`} title={`macOS · ${tr(systemPermissionNames[key])}`}
+                onClick={() => { guideSystemPermissions(notAllowed.slice(notAllowed.indexOf(key)), name).catch(() => {}); }}>{tr("允许")}</button>}
+            </li>;
+          })}
+          {!plugin && !declared.length && <li className="plugin-line"><span>{tr("未声明任何权限")}</span></li>}
+        </ul>
+      </PagePart>
+      {added.length > 0 && <PagePart title={tr("功能")}>
+        <ul className="plugin-lines">
+          {added.map(({ key, icon: Icon, title: name, text }) => <li key={key} className="plugin-line" title={text}><Icon size={18} aria-hidden="true" /><strong>{name}</strong></li>)}
+        </ul>
+      </PagePart>}
+      {tools.length > 0 && <PagePart title={tr("工具")}>
+        <ul className="plugin-lines plugin-tool-list">
+          {tools.map(tool => {
+            const text = toolNotes[tool.name] ? tr(toolNotes[tool.name]) : tool.description || "";
+            return <li key={tool.name} title={text || undefined}><code>{tool.name}</code>{text && <p>{text}</p>}</li>;
+          })}
+        </ul>
+      </PagePart>}
+      <PagePart title={tr("信息")}>
+        <dl className="plugin-lines plugin-facts-list">
+          {facts.map(fact => <div key={fact.label}><dt>{fact.label}</dt><dd>{fact.value && <span>{fact.value}</span>}{fact.copy && <CopyButton value={fact.copy} label={fact.copyLabel} />}</dd></div>)}
+        </dl>
+      </PagePart>
     </article>
   );
 }

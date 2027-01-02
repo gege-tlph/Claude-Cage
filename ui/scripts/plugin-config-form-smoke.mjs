@@ -44,13 +44,10 @@ try {
   await page.getByRole("button", { name: "插件" }).first().click();
   await page.getByText("Demo 插件").first().click();
   const form = page.locator("form.plugin-config-form");
-  await page.getByRole("tab", { name: /工具/ }).click();
-  await page.getByText("demo_tool").first().waitFor();
-  assert.equal(await form.isVisible(), false, "settings form shows on 工具");
-  await page.getByRole("tab", { name: /授权与权限/ }).click();
-  assert.equal(await form.isVisible(), false, "settings form shows on 授权与权限");
-  await page.getByRole("tab", { name: /设置/ }).click();
+  // One page: the form, what the plugin may do, and its tools.
   await form.waitFor();
+  await page.getByText("demo_tool").first().waitFor();
+  for (const part of ["设置", "权限", "工具", "信息"]) await page.locator(".plugin-part").getByRole("heading", { name: part }).waitFor();
   const input = page.getByLabel("Endpoint");
   await input.fill("my-draft");
   serverValue = "server-2";
@@ -61,13 +58,10 @@ try {
   assert.ok(polls > before, "no poll while waiting");
   assert.equal(await input.inputValue(), "my-draft", "poll replaced the draft");
   assert.equal(await page.getByLabel("Other").inputValue(), "server-2", "untouched field kept the old server value");
-  await page.getByRole("tab", { name: /工具/ }).click();
-  await page.getByRole("tab", { name: /设置/ }).click();
-  assert.equal(await page.getByLabel("Endpoint").inputValue(), "my-draft", "tab switch dropped the draft");
 
   const row = name => page.locator(".plugin-row-main", { hasText: name });
   const key = page.getByLabel("API Key");
-  const back = async () => { await row("Demo 插件").click(); await page.getByRole("tab", { name: /设置/ }).click(); return [await input.inputValue(), await other.inputValue(), await key.inputValue()]; };
+  const back = async () => { await row("Demo 插件").click(); await form.waitFor(); return [await input.inputValue(), await other.inputValue(), await key.inputValue()]; };
   await key.fill("sk-typed");
   await row("笔记").click();
   await page.locator(".plugin-hero h2", { hasText: "笔记" }).waitFor();
@@ -103,7 +97,8 @@ try {
 
   // Uninstalled: installed again, it starts with nothing typed.
   await key.fill("sk-second");
-  await page.getByRole("button", { name: "卸载", exact: true }).click();
+  await page.getByRole("button", { name: "更多", exact: true }).click();
+  await page.getByRole("menuitem", { name: "卸载", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "卸载", exact: true }).click();
   await row("Demo 插件").waitFor({ state: "detached" });
   installed = true;

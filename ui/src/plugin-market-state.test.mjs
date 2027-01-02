@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { formatMessage, setMessages } from "./message-catalog.mjs";
-import { MARKET_POLLS, marketAnswer, marketKept, marketQuery, marketRequestFailed } from "./plugin-market-state.mjs";
+import { MARKET_POLLS, marketAnswer, marketKept, marketOffer, marketQuery, marketRequestFailed } from "./plugin-market-state.mjs";
 
 const kept = { fetched: "2026-12-01T00:00:00Z", entries: [{ name: "kept", version: "1.0.0" }] };
 
@@ -82,4 +82,10 @@ test("a failed read reads in English", (t) => {
   assert.equal(localizeBackendMessage("原因是插件市场返回 HTTP 503", tr), "the plugin market answered HTTP 503");
   assert.doesNotMatch(marketKept("2026-12-17T06:05:00Z", tr, "en"), /\p{Script=Han}/u);
   assert.equal(marketKept("", tr, "en"), " (no list yet)");
+});
+
+test("a market entry keeps the project it is built on", () => {
+  const project = { project: "computer-use-mcp", version: "2.1", license: "MIT" };
+  assert.deepEqual(marketOffer({ name: "a", source: project }, 3), { name: "a", downloads: 3, upstream: project, source: "market" });
+  assert.deepEqual(marketOffer({ name: "b" }), { name: "b", upstream: undefined, source: "market" });
 });

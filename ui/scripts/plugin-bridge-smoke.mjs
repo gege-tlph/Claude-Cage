@@ -41,7 +41,7 @@ try {
   const failed = page.locator(".plugin-banner", { hasText: "github" });
   assert.deepEqual(await failed.locator("p").allInnerTexts(), ["github: Open a project folder first to use this plugin", "broken"]);
   const row = page.locator(".plugin-row-main", { hasText: "GitHub" });
-  assert.equal(await row.locator(".plugin-row-description").innerText(), "Open a project folder first to use this plugin");
+  assert.match(await row.getAttribute("title"), /Open a project folder first to use this plugin$/);
   await row.click();
   await page.locator(".plugin-page .plugin-banner.problem").nth(1).waitFor();
   assert.deepEqual(await page.locator(".plugin-page .plugin-banner.problem p").allInnerTexts(), ["Open a project folder first to use this plugin", "Update Cage lite to use this plugin"]);

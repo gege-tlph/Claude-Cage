@@ -166,6 +166,17 @@
     "正在处理…": "Working…",
     "检查更新": "Check for Updates",
     "有新版本 {0}": "New Version {0}",
-    "关于": "About"
+    "关于": "About",
+    "用来控制键盘和鼠标": "To control the keyboard and mouse",
+    "用来查看屏幕": "To see the screen",
+    "辅助功能已允许": "Accessibility is allowed",
+    "录屏已允许": "Screen Recording is allowed",
+    "好了": "Done",
+    "把它拖到上面的列表里": "Drag it into the list above",
+    "接着允许录屏…": "Next: Screen Recording…",
+    "第 {0} 步，共 {1} 步": "Step {0} of {1}",
+    "关闭引导": "Close",
+    "把 Cage lite 拖到上面的列表": "Drag Cage lite into the list above",
+    "没生效？先选中 Cage lite 点 −，再拖一次": "No effect? Select Cage lite, click −, drag again"
   }
 }

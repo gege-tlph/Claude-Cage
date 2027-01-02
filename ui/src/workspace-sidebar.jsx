@@ -1,5 +1,6 @@
 import { AccountBrowserRows, DesktopList } from "./account-desktops";
 import { HostPluginsNav, HostPluginsSidebar, PluginPagesNav } from "./host-plugins";
+import { rememberDragRelease, reorderedTap } from "./reordered-tap.mjs";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -635,7 +636,7 @@ export function WorkspaceSidebar({
                   onPointerDown={event => {
                     if (event.button !== 0 || !event.isPrimary) return;
                     suppressProjectClick.current = false;
-                    if (projects.length < 2) return;
+                    if (projects.length < 2 || reorderedTap(event)) return;
                     projectPointer.current = { path, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
                     event.currentTarget.setPointerCapture(event.pointerId);
                   }}
@@ -647,6 +648,7 @@ export function WorkspaceSidebar({
                     current.moved = true;
                     setProjectDrag({ from: path, drop: projectDrop(event, path) });
                   }}
+                  onPointerUpCapture={rememberDragRelease}
                   onPointerUp={event => endProjectDrag(event, true)}
                   onPointerCancel={endProjectDrag}
                   onLostPointerCapture={endProjectDrag}
@@ -858,7 +860,7 @@ export function WorkspaceSidebar({
           list, whose 返回 is beside it there. */}
       {toggle.state !== "docked" && <div className="sidebar-submenu-corner" data-open={submenu} inert={!submenu}><TopToggle toggle={toggle} /></div>}
       {plugins && <HostPluginsSidebar visible={plugins.open} model={plugins.model} page={plugins.page} onPage={plugins.onPage}
-        onBack={plugins.onBack} onConfirm={plugins.onConfirm} />}
+        onBack={plugins.onBack} />}
       {ssh && <div ref={ssh.setSlot} className="sidebar-submenu-slot" />}
     </div>
   );

@@ -22,7 +22,7 @@ const { page, browser } = await createWorkbench({
 async function openSettings() {
   await page.getByRole("button", { name: "插件", exact: true }).click();
   await page.getByRole("complementary", { name: "插件", exact: true }).getByRole("button", { name: /笔记/ }).click();
-  await page.getByRole("tab", { name: /设置/ }).click();
+  await page.locator("form.plugin-config-form").waitFor();
 }
 try {
   await openSettings();

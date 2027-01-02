@@ -23,6 +23,7 @@
     "focusWindow",
     "gpuHead",
     "gpuHeadStill",
+    "hostPermissions",
     "importTheme",
     "notificationStatus",
     "openNotificationSettings",
@@ -52,6 +53,10 @@
     "gpuHeadStill": {
       "macos": "the guest's GPU outputs are shown directly only by the Windows shell",
       "linux": "the guest's GPU outputs are shown directly only by the Windows shell"
+    },
+    "hostPermissions": {
+      "windows": "Windows lets a program see the screen and control the keyboard and mouse without asking",
+      "linux": "the desktop portal asks by itself when a plugin uses it"
     },
     "trayState": {
       "linux": "the Linux shell has no tray icon"

@@ -1,5 +1,6 @@
 import { StartupStage } from "./startup-splash.jsx";
 import { TerminalSplitView } from "./terminal-split-view";
+import { rememberDragRelease, reorderedTap } from "./reordered-tap.mjs";
 import { adjacentTerminal, containsPane, removeTerminalPanes, replaceTerminals, resizeTerminalSplit, splitTerminal, treePanes } from "./terminal-splits.mjs";
 import { remainingTerminals, succeedLayout, terminalSuccessors, withTerminal } from "./terminal-succession.mjs";
 import { canPlaceTerminalSplit, terminalLayoutScope } from "./workspace-layout-state.mjs";
@@ -167,6 +168,9 @@ import {
 import { AppUpdateButton, AppUpdateDialog, useAppUpdates } from "./app-updates";
 import "./appearance.css";
 import "./motion.css";
+import { installDetailsMotion } from "./details-motion.mjs";
+import { installPickedMotion } from "./picked-motion.mjs";
+import { useGuideReturn } from "./host-permissions.mjs";
 import "./sidebar-peek.css";
 import { useSidebarPeek } from "./sidebar-peek.mjs";
 import { SidebarCorner } from "./sidebar-corner";
@@ -179,6 +183,10 @@ import { usePress } from "./use-press.js";
 import { NewTerminalAt, NewTerminalIcon, PressIcon } from "./press-icon.jsx";
 import { useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
+
+// What the web view of macOS does not move by itself; nothing on Windows.
+installDetailsMotion();
+installPickedMotion();
 
 function readStoredProjectAppearances(key) {
   try { return readProjectAppearances(key); }
@@ -619,6 +627,8 @@ function App() {
     setPluginPage(page); setManagementPage("plugins");
     if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
   };
+  const cameBack = useRef(false);
+  useGuideReturn(pluginsAvailable, (name) => { cameBack.current = true; setPluginSidebar(true); openPluginPage({ kind: "plugin", name }); });
   // Host mode lets Claude act on the computer: while it is in effect, the
   // status bar says so and opens its page.
   const hostModeOn = hostModeActive(hostPlugins.view);
@@ -2730,7 +2740,9 @@ function App() {
   }, [tailnetLogin, managementPage, settingsOpen, desktopOpen, showHome, status?.ready]);
   useEffect(() => {
     if (!managementPage) return;
-    document.getElementById(managementPage + "-title")?.focus();
+    // Opened by itself, the page shows no focus ring: nobody pressed a key.
+    document.getElementById(managementPage + "-title")?.focus(cameBack.current ? { focusVisible: false } : undefined);
+    cameBack.current = false;
     const close = () => {
       if (!document.querySelector('[role="dialog"], .settings-page')) setManagementPage("");
     };
@@ -3408,7 +3420,7 @@ function App() {
     );
   const currentSidebarMax = maxSidebarWidth(typeof window !== "undefined" ? window.innerWidth : 0);
   const startSidebarResize = (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || reorderedTap(event)) return;
     event.preventDefault();
     const rtl = document.documentElement.dir === "rtl";
     sidebarDrag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: shownSidebarWidth, rtl, latest: shownSidebarWidth };
@@ -3473,7 +3485,7 @@ function App() {
             claudeAccountsOpen={managementPage === "claude-accounts"}
             tailscaleOpen={managementPage === "tailscale"}
             plugins={pluginsAvailable ? { model: hostPlugins, open: pluginSidebar, page: managementPage === "plugins" ? pluginPage : null,
-              onConfirm: confirm, onOpen: () => setPluginSidebar(true), onBack: leavePlugins, onPage: openPluginPage,
+              onOpen: () => setPluginSidebar(true), onBack: leavePlugins, onPage: openPluginPage,
               pages, pageOpen: managementPage === "plugin-view" ? pluginView : "",
               floatingOpen: floatingPages.map(page => page.key), onView: openPluginView,
               running: appsRunning.running, openings: appsRunning.openings, closing: closingApps, onStopApp: stopAppFromSidebar,
@@ -3598,6 +3610,7 @@ function App() {
             aria-valuemax={currentSidebarMax}
             aria-valuenow={shownSidebarWidth}
             onPointerDown={startSidebarResize}
+            onPointerUpCapture={rememberDragRelease}
             onPointerMove={moveSidebarResize}
             onPointerUp={finishSidebarResize}
             onPointerCancel={finishSidebarResize}
