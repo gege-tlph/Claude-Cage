@@ -4,7 +4,10 @@
 .proxy-tab-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); margin: 16px 0 16px; }
 .proxy-tab-row .proxy-tabs { flex: 1; min-width: 0; flex-wrap: wrap; border-bottom: 0; margin: 0; }
 .proxy-tab-row .proxy-help-toggle { flex: none; width: 30px; height: 30px; margin-bottom: 8px; color: var(--ink); }
+/* The gap alone parts the cards, empty or full: a grid's margins do not
+   collapse, and with the cards' own they stood 56px apart. */
 .proxy-import-tab { display: grid; gap: 16px; }
+.proxy-import-tab :is(.local-config-import, .ferry-import) { margin: 0; }
 
 .proxy-route .proxy-route-heading { flex-wrap: wrap; }
 .proxy-node-state { flex: none; }

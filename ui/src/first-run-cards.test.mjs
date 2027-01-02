@@ -27,3 +27,9 @@ test("受组织管理 tells what the company may collect, as the page's 「?」 
 test("closing a dialog opened inside a form does not send the form", () => {
   for (const [button] of modal.matchAll(/<button\b[\s\S]*?>/g)) assert.match(button, /type="button"/);
 });
+
+test("the import cards stand one gap apart, whatever is in them", () => {
+  const layout = read("proxy-layout.css");
+  assert.match(layout, /\.proxy-import-tab \{ display: grid; gap: 16px; \}/);
+  assert.match(layout, /\.proxy-import-tab :is\(\.local-config-import, \.ferry-import\) \{ margin: 0; \}/);
+});
