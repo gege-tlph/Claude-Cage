@@ -70,9 +70,9 @@ if [[ $arch == amd64 ]]; then
   [[ "$(lipo -archs "$bundle/Contents/Resources/intel-macos/runtime/bin/qemu-system-x86_64")" == x86_64 ]] || fail 'Architecture mismatch in the Intel QEMU runtime'
 fi
 [[ "$(readlink "$mount/Applications")" == /Applications ]] || fail 'The Applications shortcut is missing.'
-readme='测试版说明 - Read Me.txt'
-[[ -f "$mount/$readme" ]] || fail 'The test build notes are missing.'
-unexpected="$(ls -1 "$mount" | grep -v -x -e 'Cage.app' -e 'Applications' -e "$readme" || true)"
+# Finder opens a plain list of files without these (scripts/create-macos-dmg.sh).
+[[ -s "$mount/.DS_Store" && -s "$mount/.background/window.tiff" && -s "$mount/.VolumeIcon.icns" ]] || fail 'The window of the disk image has lost its picture, its layout or its icon.'
+unexpected="$(ls -1 "$mount" | grep -v -x -e 'Cage.app' -e 'Applications' || true)"
 [[ -z "$unexpected" ]] || fail "Unexpected files in the package: $unexpected"
 detach || fail "The test volume is still mounted at $mount; eject it manually."
 echo "Verified test package (SHA-256, ad-hoc signature, version, architecture; not notarized): Cage $version ($arch)"

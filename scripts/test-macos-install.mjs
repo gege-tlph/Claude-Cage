@@ -40,7 +40,7 @@ try {
   await fs.mkdir(stage);
   await fs.mkdir(mount);
   run("ditto", [source, path.join(stage, "Cage.app")]);
-  run("bash", [path.join(import.meta.dirname, "create-macos-dmg.sh"), stage, "-volname", "Cage-Isolated-QA", image]);
+  run("bash", [path.join(import.meta.dirname, "create-macos-dmg.sh"), stage, "Cage-Isolated-QA", image]);
   run("hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", mount, image]);
   mounted = true;
   const cloudKit = "Contents/Resources/cloud-linux-amd64.tar";
