@@ -34,11 +34,11 @@
 }
 .setup-choice:active { transform: scale(0.995); }
 .setup-choice:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 3px; }
+/* As on the home page (style.css .welcome-logo): a tile and a shadow read as a box. */
 .setup-choice-logo {
   width: 64px;
   height: 64px;
-  border-radius: 16px;
-  box-shadow: var(--shadow-xs);
+  --cage-mark-tile: transparent;
 }
 .ferry-mark { flex: none; display: block; }
 .ferry-card-mark { margin: 0 auto; }
@@ -87,6 +87,10 @@
 }
 .ferry-summary dt { color: var(--muted); }
 .ferry-summary dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.ferry-card .ferry-summary { gap: 0; margin: 12px 0 0; border: 1px solid var(--line); border-radius: 14px; }
+.ferry-card .ferry-summary > * { padding: 13px 16px; }
+.ferry-card .ferry-summary > dd { text-align: right; }
+.ferry-card .ferry-summary > :nth-child(n + 3) { border-top: 1px solid var(--line); }
 .ferry-muted { color: var(--muted); }
 .ferry-tag {
   display: inline-block;
@@ -118,8 +122,6 @@
 .setup-back:hover:not(:disabled) { color: var(--ink); background: var(--hover, color-mix(in srgb, var(--ink) 6%, transparent)); }
 .setup-back:disabled { opacity: 0.5; cursor: default; }
 .setup-back:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 1px; }
-/* Centred like the Ferry mark, clear of the back button in the corner. */
-.account-entry > .account-welcome-logo { margin-left: auto; margin-right: auto; }
 
 /* 「从 Ferry 导入」 in the proxy settings: a card like the local import above
    it, which opens into the Ferry steps. */
@@ -135,18 +137,26 @@
 .ferry-import .ferry-summary { max-width: 420px; margin: 16px 0 18px; }
 .ferry-import > .account-submit { max-width: 420px; }
 .ferry-import .ferry-link { align-self: flex-start; }
-.ferry-relay-line { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 14px; overflow-wrap: anywhere; }
-/* 「更换」 keeps its 28px target but not the line's height: the line stays as
-   tall as 已连接前置's, and the sign-in fields below fit (2026-11-30). */
-.ferry-relay-line .text-button { margin-left: auto; margin-block: -5px; }
+/* What is settled already, in a strip the height of a field: the 前置 in use
+   and the Ferry behind it, or whose setup code was taken. */
+.ferry-route { display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 4%, transparent); font-size: 13px; font-weight: 400; }
+.ferry-route > svg, .ferry-route > .status-icon { flex: none; }
+.ferry-route-end { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Where the password goes is read whole before the 前置 is. */
+.ferry-route-last { flex-shrink: 0; max-width: 60%; }
+.ferry-route-arrow { color: var(--muted); }
+.ferry-route > .text-button { flex: none; margin-left: auto; font-size: 13px; }
+/* A field's name, and at the end of its line what is wrong with it. */
+.ferry-label { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 12px; }
+.ferry-label > .ferry-field-state { margin: 0; font-size: 12.5px; font-weight: 400; }
 @media (max-width: 500px) { .ferry-import { padding: 14px; } }
 .ferry-import-tools button { display: inline-flex; align-items: center; gap: 6px; }
 .ferry-import-error { margin-top: 10px; }
 
-/* Every page of the Ferry first run is the same card (FerryCard): the rows
-   keep their places, so nothing moves when a step starts, ends or fails. */
+/* Every page of the first run, from Ferry or from Cage, is the same card
+   (FerryCard): the rows keep their places, so nothing moves when a step
+   starts, ends or fails. */
 .account-entry.ferry-card {
-  /* The size of the 「从 Cage 配置」 card beside it (420 × 582). */
   display: grid;
   grid-template-rows: 22px 112px minmax(0, 1fr) 84px auto;
   height: 582px;
@@ -184,6 +194,7 @@
    用户名 above 登录). When even that does not fit, the page scrolls. */
 @media (max-height: 760px) {
   .account-entry.ferry-card { grid-template-rows: 22px 76px minmax(0, 1fr) 64px auto; height: 520px; padding: 16px 32px 18px; }
+  .account-entry.ferry-card.account-create { grid-template-rows: 22px 76px minmax(0, 1fr) 84px auto; }
   .ferry-card-head h1 { margin-top: 6px; font-size: 21px; }
   .ferry-card-head .ferry-card-mark { width: 40px; height: 40px; }
   .ferry-card-head .account-avatar.large { width: 40px; height: 40px; font-size: 17px; }
@@ -192,6 +203,7 @@
    and the tools, without the mark. */
 @media (max-height: 600px) {
   .account-entry.ferry-card { grid-template-rows: 32px 0 minmax(0, 1fr) 56px auto; height: 448px; padding: 12px 32px 14px; }
+  .account-entry.ferry-card.account-create { grid-template-rows: 32px 0 minmax(0, 1fr) 84px auto; }
   .ferry-card-top { grid-row: 1; grid-column: 1; }
   .ferry-card-top .setup-back { top: 2px; }
   .ferry-card-tools { top: 1px; }
@@ -205,32 +217,34 @@
   .account-gate { padding-bottom: 16px; }
 }
 .ferry-card .account-field { margin: 0; }
-.ferry-report-note { margin: 0; }
 .ferry-field { display: grid; gap: 6px; }
 .ferry-code { display: flex; gap: 8px; }
 .ferry-code input { flex: 1; min-width: 0; }
 .ferry-code button { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 40px; padding: 0 12px; }
-.ferry-taken { min-height: 40px; font-weight: 400; }
 .ferry-relay { position: relative; display: block; }
 .ferry-relay .inline-select { display: block; width: 100%; }
 .ferry-relay .inline-select input { width: 100%; text-overflow: ellipsis; }
 .ferry-relay[data-list] .inline-select input { padding-right: 34px; }
 .ferry-relay > svg { position: absolute; top: 50%; right: 13px; margin-top: -7px; pointer-events: none; }
-/* Under a field: what it wants, or what is wrong with it, in the same place
-   and height, so the fields below stay where they are. */
-.ferry-card .ferry-field-state, .ferry-setup .ferry-field-state { margin: -2px 0 0; font-size: 13px; line-height: 20px; }
-.ferry-field-state.field-help { color: var(--muted); }
-/* One line, whatever the names and the language: the fields fill the rest. */
-.ferry-card .ferry-relay-line > span { flex: none; }
-.ferry-card .ferry-relay-line > .ferry-muted { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ferry-card .ferry-relay-line > .text-button { flex: none; }
-.ferry-login-user { position: relative; }
-.ferry-login-server { position: absolute; top: 0; right: 0; max-width: 72%; overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-.ferry-card .ferry-password-note { margin: -4px 0 0; }
-/* 「记住我」 below the password note: 36px, not check-line's 44, so the sign-in
-   page's fields fit their row with room to spare (2026-11-30: they were 1px
+/* 「记住我」: 36px, not check-line's 44, so the sign-in page's fields fit their row with room to spare (2026-11-30: they were 1px
    taller and WebView2 showed a scroll bar). */
 .ferry-card .account-device-option { margin: 0; min-block-size: 36px; }
+/* 从 Cage 配置: three fields fill their row, so 「记住我」 is in the one below,
+   84px in every window: it keeps the note or a failure under it. */
+.account-entry.ferry-card fieldset { gap: 10px; }
+.account-create .ferry-card-status { display: flex; flex-direction: column; gap: 4px; }
+.account-create .ferry-card-status > :is(.account-error, .field-help) { margin: 0; }
+/* One quiet line right above the button: where the account is kept (Cage), or
+   who manages it (Ferry). */
+.ferry-card-status:has(> .account-local-note, > .ferry-managed) { display: flex; flex-direction: column; padding-bottom: 12px; }
+.ferry-card-status > :is(.account-local-note, .ferry-managed) { margin-top: auto; }
+.ferry-managed { color: var(--muted); font-size: 12px; }
+.ferry-card .ferry-managed { display: flex; justify-content: center; }
+.ferry-managed-link { display: inline-flex; align-items: center; gap: 6px; min-height: 0; padding: 2px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; line-height: inherit; cursor: pointer; }
+/* Its words start where the fields do; 设置 gives its buttons more room. */
+.settings-page .ferry-inline-form .ferry-managed-link { min-height: 0; margin-inline: -8px; padding: 2px 8px; }
+.ferry-managed-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.ferry-managed-link:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 1px; }
 .ferry-links { display: flex; justify-content: center; gap: 22px; }
 
 /* A page's progress (ferry-setup.jsx progress): its steps, with the status
@@ -247,10 +261,8 @@
 .account-submit .ferry-button-spin .status-icon-ring { stroke: currentColor; }
 
 /* The welcome, with the recovery key under it. */
-.ferry-key-lead { margin: 0; font-weight: 600; font-size: 14px; text-align: center; }
-.ferry-card .account-recovery-actions { margin: 4px 0 0; }
-.ferry-key { display: flex; flex-direction: column; gap: 10px; }
-
+.ferry-card .account-key-card { margin-top: 6px; flex: none; }
+.ferry-card .account-step-note { margin: 0; text-align: center; }
 /* 「确认已保存恢复密钥」: 取消 stands out, 确定 does not. */
 .modal h2 .status-icon { margin-right: 8px; vertical-align: -3px; }
 .ferry-confirm { padding: 16px 22px 4px; font-size: 14px; line-height: 1.65; }
@@ -277,7 +289,7 @@
 .ferry-help-text p { margin: 0 0 10px; }
 .ferry-inline-form { display: flex; flex-direction: column; gap: 14px; max-width: 420px; margin-top: 16px; }
 /* The rows' distance is the form's gap alone. */
-.settings-page .settings-content .ferry-inline-form :is(.account-field, .ferry-report-note) { margin: 0; }
+.settings-page .settings-content .ferry-inline-form .account-field { margin: 0; }
 .ferry-import-place { scroll-margin-block: 24px; }
 
 /* 「已登录的电脑」: a sign-in refused because the account's computers are all

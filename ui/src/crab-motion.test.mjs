@@ -87,3 +87,14 @@ test("the alarm's \"!\" stands right of the cage, its dot a cell under its bar",
   assert.equal(dot.y - (bar.y + bar.height), bar.width);
   assert.equal(dot.height, dot.width);
 });
+
+test("the first run draws the mark as the home page does: no tile, and a crab that moves", () => {
+  const read = (name) => fs.readFileSync(new URL(name, import.meta.url), "utf8");
+  for (const [file, selector] of [["style.css", ".welcome-logo"], ["ferry-setup.css", ".setup-choice-logo"], ["account.css", ".account-welcome-logo"], ["startup-brand.css", ".startup-brand .cage-mark"]]) {
+    const rule = read(file).match(new RegExp(`^${selector.replaceAll(".", "\\.")} \\{([^}]*)\\}`, "m"))?.[1] ?? "";
+    assert.match(rule, /--cage-mark-tile: transparent;/, `${selector} has a tile`);
+    assert.doesNotMatch(rule, /box-shadow|border-radius/, `${selector} looks like a box`);
+  }
+  for (const [file, name] of [["ferry-setup.jsx", "setup-choice-logo"], ["account.jsx", "ferry-card-mark account-welcome-logo"]])
+    assert.match(read(file), new RegExp(`<CageLogo className="${name}" mood="idle" hello="setup" />`), `the crab of ${name} stands still`);
+});

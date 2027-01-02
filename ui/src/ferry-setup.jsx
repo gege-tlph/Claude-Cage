@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, CircleHelp, ClipboardPaste, X } from "lucide-react";
+import { ArrowRight, Building2, ChevronDown, ChevronLeft, CircleHelp, ClipboardPaste, X } from "lucide-react";
 import { api, readClipboard } from "./api";
 import { CageLogo } from "./cage-logo.jsx";
 import { useTranslation } from "./interface-language.mjs";
@@ -36,7 +36,7 @@ export function SetupChooser({ onCage, onFerry }) {
   return (
     <section className="setup-chooser" aria-label={tr("首次设置")}>
       <button type="button" className="setup-choice" onClick={onCage}>
-        <CageLogo className="setup-choice-logo" />
+        <CageLogo className="setup-choice-logo" mood="idle" hello="setup" />
         <span>{tr("从 Cage 配置")}</span>
       </button>
       <button type="button" className="setup-choice" onClick={onFerry}>
@@ -57,9 +57,24 @@ export function SetupBack({ onClick, disabled }) {
   );
 }
 
-// What each page of the Ferry first run is for, behind its 「?」:
+// What the company may collect once 企业上报 is on: told before signing in,
+// behind 「?」 and behind 受组织管理 above the button.
+const REPORT_HELP = [
+  "公司可以开启「企业上报」：Cage 会把公司的 Claude 账号在哪里登录、额度读数、哪些回答被 Claude 安全机制拦截、环境里有没有反代等非官方程序在使用、出口 IP、电脑配置和操作失败的原因报给公司的 Ferry。",
+  "上报默认不包含对话内容、项目和文件。公司另外开启「会话标题」时，被拦截的会话会带上标题；另外开启「拦截原文」时，被严重拦截的那一次提问和回答会经加密连接上传，公司的管理员可以查看。每一条记录都可以在「设置 → 网络与代理」查看。",
+  "公司也可以停用部分插件，插件页会显示「公司已停用」。",
+];
+
+// What each page of the first run is for, behind its 「?」:
 // the page itself only names things.
 export const FERRY_HELP = {
+  // 从 Cage 配置 (account.jsx); its next page is the welcome's, below.
+  account: ["创建账户", [
+    "这个账户只用来解锁 Cage，和 Claude 账号无关。Claude 账号在环境装好后另外登录。",
+    "密码至少 8 个字符。创建后会显示恢复密钥，忘记密码时用它重置。",
+    "勾选「记住我」，以后在这台电脑上打开 Cage 不用再输入密码。",
+    "之后依次设置存储目录和网络代理，再安装环境。",
+  ]],
   relay: ["Ferry 配置和前置", [
     "管理员从 Ferry 后台复制给你的配置是 ferry1_ 开头的一行。复制后点「粘贴」，Cage 会填好其中的地址、用户名和密码。配置里有你的密码，不要转发给别人。",
     "没有配置时，填公司管理员给的 Ferry 地址，例如 https://ferry.example.com:8443，用户名和密码在下一页填。粘贴 Ferry 的订阅链接也可以，Cage 会取出其中的地址。",
@@ -71,10 +86,9 @@ export const FERRY_HELP = {
     "用 Ferry 管理员给你的用户名和密码登录。登录经刚才连好的前置进行，成功后导入 Ferry 的出口。",
     "登录成功后，用这个密码创建这台电脑上的 Cage 账户；之后两边的密码各改各的，互不影响。",
     "勾选「记住我」，以后在这台电脑上打开 Cage 不用再输入密码。",
-    "公司可以开启「企业上报」：Cage 会把公司的 Claude 账号在哪里登录、额度读数、哪些回答被 Claude 安全机制拦截、环境里有没有反代等非官方程序在使用、出口 IP、电脑配置和操作失败的原因报给公司的 Ferry。",
-    "上报默认不包含对话内容、项目和文件。公司另外开启「会话标题」时，被拦截的会话会带上标题；另外开启「拦截原文」时，被严重拦截的那一次提问和回答会经加密连接上传，公司的管理员可以查看。每一条记录都可以在「设置 → 网络与代理」查看。",
-    "公司也可以停用部分插件，插件页会显示「公司已停用」。",
+    ...REPORT_HELP,
   ]],
+  managed: ["受组织管理", REPORT_HELP],
   welcome: ["保存恢复密钥", [
     "恢复密钥是忘记 Cage 密码时唯一的找回方式，只在这里完整显示一次。",
     "请复制或下载后保存到安全的地方，例如密码管理器。",
@@ -150,16 +164,18 @@ export function FerryDevices({ limit, devices, thisName, onRevoke, onClose }) {
   );
 }
 
-// FerryHelp is a page's 「?」 and the dialog it opens.
-export function FerryHelp({ topic, className = "" }) {
+// FerryHelp is a page's 「?」 and the dialog it opens; with children, those
+// words are the button instead.
+export function FerryHelp({ topic, className = "", children }) {
   const tr = useTranslation();
   const [open, setOpen] = useState(false);
   const [title, lines] = FERRY_HELP[topic] || [];
   if (!title) return null;
   return <>
-    <button type="button" className={`ferry-help ${className}`} aria-label={tr("帮助")} title={tr("帮助")} onClick={() => setOpen(true)}>
-      <CircleHelp size={17} />
-    </button>
+    {children ? <button type="button" className={className} onClick={() => setOpen(true)}>{children}</button>
+      : <button type="button" className={`ferry-help ${className}`} aria-label={tr("帮助")} title={tr("帮助")} onClick={() => setOpen(true)}>
+        <CircleHelp size={17} />
+      </button>}
     {open && (
       <Modal title={title} onClose={() => setOpen(false)} footer={<button type="button" className="primary" autoFocus onClick={() => setOpen(false)}>{tr("知道了")}</button>}>
         <div className="ferry-help-text">{lines.map((line) => <p key={line}>{tr(line)}</p>)}</div>
@@ -168,19 +184,19 @@ export function FerryHelp({ topic, className = "" }) {
   </>;
 }
 
-// FerryCard is every page of the Ferry first run, the welcome with the
-// recovery key included: one size, and the same rows in the same places (the
-// heading, the page's fields, its progress or failure, its buttons), so
-// nothing moves when a step starts, ends or fails. With onSubmit the fields
+// FerryCard is every page of the first run, from Ferry or from Cage, the
+// welcome with the recovery key included: one size, and the same rows in the
+// same places (the heading, the page's fields, its progress or failure, its
+// buttons), so nothing moves when a step starts, ends or fails. With onSubmit the fields
 // and the buttons are one form. The top right holds the page's 「?」.
-export function FerryCard({ label, back, help, head, body, status, actions, onSubmit, onPaste, children }) {
+export function FerryCard({ className = "", label, back, help, head, body, status, actions, onSubmit, onPaste, children }) {
   const rows = <>
     <div className="ferry-card-body">{body}</div>
     <div className="ferry-card-status">{status}</div>
     <div className="ferry-card-actions">{actions}</div>
   </>;
   return (
-    <section className="account-entry ferry-card" aria-label={label}>
+    <section className={`account-entry ferry-card ${className}`.trim()} aria-label={label}>
       <div className="ferry-card-top">
         {back}
         <span className="ferry-card-tools">{help && <FerryHelp topic={help} />}</span>
@@ -833,19 +849,43 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
   // Whose setup was taken and where it signs in, in place of the field.
   const takenLine = () => (
     <div className="account-field ferry-field"><span>{tr("Ferry 配置或地址")}</span>
-      <p className="ferry-relay-line ferry-taken">
-        <StatusIcon state="done" size={16} />
-        <span>{form.username.trim()}</span>
-        <span className="ferry-muted" title={server}>· {new URL(server).host}</span>
+      <div className="ferry-route ferry-taken">
+        <FerryMark size={16} />
+        <span className="ferry-route-end">{form.username.trim()}</span>
+        <span className="ferry-route-end ferry-muted" title={server}>{new URL(server).host}</span>
         {!locked && <button type="button" className="text-button" onClick={() => { setTaken(false); setForm((current) => ({ ...current, server: "", username: "", password: "" })); }}>{tr("更换")}</button>}
-      </p>
+      </div>
     </div>
   );
+  // What is wrong with a field stands at the end of its name's line: nothing
+  // comes between the fields, and none of them moves.
+  const fieldState = (text, role) => text && <span className="account-error ferry-field-state" role={role}>{tr(text)}</span>;
+  // The way the sign-in takes, in one line: the 前置 in use and, where the
+  // address is not asked for below, the Ferry behind it.
+  const route = (source, said, withFerry) => {
+    const name = source.host || source.name;
+    return (
+      <div className="ferry-route">
+        <StatusIcon state="done" size={16} />
+        <span className="sr-only">{tr(said)}</span>
+        <span className="ferry-route-end" title={`${tr(said)} · ${name} · ${tr("{0} 个节点", source.nodes?.length || 0)}`}>{name}</span>
+        {withFerry && <>
+          <ArrowRight className="ferry-route-arrow" size={14} aria-hidden="true" />
+          <FerryMark size={16} />
+          <span className="ferry-route-end ferry-route-last" title={server}>{new URL(server).hostname}</span>
+        </>}
+        {changeButton}
+      </div>
+    );
+  };
   // The 前置: this computer's configurations are its list, and a link goes
   // into the same field.
   const custom = tr("自定义");
-  const relayField = () => <>
-    <label className="account-field">{tr(change ? "新前置" : "前置")}
+  const relayField = () => (
+    <label className="account-field"><span className="ferry-label">{tr(change ? "新前置" : "前置")}
+      {relayLinkIsFerry ? fieldState(RELAY_IS_FERRY, "alert")
+        : relayLink && !relayValid ? fieldState("需要 HTTPS 订阅链接")
+          : !relayValid && loginValid && serverValid && locals && fieldState("还缺前置", "status")}</span>
       <span className="ferry-relay" ref={relayBox} data-list={local.length > 0 || undefined}>
         <InlineSelect editable listAll aria-label={tr(change ? "新前置" : "前置")} name="relay" type="text" spellCheck={false} autoCapitalize="off" readOnly={busy} disabled={busy} autoFocus={Boolean(change || form.server) && !run.current.serverRejected}
           placeholder={keptRelay && !change ? keptRelay.host || keptRelay.name : tr(local.length ? "填入订阅链接，或下拉导入" : "填入订阅链接")} aria-invalid={!relayValid && Boolean(form.relay.trim()) || Boolean(error && !busy && !run.current.serverRejected && (relayText || !change))}
@@ -856,19 +896,17 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
         {local.length > 0 && <ChevronDown size={14} aria-hidden="true" />}
       </span>
     </label>
-    {relayLinkIsFerry ? <p className="account-error ferry-field-state" role="alert">{tr(RELAY_IS_FERRY)}</p>
-      : relayLink && !relayValid ? <p className="account-error ferry-field-state">{tr("需要 HTTPS 订阅链接")}</p>
-        : !relayValid && loginValid && serverValid && locals && <p className="account-error ferry-field-state" role="status">{tr("还缺前置")}</p>}
-  </>;
-  const reportNote = <p className="field-help ferry-report-note">{tr("公司可开启企业上报：Claude 账号的登录和使用情况、诊断信息")}</p>;
+  );
+  // One quiet line where the Cage card says where its account is kept; what
+  // the company may collect is behind it.
+  const managedNote = <div className="ferry-managed"><FerryHelp topic="managed" className="ferry-managed-link"><Building2 size={13} aria-hidden="true" />{tr("受组织管理")}</FerryHelp></div>;
   // A page that opens with the wrong address focuses it; the card stays on
   // its page.
   useEffect(() => { if (error && run.current.serverRejected) addressInput.current?.focus(); }, [error]);
-  // An address used before is filled in: where to get one is no question.
-  const remembered = Boolean(known.last_server || known.server || loaded?.server);
   // One field for the setup code and for the address alone.
-  const addressField = () => <>
-    <div className="account-field ferry-field"><label htmlFor="ferry-address">{tr("Ferry 配置或地址")}</label>
+  const addressField = () => (
+    <div className="account-field ferry-field"><span className="ferry-label"><label htmlFor="ferry-address">{tr("Ferry 配置或地址")}</label>
+      {pasteFailed ? fieldState(pasteFailed, "status") : form.server.trim() && !serverValid && fieldState("需要 HTTPS 地址")}</span>
       <span className="ferry-code">
         <input id="ferry-address" ref={addressInput} autoFocus={!form.server || Boolean(run.current.serverRejected)} type="text" inputMode="url" autoComplete="url" spellCheck={false} autoCapitalize="off" placeholder="https://ferry.example.com:8443"
           readOnly={locked} aria-invalid={!busy && (Boolean(pasteFailed) || Boolean(form.server.trim()) && !serverValid || Boolean(error && run.current.serverRejected))}
@@ -877,10 +915,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
         <button type="button" disabled={locked} onClick={pasteConfig}><ClipboardPaste size={16} />{tr("粘贴")}</button>
       </span>
     </div>
-    {pasteFailed ? <p className="account-error ferry-field-state" role="status">{tr(pasteFailed)}</p>
-      : form.server.trim() && !serverValid ? <p className="account-error ferry-field-state">{tr("需要 HTTPS 地址")}</p>
-        : !remembered && (page === "relay" || !form.server) && <p className="field-help ferry-field-state">{tr("Ferry 平台地址请向公司管理员索取")}</p>}
-  </>;
+  );
   // The first run's pages are cards of one size; inline, they fill the card
   // of the proxy settings.
   const frame = ({ label, title, head, help, back, body, status, actions, onSubmit, children }) => inline ? (
@@ -1003,10 +1038,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       {taken && serverValid && !run.current.serverRejected ? takenLine() : addressField()}
       {relayField()}
     </>,
-    status: progress(RELAY_STEPS) || loginValid && <>
-      {firstRunAccount && <p className="field-help ferry-report-note">{tr("Ferry 密码也将作为这台电脑上 Cage 的默认登录密码")}</p>}
-      {reportNote}
-    </>,
+    status: progress(RELAY_STEPS) || loginValid && managedNote,
     actions: submit(loginValid ? "登录" : "下一步", relayValid),
   });
 
@@ -1016,34 +1048,15 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       label, title: label, back, help: "login",
       onSubmit: submitLogin,
       body: <>
-        {relayReady ? (
-          <p className="ferry-relay-line">
-            <StatusIcon state="done" size={16} />
-            <span>{tr("已连接前置")}</span>
-            <span className="ferry-muted">· {run.current.relaySource.host || run.current.relaySource.name} · {tr("{0} 个节点", run.current.relaySource.nodes.length)}</span>
-            {changeButton}
-          </p>
-        ) : relayKept && (
-          <p className="ferry-relay-line">
-            <StatusIcon state="done" size={16} />
-            <span>{tr("已导入前置订阅")}</span>
-            <span className="ferry-muted">· {keptRelay.host || keptRelay.name} · {tr("{0} 个节点", keptRelay.nodes?.length || 0)}</span>
-            {changeButton}
-          </p>
-        )}
+        {relayReady ? route(run.current.relaySource, "已连接前置", !addressAtLogin && serverValid)
+          : relayKept && route(keptRelay, "已导入前置订阅", !addressAtLogin && serverValid)}
         {addressAtLogin && addressField()}
-        <div className="ferry-login-user">
-          <label className="account-field">{tr("用户名")}
-            <input autoFocus={!form.username && !(addressAtLogin && !form.server)} autoComplete="username" maxLength={40} readOnly={busy} {...field("username")} />
-          </label>
-          {/* Where the password goes. */}
-          {!addressAtLogin && serverValid && <span className="ferry-login-server" title={server}>{new URL(server).host}</span>}
-        </div>
-        <label className="account-field">{tr("密码")}
+        <label className="account-field">{tr("用户名")}
+          <input autoFocus={!form.username && !(addressAtLogin && !form.server)} autoComplete="username" maxLength={40} readOnly={busy} {...field("username")} />
+        </label>
+        <label className="account-field"><span className="ferry-label">{tr("密码")}{passwordShort && !busy && fieldState("密码至少 8 个字符")}</span>
           <input type="password" autoFocus={Boolean(form.username) && !(addressAtLogin && !form.server)} autoComplete="current-password" readOnly={busy} aria-invalid={(loginFailed || passwordShort) && !busy} {...field("password")} />
         </label>
-        {passwordShort && !busy && <p className="account-error ferry-field-state">{tr("密码至少 8 个字符")}</p>}
-        {firstRunAccount && <p className="field-help ferry-password-note">{tr("Ferry 密码也将作为这台电脑上 Cage 的默认登录密码")}</p>}
         {firstRunAccount && (
           <label className="account-device-option check-line">
             <span><strong>{tr("记住我")}</strong></span>
@@ -1054,7 +1067,7 @@ export function FerrySetup({ account, act, rememberLogin, waitRecovery, onBack, 
       // Above the button, where a failure takes its place: the fields above
       // fill their row.
       status: progress(LOGIN_STEPS.filter((key) => key !== "relay" && key !== "connect" || states[key] === "running" || states[key] === "failed"))
-        || reportNote,
+        || managedNote,
       actions: submit("登录", loginValid),
       children: devices && !busy && (
         <FerryDevices limit={devices.limit} devices={devices.devices} thisName={thisName} onRevoke={revokeDevice} onClose={() => setDevices(null)} />

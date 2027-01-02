@@ -46,7 +46,6 @@ try {
   await page.getByRole("alert").filter({ hasText: "解析不了 Ferry 的域名" }).waitFor({ timeout });
   await page.getByRole("button", { name: "更换", exact: true }).click();
   assert.equal(await page.getByLabel("Ferry 配置或地址", { exact: true }).inputValue(), "https://gone.example");
-  assert.equal(await page.getByText("Ferry 平台地址请向公司管理员索取").count(), 0, "an address used before needs no hint");
   assert.equal(await page.getByRole("alert").count(), 0, "the old failure stayed");
   // Afresh.
   m.sources.length = m.route.length = m.calls.length = 0;
@@ -61,7 +60,6 @@ try {
   const address = card.getByLabel("Ferry 配置或地址", { exact: true });
   assert.equal(await address.inputValue(), "");
   assert.equal(await address.evaluate((input) => input === document.activeElement), true, "the address is asked for first");
-  await card.getByText("Ferry 平台地址请向公司管理员索取").waitFor({ timeout });
   // Within the card, which may still be coming in.
   const place = () => card.getByLabel("前置", { exact: true }).evaluate((input) => input.offsetTop);
   const before = await place();

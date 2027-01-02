@@ -177,7 +177,7 @@ export function AccountProvider({ children }) {
       // A status read started during this write must not replace its result or
       // discard the only response containing the newly generated secret.
       ++sequence.current;
-      setRecovery({ key: recoveryKey, binding: view.device_binding, username: view.username,
+      setRecovery({ key: recoveryKey, binding: view.device_binding, username: view.username, created: action === "create",
         reset: action === "recovery-reset" || action === "forgot-reset", cleared: action === "forgot-reset" });
       setAccount(view);
     } else if (sequence.current === current) setAccount(view);
@@ -307,6 +307,8 @@ function PasswordField({
   focus = inline,
   // What the emptied field says after a wrong entry.
   wrongText = "密码不正确",
+  // What is wrong with it, at the end of its name's line (ferry-setup.css).
+  state = "",
   onKeyDown,
 }) {
   const tr = useTranslation();
@@ -321,7 +323,8 @@ function PasswordField({
   }, [wrong]);
   return (
     <div className="account-field">
-      <label htmlFor={id} className={inline ? "sr-only" : undefined}>{label}</label>
+      <span className={inline ? "sr-only" : "ferry-label"}><label htmlFor={id}>{label}</label>
+        {state && <span className="account-error ferry-field-state" role="alert">{state}</span>}</span>
       <span className={`password-input${action ? " with-action" : ""}${shaking ? " wrong" : ""}`}>
         <input
           ref={input}
@@ -370,6 +373,9 @@ export function AccountGate({ children }) {
   // "done" (Ferry finished or left). Then the official first run continues:
   // the recovery key of the account just made, then initialization.
   const [setupMode, setSetupMode] = useState(null);
+  // 从 Cage 配置 made the account: its welcome, before there is a workbench.
+  // A later new key (设置 → 账户) shows over the workbench instead.
+  const welcoming = setupMode === "cage" && Boolean(recovery?.created);
   const [wrong, setWrong] = useState(0);
   const unlocked = Boolean(account?.unlocked);
   // Once open, the workbench stays on the page under the lock:
@@ -389,7 +395,7 @@ export function AccountGate({ children }) {
   // The veil and a new recovery key are drawn over the whole page, SSH
   // dialogs included (page-layer.js).
   const { place } = useContext(PageLayer);
-  useCoversPage(setupMode !== "ferry" && (veiled || (unlocked && Boolean(recovery))));
+  useCoversPage(setupMode !== "ferry" && !welcoming && (veiled || (unlocked && Boolean(recovery))));
   // The veil fades out over the workbench after unlocking.
   const [lifting, setLifting] = useState(false);
   const wasVeiled = useRef(false);
@@ -474,7 +480,7 @@ export function AccountGate({ children }) {
   if (setupMode === "ferry") return (
     <main className="account-gate">
       <StartupBrand label={tr("首次设置")} />
-      {recovery && <RecoveryKeyScreen ferry />}
+      {recovery && <FirstRunWelcome ferry />}
       {/* Kept mounted under the recovery key: its steps wait for it. */}
       <div style={{ display: recovery ? "none" : "contents" }}>
         <FerrySetup
@@ -487,6 +493,12 @@ export function AccountGate({ children }) {
           onDone={() => setSetupMode("done")}
         />
       </div>
+    </main>
+  );
+  if (welcoming) return (
+    <main className="account-gate">
+      <StartupBrand label={tr("首次设置")} />
+      <FirstRunWelcome />
     </main>
   );
   // The same two places whether locked or not, so the workbench keeps its
@@ -521,7 +533,7 @@ export function AccountGate({ children }) {
   // browser's own (UI scan 12-14).
   const ready = creating ? Boolean(username.trim() && password && confirmation) : Boolean(password);
   const submit = async (event) => {
-    event.preventDefault();
+    event?.preventDefault();
     if (busy || !ready) return;
     if (creating && password !== confirmation) {
       setError("两次密码不一致");
@@ -561,64 +573,78 @@ export function AccountGate({ children }) {
     onForgot={() => { setPassword(""); setError(""); setRecovering(true); }}
   />);
   const createLabel = isRemoteClient() ? tr("创建云端账户") : tr("创建本地账户");
-  return (
+  const firstRun = (card) => (
     <main className="account-gate">
       <StartupBrand label={tr("首次设置")} />
-      <section className="account-entry" aria-label={createLabel}>
-        {!account.trusted_local && <SetupBack disabled={busy} onClick={() => { setError(""); setSetupMode(null); }} />}
-        <CageLogo className="account-welcome-logo" />
-        <h1>{createLabel}</h1>
-        {account.trusted_local && <div className="account-trust-choice">
-          <p>{!localDesktop() && tr("请回到受信任的桌面设置账户密码，再从此处登录。")}</p>
-          {localDesktop() && <button className="quiet-button" disabled={busy} onClick={() => enterTrusted("resume")}>{busy ? tr("正在进入…") : tr("重新进入本机工作区")}</button>}
-        </div>}
-        {account.trusted_local && error && <p className="account-error" role="alert">{tr(error)}</p>}
-        {!account.trusted_local && (
-          <form noValidate onSubmit={submit}>
-            <fieldset disabled={busy}>
-              <label className="account-field">
-                {tr("用户名")}
-                <input
-                  autoFocus
-                  autoComplete="username"
-                  maxLength={40}
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder={tr("你希望怎样被称呼")}
-                />
-              </label>
-              <PasswordField label={tr("设置密码")} value={password} onChange={setPassword} autoComplete="new-password" />
-              <PasswordField label={tr("确认密码")} value={confirmation} onChange={setConfirmation} autoComplete="new-password" />
-              {(error || connectionError) && (
-                <p className="account-error" role="alert">
-                  {localizeBackendMessage(error || connectionError, tr)}
-                </p>
-              )}
-              {deviceSupport?.supported && !deviceSupport.device_status && (
-                <p className="field-help" role="status">{tr("当前应用启动器需要更新，暂时无法检查快捷登录状态。请先用密码进入，并重新安装完整的 Cage lite 应用。")}</p>
-              )}
-              {(localDesktop() || (deviceSupport?.supported && deviceSupport.device_status)) && (
-                <label className="account-device-option check-line">
-                  <span><strong>{localDesktop() ? tr("记住我") : tr("记住登录")}</strong></span>
-                  <input type="checkbox" role="switch" checked={rememberThisDevice} onChange={(e) => setRememberLogin(e.target.checked)} />
-                </label>
-              )}
-              <button
-                className="primary account-submit"
-                disabled={busy || !ready || (!localDesktop() && nativeAvailable() && deviceSupport === null)}
-              >
-                {busy ? tr("正在解锁…") : createLabel}
-              </button>
-            </fieldset>
-          </form>
-        )}
-        <p className="account-local-note">
-          <LockKeyhole size={14} />
-          {isRemoteClient() ? tr("存于云端主机") : tr("仅存于本机")}
-        </p>
-      </section>
+      {card}
     </main>
   );
+  const head = (title) => <>
+    <CageLogo className="ferry-card-mark account-welcome-logo" mood="idle" hello="setup" />
+    <h1>{title}</h1>
+  </>;
+  if (account.trusted_local) return firstRun(
+    <FerryCard
+      label={createLabel}
+      head={head(createLabel)}
+      body={!localDesktop() && <p className="account-create-note">{tr("请回到受信任的桌面设置账户密码，再从此处登录。")}</p>}
+      status={error ? <p className="account-error" role="alert">{tr(error)}</p> : <LocalNote />}
+      actions={localDesktop() && <button type="button" className="primary account-submit" disabled={busy} onClick={() => enterTrusted("resume")}>{busy ? tr("正在进入…") : tr("重新进入本机工作区")}</button>}
+    />
+  );
+  // Two passwords that differ are said beside the second one.
+  const differ = error === "两次密码不一致";
+  const failure = differ ? connectionError : error || connectionError;
+  return firstRun(
+    <FerryCard
+      className="account-create"
+      label={createLabel}
+      help="account"
+      back={<SetupBack disabled={busy} onClick={() => { setError(""); setSetupMode(null); }} />}
+      head={head(tr("从 Cage 配置"))}
+      onSubmit={submit}
+      body={<fieldset disabled={busy}>
+        <label className="account-field">
+          {tr("用户名")}
+          <input
+            autoFocus
+            autoComplete="username"
+            maxLength={40}
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            placeholder={tr("你希望怎样被称呼")}
+          />
+        </label>
+        <PasswordField label={tr("设置密码")} value={password} onChange={setPassword} autoComplete="new-password" />
+        <PasswordField label={tr("确认密码")} value={confirmation} onChange={setConfirmation} autoComplete="new-password" state={differ && tr(error)} />
+      </fieldset>}
+      // Above the button, where a failure takes the note's place: the fields
+      // stay where they are.
+      status={<>
+        {(localDesktop() || (deviceSupport?.supported && deviceSupport.device_status)) && (
+          <label className="account-device-option check-line">
+            <span><strong>{localDesktop() ? tr("记住我") : tr("记住登录")}</strong></span>
+            <input type="checkbox" role="switch" disabled={busy} checked={rememberThisDevice} onChange={(e) => setRememberLogin(e.target.checked)} />
+          </label>
+        )}
+        {failure ? <p className="account-error" role="alert">{localizeBackendMessage(failure, tr)}</p>
+          : deviceSupport?.supported && !deviceSupport.device_status ? <p className="field-help" role="status">{tr("当前应用启动器需要更新，暂时无法检查快捷登录状态。请先用密码进入，并重新安装完整的 Cage lite 应用。")}</p>
+            : <LocalNote />}
+      </>}
+      actions={<button
+        className="primary account-submit"
+        disabled={busy || !ready || (!localDesktop() && nativeAvailable() && deviceSupport === null)}
+      >
+        {busy ? tr("正在创建账户…") : createLabel}
+      </button>}
+    />
+  );
+}
+
+// LocalNote says where the account is kept.
+function LocalNote() {
+  const tr = useTranslation();
+  return <p className="account-local-note"><LockKeyhole size={13} aria-hidden="true" />{isRemoteClient() ? tr("账户存于云端主机") : tr("账户仅存于本机")}</p>;
 }
 
 // useFailure holds why the last action on the lock failed. lost: the backend
@@ -738,28 +764,30 @@ async function saveRecoveryKey(key) {
   } catch { return "未能保存文件，请重试或复制完整密钥到密码管理器。"; }
 }
 
-// RecoveryKeyBlock is a new recovery key with its copy and save buttons.
-function RecoveryKeyBlock({ recovery, rows = 4 }) {
+// RecoveryKeyCard is a new recovery key with its copy and save buttons, and
+// under it what they did. titled: the card names itself.
+function RecoveryKeyCard({ recovery, titled = false }) {
   const tr = useTranslation();
   const [notice, setNotice] = useState("");
   return <>
-    <label className="account-field">{tr("恢复密钥")}<textarea aria-label={tr("恢复密钥")} readOnly value={recovery.key} rows={rows} spellCheck={false} autoComplete="off" onFocus={(event) => event.target.select()} /></label>
-    <div className="account-recovery-actions">
-      <button type="button" className="quiet-button" onClick={async () => setNotice(await copyRecoveryKey(recovery.key))}>{tr("复制恢复密钥")}</button>
-      <button type="button" className="quiet-button" onClick={async () => { const said = await saveRecoveryKey(recovery.key); if (said) setNotice(said); }}>{tr("下载密钥文件")}</button>
+    <div className="account-key-card">
+      {titled && <p className="account-key-title"><KeyRound size={15} aria-hidden="true" />{tr("恢复密钥")}<span>{tr("仅显示一次")}</span></p>}
+      <code aria-label={tr("恢复密钥")}>{recoveryKeyLines(recovery.key)}</code>
+      <div className="account-key-actions">
+        <button type="button" onClick={async () => setNotice(await copyRecoveryKey(recovery.key))}><Copy size={15} />{tr("复制")}</button>
+        <button type="button" onClick={async () => { const said = await saveRecoveryKey(recovery.key); if (said) setNotice(said); }}><Download size={15} />{tr("下载")}</button>
+      </div>
     </div>
-    {notice && <p className="field-help" role="status">{tr(notice)}</p>}
+    <p className="account-step-note" role="status">{notice ? tr(notice) : !titled && tr("仅显示一次")}</p>
   </>;
 }
 
-// RecoveryKeyScreen shows a new recovery key once. The Ferry first run shows
-// it in its welcome instead (FerryWelcome).
-function RecoveryKeyScreen({ ferry = false, veil = false }) {
+// RecoveryKeyScreen shows a new recovery key once. The first run shows it in
+// its welcome instead (FirstRunWelcome).
+function RecoveryKeyScreen({ veil = false }) {
   const tr = useTranslation();
   const { account, recovery, dismissRecovery } = useAccount();
   const [saved, setSaved] = useState(false);
-  const [notice, setNotice] = useState("");
-  if (ferry) return <FerryWelcome />;
   return <main className={`account-gate${veil ? " account-veil" : ""}`}>
     <section className="account-lock account-steps" aria-label={tr("保存恢复密钥")}>
       <div className="account-step">
@@ -767,14 +795,7 @@ function RecoveryKeyScreen({ ferry = false, veil = false }) {
         <h1>{recovery.reset ? tr("密码已重置") : tr("保存恢复密钥")}</h1>
         <p className="account-step-who"><AccountAvatar account={account || { username: recovery.username }} />{recovery.username}</p>
         {recovery.cleared && <p className="account-step-cleared">{tr("已清除")}{tr("：")}{FORGOT_CLEARED.map(([, name]) => tr(name)).join(tr("、"))}</p>}
-        <div className="account-key-card">
-          <code aria-label={tr("恢复密钥")}>{recoveryKeyLines(recovery.key)}</code>
-          <div className="account-key-actions">
-            <button type="button" onClick={async () => setNotice(await copyRecoveryKey(recovery.key))}><Copy size={15} />{tr("复制")}</button>
-            <button type="button" onClick={async () => { const said = await saveRecoveryKey(recovery.key); if (said) setNotice(said); }}><Download size={15} />{tr("下载")}</button>
-          </div>
-        </div>
-        <p className="account-step-note" role="status">{notice ? tr(notice) : tr("仅显示一次")}</p>
+        <RecoveryKeyCard recovery={recovery} />
         <label className="account-step-check"><input type="checkbox" checked={saved} onChange={(event) => setSaved(event.target.checked)} /><span>{tr("我已保存恢复密钥")}</span></label>
         <button className="primary account-step-submit" disabled={!saved} onClick={dismissRecovery}>{recovery.reset ? tr("返回登录") : tr("继续使用 Cage lite")}</button>
       </div>
@@ -782,11 +803,11 @@ function RecoveryKeyScreen({ ferry = false, veil = false }) {
   </main>;
 }
 
-// FerryWelcome: the Ferry first run signed in to Ferry and made the account
-// with the Ferry password. The welcome, with the recovery key under it;
-// ticking 「已保存」 asks once more, with what losing both costs
+// FirstRunWelcome: the first run made the account, by hand or (ferry) with the
+// password Ferry has just accepted. The welcome, with the recovery key under
+// it; ticking 「已保存」 asks once more, with what losing both costs
 // (取消 stands out, 确定 does not: the key is worth a second look).
-function FerryWelcome() {
+function FirstRunWelcome({ ferry = false }) {
   const tr = useTranslation();
   const { account, recovery, dismissRecovery } = useAccount();
   const [saved, setSaved] = useState(false);
@@ -798,15 +819,13 @@ function FerryWelcome() {
       head={<>
         <AccountAvatar account={account || { username: recovery.username }} large />
         <h1>{tr("欢迎，{0}", recovery.username)}</h1>
-        <p className="ferry-card-sub"><StatusIcon state="done" size={14} />{tr("已登录 Ferry")}</p>
+        {ferry ? <p className="ferry-card-sub"><StatusIcon state="done" size={14} />{tr("已登录 Ferry")}</p>
+          : <p className="ferry-card-sub"><LockKeyhole size={13} aria-hidden="true" />{isRemoteClient() ? tr("账户存于云端主机") : tr("账户仅存于本机")}</p>}
       </>}
-      body={<div className="ferry-key">
-        <p className="ferry-key-lead">{tr("由于你是首次配置，请保存你的恢复密钥")}</p>
-        <RecoveryKeyBlock recovery={recovery} rows={3} />
-      </div>}
+      body={<RecoveryKeyCard recovery={recovery} titled />}
       status={<label className="account-device-option check-line">
         <input type="checkbox" checked={saved} onChange={(event) => { if (event.target.checked) setConfirming(true); else setSaved(false); }} />
-        <span>{tr("我已安全保存完整恢复密钥")}</span>
+        <span>{tr("我已保存恢复密钥")}</span>
       </label>}
       actions={<button type="button" className="primary account-submit" disabled={!saved} onClick={dismissRecovery}>{tr("下一步")}</button>}
     >
@@ -821,7 +840,7 @@ function FerryWelcome() {
           </>}
         >
           <div className="ferry-confirm">
-            <p>{tr("从 Ferry 配置时，Cage 初始密码将配置为与 Ferry 密码相同。")}</p>
+            {ferry && <p>{tr("从 Ferry 配置时，Cage 初始密码将配置为与 Ferry 密码相同。")}</p>}
             <p className="ferry-confirm-warning">{tr("Cage 密码和恢复密钥都丢失后，这台电脑上加密保存的资料（Claude 登录状态、网站密码）无法找回。")}</p>
           </div>
         </Modal>

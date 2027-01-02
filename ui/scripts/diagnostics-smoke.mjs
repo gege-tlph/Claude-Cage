@@ -33,12 +33,14 @@ try {
   await page.getByLabel("确认密码", { exact: true }).fill("Test-only-password-8712");
   await page.getByRole("button", { name: "创建本地账户", exact: true }).click();
   // First run now shows the recovery key once; saving it unlocks 继续.
-  await page.getByRole("heading", { name: "保存你的恢复密钥", exact: true }).waitFor();
+  await page.getByRole("region", { name: "保存恢复密钥", exact: true }).waitFor();
   const keyFile = page.waitForEvent("download");
-  await page.getByRole("button", { name: "下载密钥文件", exact: true }).click();
+  await page.getByRole("button", { name: "下载", exact: true }).click();
   await (await keyFile).saveAs(path.join(root, "recovery-key.txt"));
-  await page.getByLabel("我已安全保存完整恢复密钥").check();
-  await page.getByRole("button", { name: "继续使用 Cage lite", exact: true }).click();
+  // Ticking it asks once more.
+  await page.getByLabel("我已保存恢复密钥").click();
+  await page.getByRole("button", { name: "确定", exact: true }).click();
+  await page.getByRole("button", { name: "下一步", exact: true }).click();
   await openSettings(page);
   await page.getByRole("button", { name: "关于", exact: true }).click();
   await page.getByRole("region", { name: "诊断" }).waitFor();

@@ -61,7 +61,33 @@ const call = (endpoint, body) => page.evaluate(async ({ endpoint, body }) => {
   return { status: response.status, value };
 }, { endpoint, body });
 const KEY = /^(?:[A-F0-9]{8}-){7}[A-F0-9]{8}$/;
-// The new key on its own screen (RecoveryKeyScreen): read, copied, saved
+// The first run's welcome (FirstRunWelcome): the key read, downloaded, then
+// confirmed twice.
+const saveFirstKey = async (username) => {
+  const region = page.getByRole("region", { name: "保存恢复密钥", exact: true });
+  await region.getByRole("heading", { name: `欢迎，${username}`, exact: true }).waitFor();
+  const field = region.getByLabel("恢复密钥", { exact: true });
+  if (output) await page.screenshot({ path: path.join(output, "first-key.png"), mask: [field] });
+  const code = (await field.innerText()).trim().split(/\s+/).join("-");
+  assert.match(code, KEY);
+  const downloadEvent = page.waitForEvent("download");
+  await region.getByRole("button", { name: "下载", exact: true }).click();
+  const file = path.join(root, "recovery-download.txt");
+  await (await downloadEvent).saveAs(file);
+  assert.equal((await fs.readFile(file, "utf8")).trim(), code, "download is not the whole key");
+  await fs.rm(file);
+  const proceed = region.getByRole("button", { name: "下一步", exact: true });
+  const tick = region.getByRole("checkbox", { name: "我已保存恢复密钥" });
+  await tick.click();
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  assert.equal(await proceed.isDisabled(), true, "取消 counted as saved");
+  await tick.click();
+  await page.getByRole("button", { name: "确定", exact: true }).click();
+  await proceed.click();
+  assert.equal(await region.count(), 0);
+  return code;
+};
+// A later new key on its own screen (RecoveryKeyScreen): read, copied, saved
 // through the native contract (cancel, failure, success) and the browser
 // download, then confirmed.
 const saveKey = async (reset = false) => {
@@ -168,7 +194,7 @@ try {
   await page.getByLabel("设置密码", { exact: true }).fill("original-test-password");
   await page.getByLabel("确认密码", { exact: true }).fill("original-test-password");
   await page.getByRole("button", { name: "创建本地账户", exact: true }).click();
-  const registrationKey = await saveKey();
+  const registrationKey = await saveFirstKey("recovery_live_qa");
   await menu().waitFor();
   assert.equal((await call("/account")).value.recovery_ready, true);
   assert.equal((await call("/account")).value.recovery_key, undefined);

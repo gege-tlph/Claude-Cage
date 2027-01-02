@@ -28,7 +28,7 @@ const gone = () => Object.assign(state.account, { exists: false, unlocked: false
 const signIn = () => page.waitForResponse((response) => response.url().endsWith("/api/client/trusted-login"));
 const create = async () => {
   await chooser.click();
-  await page.getByRole("heading", { name: "创建本地账户", exact: true }).waitFor();
+  await page.getByRole("region", { name: "创建本地账户", exact: true }).waitFor();
   assert.equal(await alert.count(), 0, "the failure of the deleted account is on the new form");
   const name = page.getByLabel("用户名", { exact: true });
   assert.equal(await name.inputValue(), "", "the deleted account's name is on the new form");

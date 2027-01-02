@@ -78,7 +78,7 @@ async function walk(seed) {
       const text = document.body.innerText, submit = find("button.account-submit"), relay = find("input[name=relay]");
       const names = [...document.querySelectorAll("button")].filter(shown).map((b) => b.innerText.trim() || b.getAttribute("aria-label"));
       return { busy: Boolean(document.querySelector("button.account-submit[aria-busy=true]")), summary: text.includes("代理链已就绪"), relay: relay && { value: relay.value, hint: relay.placeholder },
-        login: Boolean(find("input[type=password]")), submit: submit && { text: submit.innerText.trim(), off: submit.disabled }, names, line: find(".ferry-relay-line:not(.ferry-taken)")?.innerText.replace(/\s+/g, " ") || "" };
+        login: Boolean(find("input[type=password]")), submit: submit && { text: submit.innerText.trim(), off: submit.disabled }, names, line: find(".ferry-route:not(.ferry-taken) .ferry-route-end")?.innerText.trim() || "" };
     });
     const settle = async () => { await page.waitForTimeout(60); await page.waitForFunction(() => !document.querySelector("button.account-submit[aria-busy=true]"), null, { timeout: 20000 }); await page.waitForTimeout(60); return see(); };
     const click = (name) => page.getByRole("button", { name, exact: true }).last().click({ timeout: 5000 });
@@ -92,7 +92,7 @@ async function walk(seed) {
     const submit = async (view) => {
       if (!view.submit || view.submit.off) return note("(off)");
       if (view.relay) want = view.relay.value ? (/^\S+:\/\/([^/]+)/.exec(view.relay.value)?.[1] || view.relay.value.split(" · ").slice(0, 2).join(" · ")) : kept(view);
-      else if (view.login) want = /· (.+?) · \d+ 个节点/.exec(view.line)?.[1] || want;
+      else if (view.login) want = view.line || want;
       // One of this computer's with a link is named by its host once imported.
       if (want === "Clash Verge Rev · 本机1") want = "airport-l.example";
       note(`${view.submit.text} [${want}]`);

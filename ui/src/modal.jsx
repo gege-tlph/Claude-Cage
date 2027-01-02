@@ -229,6 +229,7 @@ export function Modal({ title, icon, aside, children, onClose, wide = false, foo
           {aside}
           {onClose && (
             <button
+              type="button"
               className="icon-button close-modal"
               aria-label={tr(closeLabel)}
               onClick={onClose}

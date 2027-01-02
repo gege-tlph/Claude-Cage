@@ -57,7 +57,7 @@ try {
   const previousAcks = launchAcks;
   await page.reload();
   await page.getByRole("button", { name: "从 Cage 配置" }).click();
-  await page.getByRole('heading',{name:'创建本地账户',exact:true}).waitFor();
+  await page.getByRole('region',{name:'创建本地账户',exact:true}).waitFor();
   await page.waitForFunction(async (previous) => await window.fixtureLaunchAcks() > previous, previousAcks);
   await page.screenshot({path:output+'create.png'});
   // 创建 waits for the name and both passwords; Enter before that does

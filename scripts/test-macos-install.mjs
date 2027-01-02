@@ -80,12 +80,14 @@ try {
         await page.getByLabel("设置密码", { exact: true }).fill(password);
         await page.getByLabel("确认密码", { exact: true }).fill(password);
         await page.getByRole("button", { name: "创建本地账户", exact: true }).click();
-        await page.getByRole("heading", { name: "保存你的恢复密钥", exact: true }).waitFor();
-        const recoveryKey = await page.getByLabel("恢复密钥", { exact: true }).inputValue();
+        await page.getByRole("region", { name: "保存恢复密钥", exact: true }).waitFor();
+        const recoveryKey = await page.getByLabel("恢复密钥", { exact: true }).innerText();
         assert.ok(recoveryKey.trim(), "new accounts must receive a recovery key");
         await fs.writeFile(path.join(root, "recovery-key.txt"), recoveryKey, { mode: 0o600 });
-        await page.getByRole("checkbox", { name: "我已安全保存完整恢复密钥", exact: true }).check();
-        await page.getByRole("button", { name: "继续使用 Cage", exact: true }).click();
+        // Ticking it asks once more.
+        await page.getByRole("checkbox", { name: "我已保存恢复密钥", exact: true }).click();
+        await page.getByRole("button", { name: "确定", exact: true }).click();
+        await page.getByRole("button", { name: "下一步", exact: true }).click();
       } else {
         await page.getByLabel("账户密码", { exact: true }).fill(password);
         await page.getByRole("button", { name: "解锁 Cage", exact: true }).click();
