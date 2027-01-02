@@ -1,60 +1,54 @@
 import Cocoa
 
-// The menu bar icon: the crab of the Cage mark (ui/src/cage-logo.jsx) on whole
-// points, so that it is sharp at 1x and 2x. A template image: the menu bar
-// gives it its own ink, light, dark or tinted. So the states differ in shape,
-// where Windows has colours: stopped, the crab is hollow and its eyes are
-// closed; the mark at the bottom right is an open ring while busy, a warning
-// triangle on an error, and a disc with an arrow when a newer release is out.
+// The menu bar icon: the crab of the App's icon cut out of a solid square, of
+// 14 points like the icons beside it, in the menu bar's own ink. It is faint
+// while the environment is stopped. Every other state has a dot at the bottom
+// right, as in the Windows tray: yellow while busy, red on an error or with the
+// network closed by itself, blue for a newer release, orange for a question.
 enum CageTrayIcon {
+    static let dots: [TrayIcon: NSColor] = [
+        .busy: NSColor(srgbRed: 1, green: 204 / 255, blue: 0, alpha: 1), .error: NSColor(srgbRed: 235 / 255, green: 62 / 255, blue: 50 / 255, alpha: 1),
+        .update: NSColor(srgbRed: 40 / 255, green: 140 / 255, blue: 1, alpha: 1), .approval: CageDockMark.color,
+    ]
+    static let plate = CGRect(x: 2, y: 2, width: 14, height: 14)
+    private typealias Boxes = [(x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat)]
+    // On the pixels of a screen with two to the point, and with one; both from
+    // the corner of the plate, in points.
+    private static let fine: (crab: Boxes, eyes: Boxes) = (
+        [(3, 3.5, 8, 5.5), (1.5, 5.5, 1.5, 2), (11, 5.5, 1.5, 2), (3.5, 9, 1, 1.5), (5, 9, 1, 1.5), (8, 9, 1, 1.5), (9.5, 9, 1, 1.5)], [(4.5, 4.5, 1, 2), (8.5, 4.5, 1, 2)])
+    private static let coarse: (crab: Boxes, eyes: Boxes) = (
+        [(3, 4, 8, 5), (2, 6, 1, 2), (11, 6, 1, 2), (3, 9, 1, 1), (5, 9, 1, 1), (8, 9, 1, 1), (10, 9, 1, 1)], [(4, 5, 1, 2), (9, 5, 1, 2)])
+
     static func image(_ state: TrayIcon) -> NSImage {
-        let image = NSImage(size: NSSize(width: 22, height: 18), flipped: true) { _ in
+        let dot = dots[state]
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            draw(state, in: context)
+            draw(dot, ink: dot == nil ? NSColor.black.withAlphaComponent(state == .stopped ? 0.42 : 1) : .labelColor, in: context)
             return true
         }
-        image.isTemplate = true
+        // macOS gives a template its ink. That would take the dot's colour, so
+        // with one the image asks for the ink itself, each time it is drawn.
+        image.isTemplate = dot == nil
+        if dot != nil { image.cacheMode = .never }
         return image
     }
 
-    private static func draw(_ state: TrayIcon, in context: CGContext) {
-        let marked = state != .running && state != .stopped
-        let body = CGRect(x: 3, y: 3, width: 16, height: 10)
-        context.fill([body, CGRect(x: 1, y: 8, width: 2, height: 3),
-                      CGRect(x: 4, y: 13, width: 1, height: 2), CGRect(x: 7, y: 13, width: 2, height: 2),
-                      CGRect(x: 13, y: 13, width: 2, height: 2), CGRect(x: 17, y: 13, width: 1, height: 2)])
-        // Beside a mark, only a speck of the right claw would be left.
-        if !marked { context.fill(CGRect(x: 19, y: 8, width: 2, height: 3)) }
-        if state == .stopped {
-            // One and a half points, on whole pixels.
-            let scale = abs(context.userSpaceToDeviceSpaceTransform.a)
-            let line = max(1, (1.5 * scale).rounded(.down)) / scale
-            context.clear(body.insetBy(dx: line, dy: line))
-            context.fill([CGRect(x: 6, y: 7, width: 3, height: 1), CGRect(x: 13, y: 7, width: 3, height: 1)])
-        } else {
-            [CGRect(x: 7, y: 5, width: 2, height: 3), CGRect(x: 13, y: 5, width: 2, height: 3)].forEach(context.clear)
-        }
-        guard marked else { return }
-
-        // The mark, in a gap that keeps it apart from the crab.
-        let center = CGPoint(x: 17.5, y: 13.5)
+    private static func draw(_ dot: NSColor?, ink: NSColor, in context: CGContext) {
+        let shape = abs(context.userSpaceToDeviceSpaceTransform.a) < 2 ? coarse : fine
+        func rects(_ boxes: Boxes) -> [CGRect] { boxes.map { CGRect(x: plate.minX + $0.x, y: plate.minY + $0.y, width: $0.width, height: $0.height) } }
+        ink.setFill()
+        context.addPath(CGPath(roundedRect: plate, cornerWidth: 3.6, cornerHeight: 3.6, transform: nil))
+        context.fillPath()
+        rects(shape.crab).forEach(context.clear)
+        context.fill(rects(shape.eyes))
+        guard let dot else { return }
+        // In a gap that keeps it apart from the square.
+        func circle(_ radius: CGFloat) -> CGRect { CGRect(x: 15 - radius, y: 14.5 - radius, width: 2 * radius, height: 2 * radius) }
         context.setBlendMode(.clear)
-        context.fillEllipse(in: CGRect(x: center.x - 6, y: center.y - 6, width: 12, height: 12))
+        context.fillEllipse(in: circle(3.75))
         context.setBlendMode(.normal)
-        switch state {
-        case .busy:
-            context.setLineWidth(1.5)
-            context.addArc(center: center, radius: 3.75, startAngle: -.pi / 2, endAngle: .pi, clockwise: false)
-            context.strokePath()
-        case .error:
-            context.addLines(between: [CGPoint(x: 17.5, y: 8.5), CGPoint(x: 22, y: 18), CGPoint(x: 13, y: 18)])
-            context.fillPath()
-            [CGRect(x: 17, y: 12, width: 1, height: 3), CGRect(x: 17, y: 16, width: 1, height: 1)].forEach(context.clear)
-        default:
-            context.fillEllipse(in: CGRect(x: 13, y: 9, width: 9, height: 9))
-            [CGRect(x: 17, y: 11, width: 1, height: 5), CGRect(x: 16, y: 14, width: 3, height: 1),
-             CGRect(x: 15, y: 13, width: 1, height: 1), CGRect(x: 19, y: 13, width: 1, height: 1)].forEach(context.clear)
-        }
+        dot.setFill()
+        context.fillEllipse(in: circle(2.75))
     }
 }
 
@@ -99,6 +93,12 @@ final class CageTray: NSObject, NSMenuDelegate {
     private var offeredCommand: String?
     private var offeredUpdate = TrayUpdate.check
     private var shownIcon: TrayIcon?
+    // Whether the window is there to go to, in the Dock too: closed, the menu
+    // bar icon says as well that a question waits.
+    var windowShown = true { didSet { if windowShown != oldValue { updateIcon() } } }
+    // Told when the Dock icon's mark goes up and down.
+    var markDock: (Bool) -> Void = { _ in }
+    private var dockMarked = false
     // The backend is still the old version: the menu offers to finish the update.
     var controllerNeedsUpdate = false
 
@@ -123,6 +123,14 @@ final class CageTray: NSObject, NSMenuDelegate {
     var environment: TrayEnvironment { state.environment }
     // The page says how the environment is (its trayState action).
     func pageSays(_ body: [String: Any]) { state.pageSays(TrayReport(body)); updateIcon() }
+    // The questions that wait in the window now (the page's approvalWaiting).
+    // Returns whether one is new and the user has not seen it come.
+    func ask(_ ids: [String], inFront: Bool) -> Bool {
+        defer { updateIcon() }
+        return state.ask(ids, inFront: inFront)
+    }
+    // The user may have left the window, with a question open.
+    func left(inFront: Bool) { state.left(inFront: inFront); updateIcon() }
     // A navigation replaces the page.
     func pageLeaves() { state.pageLeaves(); updateIcon() }
 
@@ -146,10 +154,11 @@ final class CageTray: NSObject, NSMenuDelegate {
 
     // The icon, and its state in words for the pointer and for VoiceOver.
     private func updateIcon() {
-        let icon = state.icon(newerRelease: newerRelease != nil && installable)
+        if state.asks != dockMarked { dockMarked = state.asks; markDock(dockMarked) }
+        let icon = state.icon(newerRelease: newerRelease != nil && installable, windowShown: windowShown)
         guard let button = statusItem.button else { return }
         if icon != shownIcon { button.image = CageTrayIcon.image(icon); shownIcon = icon }
-        var words = ["Cage lite", state.status(disconnected: CageLanguage.text("未连接"))]
+        var words = ["Cage lite", state.tip(disconnected: CageLanguage.text("未连接"), waiting: CageLanguage.text("等待授权"), windowShown: windowShown)]
         if icon == .update, let newerRelease { words.append(CageLanguage.format("有新版本 {0}", newerRelease)) }
         let label = words.filter { !$0.isEmpty }.joined(separator: " · ")
         button.toolTip = label

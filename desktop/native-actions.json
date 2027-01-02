@@ -43,7 +43,6 @@
   ],
   "unsupported": {
     "approvalWaiting": {
-      "macos": "the macOS shell brings its window forward for an approval question (focusWindow)",
       "linux": "the Linux shell brings its window forward for an approval question (focusWindow)"
     },
     "gpuHead": {

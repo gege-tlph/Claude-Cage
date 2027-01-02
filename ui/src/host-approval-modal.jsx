@@ -3,7 +3,7 @@ import { Check, Copy, FolderOpen, Globe2, Keyboard, Monitor, Puzzle, Server, Squ
 import { api, native, nativeAvailable, writeClipboard } from "./api.js";
 import { getClientContext, runtimeURL } from "./client-context.mjs";
 import { useTranslation } from "./interface-language.mjs";
-import { isWindows } from "./platform.mjs";
+import { isMac, isWindows } from "./platform.mjs";
 import { Modal } from "./modal";
 import { useAccountLocked, useAfterUnlock } from "./account-lock.js";
 import { PageLayer, overPage } from "./page-layer.js";
@@ -179,17 +179,19 @@ export function HostApprovalModal({ item, waiting = 0, submitting = false, error
   </div>;
 }
 
-// The Windows window stays where it is for a question: it is told which ones
-// wait, and marks its taskbar button or the tray icon while the user is
-// elsewhere (WaitingQuestions.cs). still: no light either, only the mark.
+// The Windows and Mac windows stay where they are for a question: they are told
+// which ones wait, and mark the taskbar button or the Dock icon, or the tray or
+// menu bar icon, while the user is elsewhere (WaitingQuestions.cs,
+// WaitingQuestions.swift). still: no light or bounce either, only the mark.
+const marksWaiting = isWindows || isMac;
 function tellWaiting(ids) {
-  if (!isWindows || !nativeAvailable()) return;
+  if (!marksWaiting || !nativeAvailable()) return;
   void native("approvalWaiting", { ids, still: matchMedia("(prefers-reduced-motion: reduce)").matches }).catch(() => {});
 }
 
 // The questions come over event streams from this computer and, for a desktop
-// window on this computer's environment, from its controller. On macOS and
-// Linux the window is brought to the front for each new one. A host also says
+// window on this computer's environment, from its controller. On Linux the
+// window is brought to the front for each new one. A host also says
 // there when an answer could not be kept as given ("notice"): onNotice shows it.
 // onAnswered hears each answer the host took, with its scope; onUnanswered
 // the terminal whose question ran out of time, when the host knows it.
@@ -226,7 +228,7 @@ export function HostApprovalOverlay({ connectionKey, onNotice, onAnswered, onUna
         if (!focused.current.has(payload.id)) {
           focused.current.add(payload.id);
           if (focused.current.size > 64) focused.current.delete(focused.current.values().next().value);
-          if (!isWindows) void native("focusWindow").catch(() => {});
+          if (!marksWaiting) void native("focusWindow").catch(() => {});
         }
       });
       stream.addEventListener("resolved", (event) => {

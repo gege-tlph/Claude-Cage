@@ -20,6 +20,8 @@ enum TrayMenuTests {
             try commands()
             try words()
             try icons()
+            try questions()
+            try dockMark()
             print("PASS: Mac menu bar icon and menu, \(assertions) assertions")
         } catch {
             FileHandle.standardError.write(Data("\((error as? Failure)?.message ?? "\(error)")\n".utf8))
@@ -133,34 +135,99 @@ enum TrayMenuTests {
         try says("Cage lite")
     }
 
-    // Shapes alone tell the states apart, and the crab has no soft edges.
+    // As large as the icons beside it, sharp on both kinds of screens, and in
+    // the ink of a light and of a dark menu bar.
     private static func icons() throws {
         for scale in [1, 2] {
-            var shapes: [(TrayIcon, [UInt8])] = []
-            for icon in TrayIcon.allCases {
-                let image = CageTrayIcon.image(icon)
-                try check(image.isTemplate, true, "\(icon) follows the menu bar's colours")
-                let alpha = coverage(image, scale)
-                if icon == .running || icon == .stopped {
-                    try check(alpha.contains { $0 != 0 && $0 != 255 }, false, "\(icon) has soft edges at \(scale)x")
+            for (name, ink) in [(NSAppearance.Name.aqua, 0), (.darkAqua, 255)] {
+                var colors: [[Int]] = []
+                for icon in TrayIcon.allCases {
+                    let image = CageTrayIcon.image(icon), what = "\(icon) at \(scale)x on \(name.rawValue)"
+                    let bitmap = draw(image, scale, NSAppearance(named: name)!), side = 18 * scale
+                    func pixel(_ x: Double, _ y: Double) -> [Int] {
+                        let color = bitmap.colorAt(x: Int(x * Double(scale)), y: Int(y * Double(scale)))!
+                        return [color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent].map { Int(($0 * 255).rounded()) }
+                    }
+                    try check([bitmap.pixelsWide, bitmap.pixelsHigh], [side, side], "the size of " + what)
+                    let dot = CageTrayIcon.dots[icon]
+                    try check(image.isTemplate, dot == nil, "the menu bar's ink for " + what)
+                    // The square, the crab cut out of it, and an eye in the crab.
+                    let plate = pixel(9, 3), crab = pixel(9, 8), eye = pixel(6.5, 7.5)
+                    try check(crab[3], 0, "the crab of " + what)
+                    try check(eye, plate, "the eye of " + what)
+                    try check(plate[3] >= (icon == .stopped ? 90 : 200), true, "the square of " + what)
+                    try check(icon != .stopped || plate[3] < 130, true, "stopped is not fainter: " + what)
+                    // Inside the square's edge nothing is soft but the dot's gap.
+                    let levels = Set((4 * scale..<14 * scale).flatMap { y in (4 * scale..<(dot == nil ? 14 : 10) * scale).map { x in Int((bitmap.colorAt(x: x, y: y)!.alphaComponent * 255).rounded()) } })
+                    try check(levels.count, 2, "soft edges in " + what)
+                    if let dot {
+                        try check(plate[0...2].allSatisfy { abs($0 - ink) < 12 }, true, "the ink of " + what + ": \(plate)")
+                        let expected = [dot.redComponent, dot.greenComponent, dot.blueComponent, 1].map { Int(($0 * 255).rounded()) }
+                        try check(zip(pixel(15, 14.5), expected).allSatisfy { abs($0 - $1) < 3 }, true, "the dot of " + what + ": \(pixel(15, 14.5))")
+                        try check(colors.allSatisfy { other in zip(other, expected).map { abs($0 - $1) }.reduce(0, +) > 50 }, true, "the dot of " + what + " looks like another")
+                        colors.append(expected)
+                    }
+                    // Nothing is cut off at the edge.
+                    let edges = (0..<side).flatMap { [bitmap.colorAt(x: $0, y: 0)!, bitmap.colorAt(x: $0, y: side - 1)!, bitmap.colorAt(x: 0, y: $0)!, bitmap.colorAt(x: side - 1, y: $0)!] }
+                    try check(edges.allSatisfy { $0.alphaComponent < 0.85 }, true, what + " reaches the edge")
                 }
-                for (other, shape) in shapes {
-                    let differing = zip(alpha, shape).filter { abs(Int($0) - Int($1)) > 127 }.count
-                    try check(differing >= 20 * scale * scale, true, "\(icon) looks like \(other) at \(scale)x (\(differing) pixels differ)")
-                }
-                shapes.append((icon, alpha))
             }
         }
     }
-    private static func coverage(_ image: NSImage, _ scale: Int) -> [UInt8] {
-        let width = Int(image.size.width) * scale, height = Int(image.size.height) * scale
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+
+    // A question that waits: on the Dock icon, and here while the window is closed.
+    private static func questions() throws {
+        let tray = shown("running", "运行中", network: "外网已放行")
+        var dock: [Bool] = []
+        tray.markDock = { dock.append($0) }
+        let usual = "Cage lite · 运行中 · 外网已放行"
+        try check(tray.ask(["a"], inFront: true), false, "a question in the window in use")
+        try check(dock, [], "the Dock icon was marked for a question in front")
+        tray.left(inFront: false)
+        try check(dock, [true], "the Dock icon after leaving the question")
+        try check(tray.statusItem.button?.toolTip, usual, "the tooltip with the window open")
+        tray.windowShown = false
+        try check(tray.statusItem.button?.toolTip, "Cage lite · 等待授权", "the tooltip with the window closed")
+        try check(open(tray).first, "(Cage lite 0.3.4 · 运行中 · 外网已放行)", "the menu's header with a question waiting")
+        try check(tray.ask(["a", "b"], inFront: false), true, "a second question")
+        tray.windowShown = true
+        try check(tray.statusItem.button?.toolTip, usual, "the tooltip once the window is back")
+        _ = tray.ask([], inFront: true)
+        try check(dock, [true, false], "the Dock icon after the last answer")
+        _ = tray.ask(["c"], inFront: false)
+        tray.pageLeaves()
+        try check(dock, [true, false, true, false], "the Dock icon after the page left")
+    }
+
+    // The dot is the one of Windows, whole, and apart from the icon.
+    private static func dockMark() throws {
+        let icon = NSImage(size: NSSize(width: 128, height: 128), flipped: false) { NSColor.black.setFill(); $0.fill(); return true }
+        let view = CageDockMark(icon: icon)
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 128, pixelsHigh: 128, bitsPerSample: 8, samplesPerPixel: 4,
+                                      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        view.draw(view.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        func pixel(_ x: Int, _ y: Int) -> [Int] {
+            let color = bitmap.colorAt(x: x, y: y)!
+            return [color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent].map { Int(($0 * 255).rounded()) }
+        }
+        // From the top left: the dot's middle, the gap around it, the icon.
+        try check(pixel(107, 20), [255, 149, 0, 255], "the dot")
+        try check(pixel(107, 20 + 19)[3], 0, "the gap around the dot")
+        try check(pixel(64, 64), [0, 0, 0, 255], "the icon under the mark")
+        let edges = (0..<128).flatMap { [pixel($0, 0), pixel(127, $0)] }
+        try check(edges.contains { $0[0] > 0 && $0[3] > 0 }, false, "the dot is cut off at the edge")
+    }
+    private static func draw(_ image: NSImage, _ scale: Int, _ appearance: NSAppearance) -> NSBitmapImageRep {
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(image.size.width) * scale, pixelsHigh: Int(image.size.height) * scale, bitsPerSample: 8, samplesPerPixel: 4,
                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         bitmap.size = image.size
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        image.draw(in: NSRect(origin: .zero, size: image.size))
+        appearance.performAsCurrentDrawingAppearance { image.draw(in: NSRect(origin: .zero, size: image.size)) }
         NSGraphicsContext.restoreGraphicsState()
-        return (0..<width * height).map { UInt8((bitmap.colorAt(x: $0 % width, y: $0 / width)!.alphaComponent * 255).rounded()) }
+        return bitmap
     }
 }

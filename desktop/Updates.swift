@@ -157,13 +157,39 @@ enum CageUpdateVersion {
     }
 }
 
+/// A time limit of an update. The time the Mac sleeps does not count.
+struct CageUpdateDeadline {
+    private let end: DispatchTime
+    init(_ seconds: TimeInterval) { end = .now() + seconds }
+    var remaining: TimeInterval {
+        let now = DispatchTime.now()
+        return now < end ? TimeInterval(end.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000_000 : 0
+    }
+    var passed: Bool { remaining == 0 }
+}
+
+/// A version written down in the updates folder, for later starts.
+struct CageUpdateRecord {
+    let url: URL
+    // Whether it names version, or a later one.
+    func holds(_ version: String) -> Bool {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        guard let data = try? file.read(upToCount: 256) else { return false }
+        let recorded = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return !recorded.isEmpty && (recorded == version || CageUpdateVersion.isNewer(recorded, than: version))
+    }
+    @discardableResult func write(_ version: String) -> Bool { (try? CageUpdateFiles.write(Data(version.utf8), to: url)) != nil }
+    func clear() { try? FileManager.default.removeItem(at: url) }
+}
+
 enum CageUpdateFiles {
     static func parentHasExited(_ parentPID: pid_t) -> Bool {
         getppid() != parentPID
     }
     static func waitForParentExit(_ parentPID: pid_t, timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !parentHasExited(parentPID) && Date() < deadline {
+        let deadline = CageUpdateDeadline(timeout)
+        while !parentHasExited(parentPID) && !deadline.passed {
             Thread.sleep(forTimeInterval: 0.05)
         }
         return parentHasExited(parentPID)
@@ -552,10 +578,10 @@ final class CageUpdateProcessMonitor {
     }
 
     func waitForExit(timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !hasExited && Date() < deadline {
-            let remaining = deadline.timeIntervalSinceNow
-            if remaining <= 0 { break }
+        let deadline = CageUpdateDeadline(timeout)
+        while !hasExited {
+            let remaining = deadline.remaining
+            if remaining == 0 { break }
             if kq >= 0 {
                 let slice = min(remaining, 0.25)
                 let secs = Int(slice)
@@ -609,6 +635,18 @@ final class CageAppUpdater {
     private var generation = 0
     private var launchAcknowledged = false
     private var workbenchInitialized = false
+    // The version this App installed by itself once, at whatever step that
+    // ended, or whose installation failed however it was started. Later starts
+    // leave it downloaded for a click; only a newer one installs by itself.
+    private let autoInstalled: CageUpdateRecord
+    // The version whose installer was downloaded and did not check out: the page
+    // downloads it again only on a click (app-updates.jsx).
+    private let refused: CageUpdateRecord
+    // The update helper gives a new version two minutes to confirm its start,
+    // then has it quit: a quit waits for the confirmation for less than that.
+    var confirmationLimit: TimeInterval = 110 { didSet { confirmBy = CageUpdateDeadline(confirmationLimit) } }
+    private var confirmBy = CageUpdateDeadline(110)
+    private var confirmationRead: CageUpdateDeadline?
     private var waitingForTermination = false
     private var installationCommitted = false
 
@@ -632,6 +670,8 @@ final class CageAppUpdater {
         }
         self.report = report
         root = CageProfile.updates
+        autoInstalled = CageUpdateRecord(url: root.appendingPathComponent("auto-install.txt"))
+        refused = CageUpdateRecord(url: root.appendingPathComponent("download-refused.txt"))
         let version = Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "CageVersion") as? String ?? "开发版本"
         state = ["phase": "idle", "currentVersion": version, "message": ""]
         let resultURL = root.appendingPathComponent("last-result.json")
@@ -639,7 +679,12 @@ final class CageAppUpdater {
            let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let message = result["message"] as? String ?? "", failed = result["success"] as? Bool == false
             state["message"] = message
-            if failed { state["phase"] = "failed"; state["retryable"] = true }
+            if failed {
+                state["phase"] = "failed"; state["retryable"] = true
+                // Going back drops its download: one that crashes would be
+                // fetched and installed again at every start.
+                if let version = result["version"] as? String { autoInstalled.write(version) }
+            }
             report((failed ? "Update failed: " : "Update result: ") + message, failed)
             keepResult(resultURL)
         }
@@ -664,16 +709,6 @@ final class CageAppUpdater {
             let old = try FileManager.default.contentsOfDirectory(at: results, includingPropertiesForKeys: nil).filter { $0.pathExtension == "json" }
             for url in old.sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).dropFirst(10) { try FileManager.default.removeItem(at: url) }
         } catch { try? FileManager.default.removeItem(at: result) }
-    }
-    // An update of this version failed here, by the results kept. Going back
-    // drops its download: one that crashes would be fetched and installed again
-    // at every start.
-    private func failedBefore(_ version: String) -> Bool {
-        let results = (try? FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("results"), includingPropertiesForKeys: nil)) ?? []
-        return results.contains {
-            guard let data = try? Data(contentsOf: $0), let result = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
-            return result["version"] as? String == version && result["success"] as? Bool == false
-        }
     }
     private func findLeftovers() -> [URL] {
         guard CageUpdateFiles.isPlainDirectory(root) else { return [] }
@@ -703,9 +738,11 @@ final class CageAppUpdater {
         let directory = update.directory(in: root)
         DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: directory) }
     }
-    // A download that did not check out goes; the next one starts afresh.
+    // A download that did not check out goes; the next one starts afresh, and
+    // not by itself, only to fail again.
     private func discardPrepared() {
         guard let update = prepared else { return }
+        refused.write(update.version)
         prepared = nil; kept = nil
         try? FileManager.default.removeItem(at: CagePreparedUpdate.record(in: root))
         removeFolder(update)
@@ -779,11 +816,11 @@ final class CageAppUpdater {
     var installing: Bool { state["phase"] as? String == "installing" }
 
     /// Installs an update that was downloaded before this start, before the
-    /// workbench opens: only while no environment runs, and each download once.
+    /// workbench opens: only while no environment runs, and each version once.
     /// It is verified again on this Mac first. completion(true): the installer
     /// takes over and this App quits; completion(false): the start goes on, with
-    /// the update still downloaded if it checks out. Not called when the App is
-    /// quit meanwhile.
+    /// the reason shown when the attempt failed, and the update still downloaded
+    /// if it checks out. Not called when the App is quit meanwhile.
     func installAtStart(_ completion: @escaping (Bool) -> Void) {
         let bundle = Bundle(url: bundleURL)
         let ownPackage = bundle?.bundleIdentifier == cageUpdateBundleID + ".intel-macos-test" || bundle?.object(forInfoDictionaryKey: "CageClientOnly") as? Bool == true
@@ -814,12 +851,25 @@ final class CageAppUpdater {
                     self.stopInstallation(cause, again: true); return
                 }
                 // Recorded first: an attempt that ends this App is not repeated.
-                if self.remember(update, tried: true) { self.beginInstallation() }
+                if self.autoInstalled.write(update.version), self.remember(update, tried: true) { self.beginInstallation() }
                 else { self.stopInstallation(CageUpdateError("读写更新文件时出错"), again: true) }
             }
         }
     }
     var awaitingInitialWorkbench: Bool { CageUpdateHandoff.confirmation != nil && !workbenchInitialized }
+    // The helper takes a new version that ends before its start is confirmed for
+    // one that crashed, and restores the previous one. It looks for the
+    // confirmation five times a second.
+    var confirmationSettling: Bool {
+        if let confirmationRead { return !confirmationRead.passed }
+        return CageUpdateHandoff.confirmation != nil && !confirmBy.passed
+    }
+    // A quit asked for meanwhile goes on once that is over. At once when the new
+    // version did not start (failed): the helper can restore the previous one.
+    func whenConfirmationSettles(failed: @escaping () -> Bool, _ completion: @escaping () -> Void) {
+        guard confirmationSettling, !failed() else { completion(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.whenConfirmationSettles(failed: failed, completion) }
+    }
     func markLaunchReady() {
         workbenchInitialized = true
         if CageUpdateHandoff.confirmation == nil { removeLeftovers() }
@@ -829,12 +879,14 @@ final class CageAppUpdater {
             try CageUpdateFiles.privateDirectory(root)
             try CageUpdateFiles.write(data, to: root.appendingPathComponent("launch-\(token).json"))
             launchAcknowledged = true
+            confirmationRead = CageUpdateDeadline(2)
             // An App opened from here, also by the next update's helper, would
             // inherit the token and take itself for this new version.
             unsetenv("CAGE_UPDATE_CONFIRMATION")
             change(["phase": "current", "message": "Cage lite 已更新至 \(state["currentVersion"] as? String ?? "")"])
         } catch {
             // The helper sees no confirmation and restores the previous version.
+            confirmationRead = CageUpdateDeadline(0)
             failure(CageUpdateError("无法保存启动确认，稍后会恢复旧版", next: "检查磁盘空间后重试更新").updateFailure(""))
         }
     }
@@ -912,6 +964,9 @@ final class CageAppUpdater {
                                 visible["officialUpgrade"] = false
                             } else {
                                 visible["officialUpgrade"] = unsignedSource
+                                if visible["phase"] as? String == "available", let version = visible["latestVersion"] as? String {
+                                    visible["downloadRefused"] = self.refused.holds(version)
+                                }
                             }
                             DispatchQueue.main.async { if self.generation == operation { self.change(visible) } }
                         }
@@ -920,6 +975,7 @@ final class CageAppUpdater {
                     let result = last
                     DispatchQueue.main.async {
                         if self.worker === process { self.worker = nil }
+                        if result?["discarded"] as? Bool == true, let version = result?["latestVersion"] as? String { self.refused.write(version) }
                         guard self.generation == operation else { return }
                         if process.terminationStatus != 0 {
                             if result?["phase"] as? String == "failed", let message = result?["message"] as? String { self.failure(message, retryAt: result?["retryAt"] as? String ?? "") }
@@ -962,14 +1018,19 @@ final class CageAppUpdater {
                 DispatchQueue.main.async {
                     if self.generation != operation { try? FileManager.default.removeItem(at: directory); return }
                     self.prepared = update
-                    self.remember(update, tried: self.failedBefore(version))
+                    self.refused.clear()
+                    self.remember(update, tried: self.autoInstalled.holds(version))
                     self.validationTask = nil
                     self.offerPrepared()
                 }
             } catch {
                 try? FileManager.default.removeItem(at: directory)
                 try? FileManager.default.removeItem(at: archive.deletingLastPathComponent())
-                DispatchQueue.main.async { if self.generation == operation { self.failure(error) } }
+                DispatchQueue.main.async {
+                    guard self.generation == operation else { return }
+                    self.refused.write(version)
+                    self.failure(error)
+                }
             }
         }
     }
@@ -1047,13 +1108,16 @@ final class CageAppUpdater {
             }
         }
     }
-    // The installation ends before its commit: the original App stays. A click
-    // shows why. At start the workbench opens instead, with the update still
-    // downloaded; again lets the next start try too. rejected: the download did
-    // not check out and goes. shown: a whole message in place of the reason's.
+    // The installation ends before its commit: the original App stays. The
+    // reason shows, and only a click tries again. again: something other than
+    // the update kept it from starting, such as a running environment. At start
+    // the workbench then opens with the update on offer, and the next start
+    // tries too. rejected: the download did not check out and goes. shown: a
+    // whole message in place of the reason's.
     private func stopInstallation(_ error: Error, shown: String = "", rejected: Bool = false, again: Bool = false, reconnect: Bool = false) {
         abortInstaller()
         let update = prepared
+        if let update, !again { autoInstalled.write(update.version); remember(update, tried: true) }
         if rejected { discardPrepared() }
         guard let finish = atStart else {
             if shown.isEmpty { failure(error) } else { failure(shown) }
@@ -1063,10 +1127,11 @@ final class CageAppUpdater {
         startDeadline?.cancel(); atStart = nil
         let cause = CageUpdateError(error)
         report("Update \(update?.version ?? "") not installed at start: " + cause.message + (cause.raw.isEmpty ? "" : " (\(cause.raw))"), !again)
-        if let prepared {
-            remember(prepared, tried: !again)
+        if again, let prepared {
+            autoInstalled.clear()
+            remember(prepared, tried: false)
             offerPrepared()
-        } else { change(["phase": "idle", "message": ""]) }
+        } else if shown.isEmpty { failure(error) } else { failure(shown) }
         finish(false)
     }
     private func prepareEnvironment(_ operation: Int) {

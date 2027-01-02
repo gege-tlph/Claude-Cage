@@ -140,8 +140,8 @@ final class CageUpdateInstaller: NSObject, NSApplicationDelegate {
             let monitor = CageUpdateProcessMonitor(pid: app.processIdentifier)
             let acknowledgement = URL(fileURLWithPath: self.plan.resultPath).deletingLastPathComponent().appendingPathComponent("launch-\(token).json")
             DispatchQueue.global(qos: .utility).async {
-                let deadline = Date().addingTimeInterval(120)
-                while !monitor.hasExited && Date() < deadline {
+                let deadline = CageUpdateDeadline(120)
+                while !monitor.hasExited && !deadline.passed {
                     if let data = try? Data(contentsOf: acknowledgement), data.count < 1024,
                        let value = try? JSONSerialization.jsonObject(with: data) as? [String: String], value["version"] == self.plan.version {
                         try? FileManager.default.removeItem(at: acknowledgement)

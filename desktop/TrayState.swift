@@ -9,16 +9,18 @@ enum TrayEnvironment: String { case unknown, running, stopped, starting, stoppin
 enum TrayUpdate { case check, show, releasePage }
 
 // The menu bar icon (CageTrayIcon draws it).
-enum TrayIcon: CaseIterable { case running, stopped, busy, error, update }
+enum TrayIcon: CaseIterable { case running, stopped, busy, error, update, approval }
 
 // What the page says about the environment (trayState, ui/src/tray-state.mjs).
 // workbench: the page takes 启动/停止环境, 关于 and 检查更新.
+// outage: the environment runs, but its network closed by itself.
 struct TrayReport {
     static let none = TrayReport([:])
     let environment: TrayEnvironment
     let status: String
     let network: String
     let workbench: Bool
+    let outage: Bool
 
     init(_ body: [String: Any]) {
         func short(_ key: String) -> String { String((body[key] as? String ?? "").prefix(80)) }
@@ -26,6 +28,7 @@ struct TrayReport {
         status = short("status")
         network = short("network")
         workbench = body["workbench"] as? Bool ?? false
+        outage = body["outage"] as? Bool ?? false
     }
 }
 
@@ -43,16 +46,33 @@ struct TrayState {
     private var report = TrayReport.none
     private var pageShown = false, failed = false
 
+    // The page's questions, which go with it as what it said does. Under the
+    // window's own screen nobody can answer one, so none is marked.
+    private var questions = CageWaitingQuestions()
+    var asks: Bool { pageShown && questions.marked }
+    // Returns whether one is new and the user has not seen it come.
+    mutating func ask(_ ids: [String], inFront: Bool) -> Bool { questions.report(ids, inFront: inFront) && pageShown }
+    mutating func left(inFront: Bool) { questions.left(inFront: inFront) }
+
     private var current: TrayReport { pageShown ? report : .none }
 
     var environment: TrayEnvironment { current.environment }
     var workbench: Bool { current.workbench }
+    var outage: Bool { current.outage && environment == .running }
 
     // The state in words; without a page, the window's word for that. Empty
     // when the page has nothing to say.
     func status(disconnected: String) -> String {
         guard pageShown else { return disconnected }
         return report.network.isEmpty ? report.status : report.status + " · " + report.network
+    }
+
+    // The menu bar icon's words: the state, or the question that waits while the
+    // window is closed (waiting: its name). Trouble is named with the question.
+    func tip(disconnected: String, waiting: String, windowShown: Bool) -> String {
+        let status = status(disconnected: disconnected)
+        guard asks, !windowShown else { return status }
+        return !status.isEmpty && (outage || environment == .error) ? status + " · " + waiting : waiting
     }
 
     // The workbench's command for the menu's 启动环境 / 停止环境, nil while
@@ -79,8 +99,14 @@ struct TrayState {
     // into the browser when it went.
     func stillOffered(_ update: TrayUpdate) -> TrayUpdate? { update == .releasePage || workbench ? update : nil }
 
-    func icon(newerRelease: Bool) -> TrayIcon {
-        if failed { return .error }
+    // windowShown: the Dock icon alone carries the questions' mark then. A
+    // question can be answered for a short time only, so it comes before an
+    // outage, which has the error's mark and is checked again by itself; the
+    // environment still runs then, so its command stays.
+    func icon(newerRelease: Bool, windowShown: Bool = true) -> TrayIcon {
+        if failed || environment == .error { return .error }
+        if asks && !windowShown { return .approval }
+        if outage { return .error }
         switch environment {
         case .error: return .error
         case .starting, .stopping, .busy: return .busy
@@ -113,11 +139,11 @@ struct TrayState {
     mutating func pageSays(_ value: TrayReport) { report = value }
 
     // The page is being replaced: what it said goes with it.
-    mutating func pageLeaves() { report = .none }
+    mutating func pageLeaves() { report = .none; questions.clear() }
 
     mutating func showPage() { pageShown = true; failed = false }
 
-    mutating func showConnecting() { pageShown = false; report = .none }
+    mutating func showConnecting() { pageShown = false; pageLeaves() }
 
     // The backend answered, but with something to decide first (a pending update).
     mutating func showChoice() { showConnecting(); failed = false }

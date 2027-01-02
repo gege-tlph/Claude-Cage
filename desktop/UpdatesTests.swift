@@ -402,12 +402,14 @@ enum UpdatesTests {
             print("PASS: macOS updater unsigned manual fallback, eligible official upgrade, signed download eligibility, and a newer release without a Mac installer")
         }
 
+        try limits(in: root)
+        try quitBeforeConfirmation(in: root)
         try keptDownloads(in: root)
         try heldStarts(in: root)
         try helperWindow(in: root)
         try helperRefusals(in: root)
         try wording()
-        print("PASS: kept downloads and installation at start, held starts, update window, and failure wording")
+        print("PASS: time limits and recorded versions, a quit before the confirmation, kept downloads and installation at start, held starts, update window, and failure wording")
 
         if CommandLine.arguments.count == 2 {
             let signed = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -445,6 +447,67 @@ extension UpdatesTests {
         try body()
     }
 
+    static func limits(in root: URL) throws {
+        let limit = CageUpdateDeadline(0.2)
+        try expect(!limit.passed && limit.remaining > 0 && limit.remaining <= 0.2, "a limit that starts passed: \(limit.remaining)")
+        Thread.sleep(forTimeInterval: 0.25)
+        try expect(limit.passed && limit.remaining == 0 && CageUpdateDeadline(0).passed, "a limit that does not end")
+
+        let folder = root.appendingPathComponent("records")
+        try CageUpdateFiles.privateDirectory(folder)
+        let record = CageUpdateRecord(url: folder.appendingPathComponent("version.txt"))
+        try expect(!record.holds("0.3.5"), "a version that was never written down")
+        try expect(record.write("0.3.5") && record.holds("0.3.5") && record.holds("0.3.4") && !record.holds("0.3.6") && !record.holds("0.4.0-alpha.1"), "the version written down, and those before it")
+        try Data("0.3.5\n".utf8).write(to: record.url)
+        try expect(record.holds("0.3.5"), "a line end after the version")
+        for text in ["", "not a version", String(repeating: "9", count: 4096)] {
+            try Data(text.utf8).write(to: record.url)
+            try expect(!record.holds("0.3.5"), "a damaged record: \(text.prefix(20))")
+        }
+        record.clear()
+        try expect(!record.holds("0.3.5"), "a record that was cleared")
+        try expect(!CageUpdateRecord(url: folder.appendingPathComponent("missing/version.txt")).write("0.3.5"), "a record that could not be written")
+    }
+
+    // A quit before the update helper has the new version's confirmation waits
+    // for it, but not for one that will not come.
+    static func quitBeforeConfirmation(in root: URL) throws {
+        let profile = root.appendingPathComponent("confirmation/config.json"), token = UUID().uuidString
+        try withEnvironment(["CLAUDE_CAGE_CONFIG": profile.path, "CAGE_UPDATE_CONFIRMATION": token]) {
+            func updater() -> CageAppUpdater { CageAppUpdater(bundleURL: root, onChange: { _ in }, quit: {}, reconnect: {}) }
+            func waits(_ seconds: TimeInterval, _ went: () -> Bool) -> Bool {
+                let end = Date().addingTimeInterval(seconds)
+                while !went() && Date() < end { _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+                return !went()
+            }
+            let starting = updater()
+            var quit = false, failed = false
+            try expect(starting.confirmationSettling && starting.awaitingInitialWorkbench, "a new version counts as confirmed")
+            starting.whenConfirmationSettles(failed: { failed }) { quit = true }
+            try expect(waits(0.5) { quit }, "a quit did not wait for the confirmation")
+            // The start fails: the helper may restore the previous version.
+            failed = true
+            try expect(!waits(5) { quit }, "a quit waited for a start that failed")
+            quit = false
+            starting.whenConfirmationSettles(failed: { true }) { quit = true }
+            try expect(quit, "a quit after a failed start was put off")
+            quit = false; failed = false
+            starting.whenConfirmationSettles(failed: { failed }) { quit = true }
+            starting.markLaunchReady()
+            try expect(FileManager.default.fileExists(atPath: CageProfile.updates.appendingPathComponent("launch-\(token).json").path) && CageUpdateHandoff.confirmation == nil, "the start was not confirmed")
+            try expect(waits(1) { quit } && starting.confirmationSettling, "a quit went on before the helper could read the confirmation")
+            try expect(!waits(5) { quit } && !starting.confirmationSettling, "a quit still waits after the confirmation")
+
+            // No confirmation: over before the helper has the App quit.
+            setenv("CAGE_UPDATE_CONFIRMATION", token, 1)
+            let hanging = updater(); hanging.confirmationLimit = 0.5; quit = false
+            hanging.whenConfirmationSettles(failed: { false }) { quit = true }
+            try expect(!waits(5) { quit } && hanging.awaitingInitialWorkbench, "a quit waited on for a start that hangs")
+            unsetenv("CAGE_UPDATE_CONFIRMATION")
+            try expect(!updater().confirmationSettling, "a usual start waits for a confirmation")
+        }
+    }
+
     // An App whose backend and helper are scripts. Nothing here can carry an
     // Apple signature, so the reading of the publisher and the verification of
     // the download are given; everything else is what the App runs.
@@ -470,7 +533,9 @@ extension UpdatesTests {
         case "$1" in
         prepare-update) cat '\(environment.path)' ;;
         app-update)
-          if [ "$2" = download ]; then
+          if [ "$2 $(cat '\(offered.path)')" = 'download discarded' ]; then
+            printf '{"phase":"failed","latestVersion":"0.3.6","message":"fixture","discarded":true}\\n'; exit 1
+          elif [ "$2" = download ]; then
             mkdir -p '\(updates.path)/download-resume' && cp '\(image.path)' '\(updates.path)/download-resume/Cage.dmg'
             printf '{"phase":"downloaded","latestVersion":"%s","archivePath":"%s","sha256":"%s"}\\n' "$(cat '\(offered.path)')" '\(updates.path)/download-resume/Cage.dmg' '\(try CageUpdateFiles.digest(image))'
           else printf '{"phase":"available","latestVersion":"%s"}\\n' "$(cat '\(offered.path)')"; fi ;;
@@ -484,7 +549,8 @@ extension UpdatesTests {
         func set(_ url: URL, _ text: String) throws { try Data((text + "\n").utf8).write(to: url) }
         let stopped = #"{"status":"prepared"}"#, running = #"{"status":"stop_required","message":"环境仍在运行。"}"#, ready = #"{"status":"ready"}"#
 
-        var states: [[String: Any]] = [], reports: [String] = [], errors: [Bool] = [], quits = 0, reconnects = 0, team: String? = "TEAMTEAM01"
+        var states: [[String: Any]] = [], reports: [String] = [], errors: [Bool] = [], quits = 0, reconnects = 0, team: String? = "TEAMTEAM01", accepts = true
+        let autoInstalled = CageUpdateRecord(url: updates.appendingPathComponent("auto-install.txt")), refused = CageUpdateRecord(url: updates.appendingPathComponent("download-refused.txt"))
         var previous: CageAppUpdater?
         // What still runs for an updater that has ended its operation.
         func working(_ updater: CageAppUpdater) -> [String] {
@@ -503,7 +569,7 @@ extension UpdatesTests {
                 return team
             }, canUpgradeUnsigned: { false }, verifyApp: { app, _, _, _ in
                 let marker = try? String(contentsOf: app.appendingPathComponent("Contents/marker"), encoding: .utf8)
-                guard marker == "as downloaded" else { throw CageUpdateError("安装包里没有完整的 Cage.app", next: CageUpdateError.downloadAgain) }
+                guard accepts, marker == "as downloaded" else { throw CageUpdateError("安装包里没有完整的 Cage.app", next: CageUpdateError.downloadAgain) }
             }, verifyHelper: { _, _ in }, report: { reports.append($0); errors.append($1) })
             previous = updater
             return updater
@@ -576,6 +642,9 @@ extension UpdatesTests {
             try ask(updater, "complete")
             try wait(for: "the backend's refusal") { phase(updater) == "failed" }
             try expect(message(updater) == "后台无法连接，但仍有环境进程。请恢复工作台连接并保存停止后再更新。", "the backend's own sentence was changed: \(message(updater))")
+            // An installation that failed after a click is not tried at start either.
+            try expect(kept()?.tried == true && autoInstalled.holds("0.3.5"), "a failed installation is tried again by itself")
+            try first.save(in: updates); autoInstalled.clear()
             try wait(for: "the helper's files to go") { (try? manager.contentsOfDirectory(atPath: first.directory(in: updates).path)) == ["Cage.app"] || (try? manager.contentsOfDirectory(atPath: first.directory(in: updates).path).sorted()) == ["Cage.app", "mount"] }
 
             // The environment stopped: the start installs the update.
@@ -596,7 +665,7 @@ extension UpdatesTests {
 
             // That attempt told nothing, as when the Mac lost power: the next
             // start leaves the update to a click, and downloads nothing again.
-            try expect(kept()?.tried == true, "an attempt at start was not recorded")
+            try expect(kept()?.tried == true && autoInstalled.holds("0.3.5"), "an attempt at start was not recorded")
             updater = try start()
             went = nil; updater.installAtStart { went = $0 }
             try expect(went == false && called().isEmpty && phase(updater) == "idle", "an attempt at start was repeated by itself")
@@ -620,21 +689,24 @@ extension UpdatesTests {
             try expect(phase(try start()) == "idle", "a failure was shown twice")
 
             // A helper that refuses. At start the workbench opens with the
-            // update on offer; a click shows why.
+            // reason, and a retry has the update on offer, as after a click.
+            let refusal = "更新失败，原因是更新任务无效，仍在用 0.3.4。解决建议：重新启动 Cage lite 后重试更新。"
             again.tried = false; try again.save(in: updates)
             try set(helperAnswer, #"{"status":"error","reason":"更新任务无效","next":"重新启动 Cage lite 后重试更新"}"#)
             updater = try start()
-            try expect(try !atStart(updater) && phase(updater) == "ready" && kept()?.tried == true && !states.contains { $0["phase"] as? String == "failed" }, "a refused update at start: \(states.last ?? [:])")
+            try expect(try !atStart(updater) && phase(updater) == "failed" && message(updater) == refusal && kept()?.tried == true, "a refused update at start: \(states.last ?? [:])")
             try expect(reports == ["Update 0.3.5 not installed at start: 更新任务无效"] && errors == [true], "the log does not say what stopped the update: \(reports)")
+            try ask(updater, "install")
+            try expect(phase(updater) == "ready", "a retry does not offer the download again: \(phase(updater))")
             try ask(updater, "complete")
             try wait(for: "the refusal") { phase(updater) == "failed" }
-            try expect(message(updater) == "更新失败，原因是更新任务无效，仍在用 0.3.4。解决建议：重新启动 Cage lite 后重试更新。", message(updater))
+            try expect(message(updater) == refusal, message(updater))
 
             // One that never answers does not keep the workbench from opening.
             try Data().write(to: helperAnswer); again.tried = false; try again.save(in: updates)
             updater = try start(); updater.startLimit = 2
             let began = Date()
-            try expect(try !atStart(updater) && Date().timeIntervalSince(began) < 10 && phase(updater) == "ready" && kept()?.tried == true, "a start waited for a helper that hangs")
+            try expect(try !atStart(updater) && Date().timeIntervalSince(began) < 10 && phase(updater) == "failed" && message(updater).hasPrefix("更新失败，原因是安装准备超时，") && kept()?.tried == true, "a start waited for a helper that hangs")
             try expect(reports.last?.hasSuffix("安装准备超时") == true && quits == 0, "\(reports)")
             try wait(for: "the helper to end") { manager.fileExists(atPath: committed.path) == false || (try? Data(contentsOf: committed).isEmpty) == true }
             try set(helperAnswer, ready)
@@ -671,15 +743,25 @@ extension UpdatesTests {
             // Another publisher does: the download goes.
             team = "OTHERTEAM1"
             updater = try start()
-            try expect(try !atStart(updater) && kept() == nil && phase(updater) == "idle" && !called().contains("helper"), "a download for another publisher was kept")
+            try expect(try !atStart(updater) && kept() == nil && phase(updater) == "failed" && !called().contains("helper"), "a download for another publisher was kept")
             try wait(for: "its folder to go") { folders().isEmpty }
             team = "TEAMTEAM01"
 
-            // Files that changed since: refused before the helper sees them.
+            // Files that changed since: refused before the helper sees them. The
+            // page does not download that version again by itself, a newer one yes.
+            refused.clear()
             _ = try keep("0.3.5", marker: "changed by another program")
             updater = try start()
-            try expect(try !atStart(updater) && kept() == nil && phase(updater) == "idle" && !called().contains("helper"), "a changed download was installed")
+            try expect(try !atStart(updater) && kept() == nil && phase(updater) == "failed" && !called().contains("helper"), "a changed download was installed")
             try wait(for: "the changed files to go") { folders().isEmpty }
+            for (version, expected) in [("0.3.5", true), ("0.3.4", true), ("0.3.6", false)] {
+                try set(offered, version)
+                updater = try start()
+                try ask(updater, "check")
+                try wait(for: "the check") { phase(updater) == "available" }
+                try expect(updater.handle("status")["downloadRefused"] as? Bool == expected, "\(version) after a refused 0.3.5: \(updater.handle("status"))")
+            }
+            try set(offered, "0.3.5")
             // The same after a click, and the retry downloads it again.
             again = try keep("0.3.5", marker: "changed by another program"); again.tried = true; try again.save(in: updates)
             updater = try start()
@@ -704,7 +786,34 @@ extension UpdatesTests {
             try wait(for: "the newer version") { updater.handle("status")["latestVersion"] as? String == "0.3.6" && phase(updater) == "available" }
             try download(updater)
             try expect(kept()?.version == "0.3.6" && kept()?.folder != waiting.folder, "the newer version was not downloaded")
+            try expect(kept()?.tried == false && !refused.holds("0.3.5"), "a download that checked out is not installed at the next start, or still counts as refused")
             try wait(for: "the older download to go") { folders() == [kept()!.folder] }
+
+            // Downloads that do not check out: here, and by the backend's own word.
+            try manager.removeItem(at: CagePreparedUpdate.record(in: updates))
+            for (what, offer) in [("the App in it", "0.3.6"), ("its digest", "discarded")] {
+                refused.clear()
+                try set(offered, offer)
+                accepts = offer == "discarded"
+                updater = try start()
+                try ask(updater, "install")
+                try wait(for: "the refusal", seconds: 60) { phase(updater) == "failed" }
+                // The backend's word is taken once it has ended.
+                try wait(for: "a download refused for \(what) not to be fetched again at every start") { refused.holds("0.3.6") }
+                try expect(kept() == nil, "a download refused for \(what) was kept")
+            }
+            accepts = true
+            // Quitting in the middle says nothing about the download.
+            refused.clear(); try set(offered, "0.3.6")
+            updater = try start()
+            try ask(updater, "install")
+            try wait(for: "the verification", seconds: 60) { phase(updater) == "verifying" }
+            var stoppedVerifying = false
+            try expect(updater.prepareForTermination { stoppedVerifying = true }, "quitting did not wait for the verification")
+            try wait(for: "the end of the verification", seconds: 60) { stoppedVerifying }
+            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.2))
+            previous = nil
+            try expect(!refused.holds("0.3.6"), "a canceled verification counts as a refused download")
 
             // A version that crashed when it was opened: going back dropped its
             // download. The workbench fetches it again, and only a click installs it.
@@ -754,7 +863,7 @@ extension UpdatesTests {
             helper = nil
             updater = try start()
             updater.markLaunchReady()
-            try wait(for: "leftovers to go, not \(entries())") { entries() == ["download-resume", "results", "verified-by-someone"] }
+            try wait(for: "leftovers to go, not \(entries())") { entries().filter { !$0.hasSuffix(".txt") } == ["download-resume", "results", "verified-by-someone"] }
             try expect(manager.fileExists(atPath: outside.appendingPathComponent("Cage.app").path), "a link led the cleanup outside")
         }
     }

@@ -1,10 +1,11 @@
-// What a question about this computer does outside its dialog. On Windows the
-// window is told which questions wait and is never asked to come forward; a
-// mark on the taskbar or the tray says so (desktop/windows/WaitingQuestions.cs).
+// What a question about this computer does outside its dialog. On Windows and
+// the Mac the window is told which questions wait and is never asked to come
+// forward; a mark on the taskbar or the Dock, or on the tray or menu bar icon,
+// says so (desktop/windows/WaitingQuestions.cs, desktop/WaitingQuestions.swift).
 // Every end of a question takes it back at once: an answer, the caller giving
 // up, the time running out, the lock. A question that ran out of time marks its
-// session in the sidebar until the session is looked at. macOS and Linux still
-// bring the window forward. CAGE_SMOKE_SHOTS: a folder for pictures.
+// session in the sidebar until the session is looked at. Linux still brings
+// the window forward. CAGE_SMOKE_SHOTS: a folder for pictures.
 import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
@@ -145,14 +146,17 @@ try {
   assert.deepEqual(windows.errors, []);
 } finally { await windows.browser.close(); }
 
-const mac = await open("MacIntel");
-try {
-  const { page, told, ask, resolved, dialog } = mac;
-  await ask("mac"); await dialog.waitFor();
-  await ask("mac", { queued: 1 });
-  await resolved("mac", "answered"); await dialog.waitFor({ state: "hidden" });
-  await page.waitForTimeout(100);
-  assert.deepEqual(told.map(body => body.action), ["focusWindow"], "the macOS window is not brought forward once");
-  assert.deepEqual(mac.errors, []);
-} finally { await mac.browser.close(); }
+for (const [platform, actions] of [["MacIntel", ["approvalWaiting", "approvalWaiting"]], ["Linux x86_64", ["focusWindow"]]]) {
+  const other = await open(platform);
+  try {
+    const { page, told, ask, resolved, dialog } = other;
+    await ask("one"); await dialog.waitFor();
+    await ask("one", { queued: 1 });
+    await resolved("one", "answered"); await dialog.waitFor({ state: "hidden" });
+    await page.waitForTimeout(100);
+    assert.deepEqual(told.map(body => body.action), actions, `what the window was told on ${platform}`);
+    if (platform === "MacIntel") assert.deepEqual(told.map(body => body.ids), [["one"], []], "the questions that wait on the Mac");
+    assert.deepEqual(other.errors, []);
+  } finally { await other.browser.close(); }
+}
 console.log("approval waiting smoke passed");

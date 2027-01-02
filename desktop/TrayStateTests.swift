@@ -11,8 +11,8 @@ enum TrayStateTests {
         assertions += 1
         if !condition { throw Failure(message: "TEST FAILED: " + message) }
     }
-    private static func says(_ environment: String, workbench: Bool = true, status: String = "状态", network: String = "") -> TrayReport {
-        TrayReport(["environment": environment, "status": status, "network": network, "workbench": workbench])
+    private static func says(_ environment: String, workbench: Bool = true, status: String = "状态", network: String = "", outage: Bool = false) -> TrayReport {
+        TrayReport(["environment": environment, "status": status, "network": network, "workbench": workbench, "outage": outage])
     }
     private static func shown(_ report: TrayReport) -> TrayState {
         var state = TrayState()
@@ -33,6 +33,9 @@ enum TrayStateTests {
             try menu()
             try updateRow()
             try releases()
+            try outages()
+            try questions()
+            try questionMarks()
             print("PASS: Mac menu bar state, \(assertions) assertions")
         } catch {
             FileHandle.standardError.write(Data("\((error as? Failure)?.message ?? "\(error)")\n".utf8))
@@ -205,5 +208,111 @@ enum TrayStateTests {
             installable = TrayState.installable(known: installable, phase: phase)
             try check(installable == expected, "installable \(installable) after \(phase)")
         }
+    }
+
+    // The network closed by itself: the error's mark, and the environment that
+    // still runs can be stopped.
+    private static func outages() throws {
+        let outage = shown(says("running", status: "外网已关闭", outage: true))
+        try check(outage.icon(newerRelease: false) == .error && outage.icon(newerRelease: true) == .error, "an outage has no mark")
+        try check(outage.environmentCommand == "stopEnvironment", "停止环境 is gone in an outage")
+        try check(outage.status(disconnected: "未连接") == "外网已关闭", "an outage is not named")
+        // Only a running environment has a network that can close.
+        for environment in ["stopped", "starting", "busy", "unknown"] {
+            try check(!shown(says(environment, outage: true)).outage, "an outage without a running environment: " + environment)
+        }
+        try check(!shown(TrayReport(["environment": "running", "outage": "true"])).outage, "an outage of another type")
+        var over = outage
+        over.pageSays(says("running"))
+        try check(over.icon(newerRelease: false) == .running, "the mark stayed after the outage")
+        over = outage
+        over.showConnecting()
+        try nothing(over, .running, "after an outage")
+    }
+
+    // As desktop/windows.tests/WaitingQuestionsTests.cs.
+    private static func questions() throws {
+        // In front, the question is there to see: no bounce and no mark.
+        var questions = CageWaitingQuestions()
+        try check(!questions.report(["a"], inFront: true) && !questions.marked, "a question in the window in use was marked")
+        questions.left(inFront: true)
+        try check(!questions.marked, "the window's own dialog put up the mark")
+        // The user goes elsewhere without an answer: the mark, without the bounce.
+        questions.left(inFront: false)
+        try check(questions.marked, "no mark after leaving the window with a question open")
+        try check(!questions.report(["a"], inFront: false), "a question already seen bounced the icon")
+        try check(!questions.report([], inFront: false) && !questions.marked, "the mark stayed after the answer")
+        questions.left(inFront: false)
+        try check(!questions.marked, "a mark with nothing waiting")
+
+        // In another App: one bounce for each new question, and the mark holds
+        // still until the last one is over.
+        questions = CageWaitingQuestions()
+        try check(questions.report(["a"], inFront: false) && questions.marked, "no bounce for a new question")
+        try check(!questions.report(["a"], inFront: false) && questions.marked, "the same question bounced the icon again")
+        try check(questions.report(["a", "b"], inFront: false) && questions.marked, "no bounce for a second question")
+        try check(!questions.report(["b"], inFront: true) && questions.marked, "the mark went before the last question")
+        questions.left(inFront: false)
+        try check(questions.marked, "the mark went on leaving the window")
+        try check(!questions.report([], inFront: true) && !questions.marked, "the mark stayed after the last question")
+
+        // The page is loaded again and tells the open question again.
+        questions = CageWaitingQuestions()
+        _ = questions.report(["a"], inFront: false)
+        questions.clear()
+        try check(!questions.marked, "the mark outlived the page")
+        try check(!questions.report(["a"], inFront: false) && questions.marked, "a question told again bounced the icon, or lost its mark")
+
+        // Many questions later the first is forgotten, not the latest.
+        questions = CageWaitingQuestions()
+        for i in 0..<100 { try check(questions.report(["q\(i)"], inFront: false), "no bounce for question \(i)") }
+        try check(!questions.report(["q99"], inFront: false), "the latest question was forgotten")
+
+        try check(CageWaitingQuestions.parse(["ids": ["a", "b"]]) == ["a", "b"], "the questions' IDs")
+        try check(CageWaitingQuestions.parse(["ids": ["a", 1, NSNull(), ""]]) == ["a"], "IDs that are none")
+        try check(CageWaitingQuestions.parse(["ids": "a"]).isEmpty && CageWaitingQuestions.parse([:]).isEmpty, "a request without IDs")
+        try check(CageWaitingQuestions.parse(["ids": (0..<500).map { "q\($0)" }]).count == 64, "too many IDs")
+        try check(CageWaitingQuestions.parse(["ids": [String(repeating: "x", count: 200)]]).isEmpty, "a long ID")
+    }
+
+    // Where the mark is: on the menu bar icon only while the window is closed,
+    // and before the environment's own states, but never over an error.
+    private static func questionMarks() throws {
+        for (environment, icon) in [("running", TrayIcon.running), ("stopped", .stopped), ("busy", .busy), ("error", .error)] {
+            var state = shown(says(environment))
+            let fails = environment == "error"
+            try check(state.ask(["a"], inFront: false) && state.asks, "a question went unmarked: " + environment)
+            try check(state.icon(newerRelease: false, windowShown: true) == icon, "the menu bar repeats the Dock's mark: " + environment)
+            try check(state.icon(newerRelease: true, windowShown: false) == (fails ? .error : .approval), "the icon of a closed window: " + environment)
+            try check(state.tip(disconnected: "未连接", waiting: "等待授权", windowShown: true) == "状态", "the words of a window that shows: " + environment)
+            try check(state.tip(disconnected: "未连接", waiting: "等待授权", windowShown: false) == (fails ? "状态 · 等待授权" : "等待授权"), "the words of a closed window: " + environment)
+            _ = state.ask([], inFront: false)
+            try check(!state.asks && state.icon(newerRelease: false, windowShown: false) == icon, "the mark stayed after the answer: " + environment)
+            try check(state.tip(disconnected: "未连接", waiting: "等待授权", windowShown: false) == "状态", "the words after the answer: " + environment)
+        }
+        // An outage is checked again by itself, a question ends: that one shows
+        // first, and the words name both.
+        var outage = shown(says("running", status: "外网已关闭", outage: true))
+        _ = outage.ask(["a"], inFront: false)
+        try check(outage.icon(newerRelease: false, windowShown: false) == .approval && outage.icon(newerRelease: false, windowShown: true) == .error, "the icon of a question during an outage")
+        try check(outage.tip(disconnected: "未连接", waiting: "等待授权", windowShown: false) == "外网已关闭 · 等待授权", "the words of a question during an outage")
+        _ = outage.ask([], inFront: false)
+        try check(outage.icon(newerRelease: false, windowShown: false) == .error, "the outage's mark after the answer")
+        // The page is replaced, or the window shows its own screen over it.
+        for (name, change) in [("navigating", { $0.pageLeaves() }), ("connecting", { $0.showConnecting() }), ("the error screen", { $0.showError() })] as [(String, (inout TrayState) -> Void)] {
+            var state = shown(says("running"))
+            _ = state.ask(["a"], inFront: false)
+            change(&state)
+            try check(!state.asks, "a mark without its page: " + name)
+            state.showPage()
+            try check(!state.asks, "a mark came back without its question: " + name)
+        }
+        // An old page under the window's own screen still tells of a question:
+        // it is marked once the page is there to answer it on.
+        var covered = shown(says("running"))
+        covered.showError()
+        try check(!covered.ask(["b"], inFront: false) && !covered.asks && covered.icon(newerRelease: false, windowShown: false) == .error, "a question under the error screen was marked")
+        covered.showPage()
+        try check(covered.asks && covered.icon(newerRelease: false, windowShown: false) == .approval, "a question from before the page showed was lost")
     }
 }

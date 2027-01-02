@@ -30,6 +30,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     private var lastWebProcessTermination: Date?
     private var webViewReloadNeeded = false
     private var pendingQuitCompletion: ((Bool) -> Void)?
+    private var quitAwaitsConfirmation = false
     private var nativeFilePanelOpen = false
     private var fileSelections: [String: (paths: [String], expires: Date)] = [:]
     private let clipboardSync = CageClipboardSync()
@@ -220,6 +221,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             completeUpdate: { [weak self] in self?.showWindow(); self?.completePendingUpdate() },
             reload: { [weak self] in self?.reloadWorkbench() },
             quit: { [weak self] in self?.requestQuit() }))
+        tray.markDock = CageDockMark.show
     }
     private func showWindow() {
         if window.isMiniaturized { window.deminiaturize(nil) }
@@ -976,8 +978,16 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             requestNotificationAuthorization { status in replyHandler(status, nil) }
         case "showNotification":
             deliverNotification(body: body, reply: replyHandler)
+        case "approvalWaiting":
+            // The approval questions that wait in the window now. The user may be
+            // in another App: the window stays where it is, and a mark says that
+            // something waits (CageWaitingQuestions). Its Dock icon bounces once.
+            if tray.ask(CageWaitingQuestions.parse(body), inFront: inFront), body["still"] as? Bool != true {
+                NSApp.requestUserAttention(.informationalRequest)
+            }
+            replyHandler(true, nil)
         case "focusWindow":
-            // An approval question is waiting in the window (upstream 0a89cd51, dda5db38).
+            // The same from a page of an older backend (upstream 0a89cd51, dda5db38).
             showWindow()
             replyHandler(true, nil)
         case "trayState":
@@ -1143,6 +1153,18 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         let visible = !forceHidden && window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
         webView.evaluateJavaScript("window.cageWindowVisible = \(visible ? "true" : "false"); window.dispatchEvent(new Event('cage-window-visibility'));", completionHandler: nil)
         publishWindowFocus(forceHidden ? false : nil)
+        // Minimized, the window is in the Dock.
+        tray?.windowShown = !forceHidden && (window.isVisible || window.isMiniaturized)
+        leaveQuestions()
+    }
+    // Whether the user is in this window, or in a dialog or panel of it.
+    private var inFront: Bool { NSApp.isActive && window.isVisible && !window.isMiniaturized && window.isOnActiveSpace }
+    // Posted: whether the window is still in use is known only after the event.
+    private func leaveQuestions() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.tray?.left(inFront: self.inFront)
+        }
     }
     // The refresh rate of the screen holding most of the window, when it
     // changed: another screen, another mode of this one, or a wake.
@@ -1157,9 +1179,9 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     func windowDidChangeScreen(_ notification: Notification) { publishRefresh() }
     func applicationDidChangeScreenParameters(_ notification: Notification) { publishRefresh() }
     func windowDidBecomeKey(_ notification: Notification) { publishWindowFocus(true) }
-    func windowDidResignKey(_ notification: Notification) { publishWindowFocus(false) }
+    func windowDidResignKey(_ notification: Notification) { publishWindowFocus(false); leaveQuestions() }
     func applicationDidBecomeActive(_ notification: Notification) { publishWindowFocus() }
-    func applicationDidResignActive(_ notification: Notification) { publishWindowFocus(false) }
+    func applicationDidResignActive(_ notification: Notification) { publishWindowFocus(false); leaveQuestions() }
     func windowDidChangeOcclusionState(_ notification: Notification) { publishWindowVisibility() }
     func windowDidMiniaturize(_ notification: Notification) { publishWindowVisibility() }
     func windowDidDeminiaturize(_ notification: Notification) { publishWindowVisibility() }
@@ -1170,13 +1192,27 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) { appUpdater?.cancelForTermination() }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let endsSession = CageBackend.endsSession(NSAppleEventManager.shared().currentAppleEvent)
+        // The first start of a new version: quitting before it is confirmed would
+        // bring the previous one back. A start that failed, or the end of the
+        // session, does not wait.
+        if !allowQuit, !endsSession, retry.isHidden, appUpdater?.confirmationSettling == true {
+            showWindow()
+            guard !quitAwaitsConfirmation else { return .terminateCancel }
+            quitAwaitsConfirmation = true
+            appUpdater.whenConfirmationSettles(failed: { [weak self] in self?.retry.isHidden == false }) { [weak self] in
+                self?.quitAwaitsConfirmation = false
+                self?.requestQuit()
+            }
+            return .terminateCancel
+        }
         if allowQuit || webView == nil || webView.isHidden || starting || appUpdater?.awaitingInitialWorkbench == true {
             if appUpdater?.prepareForTermination({ NSApp.reply(toApplicationShouldTerminate: true) }) == true { return .terminateLater }
             return .terminateNow
         }
         // Logging out would stop at the question, although nothing runs that it
         // could be about. With an environment it stops there on purpose.
-        if tray.environment == .stopped, CageBackend.endsSession(NSAppleEventManager.shared().currentAppleEvent) {
+        if tray.environment == .stopped, endsSession {
             allowQuit = true
             return applicationShouldTerminate(sender)
         }
