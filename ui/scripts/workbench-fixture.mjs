@@ -522,8 +522,13 @@ export async function splitDesktopRight(page, pane, name, label = "向右拆分"
   await page.getByRole("menu", { name: label, exact: true }).getByRole("menuitem", { name, exact: typeof name === "string" }).click();
 }
 
+// Brings the pane's title bar down. Of an application that does not run the
+// buttons are in its page's header (app-page-header.jsx), where they show.
 export async function revealDesktopTitleBar(page, pane) {
   if (await pane.locator(":scope > header.desktop-title-bar").count()) return;
+  if (await pane.locator(".desktop-not-started").count()) return;
+  // The header closes up into the bar once the screen shows, or is lost.
+  await page.waitForFunction((node) => getComputedStyle(node.querySelector(":scope > .desktop-title-float")).visibility === "visible", await pane.elementHandle());
   const box = await pane.boundingBox();
   await page.mouse.move(box.x + 16, box.y + 2);
   await pane.locator(":scope > .desktop-title-float[data-shown] > header").waitFor();

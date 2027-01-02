@@ -1,0 +1,54 @@
+/* The header of an application's page (app-page-header.jsx). Closing up it
+   becomes the title bar's small form, opening out it comes from it: its real
+   size changes, not a clip or a scale, so its edge stays one pixel and the
+   Windows shell can follow its box (gpu-head.mjs STANDING). Its fill is never
+   see-through, for the same reason. */
+.management-header.app-page-header {
+  --small-width: 44px; --small-height: 9px; --small-radius: 8px;
+  --opening: 400ms cubic-bezier(.32, .72, 0, 1); --closing: 420ms cubic-bezier(.5, 0, .1, 1) 40ms;
+  position: absolute; top: 0; left: 0; z-index: 8; box-sizing: border-box;
+  width: 100%; height: var(--workbench-header-height); min-height: 0; padding: 0;
+  border: 1px solid var(--line); border-top: 0; border-inline-color: transparent;
+  white-space: nowrap;
+  transition: left var(--opening), width var(--opening), height var(--opening), border-radius var(--opening), box-shadow var(--opening), border-color 120ms, visibility 0s;
+}
+/* Each column starts 24px in, as on the other headers, less the edge. */
+.management-header.app-page-header > h1:first-child { margin-inline-start: 23px; }
+.management-header.app-page-header > .sidebar-toggle { margin-inline-start: calc(23px + var(--from-header)); }
+.management-header.app-page-header > h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.management-header.app-page-header > * { flex: none; transition: opacity 180ms ease-out 130ms; }
+.management-header.app-page-header > h1 { flex: 0 1 auto; }
+.app-page-header-actions { display: flex; align-items: center; gap: 6px; margin-inline: auto 12px; }
+.app-page-header-actions > button { width: 28px; height: 28px; min-height: 28px; margin: 0; color: var(--muted); }
+.app-page-header-actions > button:is(:hover, :focus-visible) { color: var(--strong); }
+/* The handle's own line, in the header by the time it is the handle's size. */
+.management-header.app-page-header::after {
+  content: ""; position: absolute; left: 50%; top: 3px; width: 18px; height: 2px; margin-left: -9px;
+  border-radius: 999px; background: var(--muted); opacity: 0; transition: opacity 60ms;
+}
+.management-header.app-page-header:is([data-moving], [data-away]) { overflow: hidden; }
+.management-header.app-page-header[data-away] {
+  left: calc(50% - var(--small-width) / 2); width: var(--small-width); height: var(--small-height);
+  border-color: var(--line); border-radius: 0 0 var(--small-radius) var(--small-radius); visibility: hidden;
+  transition: left var(--closing), width var(--closing), height var(--closing), border-radius var(--closing), box-shadow var(--closing), border-color 120ms 40ms, visibility 0s 460ms;
+}
+.management-header.app-page-header[data-away][data-small="bar"] { box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
+.management-header.app-page-header[data-away] > * { opacity: 0; transition: opacity 80ms linear; }
+.management-header.app-page-header[data-away][data-small="handle"]::after { opacity: .6; transition: opacity 140ms linear 300ms; }
+/* The title bar stands in from the moment the header has become it
+   (app-page-header.mjs CLOSED_UP); in a split the name then comes up in it. */
+.app-page-header ~ .desktop-title-float, .app-page-header ~ * .desktop-title-float { transition: visibility 0s 460ms; }
+.app-page-header ~ .desktop-title-float > .desktop-title-tag:not(.desktop-title-handle) { transition: opacity 180ms var(--ease-out), color 140ms linear 460ms; }
+.app-page-header:not([data-away]) ~ .desktop-title-float, .app-page-header:not([data-away]) ~ * .desktop-title-float { visibility: hidden; transition: none; }
+.app-page-header:not([data-away]) ~ .desktop-title-float > .desktop-title-tag { color: transparent; transition: none; }
+.app-page-header[data-still], .app-page-header[data-still] > *, .app-page-header[data-still]::after { transition: none !important; }
+/* What stands above the screen (a failure beside a step under way) starts
+   below the header, as below a pinned bar. */
+.app-page-header:not([data-away]) ~ .desktop-failure,
+.app-page-header:not([data-away]) ~ .claude-desktop-view:has(> :is(.desktop-failure, .connection-banner)) { padding-top: var(--workbench-header-height); }
+:root[data-reduced-motion="true"] :is(.app-page-header, .app-page-header > *, .app-page-header ~ .desktop-title-float, .app-page-header ~ * .desktop-title-float, .app-page-header ~ .desktop-title-float > .desktop-title-tag) { transition: none !important; }
+:root[data-reduced-motion="true"] .app-page-header::after { transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .app-page-header, .app-page-header > *, .app-page-header::after, .app-page-header ~ .desktop-title-float, .app-page-header ~ * .desktop-title-float,
+  .app-page-header ~ .desktop-title-float > .desktop-title-tag { transition: none !important; }
+}

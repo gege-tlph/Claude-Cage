@@ -99,6 +99,13 @@ try {
   assert.ok(await deskOpen.isEnabled(), "打开 is offered");
   assert.ok(await deskVeil.getByRole("button", { name: "管理", exact: true }).isEnabled(), "管理 stays under it");
   assert.equal(await deskVeil.getByRole("button").count(), 2, "打开 and 管理 only");
+  // The page has a header as the other pages have, under its entry's name.
+  const defaultPane = page.locator("#desktop-pane-default"), deskHeader = defaultPane.locator(".app-page-header");
+  assert.equal(await deskHeader.getByRole("heading", { level: 1 }).innerText(), "默认 Desktop");
+  assert.equal((await deskHeader.boundingBox()).height, 40);
+  assert.equal(await defaultPane.getByRole("button", { name: "Desktop 下载", exact: true }).count(), 1, "下载 once, in the header");
+  const handle = defaultPane.locator(".desktop-title-tag");
+  assert.equal(await handle.isVisible(), false, "no handle beside the header");
   await shot("desktop-not-started");
 
   // 打开 starts it; the screen connects.
@@ -107,6 +114,11 @@ try {
   await deskVeil.waitFor({ state: "detached" });
   assert.equal(starts("/claude-desktop/start"), 1, "打开 sends one start");
   assert.ok(screens("/api/claude-desktop/vnc") >= 1, "the screen connects");
+  // The header closes up into the title bar's handle, which stands in for it.
+  await deskHeader.waitFor({ state: "hidden" });
+  await handle.waitFor();
+  assert.deepEqual(await deskHeader.boundingBox(), await handle.boundingBox(), "the header ends as the handle");
+  assert.equal(await defaultPane.locator("button.browser-download-button").count(), 1, "下载 once, in the title bar");
 
   // Another account's Desktop, stopped: its row shows the panel, starts nothing.
   const row = sidebar.getByRole("button", { name: "#01 工作账号 · 未启动", exact: true });
@@ -155,7 +167,6 @@ try {
   // panels show, the instance's under 未启动; nothing starts.
   await sidebar.getByRole("button", { name: "默认 Desktop", exact: true }).click();
   await deskPage.locator(".remote-view .remote-canvas canvas").waitFor();
-  const defaultPane = page.locator("#desktop-pane-default");
   await splitDesktopRight(page, defaultPane, "#01 工作账号");
   await paneVeil.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
   await settle();
@@ -167,13 +178,23 @@ try {
   await pane.waitFor({ state: "detached" });
 
   // 关闭应用 of the default Desktop: the page stays, under 未启动 and 打开.
+  // Closing covers the screen and moves nothing.
   const defaultRow = sidebar.getByRole("button", { name: "默认 Desktop", exact: true });
+  const screenBox = await deskPage.locator(".desktop-screen").boundingBox();
+  await page.evaluate(() => {
+    window.screenTops = new Set();
+    const screen = document.querySelector(".claude-desktop-view .desktop-screen");
+    (function look() { window.screenTops.add(screen.getBoundingClientRect().top); requestAnimationFrame(look); })();
+  });
   await defaultRow.hover();
   await sidebar.getByRole("group", { name: "默认 Desktop 的操作" }).getByRole("button", { name: "关闭", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "关闭应用", exact: true }).click();
   await deskVeil.getByRole("heading", { name: "Claude Desktop 未启动", exact: true }).waitFor();
   await settle();
   assert.equal(starts("/claude-desktop/stop"), 1);
+  assert.deepEqual(await page.evaluate(() => [...window.screenTops]), [screenBox.y], "the page moved while the app closed");
+  await deskHeader.waitFor();
+  assert.equal(await handle.isVisible(), false, "the header is back in place of the handle");
   assert.equal(starts("/claude-desktop/start"), 1, "a closed app is not opened again");
 
   // A numbered Desktop's row and 向右拆分 only show it, so they wait for

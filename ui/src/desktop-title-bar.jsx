@@ -6,12 +6,14 @@ import { readDesktopToolbarPinned, saveDesktopToolbarPinned } from "./account-de
 // Each Desktop pane's title bar (方案 1), as the full-screen bars
 // of VMware and Remote Desktop behave. Pinned, it stays down over the top of
 // the screen and never goes up; it takes no row of its own, but one above the
-// screen (a failure card, a step under way) stands clear of it. Unpinned, it
+// screen (a failure card) stands clear of it. Unpinned, it
 // is out of sight: when the pointer rests at the pane's top edge
 // it slides down over the top of the screen, centred, without resizing it,
 // and goes back up a moment after the pointer leaves it. An unpinned pane
 // keeps a small tab at its top: in a split the Desktop's name, so the two
 // halves are told apart, alone a short handle. Each pane has its own bar.
+// While the pane shows no picture its page's header is there instead, and
+// closes up into the bar's small form (app-page-header.jsx).
 
 // The pointer rests this long at the top edge (or on the tab) before the bar
 // comes down; it stays this long after leaving the bar.

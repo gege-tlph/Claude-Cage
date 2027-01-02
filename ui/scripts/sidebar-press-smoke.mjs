@@ -17,6 +17,9 @@ const { page, browser, errors } = await createWorkbench({
     Object.assign(state.status, { ready: true, vm_running: true, local_vm_storage: true, projects: [project], environment_directory: project });
     state.settings.workspace = project;
     state.terminals = [{ id: "one", kind: "claude", workspace: project, title: "整理发布说明" }];
+    // Claude Desktop runs, its screen out of reach: its page's header is away
+    // (app-page-header.jsx), and 展开侧栏 is in the page's corner.
+    await page.route("**/api/claude-desktop**", (route) => route.fulfill({ json: { installed: true, running: true, managed: true, version: "1.0" } }));
     await page.route("**/api/host-tools**", (route) => {
       const { pathname } = new URL(route.request().url());
       return route.fulfill({ json: pathname.endsWith("/host-tools") ? { available: true, enabled: true, directory: "/plugins", plugins: [], catalog: [] }
@@ -105,7 +108,7 @@ try {
   await move(...spot); await wait(200); await press(); await wait(60); await press(); await wait(200);
   if (await pinned()) await collapse(); else { missed.push("a double click"); await away(); }
 
-  // A page without a header: the tab, and the corner that slides over it.
+  // A page whose header is away: the tab, and the corner that slides over it.
   await move(...spot); await until(() => floating.evaluate((node) => node.classList.contains("open")), "it did not open");
   await page.locator(".sidebar-peek .sidebar-link", { hasText: "Claude Desktop" }).click();
   await away();

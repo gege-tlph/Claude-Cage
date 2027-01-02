@@ -58,6 +58,8 @@ export function ClaudeDesktop({
   // How many times Claude Desktop was asked for, on this page too.
   openSignal = 0,
   onRunningChange,
+  // closing: a close the workbench sent is under way.
+  closing = false,
   onTool,
   // Asks before an install or repair starts (desktop-install-confirm.mjs).
   onConfirm,
@@ -130,8 +132,15 @@ export function ClaudeDesktop({
     job: status.job, installing: Boolean(status.job?.running && status.job.kind === "claude-desktop-install"),
     cancel: (id) => { setError(""); return api("/claude-desktop/cancel", { id }); }, onFail: (e, action) => fail(e, action),
   });
+  // Closing covers the screen, whose connection ends before the app, as on a
+  // plugin's application (plugin-desktop-app.jsx), until the state the close
+  // left is read.
+  const stopping = closing || Boolean(status.job?.running && status.job.kind === "claude-desktop-stop");
+  const [stopUnread, setStopUnread] = useState(false);
+  const shutting = stopping || stopUnread;
   const reading = !desktop && !statusError && Boolean(status.vm_running);
-  const waitTitle = stopInstall.stopping ? tr("正在停止安装") : working ? tr(WAITS[working] || "Claude Desktop") : reading ? "Claude Desktop" : "";
+  const waitTitle = stopInstall.stopping ? tr("正在停止安装") : working ? tr(WAITS[working] || "Claude Desktop")
+    : shutting ? tr("正在关闭 {0}", "Claude Desktop") : reading ? "Claude Desktop" : "";
   const installBar = desktopInstallProgress(status.job);
   const running = Boolean(desktop?.running && status.vm_running);
   // Installed and not running: 未启动 and 打开 (remote-screen.jsx). Opening
@@ -167,6 +176,13 @@ export function ClaudeDesktop({
     statusRequest.current = null;
     return refresh();
   };
+  useEffect(() => {
+    if (stopping) { setStopUnread(true); return undefined; }
+    if (!stopUnread) return undefined;
+    let live = true;
+    readAfresh().finally(() => { if (live) setStopUnread(false); });
+    return () => { live = false; };
+  }, [stopping, stopUnread]);
   // 关闭 on the card: the page shows the state there is, 未启动 with 打开 for
   // an app that does not run. A job that still runs has no failure yet: the
   // one it may end with shows. endedJob is one that has ended although the
@@ -411,12 +427,6 @@ export function ClaudeDesktop({
           above it; any other takes the place of 未启动 below. */}
       {place === "top" && <div className="desktop-failure">{failureCard}</div>}
       {desktop?.running && desktop.managed === false && !desktop.native_user_session && <div className="connection-banner" role="status">{tr("当前应用尚未接入账户解锁。请先保存并关闭应用，再重新打开。")}</div>}
-      {busy && ownJob && !waitTitle && (
-        <div className="desktop-progress" role="status">
-          <RefreshCw size={16} className="spin" />
-          {localizeBackendMessage(status.job.message, tr)}
-        </div>
-      )}
       <div className="desktop-screen">
         {/* One veil from 未启动 over the wait to the card, so its crab stays. */}
         {(waitTitle || place === "veil" || notStarted) && <DesktopNotStarted
@@ -428,7 +438,7 @@ export function ClaudeDesktop({
           } : null}
           card={place === "veil" ? failureCard : null}
           disabled={!canRun} onOpen={() => run("start")} control={manageActions} note={updateBadge} />}
-        {running ? (
+        {running && !shutting ? (
           <RemoteView
             ref={remoteRef}
             desktop

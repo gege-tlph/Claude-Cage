@@ -67,6 +67,7 @@ import { HostApprovalOverlay } from "./host-approval-modal";
 import { hostModeActive, hostModeAlways } from "./host-grants.mjs";
 import { PluginView, FloatingPluginView } from "./plugin-view";
 import { PluginDesktopApp } from "./plugin-desktop-app";
+import { AppPage, AppPageHeader } from "./app-page-header.jsx";
 import { appConfirm, appSupported, desktopAppPath } from "./plugin-desktop-app-state.mjs";
 import { AppDataMenu } from "./app-data-menu";
 import { useDesktopAppsRunning } from "./desktop-apps-running.js";
@@ -246,6 +247,11 @@ function App() {
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [defaultDesktopRunning, setDefaultDesktopRunning] = useState(false);
   const [defaultDesktopSignal, setDefaultDesktopSignal] = useState(0);
+  const [defaultDesktopClosing, setDefaultDesktopClosing] = useState(false);
+  // Whether the header of the Desktop page and of a plugin application's page
+  // is away (app-page-header.jsx): 展开侧栏 is then in the page's corner.
+  const [desktopHeaderAway, setDesktopHeaderAway] = useState(false);
+  const [appHeaderAway, setAppHeaderAway] = useState(false);
   // Each click that asks for the default Desktop (claude-desktop.jsx openSignal).
   const [defaultDesktopAsked, setDefaultDesktopAsked] = useState(0);
   const [terminalChoice, setTerminalChoice] = useState(null);
@@ -833,6 +839,7 @@ function App() {
       confirm: "关闭应用",
       anchor,
     }))) return;
+    setDefaultDesktopClosing(true);
     try {
       let job = await api("/claude-desktop/stop", {});
       while (job?.running) {
@@ -846,6 +853,8 @@ function App() {
       await refreshStatus.current?.();
     } catch (e) {
       notify(e.message, "error");
+    } finally {
+      setDefaultDesktopClosing(false);
     }
   };
   const [activeDesktopPane, setActiveDesktopPane] = useState("");
@@ -3191,6 +3200,8 @@ function App() {
   };
   const sidebarButton = side => sidebarCollapsed && side !== "right" &&
     <ExpandSidebar mark={strongestAttention(attention)} peek={sidebarPeek.button} floating={sidebarPeek.open} onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />;
+  const appHeader = appPageOpen ? { name: openPage.app.title || openPage.app.id, page: pluginView, button: sidebarButton(), onAway: setAppHeaderAway,
+    running: Boolean(appsRunning.running[`${openPage.plugin}/${openPage.app.id}`]) } : null;
   const expandButton = tab => (split || visibleTerminalTree) && tab && <ExpandPane onClick={() => {
     if (visibleTerminalTree) setTerminalGroups(previous => previous.filter(tree => !containsPane(tree, tab.id)));
     setLayout({ active: tab.id });
@@ -3619,7 +3630,7 @@ function App() {
           />
         )}
         <div className="workbench-main">
-          {sidebarCollapsed && (desktopOpen && !managementPage || appPageOpen) && !storageRecovery && !settingsOpen && (
+          {sidebarCollapsed && (appPageOpen ? appHeaderAway : desktopOpen && !managementPage && desktopHeaderAway) && !storageRecovery && !settingsOpen && (
             <SidebarCorner mark={strongestAttention(attention)} peek={sidebarPeek.button} floating={sidebarPeek.open} onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />
           )}
           {!managementPage && showHome && (sidebarCollapsed || homeBusy && !homeStarting) && (
@@ -3634,9 +3645,10 @@ function App() {
           {managementPage && (
             <main className="management-page" aria-labelledby={appPageOpen ? undefined : managementPage + "-title"}
               aria-label={appPageOpen ? openPage.app.title || openPage.app.id : undefined}>
-              {/* A plugin desktop application's page has no header, as Claude
-                  Desktop has none: its name is on the screen's own title bar,
-                  and 展开侧栏 comes out at the window's edge (sidebar-corner.jsx). */}
+              {/* A plugin desktop application's page has the header of its
+                  own, as Claude Desktop has: it is there while no picture
+                  shows, and becomes the handle of the screen's title bar
+                  (app-page-header.jsx). */}
               {!appPageOpen && <header className="chrome management-header">
                 {sidebarButton()}
                 <h1 id={managementPage + "-title"} tabIndex={-1}>{managementPage === "tailscale" ? "Tailscale" : managementPage === "plugins" && pluginPage ? pluginPageTitle(hostPlugins, pluginPage) : managementPage === "plugin-view" ? openPage?.title || tr("插件页面") : tr("Claude 账号管理")}</h1>
@@ -3644,7 +3656,9 @@ function App() {
               <div className="management-content">
                 {/* An application's page with the environment stopped, stopping
                     or starting: the Desktop page's veil, with 启动环境. */}
-                {appPageOpen && desktopVeil && (!status.vm_running || trouble || desktopVeil === "stopping") ? environmentVeilFor("desktop")
+                {appPageOpen && desktopVeil && (!status.vm_running || trouble || desktopVeil === "stopping") ? <AppPage key={pluginView} {...appHeader} running={false}>
+                  <AppPageHeader />{environmentVeilFor("desktop")}
+                </AppPage>
                 : appPageOpen ? <PluginDesktopApp key={`${currentClient.connection_id || "local"}:${pluginView}`}
                   plugin={openPage.plugin} app={openPage.app} icon={openPage.icon} status={status}
                   uploads={desktopFiles.uploads} downloads={desktopFiles.downloads}
@@ -3653,7 +3667,7 @@ function App() {
                   onStatus={notify} onFallback={(text, message) => setTransfer({ text, message })}
                   onConfirm={confirm} onTool={failureTool}
                   onControl={handlePluginDesktopControl}
-                  onRunning={appsRunning.set}
+                  onRunning={appsRunning.set} header={appHeader}
                   closing={closingApps.includes(`${openPage.plugin}/${openPage.app.id}`)}
                   onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
                   offline={Boolean(connectionError)} availability={availability} />
@@ -3723,6 +3737,8 @@ function App() {
               onFallback={(text, message) => setTransfer({ text, message })}
               defaultRunning={defaultDesktopRunning}
               onDefaultStop={stopDefaultDesktop}
+              headerButton={sidebarButton()}
+              onHeaderAway={setDesktopHeaderAway}
               renderDefault={(focused, split) => <ClaudeDesktop
                 uploads={desktopFiles.uploads}
                 onProjectOpened={async () => { await refreshSettings(); await refreshStatus.current?.(); }}
@@ -3731,6 +3747,7 @@ function App() {
                 refreshSignal={defaultDesktopSignal}
                 openSignal={defaultDesktopAsked}
                 onRunningChange={handleDefaultDesktopRunning}
+                closing={defaultDesktopClosing}
                 onTool={failureTool}
                 onConfirm={confirm}
                 offline={Boolean(connectionError)}

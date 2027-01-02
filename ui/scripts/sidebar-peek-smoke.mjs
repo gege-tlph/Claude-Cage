@@ -16,6 +16,9 @@ const { page, browser, errors } = await createWorkbench({
     Object.assign(state.status, { ready: true, vm_running: true, projects, environment_directory: projects[0] });
     state.settings.workspace = projects[0];
     state.terminals = [terminal("one", "整理发布说明", projects[0]), terminal("two", "修复滚动条", projects[0]), terminal("three", "检查更新", projects[1])];
+    // Claude Desktop runs, its screen out of reach: its page's header is away
+    // (app-page-header.jsx), and 展开侧栏 is in the page's corner.
+    await page.route("**/api/claude-desktop**", (route) => route.fulfill({ json: { installed: true, running: true, managed: true, version: "1.0" } }));
     await page.addInitScript(() => {
       const streams = [];
       window.__streams = streams;
@@ -164,7 +167,7 @@ try {
   await page.getByRole("button", { name: "收起侧栏", exact: true }).waitFor();
   assert.ok((await main.boundingBox()).x > 200, "the page did not make room for the sidebar");
 
-  // A page without a header: the button is in the same place, but only when
+  // A page whose header is away: the button is in the same place, but only when
   // it is wanted. At rest a tab at the window's edge stands for it.
   await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
   await page.mouse.move(700, 300); await page.mouse.move(...at); await showing(true, 900, "it did not open on a terminal's page");

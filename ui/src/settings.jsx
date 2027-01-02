@@ -660,6 +660,7 @@ export function SettingsPanel({
           {section === "vault" && <fieldset className="settings-reach" disabled={offline}><PasswordVaultSettings onConfirm={onConfirm} /></fieldset>}
           {/* The account's routes are served in the storage recovery; its
               usage panel is not (offline). */}
+          {section === "account" && <div className="section-title"><h3>{tr("账户")}</h3></div>}
           {section === "account" && <fieldset className="settings-reach" disabled={Boolean(availability.connectionLost)}><AccountSettings busy={busy} usageHeld={offline} onDirty={setAccountDirty} onConfirm={onConfirm} /></fieldset>}
           {/* The title and tabs stay usable while a task runs (the status bar
               shows the task); the tabs' own controls wait as before (fieldset below). */}

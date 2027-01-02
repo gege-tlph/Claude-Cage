@@ -137,7 +137,7 @@ try {
   await renameDialog.getByRole("button", { name: "保存名称", exact: true }).click();
   await renameDialog.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "#01 研发专用 · 运行中", exact: true }).waitFor();
-  assert.match(await pane.locator("header").innerText(), /研发专用/);
+  assert.match(await pane.locator("header").textContent(), /研发专用/);
 
   // Delete flow on the first (default) desktop: cancel keeps it, error shows inside anchored dialog, retry deletes it while keeping the open pane.
   const renamedDefaultButton = page.getByRole("button", { name: "主力桌面", exact: true });

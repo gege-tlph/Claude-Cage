@@ -115,11 +115,12 @@ export function showsNothing(e, styleOf) {
 
 // Layers that stay over the screen for as long as it shows: a Desktop's title
 // bar, and the tab under it (its name or a handle); 展开侧栏 and the tab that
-// stands for it. They are filled without any see-through (claude-desktop.css,
-// sidebar-corner.css) and open the picture only within their
+// stands for it; the page's header closing up into the bar or opening out of
+// it. They are filled without any see-through (claude-desktop.css,
+// sidebar-corner.css, app-page-header.css) and open the picture only within their
 // outline (outlineOpening), so nothing of the canvas shows with them and they
 // need no picture of the head in it.
-export const STANDING = ".desktop-title-bar, .desktop-title-tag, .sidebar-corner-tab, .sidebar-corner-panel";
+export const STANDING = ".app-page-header, .desktop-title-bar, .desktop-title-tag, .sidebar-corner-tab, .sidebar-corner-panel";
 
 // Layers looked for by name, as the points can miss them. Some let the
 // pointer through, so no hit finds them: an icon's hint, the composition

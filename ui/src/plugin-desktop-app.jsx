@@ -13,6 +13,7 @@ import { TOOL_CANCELED, appFlow } from "./failure-flows.mjs";
 import { Veil } from "./environment-veil.jsx";
 import { appInstallProgress, veilDetail } from "./environment-veil.mjs";
 import { DesktopNotStarted } from "./remote-screen.jsx";
+import { AppPage, AppPageHeader } from "./app-page-header.jsx";
 import { canAppSession, canDesktopAction } from "./action-availability.mjs";
 import { appPageJob, appSessionAllowed } from "./desktop-install-job.mjs";
 import {
@@ -61,6 +62,9 @@ export function PluginDesktopApp({
   closing: closingElsewhere = false,
   offline = false,
   availability,
+  // header: of the page's header (app-page-header.jsx), what the workbench
+  // knows: 展开侧栏, the page, whether the application runs and onAway.
+  header = {},
 }) {
   const tr = useTranslation();
   const title = app.title || app.id;
@@ -364,93 +368,96 @@ export function PluginDesktopApp({
   const updateBadge = updateInfo?.update && updateInfo.latest ? <UpdateBadge latest={updateInfo.latest} disabled={!canRun}
     onUpdate={(anchor) => run("update", anchor)} /> : null;
   const failureCard = place && <FailureCard compact={place === "top"} failure={card} labels={appToolLabels(title)} onTool={appTool} busy={held} onClose={closeFailure} />;
+  const appDownloads = instance ? <BrowserDownloads desktop={instance} always label="下载" prompt="desktop" ready={environmentUp}
+    downloads={downloads.filter((item) => item.desktop === instance)} onStatus={onStatus} /> : null;
   return (
-    <section className="claude-desktop-view plugin-desktop-app" aria-label={title}
-      style={accent ? { "--veil-accent": accent } : undefined}>
-      {!nativeAvailable() && <BrowserUploads requests={ownUploads} onStatus={onStatus} />}
-      {manageMenu && <AppManageMenu anchor={manageMenu} title={title} update={updateInfo} checking={checkingNow} checked={checkedNow}
-        disabled={!canRun} onClose={() => setManageMenu(null)}
-        {...(state?.installed ? {
-          onCheck: checkUpdate, onRepair: (anchor) => run("repair", anchor), onUpdate: (anchor) => run("update", anchor), onRemove: (anchor) => run("remove", anchor),
-        } : { update: null, noData: Boolean(dataSizes) && !appHasData(dataSizes) })}
-        onData={(anchor) => setDataMenu(anchor)} />}
-      {dataMenu && <AppDataMenu anchor={dataMenu} plugin={plugin} app={app} title={title} running={Boolean(state?.running)}
-        onClose={() => { setDataMenu(null); setPollRevision((n) => n + 1); }} onConfirm={onConfirm} onNotify={onStatus} />}
-      {directoryRequest && <ProjectDialog
-        key={directoryRequest.id}
-        status={status}
-        activate={false}
-        onClose={() => {
-          setClosedChooser(directoryRequest.id);
-          void api("/input/files/cancel", { target: "desktop", id: directoryRequest.id, desktop: instance }).catch((e) => onStatus?.(e.message, "error"));
-        }}
-        onOpened={async (workspace) => {
-          await api("/input/files/directory", { target: "desktop", id: directoryRequest.id, desktop: instance, multiple: !!directoryRequest.multiple, workspace });
-          setClosedChooser(directoryRequest.id);
-          await onProjectOpened?.(workspace);
-        }}
-      />}
-      {/* A failure while the screen runs, or beside a step under way, is
-          above it; any other takes the place of 未启动 below. */}
-      {place === "top" && <div className="desktop-failure">{failureCard}</div>}
-      <div className="desktop-screen">
-        {/* One veil from 未启动 over the wait to the card, so its picture stays. */}
-        {(waitTitle || place === "veil" || notStarted) && <DesktopNotStarted name={title} icon={icon}
-          wait={waitTitle ? {
-            title: waitTitle,
-            detail: stopInstall.stopping ? "" : installBar ? tr(installBar.label) : wait ? veilDetail(waitTitle, localizeBackendMessage(waitMessage || "", tr)) : "",
-            progress: installBar,
-            control: stopInstall.button,
-          } : null}
-          card={place === "veil" ? failureCard : null}
-          disabled={!canSession} onOpen={() => run("start")} control={appActions} note={updateBadge} />}
-        {/* Closing takes the screen away first, before its connection ends. */}
-        {running && !closing ? (
-          <div className="account-desktop-panes">
-            <DesktopPane
-              account={{ id: instance, running: true }}
-              path={path}
-              name={title}
-              inputLabel={tr("{0} 输入", title)}
-              closeLabel="关闭应用"
-              heading={(close) => <DesktopNameLabel name={title} close={close} />}
-              downloadActions={<BrowserDownloads desktop={instance} always label="下载" prompt="desktop" ready={environmentUp}
-                downloads={downloads.filter((item) => item.desktop === instance)} onStatus={onStatus} />}
-              visible={visible && !(job?.running && ownJob && (job.kind === "desktop-app-update" || job.kind === "desktop-app-repair"))}
-              windowVisible={windowVisible}
-              focused
-              keepsFullscreen={Boolean(state?.fullscreen)}
-              icon={icon}
-              // Closed from another window, or ended: its status says which.
-              onDrop={() => setPollRevision((n) => n + 1)}
-              onFocus={() => {}}
-              keyboard={keyboard}
-              systemClipboard={systemClipboard}
-              onStatus={onStatus}
-              onFallback={onFallback}
-              onControl={handleDesktopControl}
-              busy={!canSession}
-              close={(anchor) => run("stop", anchor)}
-            />
-          </div>
-        ) : !state?.installed && !waitTitle && place !== "veil" && (
-          // Not installed, or its status unread: the same veil as 未启动.
-          <Veil className="desktop-not-started" title={state ? tr("{0} 未安装", title) : title} icon={icon}
-            detail={!state && statusError ? localizeBackendMessage(statusError, tr) : ""}
-            trouble={Boolean(!state && statusError)}
-            action={state ? (
-              <button type="button" className="primary" disabled={!canRun} onClick={(event) => run("install", event.currentTarget)}>
-                <Download size={16} aria-hidden="true" />{tr("下载并安装")}
-              </button>
-            ) : (
-              <button type="button" className="primary" disabled={held || !environmentUp} onClick={() => refresh()}>
-                <RefreshCw size={16} aria-hidden="true" />{tr("重新读取状态")}
-              </button>
-            )}
-            // Removed, its data may stay: 管理 is there as on 未启动.
-            control={state && appActions} />
-        )}
-      </div>
-    </section>
+    <AppPage {...header} name={title} running={state ? running : header.running} downloads={appDownloads}>
+      <section className="claude-desktop-view plugin-desktop-app" aria-label={title}
+        style={accent ? { "--veil-accent": accent } : undefined}>
+        <AppPageHeader />
+        {!nativeAvailable() && <BrowserUploads requests={ownUploads} onStatus={onStatus} />}
+        {manageMenu && <AppManageMenu anchor={manageMenu} title={title} update={updateInfo} checking={checkingNow} checked={checkedNow}
+          disabled={!canRun} onClose={() => setManageMenu(null)}
+          {...(state?.installed ? {
+            onCheck: checkUpdate, onRepair: (anchor) => run("repair", anchor), onUpdate: (anchor) => run("update", anchor), onRemove: (anchor) => run("remove", anchor),
+          } : { update: null, noData: Boolean(dataSizes) && !appHasData(dataSizes) })}
+          onData={(anchor) => setDataMenu(anchor)} />}
+        {dataMenu && <AppDataMenu anchor={dataMenu} plugin={plugin} app={app} title={title} running={Boolean(state?.running)}
+          onClose={() => { setDataMenu(null); setPollRevision((n) => n + 1); }} onConfirm={onConfirm} onNotify={onStatus} />}
+        {directoryRequest && <ProjectDialog
+          key={directoryRequest.id}
+          status={status}
+          activate={false}
+          onClose={() => {
+            setClosedChooser(directoryRequest.id);
+            void api("/input/files/cancel", { target: "desktop", id: directoryRequest.id, desktop: instance }).catch((e) => onStatus?.(e.message, "error"));
+          }}
+          onOpened={async (workspace) => {
+            await api("/input/files/directory", { target: "desktop", id: directoryRequest.id, desktop: instance, multiple: !!directoryRequest.multiple, workspace });
+            setClosedChooser(directoryRequest.id);
+            await onProjectOpened?.(workspace);
+          }}
+        />}
+        {/* A failure while the screen runs, or beside a step under way, is
+            above it; any other takes the place of 未启动 below. */}
+        {place === "top" && <div className="desktop-failure">{failureCard}</div>}
+        <div className="desktop-screen">
+          {/* One veil from 未启动 over the wait to the card, so its picture stays. */}
+          {(waitTitle || place === "veil" || notStarted) && <DesktopNotStarted name={title} icon={icon}
+            wait={waitTitle ? {
+              title: waitTitle,
+              detail: stopInstall.stopping ? "" : installBar ? tr(installBar.label) : wait ? veilDetail(waitTitle, localizeBackendMessage(waitMessage || "", tr)) : "",
+              progress: installBar,
+              control: stopInstall.button,
+            } : null}
+            card={place === "veil" ? failureCard : null}
+            disabled={!canSession} onOpen={() => run("start")} control={appActions} note={updateBadge} />}
+          {/* Closing takes the screen away first, before its connection ends. */}
+          {running && !closing ? (
+            <div className="account-desktop-panes">
+              <DesktopPane
+                account={{ id: instance, running: true }}
+                path={path}
+                name={title}
+                inputLabel={tr("{0} 输入", title)}
+                closeLabel="关闭应用"
+                heading={(close) => <DesktopNameLabel name={title} close={close} />}
+                visible={visible && !(job?.running && ownJob && (job.kind === "desktop-app-update" || job.kind === "desktop-app-repair"))}
+                windowVisible={windowVisible}
+                focused
+                keepsFullscreen={Boolean(state?.fullscreen)}
+                icon={icon}
+                // Closed from another window, or ended: its status says which.
+                onDrop={() => setPollRevision((n) => n + 1)}
+                onFocus={() => {}}
+                keyboard={keyboard}
+                systemClipboard={systemClipboard}
+                onStatus={onStatus}
+                onFallback={onFallback}
+                onControl={handleDesktopControl}
+                busy={!canSession}
+                close={(anchor) => run("stop", anchor)}
+              />
+            </div>
+          ) : !state?.installed && !waitTitle && place !== "veil" && (
+            // Not installed, or its status unread: the same veil as 未启动.
+            <Veil className="desktop-not-started" title={state ? tr("{0} 未安装", title) : title} icon={icon}
+              detail={!state && statusError ? localizeBackendMessage(statusError, tr) : ""}
+              trouble={Boolean(!state && statusError)}
+              action={state ? (
+                <button type="button" className="primary" disabled={!canRun} onClick={(event) => run("install", event.currentTarget)}>
+                  <Download size={16} aria-hidden="true" />{tr("下载并安装")}
+                </button>
+              ) : (
+                <button type="button" className="primary" disabled={held || !environmentUp} onClick={() => refresh()}>
+                  <RefreshCw size={16} aria-hidden="true" />{tr("重新读取状态")}
+                </button>
+              )}
+              // Removed, its data may stay: 管理 is there as on 未启动.
+              control={state && appActions} />
+          )}
+        </div>
+      </section>
+    </AppPage>
   );
 }

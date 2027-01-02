@@ -262,13 +262,17 @@ try {
   const clearDialog = page.getByRole("dialog", { name: "清除 Codex 的数据？", exact: true });
   await clearDialog.getByRole("button", { name: "取消", exact: true }).click();
   assert.equal(actions.includes("clear"), false, "取消 sends nothing");
-  // No header over the page, as over Claude Desktop; with the sidebar
-  // collapsed, 展开侧栏 stays under the pointer in the page's corner.
-  assert.equal(await page.locator(".management-header").count(), 0, "the application's page has no header");
+  // Not running, the page has a header as the other pages have; with the
+  // sidebar collapsed 展开侧栏 is in it, and not in the page's corner too.
+  const header = page.locator(".app-page-header:not([data-away])");
+  assert.equal(await header.getByRole("heading", { level: 1 }).innerText(), "Codex");
+  assert.equal((await header.boundingBox()).height, 40);
+  assert.equal(await header.getByRole("button", { name: "下载", exact: true }).count(), 1);
   assert.equal(await page.getByRole("main", { name: "Codex", exact: true }).count(), 1);
   await page.getByRole("button", { name: "收起侧栏" }).first().click();
-  const reveal = page.locator(".sidebar-corner").getByRole("button", { name: "展开侧栏", exact: true });
+  const reveal = header.getByRole("button", { name: "展开侧栏", exact: true });
   await reveal.waitFor();
+  assert.equal(await page.locator(".sidebar-corner").count(), 0);
   await reveal.click();
   await page.getByRole("button", { name: "收起侧栏" }).first().waitFor();
   // A page the application opens (its sign-in) shows the browser; the

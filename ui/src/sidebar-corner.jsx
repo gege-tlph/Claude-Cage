@@ -4,8 +4,8 @@ import { ExpandSidebar } from "./pane-headers";
 import { shownMark } from "./session-attention.mjs";
 import "./sidebar-corner.css";
 
-// 展开侧栏 on a page that has no header: Claude Desktop's and a plugin desktop
-// application's. The button has the same place in the window as everywhere
+// 展开侧栏 on a page whose header is away: Claude Desktop's and a plugin desktop
+// application's while their picture shows (app-page-header.jsx). The button has the same place in the window as everywhere
 // else, but a program's own menu or tabs are there, so it only comes when it
 // is wanted: at rest a short tab at the window's left edge stands for it. The
 // pointer on the tab brings the button out in its corner, and resting there

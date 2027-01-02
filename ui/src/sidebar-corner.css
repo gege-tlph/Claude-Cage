@@ -1,4 +1,4 @@
-/* 展开侧栏 over a page without a header (sidebar-corner.jsx). Both the tab and
+/* 展开侧栏 over a page whose header is away (sidebar-corner.jsx). Both the tab and
    the corner are filled without any see-through and only slide: over a guest's
    own picture an old one would show through them (gpu-head.mjs STANDING). */
 .sidebar-corner { position: absolute; inset: 0 auto auto 0; z-index: 23; width: 0; height: 0; }

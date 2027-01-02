@@ -17,6 +17,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import RFB from "../.generated/novnc/core/rfb.js";
 import { api, cliRequest, writeClipboard, nativeAvailable } from "./api";
+import { AppScreen } from "./app-page-header.jsx";
 import { ScreenCover, useKeptOnHead, useRemoteScreen, useScreenWanted } from "./remote-screen.jsx";
 import { Veil } from "./environment-veil.jsx";
 import { runtimeSocketURL } from "./client-context.mjs";
@@ -306,6 +307,7 @@ export const RemoteView = forwardRef(function RemoteView(
           control={<button type="button" className="quiet-button" onClick={() => setSizeClosed(true)}>{tr("关闭")}</button>} />
       )}
       <ScreenCover screen={screen} onReopen={onReopen} />
+      {desktop && <AppScreen on shown={shown} />}
     </div>
   );
 });

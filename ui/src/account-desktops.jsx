@@ -71,6 +71,7 @@ import { DesktopNotStarted, ScreenCover, useKeptOnHead, useRemoteScreen, useScre
 import { createMotionQuality, STILL_QUALITY, watchMotion } from "./display-quality.mjs";
 import { canCloseTerminal, canDesktopAction, canOpenDesktopPage, canShowDesktop } from "./action-availability.mjs";
 import { DesktopManage } from "./desktop-manage.jsx";
+import { AppPage, AppPageHeader, AppScreen, BarDownloads } from "./app-page-header.jsx";
 import { DesktopTitleBar, useDesktopToolbar } from "./desktop-title-bar.jsx";
 import { ExpandPane, LeavePane } from "./split-buttons";
 
@@ -926,8 +927,9 @@ export function DesktopPane({
   closeLabel = "关闭实例",
   // splitActions: 向右拆分 alone, 移出分屏 and 退出分屏 in a split.
   splitActions,
-  // downloadActions: the 下载 button of this Desktop's files, before them.
-  downloadActions,
+  // header: the page's header, where the pane is a page of its own
+  // (app-page-header.jsx); a plugin's application has it around the pane.
+  header = null,
   // manage: draws Claude Desktop's 管理, on the title bar of a running Desktop
   // (true) or beside 打开 of a stopped one (false).
   manage,
@@ -1218,6 +1220,7 @@ export function DesktopPane({
       onPointerDownCapture={onFocus}
       onFocusCapture={onFocus}
     >
+      {header}
       <DesktopTitleBar toolbar={toolbar} name={paneName} split={split} className={headerActions ? "account-browser-header" : undefined}>
         <strong className="account-desktop-title" title={paneName}>
           {/* A stopped instance has nothing to close: its icon stays an icon. */}
@@ -1225,7 +1228,7 @@ export function DesktopPane({
         </strong>
         {headerActions}
         {running && manage?.(true)}
-        {downloadActions}
+        <BarDownloads />
         {splitActions}
       </DesktopTitleBar>
       {/* Over a picture that still runs the failure stays at the top. */}
@@ -1234,6 +1237,7 @@ export function DesktopPane({
           remounts it: the remote session stays connected. */}
       <div className="account-desktop-screen" {...screen.rootProps}>
         <div className="remote-canvas" ref={box} />
+        <AppScreen on={running} shown={screen.shown} />
         {running ? <ScreenCover screen={screen} icon={icon} />
           : <DesktopNotStarted opening={state.show === "waiting"} browser={state.browser} card={state.show === "failed" ? failure : null}
             disabled={!openable} onOpen={onOpen} control={state.browser ? null : manage?.(false)} />}
@@ -1276,6 +1280,10 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     // (main.jsx stopDefaultDesktop: its confirmation, the job).
     defaultRunning = false,
     onDefaultStop,
+    // headerButton: 展开侧栏 for the leftmost pane's header; onHeaderAway: told
+    // whether that header is away (app-page-header.jsx).
+    headerButton = null,
+    onHeaderAway,
     defaultControl,
     onActivePane,
     proxySources = [],
@@ -1328,6 +1336,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     }),
     [activePaneID, defaultControl, onStatus],
   );
+  const accountBrowserName = (a) => [a.number > 0 && `#${String(a.number).padStart(2, "0")}`, desktopLabel(a, privacyMasked())].filter(Boolean).join(" ") || tr("账号浏览器");
   // An account browser's pane (upstream 3fef1ebc, version B of the mock-up):
   // the account's number and its route, 前置 → 出口, as a chip; 打开 ▾ floats
   // a menu under its button; 授权 Code while the account has no sign-in.
@@ -1360,7 +1369,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     // Starting Desktop restarts the browser and takes the route; one that
     // runs only comes to the front.
     const startWaits = !(a.running && !a.browser_only) && (blocked || Boolean(enrollmentID) || authorizing);
-    const name = [a.number > 0 && `#${String(a.number).padStart(2, "0")}`, desktopLabel(a, privacyMasked())].filter(Boolean).join(" ") || tr("账号浏览器");
+    const name = accountBrowserName(a);
     // Not tr("打开"): the Chinese key 「打开」 is already a switch's 「Turn on」
     // in en.json, and one key has one translation. 「打开 {0}」 is 「Open {0}」;
     // with an empty {0} and the space trimmed it reads 「打开」 / 「Open」.
@@ -1424,6 +1433,17 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
     downloads={downloads.filter((item) => item.desktop === id)} onStatus={onStatus} />;
   const manage = (bar) => <DesktopManage bar={bar} disabled={model.busy || !canDesktopAction(availability)}
     onConfirm={onConfirm} onStatus={onStatus} onSubmitted={onSubmitted} />;
+  // Each pane is a page with a header of its own while it shows no picture,
+  // under the name its entry in the sidebar has.
+  const environment = availability?.running !== false;
+  const pageOf = (a, index) => ({
+    name: a.browser_profile ? accountBrowserName(a) : isMultiDesktopMode(catalog) ? title(a) : "Claude Desktop",
+    button: index === 0 ? headerButton : null,
+    running: environment && (a.id === "default" ? defaultRunning || Boolean(a.running) : windowState(a, model.openings[a.id], environment).show === "screen"),
+    downloads: a.browser_profile ? null : desktopDownloads(a.id),
+    actions: splitActions(a.id),
+    onAway: index === 0 ? onHeaderAway : undefined,
+  });
   const paneIDs = new Set(model.panes.filter((pane) => pane.id !== "default").map((pane) => pane.id));
   const paneUploads = uploads.filter((item) => item.desktop && paneIDs.has(item.desktop));
   const directoryRequest = paneUploads.find((item) => item.directory && item.id !== closedChooser);
@@ -1464,51 +1484,55 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
             }}
           />
         )}
-        {panes.map((a) => a.id === "default" ? (
-          <section key={a.id} id="desktop-pane-default"
-            className="account-desktop-pane split-default-pane"
-            onPointerDownCapture={() => setFocusedID(a.id)} onFocusCapture={() => setFocusedID(a.id)}>
-            <DesktopTitleBar toolbar={defaultToolbar} name={title(a)} split={panes.length > 1} className="split-default-header">
-              <span className="account-desktop-title"><DesktopAccountLabel account={a}
-                close={defaultRunning && onDefaultStop ? { label: "关闭实例", disabled: !canDesktopAction(availability),
-                  onClose: (anchor) => void onDefaultStop(null, anchor) } : undefined} /></span>
-              {/* Closed, its page has 管理 beside 打开. */}
-              {defaultRunning && manage(true)}
-              {desktopDownloads(a.id)}
-              {splitActions(a.id)}
-            </DesktopTitleBar>
-            {renderDefault?.(activePaneID === a.id, panes.length > 1)}
-          </section>
+        {panes.map((a, index) => a.id === "default" ? (
+          <AppPage key={a.id} {...pageOf(a, index)}>
+            <section id="desktop-pane-default"
+              className="account-desktop-pane split-default-pane"
+              onPointerDownCapture={() => setFocusedID(a.id)} onFocusCapture={() => setFocusedID(a.id)}>
+              <AppPageHeader />
+              <DesktopTitleBar toolbar={defaultToolbar} name={title(a)} split={panes.length > 1} className="split-default-header">
+                <span className="account-desktop-title"><DesktopAccountLabel account={a}
+                  close={defaultRunning && onDefaultStop ? { label: "关闭实例", disabled: !canDesktopAction(availability),
+                    onClose: (anchor) => void onDefaultStop(null, anchor) } : undefined} /></span>
+                {/* Closed, its page has 管理 beside 打开. */}
+                {defaultRunning && manage(true)}
+                <BarDownloads />
+                {splitActions(a.id)}
+              </DesktopTitleBar>
+              {renderDefault?.(activePaneID === a.id, panes.length > 1)}
+            </section>
+          </AppPage>
         ) : (
-          <DesktopPane
-            key={model.paneKey(a.id)}
-            account={a}
-            {...(a.browser_profile ? accountBrowserHeader(a) : {})}
-            splitActions={splitActions(a.id)}
-            downloadActions={a.browser_profile ? null : desktopDownloads(a.id)}
-            // A display that runs a browser alone has no Claude Desktop to manage.
-            manage={isAccountBrowser(a, model.openings[a.id]) || isProvisional(a.id) ? undefined : manage}
-            ready={ready && !(desktopUpdating && !a.browser_only)}
-            visible={visible}
-            windowVisible={windowVisible}
-            focused={activePaneID === a.id}
-            split={panes.length > 1}
-            onFocus={() => setFocusedID(a.id)}
-            keyboard={keyboard}
-            systemClipboard={systemClipboard}
-            onStatus={onStatus}
-            onFallback={onFallback}
-            onControl={setControl}
-            busy={model.busy || !canDesktopAction(availability)}
-            close={(anchor) => model.act(a, "stop", false, false, anchor)}
-            onOpen={() => model.act(a, a.browser_standalone ? "browser" : "start")}
-            opening={model.openings[a.id]}
-            onTool={(tool, failure) => isReopen(tool) ? model.reopen(a.id)
-              : onTool?.(tool, failure, { reopen: () => model.reopen(a.id) })}
-            onClose={() => model.dismiss(a.id)}
-            openable={!model.busy && canDesktopAction(availability)}
-            environment={availability?.running !== false}
-          />
+          <AppPage key={model.paneKey(a.id)} {...pageOf(a, index)}>
+            <DesktopPane
+              header={<AppPageHeader />}
+              account={a}
+              {...(a.browser_profile ? accountBrowserHeader(a) : {})}
+              splitActions={splitActions(a.id)}
+              // A display that runs a browser alone has no Claude Desktop to manage.
+              manage={isAccountBrowser(a, model.openings[a.id]) || isProvisional(a.id) ? undefined : manage}
+              ready={ready && !(desktopUpdating && !a.browser_only)}
+              visible={visible}
+              windowVisible={windowVisible}
+              focused={activePaneID === a.id}
+              split={panes.length > 1}
+              onFocus={() => setFocusedID(a.id)}
+              keyboard={keyboard}
+              systemClipboard={systemClipboard}
+              onStatus={onStatus}
+              onFallback={onFallback}
+              onControl={setControl}
+              busy={model.busy || !canDesktopAction(availability)}
+              close={(anchor) => model.act(a, "stop", false, false, anchor)}
+              onOpen={() => model.act(a, a.browser_standalone ? "browser" : "start")}
+              opening={model.openings[a.id]}
+              onTool={(tool, failure) => isReopen(tool) ? model.reopen(a.id)
+                : onTool?.(tool, failure, { reopen: () => model.reopen(a.id) })}
+              onClose={() => model.dismiss(a.id)}
+              openable={!model.busy && canDesktopAction(availability)}
+              environment={environment}
+            />
+          </AppPage>
         ))}
       </div>
     </div>
